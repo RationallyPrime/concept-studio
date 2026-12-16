@@ -7,6 +7,8 @@ struct PictureSheet: View {
     let client: ImageModelClient
     let purpose: PicturePurpose
     let destination: String
+    let aspect: Double?
+    let caution: @MainActor (GeneratedPicture) -> String?
     let keep: (GeneratedPicture) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var recipe = PictureRecipe(model: .sunburst)
@@ -22,6 +24,7 @@ struct PictureSheet: View {
     @State private var confirmClose = false
     @State private var priorPrompt: String?
     @State private var marking = false
+    @State private var comparing = true
 
     struct Candidate: Identifiable {
         var id: UUID {
@@ -29,7 +32,24 @@ struct PictureSheet: View {
         }
 
         let result: GeneratedPicture
+        /// The first picture sent for this attempt. The list on the left can change afterwards.
+        let base: Data?
         var kept = false
+
+        /// Records what the attempt was made from: the pictures sent, and the rehearsal any of them came from.
+        init(_ picture: GeneratedPicture, from sources: [PictureSource], sent: [PictureInput]) {
+            var picture = picture
+            picture.receipt.staging = sources.lazy.compactMap(\.staging).first
+            result = picture
+            base = sent.first?.png
+        }
+
+        /// The result as the next picture to edit, still linked to the rehearsal.
+        var asBase: PictureSource {
+            var source = PictureSource(png: result.png, name: result.filename)
+            source.staging = result.receipt.staging
+            return source
+        }
     }
 
     init(
@@ -37,6 +57,9 @@ struct PictureSheet: View {
         purpose: PicturePurpose,
         destination: String,
         inputs: [PictureSource],
+        aspect: Double? = nil,
+        attempts: [Candidate] = [],
+        caution: @escaping @MainActor (GeneratedPicture) -> String? = { _ in nil },
         transport: any HTTPTransport = URLSessionTransport(),
         keep: @escaping (GeneratedPicture) throws -> Void
     ) {
@@ -44,8 +67,12 @@ struct PictureSheet: View {
         self.session = session
         self.purpose = purpose
         self.destination = destination
+        self.aspect = aspect
+        self.caution = caution
         self.keep = keep
         _sources = State(initialValue: inputs)
+        _attempts = State(initialValue: attempts)
+        _selection = State(initialValue: attempts.last?.id)
     }
 
     private var chosen: Candidate? {
@@ -134,7 +161,7 @@ struct PictureSheet: View {
             recipe.model = models.first { $0.rawValue == saved } ?? first
             switch purpose {
             case .asset(.character), .asset(.outfit): recipe.shape = .portrait
-            case .plate, .first, .last: recipe.shape = .wide
+            case .plate, .first, .last: recipe.shape = aspect.map(PictureRecipe.Shape.nearest) ?? .wide
             default: break
             }
         } catch { self.error = StudioSession.describe(error) }
@@ -271,7 +298,14 @@ struct PictureSheet: View {
 
     private var gallery: some View {
         VStack(spacing: 10) {
-            if let bytes = preview ?? chosen?.result.png ?? sources.first?.data, let image = NSImage(data: bytes) {
+            if comparing, preview == nil, let chosen, let base = chosen.base.flatMap(NSImage.init(data:)),
+               let image = NSImage(data: chosen.result.png) {
+                HStack(alignment: .top, spacing: 12) {
+                    compared("Base") { Image(nsImage: base).resizable().scaledToFit() }
+                    compared("Result") { Image(nsImage: image).resizable().scaledToFit() }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let bytes = preview ?? chosen?.result.png ?? sources.first?.data,
+                      let image = NSImage(data: bytes) {
                 Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let file = sources.first?.file {
                 PhotoView(url: file, fill: false).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -285,7 +319,7 @@ struct PictureSheet: View {
             if !attempts.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
-                        ForEach(attempts) { item in
+                        ForEach(Array(attempts.enumerated()), id: \.element.id) { index, item in
                             if let image = NSImage(data: item.result.png) {
                                 Button(action: { selection = item.id }, label: {
                                     Image(nsImage: image).resizable().scaledToFit().frame(width: 65, height: 70)
@@ -295,11 +329,15 @@ struct PictureSheet: View {
                                         .overlay(alignment: .topTrailing) {
                                             if item.kept { Image(systemName: "checkmark.circle.fill") }
                                         }
-                                }).buttonStyle(.plain)
+                                }).buttonStyle(.plain).accessibilityLabel("Picture \(index + 1)")
                             }
                         }
                     }.padding(2)
                 }.frame(height: 80)
+            }
+            if let chosen, preview == nil, let caution = caution(chosen.result) {
+                Label(caution, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(InstantPrint.attentionText)
             }
             if let chosen, preview == nil {
                 let receipt = chosen.result.receipt
@@ -308,11 +346,11 @@ struct PictureSheet: View {
                     if let dollars = receipt.estimatedUSD { Text("≈ $\(dollars, specifier: "%.3f") USD") }
                 }.font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    if !sources.isEmpty {
-                        Button("View base") { selection = nil }
+                    if chosen.base != nil {
+                        Toggle("Compare with base", isOn: $comparing)
                     }
                     Button("Use as base") {
-                        sources = [PictureSource(png: chosen.result.png, name: chosen.result.filename)]
+                        sources = [chosen.asBase]
                         markup = nil; priorPrompt = nil; recipe.prompt = ""; selection = nil
                     }
                     if !chosen.kept {
@@ -325,6 +363,13 @@ struct PictureSheet: View {
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(running)
+    }
+
+    private func compared(_ title: String, @ViewBuilder picture: () -> some View) -> some View {
+        VStack(spacing: 6) {
+            picture().frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private func save(_ candidate: Candidate) {
@@ -372,7 +417,7 @@ struct PictureSheet: View {
                 await MainActor.run { preview = data }
             }
             try Task.checkCancellation()
-            let item = Candidate(result: result)
+            let item = Candidate(result, from: files, sent: inputs)
             attempts.append(item)
             selection = item.id
         }

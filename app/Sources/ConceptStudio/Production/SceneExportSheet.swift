@@ -1,3 +1,4 @@
+import PrevisCore
 import ShotsMedia
 import SwiftUI
 
@@ -6,12 +7,25 @@ struct SceneExportSheet: View {
     let cut: SceneCut
     let mode: SceneExportMode
     let codec: SceneCodec
+    var project: ProductionProject?
+    var scene: PrevisScene?
+    var edit: SceneEdit?
     @Environment(\.dismiss) private var dismiss
     @Binding var target: LoudnessTarget
     let didExport: (URL) -> Void
     @State private var measured: (target: LoudnessTarget, value: SceneLoudness)?
     @State private var allowGaps = false
     @State private var writing: Task<Void, Never>?
+    @State private var provenance: SceneDeliveryProvenance?
+
+    private var provenanceTaskKey: String {
+        guard let project, let scene, let edit else { return "" }
+        let placementKey = cut.placements.map {
+            "\($0.id.uuidString):\($0.url?.path ?? "gap"):\($0.inFrame)-\($0.outFrameExclusive)"
+        }.joined(separator: "|")
+        let header = "\(project.id.uuidString):\(scene.id):\(mode.rawValue):\(codec.rawValue):\(edit.placements.count)"
+        return "\(header):\(placementKey)"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -32,6 +46,9 @@ struct SceneExportSheet: View {
                         Text("Choose or restore these takes before exporting.").font(.callout)
                     }
                 }.padding(12).background(InstantPrint.attentionWash, in: RoundedRectangle(cornerRadius: 5))
+            }
+            if let provenance {
+                SceneDeliveryProvenanceSection(report: provenance)
             }
             Picker("Loudness target", selection: $target) {
                 ForEach(LoudnessTarget.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -56,8 +73,17 @@ struct SceneExportSheet: View {
                     .disabled(currentMeasurement == nil || !canMeasure || writing != nil)
             }
         }
-        .foregroundStyle(InstantPrint.ink).padding(22).frame(width: 480)
+        .foregroundStyle(InstantPrint.ink).padding(22).frame(width: project == nil ? 480 : 560)
         .background(InstantPrint.paper).environment(\.colorScheme, .light)
+        .task(id: provenanceTaskKey) {
+            guard let project, let scene, let edit else {
+                provenance = nil
+                return
+            }
+            provenance = project.deliveryProvenance(
+                scene: scene, edit: edit, cut: cut, exportMode: mode, exportCodec: codec
+            )
+        }
         .task(id: canMeasure ? target : nil) { await measure() }
         .onDisappear { writing?.cancel() }
         .interactiveDismissDisabled(writing != nil)
@@ -134,6 +160,13 @@ struct SceneExportSheet: View {
                 let output = try await SceneExport.write(
                     cut, mode: mode, codec: codec, gainDB: measure.gainDB, allowGaps: allowGaps, to: folder
                 )
+                if let project, let scene, let provenance {
+                    _ = try? project.saveLocalDeliveryProvenanceReceipt(
+                        provenance,
+                        sceneID: scene.id,
+                        exportedStem: output.deletingPathExtension().lastPathComponent
+                    )
+                }
                 session.telemetry.record(.sceneExported(outcome: .succeeded))
                 didExport(output)
                 dismiss()

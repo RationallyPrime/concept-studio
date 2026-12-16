@@ -112,7 +112,10 @@ private struct SceneEditView: View {
         }
         .sheet(isPresented: $showingExport) {
             if let cut = exportCut {
-                SceneExportSheet(session: session, cut: cut, mode: mode, codec: codec, target: loudness) {
+                SceneExportSheet(
+                    session: session, cut: cut, mode: mode, codec: codec,
+                    project: project, scene: scene, edit: edit, target: loudness
+                ) {
                     lastExport = $0
                 }
             }

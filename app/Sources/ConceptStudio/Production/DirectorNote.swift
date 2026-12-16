@@ -32,6 +32,8 @@ struct DirectorNote {
         }
     }
 
+    let sceneID: SceneID
+    let placementID: UUID
     let current: Source
     private let continuity: (source: Source, image: UserContent)?
     var previous: Source? {
@@ -79,7 +81,8 @@ struct DirectorNote {
         }
         let pause = try await DirectorPause.prepare(project: project, scene: scene, edit: edit, cut: cut, index: index)
         return try Self(
-            current: current, continuity: continuity, previousIssue: issue, pause: pause,
+            sceneID: scene.id, placementID: placementID, current: current, continuity: continuity,
+            previousIssue: issue, pause: pause,
             attempts: project.takes(sceneID: scene.id, shotID: selected.shotID)
         )
     }
@@ -103,12 +106,26 @@ struct DirectorNote {
         )
     }
 
-    func propose(_ note: String, frames: Range<Int>, using endpoint: ResolvedEndpoint) async throws -> [Action] {
+    /// A proposal belongs to the take, trim and file it was read from. Applying the pause only adds frames, so it
+    /// leaves the repairs valid.
+    @MainActor func requireCurrent(_ frames: Range<Int>, in project: ProductionProject) throws {
+        let edit = try project.edit(for: sceneID)
+        guard let place = edit.placements.first(where: { $0.placementID == placementID }),
+              edit.chosenTakeByShot[place.shotID] == current.take.id.uuidString,
+              (place.inFrame ?? 0) <= frames.lowerBound,
+              (place.outFrameExclusive ?? current.media.frameCount) >= frames.upperBound,
+              try project.take(sceneID: sceneID, shotID: place.shotID, id: current.take.id).completedMovie?.digest
+              == current.take.completedMovie?.digest else {
+            throw StudioError.message("The cut or its chosen take changed. Open the note again for this placement.")
+        }
+    }
+
+    func propose(_ note: String, frames: Range<Int>, using endpoint: ResolvedEndpoint) async throws -> Proposal {
         guard !frames.isEmpty, current.frames.contains(frames.lowerBound),
               frames.upperBound <= current.frames.upperBound
         else { throw StudioError.message("Choose frames inside the visible shot.") }
-        let stage = StructuredStage<Reply>(
-            name: "Director’s note", endpoint: endpoint, schemaName: "DirectorNote", schema: Reply.schema, retries: 0
+        let stage = StructuredStage<Proposal>(
+            name: "Director’s note", endpoint: endpoint, schemaName: "DirectorNote", schema: Proposal.schema, retries: 0
         )
         var content: [UserContent] = try await [
             .text("Chosen take\n\(current.facts)\nMarked source frames \(frames.lowerBound)–\(frames.upperBound - 1)"),
@@ -123,8 +140,13 @@ struct DirectorNote {
         try Task.checkCancellation()
         let result = try await stage.run(instructions: """
         The first image is the marked frame of the chosen take. The optional second image shows earlier wardrobe.
-        Propose only changes the director requests. Return at most one action per kind. For a question or an \
-        unsupported request return an empty list. You cannot edit anything, quote a price or start a render.
+        Propose only changes the director requests. Return at most one action per kind. You cannot edit anything, \
+        quote a price or start a render.
+        List every other change the director asks for in unsupported, briefly and in their words. Never turn it \
+        into a different action. A question is not a change.
+        In keep, list only what the director explicitly asks to leave alone: picture for faces, clothes, place and \
+        light outside the change, performance for acting and movement, sound for voices, music and effects, length \
+        for duration. Never decide whether it can be kept. The app checks that.
         hand and coat are separate, rectangular repairs. For each write a self-contained visual instruction for \
         that change alone, preserving performance, camera and lighting. For the coat use the actual garment \
         visible in the continuity reference. Do not invent a missing reference.
@@ -135,13 +157,15 @@ struct DirectorNote {
         """, messages: [.user(content)]) { reply in
             let kinds = reply.actions.map(\.kind)
             guard Set(kinds).count == kinds.count,
-                  reply.actions.allSatisfy({ !$0.change.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                  (reply.actions.map(\.change) + reply.unsupported).allSatisfy({
+                      !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  })
             else {
                 return ["Supply one clear proposal per requested change."]
             }
             return []
         }
-        return result.output.actions
+        return result.output
     }
 
     enum Kind: String, Decodable, CaseIterable {
@@ -166,8 +190,13 @@ struct DirectorNote {
         }
     }
 
-    private struct Reply: Decodable {
-        let actions: [Action]
+    struct Proposal: Decodable {
+        var actions: [Action] = []
+        /// What the director asked to leave alone.
+        var keep: Set<RevisionScope.Part> = []
+        /// Requests no action here can carry out.
+        var unsupported: [String] = []
+
         static let schema: JSONValue = .object([
             "type": .string("object"),
             "properties": .object([
@@ -187,8 +216,16 @@ struct DirectorNote {
                         "additionalProperties": .bool(false),
                     ]),
                 ]),
+                "keep": .object([
+                    "type": .string("array"),
+                    "items": .object([
+                        "type": .string("string"),
+                        "enum": .array(RevisionScope.Part.allCases.map { .string($0.rawValue) }),
+                    ]),
+                ]),
+                "unsupported": .object(["type": .string("array"), "items": .object(["type": .string("string")])]),
             ]),
-            "required": .array([.string("actions")]),
+            "required": .array([.string("actions"), .string("keep"), .string("unsupported")]),
             "additionalProperties": .bool(false),
         ])
     }

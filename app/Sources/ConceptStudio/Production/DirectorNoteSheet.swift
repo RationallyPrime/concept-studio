@@ -19,7 +19,7 @@ struct DirectorNoteSheet: View {
     @State private var note = ""
     @State private var first = 0
     @State private var last = 0
-    @State private var actions: [DirectorNote.Action] = []
+    @State private var proposal = DirectorNote.Proposal()
     @State private var reviewing: DirectorNote.Action?
     @State private var queued = Set<UUID>()
     @State private var operation = TakeRepair.Operation.region
@@ -27,6 +27,18 @@ struct DirectorNoteSheet: View {
     @State private var planning = false
     @State private var applied = false
     @State private var problem: String?
+
+    private var actions: [DirectorNote.Action] {
+        proposal.actions
+    }
+
+    private var asked: Bool {
+        !actions.isEmpty || !proposal.unsupported.isEmpty
+    }
+
+    private var marked: Range<Int> {
+        first ..< (last + 1)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -52,6 +64,7 @@ struct DirectorNoteSheet: View {
                 if let context {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
+                            if !proposal.unsupported.isEmpty { unsupported }
                             if actions.contains(where: { $0.kind == .pause }) {
                                 timing(context)
                                 Divider()
@@ -59,12 +72,14 @@ struct DirectorNoteSheet: View {
                             ForEach(actions.filter { $0.kind != .pause }) { action in
                                 repair(action, context: context)
                             }
-                            if actions.isEmpty {
+                            if !asked {
                                 Text("Review changes separately").font(.headline)
                                 Text("Preview a longer pause here on your Mac. A hand or coat repair makes a new " +
                                     "take only after a separate price and mask review.")
                                 Button("Preview half a second locally") {
-                                    actions = [.init(kind: .pause, change: "Give the answer half a second.", box: [])]
+                                    proposal = .init(actions: [
+                                        .init(kind: .pause, change: "Give the answer half a second.", box: []),
+                                    ])
                                 }.disabled(planning)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(3)
@@ -81,9 +96,10 @@ struct DirectorNoteSheet: View {
             if let context, context.current.take.request.renderModel != .ltx25 {
                 TakeRepairSheet(
                     session: session, project: project, sceneID: scene.id, parent: context.current.take,
-                    frames: first ..< (last + 1), retry: nil, operation: $operation, attempts: context.attempts,
+                    frames: marked, retry: nil, operation: $operation, attempts: context.attempts,
                     queued: { _ in queued.insert(action.id) },
                     openCompute: { dismiss(); session.workspace = .compute },
+                    checkSource: { try context.requireCurrent(marked, in: project) },
                     change: action.change, region: action.region(in: context.current.media)
                 )
             }
@@ -104,21 +120,21 @@ struct DirectorNoteSheet: View {
         Group {
             Stepper("Repair from frame \(first)", value: $first, in: source.frames.lowerBound ... last)
             Stepper("Through frame \(last)", value: $last, in: first ... (source.frames.upperBound - 1))
-        }.monospacedDigit().disabled(planning || !actions.isEmpty)
+        }.monospacedDigit().disabled(planning || asked)
         Text("What should change?").font(.headline)
-        ShotWritingEditor(title: "Director’s instructions", text: $note, readOnly: planning || !actions.isEmpty)
+        ShotWritingEditor(title: "Director’s instructions", text: $note, readOnly: planning || asked)
             .field(height: 85)
         Text("The shot prompt model receives these frames, their prompts, wardrobe and trim details, " +
             "and your note. Provider charges may apply. Asking starts no render.")
             .font(.caption).foregroundStyle(.secondary)
         if planning {
             ProgressView("Reading the note…").controlSize(.small)
-        } else if actions.isEmpty {
+        } else if !asked {
             Button("Propose changes") { ask(context) }
                 .buttonStyle(.borderedProminent)
                 .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } else if !applied {
-            Button("Revise note or marks") { clock.pause(); actions = []; problem = nil }
+            Button("Revise note or marks") { clock.pause(); proposal = .init(); problem = nil }
         }
     }
 
@@ -140,9 +156,8 @@ struct DirectorNoteSheet: View {
             Text("+\(DirectorPause.frames) frames at \(FrameGrid.fps) fps · $0 on this Mac")
                 .font(.callout.bold())
             Text(pause.changes.joined(separator: "\n")).font(.callout.monospacedDigit())
-            Text("Restores picture and sound together. Listen for any speech in the extra footage. " +
-                "The rest of the cut shifts by half a second. The chosen takes stay intact.")
-                .font(.caption)
+            Text("The chosen takes stay intact.").font(.caption)
+            RevisionScopeView(scope: .pause, keep: proposal.keep)
             if clock.reels.count == 2 {
                 HStack {
                     ForEach(Array(clock.reels.enumerated()), id: \.element.id) { index, reel in
@@ -177,42 +192,80 @@ struct DirectorNoteSheet: View {
         }
     }
 
+    private var unsupported: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Not possible from a note").font(.headline)
+            ForEach(Array(proposal.unsupported.enumerated()), id: \.offset) { Text("• " + $0.element) }
+            Text("Nothing here will do this. Take review can redraw marked frames or replace a line.")
+                .font(.caption)
+            Divider()
+        }
+    }
+
     private func repair(_ action: DirectorNote.Action, context: DirectorNote) -> some View {
         let hand = action.kind == .hand
+        let source = context.current
+        let issue = TakeRepair.regionIssue(source.take, frames: marked)
         return VStack(alignment: .leading, spacing: 6) {
             Text(hand ? "Hand repair" : "Coat continuity").font(.headline)
             Text(action.change).font(.callout).textSelection(.enabled)
-            Text("Source frames \(first)–\(last) · New take · Original sound and length").font(.caption)
-            if !hand {
-                Text("The mask and corrected text guide the repair. The earlier picture stays out of the render.")
-                    .font(.caption)
-            }
-            if let region = action.region(in: context.current.media) {
-                Text("Suggested area \(region.x), \(region.y) · \(region.width) × \(region.height) px")
-                    .font(.caption.monospacedDigit())
-            } else { Text("Draw the affected area in the review.").font(.caption) }
-            if context.current.take.request.renderModel == .ltx25 {
-                Text("Hand and coat repairs require an H3 take. The local pause preview works with LTX-2.5.")
-                    .font(.callout)
-            } else if queued.contains(action.id) {
-                Text("Queued separately in Compute").font(.callout.bold())
-            } else if !hand, context.previous == nil {
-                Text("Choose a continuity reference before restoring the coat.").font(.callout)
+            if let issue {
+                Text(issue).font(.callout)
             } else {
-                Button(hand ? "Review hand and price…" : "Review coat and price…") {
-                    clock.pause()
-                    operation = .region
-                    reviewing = action
+                Text("Makes a new take from frames \(first)–\(last) of \(source.title). The cut keeps this one until "
+                    + "you choose the new take.").font(.caption)
+                area(action, source: source)
+                if !hand {
+                    Text("The mask and corrected text guide the repair. The earlier picture stays out of the render.")
+                        .font(.caption)
+                }
+                RevisionScopeView(
+                    scope: .repair(.region, frames: marked, media: source.media), keep: proposal.keep
+                )
+                Text(TakeRepair.priceBasis(
+                    attempts: context.attempts, parent: source.take, operation: .region, frames: marked,
+                    quote: ProductionOperationQuote(rental: session.compute.rental)
+                )).font(.caption)
+                if queued.contains(action.id) {
+                    Text("Queued separately in Compute").font(.callout.bold())
+                } else if !hand, context.previous == nil {
+                    Text("Choose a continuity reference before restoring the coat.").font(.callout)
+                } else {
+                    Button(hand ? "Review hand and price…" : "Review coat and price…") { review(action, in: context) }
                 }
             }
             Divider()
         }
     }
 
+    @ViewBuilder private func area(_ action: DirectorNote.Action, source: DirectorNote.Source) -> some View {
+        if let region = action.region(in: source.media) {
+            PhotoView(url: source.url, time: TakeReviewTiming.shotTime(first))
+                .frame(maxWidth: .infinity).frame(height: 150).background(.black)
+                .overlay { RepairRegionOutline(region: region) }
+            Text("Suggested area \(region.x), \(region.y) · \(region.width) × \(region.height) px. "
+                + "A model placed it, so check it in the review.")
+                .font(.caption.monospacedDigit())
+        } else {
+            Text(action.box.isEmpty ? "Draw the affected area in the review."
+                : "The suggested area is not inside this picture. Draw it in the review.").font(.caption)
+        }
+    }
+
+    private func review(_ action: DirectorNote.Action, in context: DirectorNote) {
+        clock.pause()
+        do {
+            try context.requireCurrent(marked, in: project)
+            problem = nil
+            operation = .region
+            reviewing = action
+        } catch { problem = StudioSession.describe(error) }
+    }
+
     private func load() async {
         clock.configure([], plannedFrames: 1)
         context = nil
-        actions = []
+        proposal = .init()
         problem = nil
         do {
             let loaded = try await DirectorNote.load(
@@ -235,8 +288,8 @@ struct DirectorNoteSheet: View {
         Task { @MainActor in
             defer { planning = false }
             do {
-                actions = try await source.propose(note, frames: first ..< (last + 1), using: endpoint())
-                if actions.isEmpty {
+                proposal = try await source.propose(note, frames: marked, using: endpoint())
+                if !asked {
                     problem = "Ask for a hand repair, the earlier coat or a half-second pause."
                 }
             } catch { problem = StudioSession.describe(error) }

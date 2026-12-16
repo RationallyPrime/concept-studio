@@ -304,7 +304,12 @@ Studio shows the frozen first frame (node 88) and optional last frame (node 90)
 before submission. The worker verifies the PNGs and their SHA-256 names.
 First-only repeats the key at refinement. Paired keys use the full-size pass.
 The complete request must fit inline. No picture is published to the Hub.
-Adapters and cold acceptance remain separate.
+For one identity adapter, first import the published model into Cast & World.
+The app checks the frozen file, then verifies the same path, revision, digest
+and read access on the Hub before creating a queue. The worker stages the file
+in its private job folder and verifies the digest before starting Comfy.
+Only the model loader is added. There is no implicit upload or conditioning-only
+adapter path. Compare with a managed pod before enabling the release image.
 
 The worker reads the five `ltx` entries in the image's
 [weight inventory](../../pod/images/render/weights.txt) from the same pinned

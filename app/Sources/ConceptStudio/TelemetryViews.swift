@@ -37,7 +37,8 @@ struct BeforeYouStartSheet: View {
             Divider()
             VStack(alignment: .leading, spacing: 6) {
                 BetaDocumentLinks()
-                Text("By pressing Continue, you agree to version \(BetaDocument.termsVersion) of these terms.")
+                Text("Privacy notice v\(BetaDocument.privacyVersion). "
+                    + "By pressing Continue, you agree to version \(BetaDocument.termsVersion) of these terms.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             .padding(.horizontal, 24).padding(.top, 12)

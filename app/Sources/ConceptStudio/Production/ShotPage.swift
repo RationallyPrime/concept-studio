@@ -136,7 +136,7 @@ struct ShotPage: View {
         .sheet(isPresented: $showingServerless) {
             ServerlessRenderSheet(
                 session: session, project: project, draft: draft, model: shot.model, keys: preparedKeys,
-                renderRepos: $renderRepos,
+                priorTakes: playable, renderRepos: $renderRepos,
                 longTake: draft?.recipe(for: shot) == .longTake,
                 onCancel: { showingServerless = false },
                 onSubmit: { token, retainLatent, publication in
@@ -569,7 +569,7 @@ private extension ShotPage {
     var serverlessIssue: String? {
         if shot.model == .h3, draft?.timedGuide != nil { return ShotAnchor.podOnly }
         guard shot.model == .ltx25 else { return nil }
-        if let draft, draft.routes.contains(where: { $0.method != .textOnly }) {
+        if let draft, !draft.supportsLTXQueue {
             return ServerlessRenderRoute.unsupportedLTX
         }
         return ServerlessRenderRoute.ltxImage == nil ? ServerlessRenderRoute.unavailable : nil
