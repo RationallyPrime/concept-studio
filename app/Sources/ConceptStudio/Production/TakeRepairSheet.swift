@@ -20,6 +20,8 @@ struct TakeRepairSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State var change = ""
     @State var region: RepairRegion?
+    @State private var approved: RepairMask.Approval?
+    @State private var followMask = false
     @State private var recording: URL?
     @State private var submitting = false
     @State private var failure: String?
@@ -45,9 +47,21 @@ struct TakeRepairSheet: View {
                        shotID: parent.shotID,
                        takeID: parent.id
                    ) {
-                    Text("Drag around the repair. Leave a little room inside the box for the edges to blend.")
-                    maskEditor(url: url, media: media)
-                    if let region { Text(regionDescription(region)).monospacedDigit() }
+                    if let approved {
+                        if approved.frames == frames {
+                            Toggle("Use the approved moving mask", isOn: $followMask)
+                        } else {
+                            Text(
+                                "Mark \(approved.frames.lowerBound)–\(approved.frames.upperBound - 1) for this mask."
+                            )
+                            .font(.callout)
+                        }
+                    }
+                    if !followMask {
+                        Text("Drag around the repair. Leave a little room inside the box for the edges to blend.")
+                        maskEditor(url: url, media: media)
+                        if let region { Text(regionDescription(region)).monospacedDigit() }
+                    }
                 }
                 TextField(
                     operation == .dialogue ? "Replacement dialogue line" : "Corrected scene prompt",
@@ -68,11 +82,15 @@ struct TakeRepairSheet: View {
             Divider()
             let repairing = retry?.repair?.operation ?? operation
             if let media = parent.playableOutput?.media {
-                RevisionScopeView(scope: .repair(repairing, frames: frames, media: media))
+                RevisionScopeView(scope: .repair(repairing, frames: frames, media: media, moving: moving != nil))
             }
-            Text(TakeRepair.priceBasis(
-                attempts: attempts, parent: parent, operation: repairing, frames: frames, quote: quote
-            )).font(.callout)
+            if quote == nil, moving != nil {
+                Text("Moving repairs need a managed render pod with mask verification.").font(.callout)
+            } else {
+                Text(TakeRepair.priceBasis(
+                    attempts: attempts, parent: parent, operation: repairing, frames: frames, quote: quote
+                )).font(.callout)
+            }
             if let failure {
                 Text(failure).foregroundStyle(InstantPrint.attentionText).textSelection(.enabled)
             }
@@ -84,10 +102,12 @@ struct TakeRepairSheet: View {
                         .buttonStyle(PrintButtonStyle(kind: .primary))
                         .disabled(!canQueue)
                 } else {
-                    ServerlessPostButton(
-                        session: session, project: project, sceneID: sceneID, freeze: freezeChild,
-                        collected: { queued($0); dismiss() }
-                    ).disabled(!canQueue)
+                    if moving == nil {
+                        ServerlessPostButton(
+                            session: session, project: project, sceneID: sceneID, freeze: freezeChild,
+                            collected: { queued($0); dismiss() }
+                        ).disabled(!canQueue)
+                    }
                     Button("Open Compute") { dismiss(); openCompute() }
                 }
             }
@@ -96,13 +116,25 @@ struct TakeRepairSheet: View {
         .environment(\.colorScheme, .light)
         .disabled(submitting)
         .interactiveDismissDisabled(submitting)
+        .task {
+            guard retry == nil else { return }
+            do {
+                approved = try project.repairMask(for: parent, sceneID: sceneID)?.approval
+            } catch { failure = StudioSession.describe(error) }
+        }
+    }
+
+    private var moving: RepairMask.Approval? {
+        if let retry { return retry.repair?.movingMask }
+        return operation == .region && followMask ? approved : nil
     }
 
     private var canQueue: Bool {
         if submitting { return false }
         if retry != nil { return true }
         return !change.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !frames.isEmpty
-            && (operation != .region || region != nil) && (operation != .dialogue || recording != nil)
+            && (operation != .region || (followMask ? moving != nil : region != nil)) &&
+            (operation != .dialogue || recording != nil)
     }
 
     private func regionDescription(_ region: RepairRegion) -> String {
@@ -113,7 +145,7 @@ struct TakeRepairSheet: View {
         GeometryReader { view in
             ZStack(alignment: .topLeading) {
                 Color.black
-                PhotoView(url: url, time: TakeReviewTiming.shotTime(frames.lowerBound)).allowsHitTesting(false)
+                PhotoView(url: url, time: media.time(ofFrame: frames.lowerBound)).allowsHitTesting(false)
                 if let region { RepairRegionOutline(region: region) }
             }
             .contentShape(Rectangle())
@@ -135,7 +167,8 @@ struct TakeRepairSheet: View {
         return try await project.freezeRepair(
             parentID: parent.id, sceneID: sceneID, shotID: parent.shotID,
             operation: operation, frames: frames, change: change,
-            region: operation == .region ? region : nil, recording: recording, next: next
+            region: operation == .region && !followMask ? region : nil, recording: recording,
+            next: next, movingMask: moving
         )
     }
 
