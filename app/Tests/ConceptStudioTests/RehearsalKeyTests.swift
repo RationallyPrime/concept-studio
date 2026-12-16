@@ -123,7 +123,7 @@ struct RehearsalKeyTests {
             id: "kitchen",
             name: "Kitchen",
             file: "kitchen.png",
-            size: .init(width: 1920, height: 1080)
+            size: .init(width: 1920, height: 1080), guides: .init()
         )
         try store.perform([.addPlate(scene.id, plate), .setShotPlate(shot.id, plate.id)])
         #expect(store.stagingChanged(since: bare, shotID: shot.id))
