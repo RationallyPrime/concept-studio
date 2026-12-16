@@ -56,8 +56,11 @@ extension ShotStepNavigationTests {
                 try #require(await eventually(within: 5) { controls.containsText("Blocking settings") == advanced })
             }
             if step == .setup {
-                try await controls.requireText(advanced ? "FETA" : "Saved speed")
-                #expect(controls.containsText("Attention and precision") == advanced)
+                try await controls.requireText("Duration")
+                try #require(await eventually { controls.containsText("Run Name") == advanced })
+                for label in ["Run Number", "Render model", "Megapixels", "Speed", "FETA", "Attention and precision"] {
+                    #expect(controls.containsText(label) == advanced, "Visibility of \(label)")
+                }
                 if !advanced { #expect(!controls.containsText("FETA weight")) }
                 let saved = try project.plan(sceneID: scene.id, shot: shot)
                 #expect(saved == plan)

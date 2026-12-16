@@ -39,8 +39,12 @@ struct ShotSetupStep: View {
     var body: some View {
         ShotStepColumns {
             ShotColumnHeading("Production", help: ShotStepHelp.production)
-            productionPicker
-            runFields.disabled(store.isReadOnly)
+            if session.advancedUser {
+                productionPicker
+                runFields.disabled(store.isReadOnly)
+            } else {
+                Text(project.name).foregroundStyle(.secondary)
+            }
             if plan.recipe(for: shot) == .longTake {
                 Button("Make a \(Int(TakeDraft.testSeconds))s screen test draft") {
                     session.makeScreenTest(for: shot.id, plan: plan)
@@ -64,16 +68,36 @@ struct ShotSetupStep: View {
                     if wasEditing, !editing { commitName() }
                 }
                 .onChange(of: shot.name, initial: true) { _, name in proposedName = name }
-            if session
-                .advancedUser { ShotAdvancedControls(section: .production, plan: $plan).disabled(store.isReadOnly) }
+            if session.advancedUser {
+                ShotAdvancedControls(section: .production, plan: $plan).disabled(store.isReadOnly)
+            } else {
+                generation.disabled(store.isReadOnly)
+            }
         } center: {
             ShotColumnHeading("Creative Direction", help: ShotStepHelp.direction)
             creativeDirection
         } right: {
             ShotColumnHeading("Generation", help: ShotStepHelp.generation)
-            generation.disabled(store.isReadOnly)
-            speed.disabled(shot.model == .ltx25)
-            if shot.model == .h3 { ShotSpeedAdvice(plan: plan) }
+            if session.advancedUser {
+                shotPicker.disabled(store.isReadOnly)
+            } else if shot.model != .h3 {
+                Text(shot.model.title).help("Turn on Advanced to change the model for this shot.")
+            }
+            ShotRequirementsView(
+                session: session, project: project, shot: shot, plan: plan, requirements: requirements
+            )
+            if shot.model == .ltx25 {
+                if session.advancedUser {
+                    Text("Long takes, Speed presets, FETA and negative guidance use H3 nodes. LTX uses a fixed recipe.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                LTXRenderAccess()
+            }
+            if session.advancedUser {
+                generation.disabled(store.isReadOnly)
+                speed.disabled(shot.model == .ltx25)
+                if shot.model == .h3 { ShotSpeedAdvice(plan: plan) }
+            }
             // A draft stays visible outside Advanced, because it changes what Render sends.
             if shot.model == .ltx25, session.advancedUser || plan.ltxDraftOnly == true {
                 LTXDraftSwitch(shot: shot, plan: $plan).disabled(store.isReadOnly)
@@ -87,7 +111,12 @@ struct ShotSetupStep: View {
                     ).disabled(store.isReadOnly)
                 }
             }
-            Text(priceBasis).font(.callout).foregroundStyle(.secondary)
+            if session.advancedUser || session.compute.rental.mayBeBilling {
+                Text(priceBasis).font(.callout).foregroundStyle(.secondary)
+            } else if !session.demoMode {
+                Text("Review the price before you send the shot. You can rehearse in Blockout without renting a GPU.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if plan.recipe(for: shot) == .longTake, session.advancedUser || plan.h3BeatStarts != nil {
                 ShotBeatTiming(shot: shot, plan: $plan, advanced: session.advancedUser).disabled(store.isReadOnly)
             }
@@ -231,9 +260,9 @@ struct ShotSetupStep: View {
 
     @ViewBuilder private var generation: some View {
         let frame = ShotFrame(shot: shot, plan: plan)
-        shotPicker
         aspectPicker(frame)
-        if let field = ShotPlan.catalog?.fields.first(where: { $0.address == ShotPlan.megapixels }),
+        if session.advancedUser,
+           let field = ShotPlan.catalog?.fields.first(where: { $0.address == ShotPlan.megapixels }),
            let minimum = field.minimum, let maximum = field.maximum, let step = field.step {
             numberField("Megapixels", unit: "MP", value: Binding(get: { frame.megapixels }, set: { value in
                 guard value != frame.megapixels, (minimum ... maximum).contains(value) else { return }
@@ -421,7 +450,7 @@ private extension ShotSetupStep {
         .help("The production default applies to new shots. Existing shots keep their model.")
     }
 
-    @ViewBuilder var shotPicker: some View {
+    var shotPicker: some View {
         Picker("Render model", selection: Binding(get: { shot.model }, set: { model in
             do {
                 try store.perform(.setRenderModel(shot.id, model))
@@ -429,14 +458,6 @@ private extension ShotSetupStep {
             } catch { session.errorMessage = StudioSession.describe(error) }
         })) {
             ForEach(ShotRenderModel.allCases, id: \.self) { Text($0.title).tag($0) }
-        }
-        ShotRequirementsView(
-            session: session, project: project, shot: shot, plan: plan, requirements: requirements
-        )
-        if shot.model == .ltx25 {
-            Text("Long takes, Speed presets, FETA and negative guidance use H3 nodes. LTX uses a fixed recipe.")
-                .font(.callout).foregroundStyle(.secondary)
-            LTXRenderAccess()
         }
     }
 }

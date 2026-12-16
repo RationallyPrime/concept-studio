@@ -90,8 +90,10 @@ struct ShotRequirementsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(plan.recipeDescription(for: shot)).fontWeight(.medium)
-            Text("\(shot.frameCount) frames at 24 fps").foregroundStyle(.secondary)
+            if session.advancedUser {
+                Text(plan.recipeDescription(for: shot)).fontWeight(.medium)
+                Text("\(shot.frameCount) frames at 24 fps").foregroundStyle(.secondary)
+            }
             if !plan.hasShotText(for: shot) { Text(ShotPlan.emptyShotMessage) }
             ForEach(requirements.setup.indices, id: \.self) { Text(requirements.setup[$0]) }
             corrections(requirements.cast, at: .cast)
@@ -104,7 +106,7 @@ struct ShotRequirementsView: View {
                     } else {
                         ShotAccountSummary(session: session, project: project, shot: shot, plan: plan, details: true)
                     }
-                    if !(session.gpu.provider is RunPodProvider) {
+                    if session.advancedUser, !(session.gpu.provider is RunPodProvider) {
                         SettingsLink { Text("Set up RunPod") }
                     }
                     let rental = session.compute.rental
@@ -114,12 +116,12 @@ struct ShotRequirementsView: View {
                         } else if rental.readyURL == nil {
                             Text("Waiting for the rental to confirm readiness.")
                         }
-                    } else {
+                    } else if session.advancedUser {
                         Text("Template access to LTX weights is unverified. Check the read secret before renting.")
                     }
                     Button("Review Compute") { session.workspace = .compute }
                 } else {
-                    Text("Render on a pod or RunPod Serverless.")
+                    if session.advancedUser { Text("Render on a pod or RunPod Serverless.") }
                     ShotAccountSummary(session: session, project: project, shot: shot, plan: plan, details: true)
                 }
             }
@@ -154,8 +156,8 @@ struct ShotAccountSummary: View {
         let operation = FilmSetup.Operation.take(publish: publish, long: plan.recipe(for: shot) == .longTake)
         let setup = session.filmSetup(for: route)
         let remaining = setup.outstanding(for: operation)
-        if !details, shot.model == .h3 { ShotSpeedAdvice(plan: plan) }
-        if details {
+        if session.advancedUser, !details, shot.model == .h3 { ShotSpeedAdvice(plan: plan) }
+        if details, session.advancedUser {
             ForEach(remaining, id: \.self) { item in
                 let state = setup.states[item]
                 Text(item.title)
