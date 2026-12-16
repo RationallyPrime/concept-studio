@@ -68,7 +68,13 @@ struct ShotControlEditor: View {
 
     private func save(_ value: JSONValue) {
         if let branch = H3CockpitGraph.Branch(rawValue: field.id) {
-            if value.boolValue == true { plan.branches.insert(branch) } else { plan.branches.remove(branch) }
+            if value.boolValue == true {
+                if branch == .sparseAttention { plan.branches.remove(.flexAttention) }
+                if branch == .flexAttention { plan.branches.remove(.sparseAttention) }
+                plan.branches.insert(branch)
+            } else {
+                plan.branches.remove(branch)
+            }
         } else if let address = field.address {
             if let number = value.doubleValue,
                !number.isFinite || field.minimum.map({ number < $0 }) == true || field.maximum
@@ -82,7 +88,7 @@ struct ShotControlEditor: View {
 
 /// Shot-facing fields for the editor and the frozen take. Rendering keeps the complete graph.
 enum ShotFieldSection {
-    case basic, production, direction, guidance, speed, speedModifiers, references, blocking, receipt, hidden
+    case basic, production, direction, guidance, attention, speed, speedModifiers, references, blocking, receipt, hidden
 
     static let fetaWeight = "300.feta_weight_per_frame"
     static let nagStrength = "300.nag_scale"
@@ -100,12 +106,16 @@ enum ShotFieldSection {
              "49.preset.sigmas": self = .speedModifiers
         case "102.strength", "102.start_percent", "102.end_percent", "71.anchor_offset",
              "71.color_match", "71.color_match_strength": self = .blocking
+        case "sparseAttention", "flexAttention", "sageAttention", "int8Backend",
+             "41.weight_dtype", "300.sparse_attention": self = .attention
+        case _ where id.hasPrefix("300.sol_"): self = .attention
         case "49.preset.lora", "192.labels", "140.latent_upscale.model", "140.pixel_upscale.dit",
              "140.pixel_upscale.vae", "140.interpolation.model", "111.model":
             self = .hidden
         default:
             switch id.prefix(while: { $0 != "." }) {
-            case "27", "41", "50", "52", "87", "101", "127", "155", "190", "191", "206", "215:205", "300", "301":
+            case "52", "206", "215:205": self = .attention
+            case "27", "41", "50", "87", "101", "127", "155", "190", "191", "300", "301":
                 self = .hidden
             default: self = id.hasSuffix(".crf") ? .hidden : .receipt
             }

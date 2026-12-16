@@ -104,6 +104,7 @@ struct TakeSettingsDetails: View {
                     .startFrame,
                     .endFrame,
                     .controlVideo,
+                    .sparseAttention, .flexAttention, .sageAttention, .int8Backend,
                     .feta,
                     .nag,
                     .manualPrompts,

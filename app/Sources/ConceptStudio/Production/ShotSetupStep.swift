@@ -313,6 +313,16 @@ struct ShotSetupStep: View {
                 .disabled(!plan.branches.contains(.feta))
         }
         .disabled(shot.model == .ltx25)
+        DisclosureGroup("Attention and precision") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(
+                    "Turn Sol and Flex off for dense attention. Check the H3 worker supports your settings."
+                )
+                .font(.caption).foregroundStyle(.secondary)
+                ShotAdvancedControls(section: .attention, plan: $plan)
+            }
+        }
+        .disabled(shot.model == .ltx25)
     }
 
     private func dropdown(
