@@ -436,13 +436,12 @@ extension FittingExamTests {
         let (prefs, suite) = try temporaryPreferences()
         let session = makeTestSession(preferences: prefs)
         let backend = FittingExamRentalWire()
-        let clock: @Sendable () -> Date = { Date() }
         let rental = CockpitPodRental(
-            preferences: prefs, credentials: { "configured-key" }, transport: backend, clock: clock,
+            preferences: prefs, credentials: { "configured-key" }, transport: backend, clock: { backend.now },
             guardStatus: { _, policy in
                 CockpitPodGuardStatus(
                     podID: "exact123", startsAtMilliseconds: policy.startsAtMilliseconds,
-                    observedAtMilliseconds: Int64(clock().timeIntervalSince1970 * 1000),
+                    observedAtMilliseconds: Int64(backend.now.timeIntervalSince1970 * 1000),
                     state: "armed", reason: nil, spentUSD: policy.minimumSpentUSD,
                     spendingLimitUSD: policy.spendingLimitUSD, hourlyRateUSD: policy.hourlyRateUSD,
                     idleMinutes: policy.idleMinutes, acceptsRefPackProbe: nil
