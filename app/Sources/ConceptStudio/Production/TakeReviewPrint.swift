@@ -3,37 +3,11 @@ import ConceptCore
 import SwiftUI
 
 struct TakeChosenMark: View {
-    var labelAtTop = false
     var body: some View {
-        ZStack(alignment: labelAtTop ? .topTrailing : .bottomTrailing) {
-            GeometryReader { geometry in
-                Path { path in
-                    let w = geometry.size.width, h = geometry.size.height
-                    path.move(to: CGPoint(x: w * 0.08, y: h * 0.1))
-                    path.addQuadCurve(
-                        to: CGPoint(x: w * 0.97, y: h * 0.05),
-                        control: CGPoint(x: w * 0.4, y: -h * 0.09)
-                    )
-                    path.addQuadCurve(
-                        to: CGPoint(x: w * 0.92, y: h * 0.98),
-                        control: CGPoint(x: w * 1.05, y: h * 0.45)
-                    )
-                    path.addQuadCurve(
-                        to: CGPoint(x: w * 0.03, y: h * 0.92),
-                        control: CGPoint(x: w * 0.45, y: h * 1.03)
-                    )
-                    path.addQuadCurve(
-                        to: CGPoint(x: w * 0.13, y: h * 0.06),
-                        control: CGPoint(x: -w * 0.05, y: h * 0.4)
-                    )
-                }.stroke(InstantPrint.developer, style: .init(lineWidth: 2.5, lineCap: .round))
-            }
-            Text("Chosen").font(.system(size: 18, weight: .bold, design: .serif).italic())
-                .foregroundStyle(InstantPrint.developerButton).rotationEffect(.degrees(-6))
-                .padding(.horizontal, 12).padding(.bottom, 6)
-        }
-        .allowsHitTesting(false)
-        .accessibilityLabel("Chosen")
+        Label("Chosen", systemImage: "checkmark.circle.fill")
+            .fontWeight(.semibold)
+            .foregroundStyle(InstantPrint.developerButton)
+            .fixedSize()
     }
 }
 

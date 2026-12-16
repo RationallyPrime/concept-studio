@@ -306,12 +306,12 @@ struct TakeReview: View {
                 } else if let rehearsal {
                     Text("· \(rehearsal.source.label)").lineLimit(1).help(rehearsal.source.label)
                 }
-                Spacer(minLength: chosen == reel.id ? 64 : 0)
+                Spacer(minLength: 0)
+                if chosen == reel.id { TakeChosenMark() }
             }.foregroundStyle(InstantPrint.ink).font(.subheadline)
                 .padding(.horizontal, 3).padding(.vertical, 9)
         }
         .padding([.horizontal, .top], 7).background(InstantPrint.paper)
-        .overlay { if chosen == reel.id { TakeChosenMark() } }
         .overlay { if clock.selected == reel.id { Rectangle().strokeBorder(InstantPrint.developer, lineWidth: 2) } }
         .contentShape(Rectangle()).onTapGesture { clock.selected = reel.id; focused = true }
         .accessibilityAddTraits(clock.selected == reel.id ? [.isSelected, .isButton] : .isButton)
