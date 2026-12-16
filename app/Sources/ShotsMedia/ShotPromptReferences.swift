@@ -166,6 +166,9 @@ enum ReferencePromptTemplate {
         Never invent visual details from an asset name or repeat the definitions in the action. \
         For `character` roles preserve face/hair/body; for `subject` roles (creatures/non-human) preserve \
         defining visual features without assuming human traits; for `item` roles preserve object shape and materials. \
+        Each clip in `videos` has the `use` the director chose, which is its task type. Begin `summary` with those \
+        types in brackets and describe the clip by that use: edit it, continue from its final frame, or follow only \
+        its movement, camera and rhythm. Its `soundReference` labels are references. Never ask for `audio reuse`. \
         Preserve dialogue and sound in `overall_soundscape` and soundtrack in `non_diegetic_music` (or `N/A`).
         """
         let run = try await stage.run(
@@ -215,12 +218,15 @@ enum ReferencePromptTemplate {
             case .style:
                 return detail.map { "\(tags) \(supplies) the visual style reference: \($0)" }
                     ?? "\(tags) \(supplies) the visual style reference without defining an additional subject."
-            case .motion:
-                return detail.map { "\(tags) \(supplies) the requested motion, poses and movement: \($0)" }
-                    ?? "\(tags) \(supplies) the requested motion, poses and movement."
-            case .video:
-                return detail.map { "\(tags) \(supplies) the source performance and movement: \($0)" }
-                    ?? "\(tags) \(supplies) the source performance and movement."
+            case .motion, .video:
+                if let source = sourceClip(of: ref) {
+                    let role = source.use == .edit ? "for the target video edit" : "that the target video continues"
+                    return "\(source.label) is the source video \(role)." + (detail.map { " \($0)" } ?? "")
+                }
+                let performance = ref.role == .motion ? "requested motion, poses and movement"
+                    : "source performance and movement"
+                return detail.map { "\(tags) \(supplies) the \(performance): \($0)" }
+                    ?? "\(tags) \(supplies) the \(performance)."
             case .audio:
                 // A companion voice shares its asset's text. Bind it to the performer without repeating it.
                 let visual = visuals.first { $0.slug == ref.slug }
@@ -258,7 +264,7 @@ enum ReferencePromptTemplate {
             case .style:
                 lines.append("\(tags): preserve the referenced aesthetic, palette and lighting mood.")
             case .motion, .video:
-                lines.append("\(tags): follow the referenced movement and temporal structure.")
+                lines.append("\(tags): \(clipRetention(of: ref))")
             case .audio:
                 lines.append("\(tags): retain the referenced vocal timbre or audio texture.")
             case .reference:
@@ -274,8 +280,29 @@ enum ReferencePromptTemplate {
         let locations = references.filter { $0.role == .location }.flatMap(\.tags)
         let cast = subjects.isEmpty ? "" : " of \(list(subjects))"
         let place = locations.isEmpty ? "" : " in the location shown in \(joinTags(locations))"
-        let fallback = cast.isEmpty && place.isEmpty ? " matching the attached references" : ""
-        return "[reference generation] One continuous shot\(cast)\(place)\(fallback)."
+        guard let source = references.lazy.compactMap({ sourceClip(of: $0) }).first else {
+            let fallback = cast.isEmpty && place.isEmpty ? " matching the attached references" : ""
+            return "[reference generation] One continuous shot\(cast)\(place)\(fallback)."
+        }
+        // The clip's own sound adds no task type. Any other reference makes this reference generation too.
+        let others = references.contains { $0.tags != [source.label] && $0.tags != source.soundReference }
+        let types = [source.use.rawValue] + (others ? [ShotVideoReference.Use.movement.rawValue] : [])
+        let relation = source.use == .edit ? "is an edited version of" : "continues from the end of"
+        let shot = cast.isEmpty && place.isEmpty ? "" : " One continuous shot\(cast)\(place)."
+        return "[\(types.joined(separator: " + "))] The target video \(relation) \(source.label).\(shot)"
+    }
+
+    private static func clipRetention(of reference: PromptFacts.Reference) -> String {
+        switch sourceClip(of: reference)?.use {
+        case .edit: "preserve the source performance, framing and timing except for described changes."
+        case .continuation: "begin from its final pose, framing and light without replaying it."
+        default: "follow the referenced movement and temporal structure."
+        }
+    }
+
+    /// The clip this reference asks to have edited or continued, rather than followed.
+    private static func sourceClip(of reference: PromptFacts.Reference) -> ShotVideoReference? {
+        reference.videos?.first { $0.use != .movement }
     }
 
     static func entitySubjectTags(in references: [PromptFacts.Reference]) -> [EntityID: String] {
@@ -335,7 +362,8 @@ public extension ShotPromptCompiler {
                 subjectTag: group.subjectTag,
                 tags: group.tags,
                 description: group.description,
-                entityIDs: group.entityIDs
+                entityIDs: group.entityIDs,
+                videos: group.videos
             )
         }
         return ReferencePromptTemplate.sharedSections(for: references, setting: setting)

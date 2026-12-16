@@ -20,6 +20,7 @@ enum ShotPromptWriter {
         var name: String
         var tags: [String]
         var description: String = ""
+        var videos: [ShotVideoReference]?
     }
 
     struct Input: Sendable {
@@ -72,21 +73,24 @@ enum ShotPromptWriter {
                     let detail = ref.description.trimmingCharacters(in: .whitespacesAndNewlines)
                     let tail = detail.isEmpty ? "" : " — \(detail)"
                     lines.append("\(ref.name): \(tags) [role: \(ref.role.rawValue)]\(tail)")
+                    if let videos = ref.videos, let json = Self.encoded(videos) {
+                        lines.append("Clip use (JSON): \(json)")
+                    }
                 }
             } else if !referenceGlossary.isEmpty {
                 lines.append("RefPack labels:")
                 lines += referenceGlossary
             }
-            if let facts, let json = Self.encodedFacts(facts) {
+            if let facts, let json = Self.encoded(facts, pretty: true) {
                 lines.append("Shot facts (JSON):\n\(json)")
             }
             return lines.joined(separator: "\n") + "\n\nScene:\n" + scene
         }
 
-        private static func encodedFacts(_ facts: PromptFacts) -> String? {
+        private static func encoded(_ value: some Encodable, pretty: Bool = false) -> String? {
             let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            guard let data = try? encoder.encode(facts) else { return nil }
+            encoder.outputFormatting = pretty ? [.prettyPrinted, .sortedKeys] : .sortedKeys
+            guard let data = try? encoder.encode(value) else { return nil }
             return String(bytes: data, encoding: .utf8)
         }
     }

@@ -13,6 +13,12 @@ public enum ReferenceAssetRole: String, Codable, Sendable, CaseIterable, Identif
         self == .subject || self == .character || self == .item
     }
 
+    /// The asset is its clip, so a shot can edit it, continue from it or follow its movement. In the other roles a
+    /// clip only shows the person or thing.
+    package var usesClip: Bool {
+        self == .video || self == .motion
+    }
+
     public var defaultMediaKind: ReferenceMediaKind {
         switch self {
         case .video, .motion: .video

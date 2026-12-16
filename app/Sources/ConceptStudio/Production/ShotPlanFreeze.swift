@@ -254,7 +254,7 @@ private extension ShotPlan {
         let commonTags = [style, soundscape, music].filter { !$0.isEmpty }.joined(separator: "\n")
         let stagger = field("27", "continuity.stagger")?.boolValue ?? true
         let structuredReferences = (references?.groups ?? []).map {
-            ShotPromptWriter.Reference(role: $0.role, name: $0.name, tags: $0.windowLabels)
+            ShotPromptWriter.Reference(role: $0.role, name: $0.name, tags: $0.windowLabels, videos: $0.videos)
         }
         var promptFacts: PromptFacts?
         let hasSceneFacts = shot.hasBlocking(in: scene) || !shot.dialogue.isEmpty
