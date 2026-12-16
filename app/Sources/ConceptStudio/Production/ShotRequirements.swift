@@ -86,13 +86,17 @@ struct ShotRequirementsView: View {
             if !session.demoMode {
                 Divider()
                 if shot.model == .ltx25 {
-                    Text("Use a pod with LTX-2.5 weights. Serverless currently runs H3 only.")
+                    if ServerlessRenderRoute.ltxImage == nil {
+                        Text(ServerlessRenderRoute.unavailable)
+                    } else {
+                        ShotAccountSummary(session: session, project: project, shot: shot, plan: plan, details: true)
+                    }
                     if !(session.gpu.provider is RunPodProvider) {
                         SettingsLink { Text("Set up RunPod") }
                     }
                     let rental = session.compute.rental
                     if let policy = rental.receipt?.protection, rental.mayBeBilling {
-                        if policy.includeLTX != true {
+                        if !policy.resolvedProfile.includesLTX {
                             Text("The current rental was started without LTX weights.")
                         } else if rental.readyURL == nil {
                             Text("Waiting for the rental to confirm readiness.")
@@ -129,7 +133,7 @@ struct ShotAccountSummary: View {
     @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
 
     var body: some View {
-        let route = plan.h3Variant
+        let route = ServerlessRenderRoute(model: shot.model, plan: plan)
         let publish = FilmSetup.needsPublisher(
             localPacks: route == .ref2va && !project.refPacksPendingPublication(for: plan.routes).isEmpty,
             repositories: renderRepos

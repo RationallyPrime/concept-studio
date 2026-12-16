@@ -81,7 +81,18 @@ struct LTXClipTests {
             throw CancellationError()
         }
         #expect(take.request.renderModel == .ltx25)
-        #expect(throws: StudioError.self) { try take.serverlessVariant }
+        #expect(try take.serverlessVariant == .ltx25)
+        #expect(try take.ltxTextPayload()["graph"] == .object(take.request.graph))
+        #expect(throws: StudioError.self) { try take.serverlessVariant.image() }
+        var extra = take
+        extra.request.branches.insert(.startFrame)
+        #expect(throws: StudioError.self) { try extra.ltxTextPayload() }
+        extra = take
+        extra.request.graph["unexpected"] = .object([:])
+        #expect(throws: StudioError.self) { try extra.ltxTextPayload() }
+        extra = take
+        extra.execution.modelRevisions = [:]
+        #expect(throws: StudioError.self) { try extra.ltxTextPayload() }
         #expect(take.request.recipeID == .clip)
         #expect(take.request.reviewedPrompt == manual)
         #expect(take.request.beats.map(\.text) == [manual])

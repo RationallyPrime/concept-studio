@@ -1,11 +1,27 @@
 import ConceptCore
+import PrevisCore
 import ShotsMedia
 import SwiftUI
+
+extension ServerlessRenderRoute {
+    init(model: ShotRenderModel, plan: ShotPlan?) {
+        if model == .ltx25 {
+            self = .ltx25
+        } else {
+            self = .h3(plan?.h3Variant ?? .fl2va)
+        }
+    }
+}
 
 struct ServerlessRenderSheet: View {
     let session: StudioSession
     let project: ProductionProject
     let draft: ShotPlan?
+    var model: ShotRenderModel = .h3
+    private var variant: ServerlessRenderRoute {
+        ServerlessRenderRoute(model: model, plan: draft)
+    }
+
     @Binding var renderRepos: String
     var longTake = false
     var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
@@ -13,10 +29,6 @@ struct ServerlessRenderSheet: View {
     @State private var retainLatent = false
     let onCancel: () -> Void
     let onSubmit: (String, Bool, RefPackPublishing.Review?) -> Void
-
-    private var variant: H3VideoVariant {
-        H3VideoVariant(hasRefPack: draft?.routes.contains { $0.method == .refpack } == true)
-    }
 
     var body: some View {
         let pending = draft.map { project.refPacksPendingPublication(for: $0.routes) } ?? []
@@ -31,8 +43,13 @@ struct ServerlessRenderSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Render one take on RunPod").font(.title2)
             Text(FilmSetupView.price)
-            Text("Your \(variant.title) worker reads the model and this shot’s assets with your saved "
-                + "Hugging Face read token. Rendering stores the token as a secret on your RunPod account.")
+            if variant == .ltx25 {
+                Text("One LTX-2.5 text clip with sound. Rendering stores your Hugging Face read token "
+                    + "as a RunPod secret to cache the model.")
+            } else {
+                Text("Your \(variant.title) worker reads the model and this shot’s assets with your saved "
+                    + "Hugging Face read token. Rendering stores the token as a secret on your RunPod account.")
+            }
             if !remaining.isEmpty {
                 ForEach(remaining, id: \.self) { item in
                     Label(item.title, systemImage: "circle.dotted")
@@ -42,23 +59,25 @@ struct ServerlessRenderSheet: View {
             if !pending.isEmpty {
                 localRefPackNotice(pending, owner: publication?.owner)
             }
-            if let draft {
-                ForEach(draft.routes) { route in
-                    if let warning = project.adapterVariantWarning(
-                        for: route, takeVariant: variant, adapterFolder: session.adapterLibrary.resolve
-                    ) {
-                        Label(route.slug + " · " + warning, systemImage: "exclamationmark.triangle")
+            if case let .h3(h3) = variant {
+                if let draft {
+                    ForEach(draft.routes) { route in
+                        if let warning = project.adapterVariantWarning(
+                            for: route, takeVariant: h3, adapterFolder: session.adapterLibrary.resolve
+                        ) {
+                            Label(route.slug + " · " + warning, systemImage: "exclamationmark.triangle")
+                        }
                     }
                 }
+                Toggle("Keep the latent for later refinement", isOn: $retainLatent)
+                    .help("Downloads an extra file with this take’s video, sound, guide frames and prompts. "
+                        + "Refining it later requires a separate paid job.")
+                TextField("Hub model repos, separated by commas", text: $renderRepos)
+                Text(
+                    "Use owner/name or owner/name@revision. Imports and published runs are automatic."
+                )
+                .font(.caption)
             }
-            Toggle("Keep the latent for later refinement", isOn: $retainLatent)
-                .help("Downloads an extra file with this take’s video, sound, guide frames and prompts. "
-                    + "Refining it later requires a separate paid job.")
-            TextField("Hub model repos, separated by commas", text: $renderRepos)
-            Text(
-                "Use owner/name or owner/name@revision. Imports and published runs are automatic."
-            )
-            .font(.caption)
             if credentialsChanged {
                 Text(remaining.isEmpty
                     ? "Nothing was sent. Press Render one take to continue."
