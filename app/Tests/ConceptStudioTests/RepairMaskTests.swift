@@ -137,6 +137,23 @@ struct RepairMaskTests {
         #expect(region.spans(in: 0 ..< 10) == [.init(source: 5, frames: [6, 7, 8, 9])])
     }
 
+    /// Longer marks follow again from the outline, and the later run decides every frame it covers.
+    @Test func followingLongerMarksReplacesWhatTheShorterRunFound() throws {
+        var region = RepairMaskRegion()
+        region.draw(box(0, 0, 10, 10), at: 0)
+        func follow(_ frames: Range<Int>, found: Int, x: CGFloat) throws {
+            let span = try #require(region.spans(in: frames).first)
+            #expect(span == .init(source: 0, frames: Array(1 ..< frames.upperBound)))
+            region.follow(span, boxes: (0 ..< found).map { _ in CGRect(x: x, y: 0, width: 10, height: 10) })
+        }
+        try follow(0 ..< 6, found: 5, x: 20)
+        try follow(0 ..< 11, found: 2, x: 40)
+        #expect(region.outline(at: 2)?.first == CGPoint(x: 40, y: 0))
+        #expect((3 ..< 11).allSatisfy { region.state(at: $0) == .lost && region.outline(at: $0) == nil })
+        try follow(0 ..< 14, found: 13, x: 60)
+        #expect((1 ..< 14).allSatisfy { region.state(at: $0) == .followed } && region.lost.isEmpty)
+    }
+
     @Test func preparedPicturesKeepTheirSoftEdgesAndPolarity() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

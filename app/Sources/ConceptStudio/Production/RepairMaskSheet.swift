@@ -59,7 +59,7 @@ struct RepairMaskSheet: View {
                 HStack {
                     Text("Your marks are now \(Self.span(marked)).")
                     Button("Use these marks") { edit { $0.frames = marked }; approving = marked; move(to: frame) }
-                }.font(.callout)
+                }.font(.callout).disabled(work != nil)
             }
             tools
             picture.frame(height: 330)

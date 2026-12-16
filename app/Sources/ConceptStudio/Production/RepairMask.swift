@@ -214,10 +214,13 @@ struct RepairMaskRegion: Codable, Equatable, Identifiable {
         let from = Self.bounds(points)
         for (index, frame) in span.frames.enumerated() {
             guard boxes.indices.contains(index), from.width > 0, from.height > 0 else {
+                // A longer run starts again at the outline, so it can lose a frame that an earlier run found.
                 lost.insert(frame)
+                followed[frame] = nil
                 continue
             }
             let box = boxes[index]
+            lost.remove(frame)
             followed[frame] = points.map {
                 CGPoint(
                     x: box.minX + ($0.x - from.minX) * box.width / from.width,
