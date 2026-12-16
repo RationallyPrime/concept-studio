@@ -62,6 +62,7 @@ struct ShotSetupStep: View {
                 advancedGeneration.disabled(store.isReadOnly)
             }
             Text(priceBasis).font(.callout).foregroundStyle(.secondary)
+            LongTakeCoverageView(project: project, scene: scene, shot: shot, plan: plan, takes: takes)
         }
         .textFieldStyle(.roundedBorder)
         .task(id: selectedAdapters.compactMap(\.adapterID)) {

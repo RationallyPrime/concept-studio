@@ -1,0 +1,102 @@
+import AppKit
+import ConceptCore
+@testable import ConceptStudio
+import Foundation
+import PrevisCore
+import SwiftUI
+import Testing
+
+struct LongTakeCoverageTests {
+    private let prompts = ["<Subject 1> crosses.", "<Subject 2> crosses.", "<Subject 3> crosses."]
+
+    /// A 36 s take with three people, which the H3 plan splits into three windows.
+    private func hall(at root: URL) throws -> (project: ProductionProject, scene: PrevisScene, plan: ShotPlan) {
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "Hall")
+        scene.shots[0].frameCount = ShotPlan.frameCount(seconds: 36)
+        scene.shots[0].canvas = ShotCanvas(width: 256, height: 256)
+        var plan = ShotPlan(writtenShot: "Ava, Bea and Cora cross the hall in turn.", requestedSeconds: 36)
+        for (index, name) in ["Ava", "Bea", "Cora"].enumerated() {
+            let asset = project.newAsset(name: name, role: .character)
+            try project.storeAsset(asset)
+            _ = try writeTestRefPackBuild(
+                in: root, slug: asset.slug, name: name, role: .character,
+                buildID: "v1", includeAudio: index == 1, seedByte: UInt8(index + 1), latentEdge: 32
+            )
+            plan.routes.append(ShotRoute(slug: asset.slug, method: .refpack, buildID: "v1"))
+        }
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(0.0625)
+        return (project, scene, plan)
+    }
+
+    @MainActor @Test func previewMatchesTheFrozenTake() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var (project, scene, plan) = try hall(at: root)
+        var shot = scene.shots[0]
+        func coverage(_ takes: [TakeRecord]) throws -> LongTakeCoverage {
+            try #require(try LongTakeCoverage.of(shot, in: scene, plan: plan, takes: takes, project: project))
+        }
+
+        let before = try coverage([])
+        #expect(before.writtenBy == nil && before.windows.allSatisfy { $0.written == nil })
+        #expect(before.windows.map(\.overlaps) == [[1], [0, 2], [1]])
+        #expect(before.windows.map(\.beat) == [0 ... 289, 290 ... 580, 581 ... 871])
+        #expect(before.windows[0].reach.lowerBound == 0 && before.windows[2].reach.upperBound == 871)
+
+        let written = prompts
+        let take = try await project.freezeTake(
+            scene: scene, shot: shot, plan: plan, catalog: .bundled(),
+            writePrompts: { _ in written }, adapterFolder: { _ in throw CancellationError() }
+        )
+        let frozen = try #require(take.request.refPackWindows)
+        let after = try coverage([take])
+        #expect(after.writtenBy == take.id)
+        #expect(after.windows.map(\.written) == frozen)
+        #expect(after.windows.map(\.beat.count) == take.request.beats.map(\.frameCount))
+        let middle = after.lines(for: after.windows[1])
+        #expect(middle.contains("References: Bea <Picture 2> <Audio 1>"))
+        #expect(middle.contains("From overlapping windows: Ava <Picture 1>, Cora <Picture 3>"))
+        // The figures shown before the beats are written must hold for the take that follows.
+        #expect(before.windows.map(\.targetTokens) == frozen.map(\.targetTokens))
+        #expect(frozen.allSatisfy { $0.referenceTokens <= before.referenceLimit })
+
+        // A new name changes no window. New words or a different cast do.
+        shot.name = "Renamed"
+        scene.shots[0].name = "Renamed"
+        plan.runName = "Another run"
+        #expect(try coverage([take]).writtenBy == take.id)
+        let original = plan
+        plan.writtenShot = "Cora crosses alone."
+        #expect(try coverage([take]).writtenBy == nil)
+        plan = original
+        plan.routes.removeLast()
+        #expect(try coverage([take]).writtenBy == nil)
+    }
+
+    @MainActor @Test func showsWhereKeysAndTheGuideReach() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var (project, scene, plan) = try hall(at: root)
+        plan.setSource(.blockout, for: .first)
+        plan.setSource(.blockout, for: .last)
+        plan.branches.insert(.controlVideo)
+        scene.entities = []
+        for index in scene.blocking.indices {
+            scene.blocking[index].tracks = []
+        }
+        var shot = scene.shots[0]
+        let coverage = try #require(
+            try LongTakeCoverage.of(shot, in: scene, plan: plan, takes: [], project: project)
+        )
+        #expect(coverage.windows.map(\.keys) == [[.first], [], [.last]])
+        #expect(coverage.follow == (shot.hasBlocking(in: scene) ? .everyFrame : .nothingToFollow))
+
+        // One window needs no preview, and LTX has none.
+        shot.frameCount = ShotPlan.frameCount(seconds: 5)
+        plan.requestedSeconds = 5
+        #expect(try LongTakeCoverage.of(shot, in: scene, plan: plan, takes: [], project: project) == nil)
+        shot.setRenderModel(.ltx25)
+        #expect(try LongTakeCoverage.of(shot, in: scene, plan: plan, takes: [], project: project) == nil)
+    }
+}
