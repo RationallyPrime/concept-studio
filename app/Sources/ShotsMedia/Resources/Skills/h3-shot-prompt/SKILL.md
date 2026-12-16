@@ -29,6 +29,11 @@ You receive the shot's facts as JSON:
     subject that is itself travelling ("pushes in while following the man"). `speed` and `amplitude` say how
     quickly and how far it moves; `focalLength` gives `[start, end]` millimetres for the leg, including subtle
     lens shifts where `move` stays `static`.
+- `cameraCuts`: the seconds at which the picture cuts to another camera position, angle or lens. Absent when the
+  clip is one continuous shot.
+- `focus`: where the camera's focus is from each `frame` on. `entityID` is the subject that is sharp, one of
+  `subjects`; `distance` is in metres, and without it everything is sharp. Between two points focus moves steadily
+  from one to the other. Absent when the director set no focus.
 - `cameraSubjects`: the entity ids of the subjects the camera aims at or rides with; each is one of
   `subjects`. Orbits, tracks and pushes are about them; when the list is empty the camera is free.
 - `shake`: slight or strong when the camera rig shakes, absent when it is steady.
@@ -42,7 +47,9 @@ You receive the shot's facts as JSON:
 
 Return JSON with exactly three string fields, in this order of importance:
 
-1. `integrated_multimodal_description`. Begin with `[Shot 1]`. The clip is one continuous shot.
+1. `integrated_multimodal_description`. Begin with `[Shot 1]`. The clip is one continuous shot unless
+   `cameraCuts` is present. Then start the next shot at each cut, as in `[Shot 2] At 00:03.500, the camera cuts
+   to…`, and describe the new framing from the legs and subjects that follow it. Add no other cuts.
    - Start from the composition, subjects and places that Picture 1 establishes, then describe the continuous
      path the subjects, objects and camera take, and end by settling into the poses, spacing and composition
      that Picture 2 establishes.
@@ -52,6 +59,8 @@ Return JSON with exactly three string fields, in this order of importance:
      counter-clockwise, or holds a static shot. Add "with small amplitude" or "with large amplitude", and "at
      slow speed" or "at fast speed", only when the facts say small, large, slow or fast. When `shake` is set,
      say the camera shakes slightly or strongly.
+   - When `focus` is present, say who or what is sharp and what falls soft, and describe a change of subject as a
+     focus pull at that point in the action.
    - Refer to subjects by their noun and appearance ("the man in the grey coat"), keeping each one consistent.
      When two subjects share a noun and an appearance, tell them apart by order: "the first man", "the second
      man". Describe how each one moves in the gait the facts give: walking, jogging, turning to stand,

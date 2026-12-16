@@ -21,6 +21,14 @@ enum Threshold {
     /// which a free camera's pan is no orbit.
     static let negligibleChange = 0.02
 
+    // MARK: Focus
+
+    /// The share of a focus distance that counts as the same distance.
+    static let sameFocus = 0.05
+    /// Metres, and the share of the distance, within which an entity is what the camera is focused on.
+    static let focusReach = 0.5
+    static let focusShare = 0.15
+
     // MARK: Pieces, runs and brief spans
 
     /// Frames: a hold or small move shorter than this between or around other moves is not worth naming.

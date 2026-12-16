@@ -28,6 +28,8 @@ enum CameraLegs {
         var legs: [PromptFacts.CameraLeg]
         var shake: CameraShake?
         var subjects: [EntityID] // what the camera aims at or rides with; empty for a free camera
+        var cuts: [Int] // the first frame after each cut to another camera position, angle or lens
+        var focus: [PromptFacts.Focus]
     }
 
     static func read(scene: PrevisScene, shotID: ShotID, catalog: ContentCatalog) throws -> Reading {
@@ -42,7 +44,7 @@ enum CameraLegs {
         let frames = (0 ..< evaluator.frameCount).map { evaluator.frame($0) }
         let mounted = shot.camera.rig == .carMount && subjects.count == 1 && subjects.first == shot.camera.mountID
         let headings = facings(of: subjects, in: frames)
-        let cuts = Self.cuts(of: shot, in: scene, subjects: subjects, last: frames.count - 1)
+        let cuts = Self.cuts(of: shot, in: scene, subjects: subjects, cameras: frames.map(\.camera))
         let samples = zip(frames, headings).enumerated().map { index, sample in
             Sample(
                 camera: sample.0.camera, subject: centre(of: subjects, in: sample.0), heading: sample.1,
@@ -69,11 +71,17 @@ enum CameraLegs {
                 append(Span(from: from, to: to, move: move), to: &spans)
             }
         }
-        spans = settled(spans, legs: cuts.legs, samples: samples)
+        let pictureCuts = cuts.jumps.sorted().filter { isCut(from: frames[$0 - 1].camera, to: frames[$0].camera) }
+        spans = split(settled(spans, legs: cuts.legs, samples: samples), at: pictureCuts.filter {
+            isLensChange(from: frames[$0 - 1].camera, to: frames[$0].camera)
+        })
         return try Reading(
             legs: spans.map { leg($0, samples: samples) },
             shake: shake(scene: scene, shotID: shotID, catalog: catalog, quiet: samples),
-            subjects: subjects
+            subjects: subjects, cuts: pictureCuts,
+            focus: CameraFocus.read(
+                frames, at: cuts.keyed.flatMap { [$0.from, $0.to] } + pictureCuts.flatMap { [$0 - 1, $0] }
+            )
         )
     }
 
@@ -478,7 +486,9 @@ enum CameraLegs {
     }
 
     // MARK: Shake
+}
 
+extension CameraLegs {
     /// The rig noise's largest turn away from the quiet camera: strong from about half a degree, which handheld
     /// reaches at half intensity, and slight from a sixth of a degree.
     private static func shake(
@@ -543,7 +553,7 @@ enum CameraLegs {
     }
 
     /// The signed change from `a` to `b` the short way round.
-    private static func turn(_ a: Double, _ b: Double) -> Double {
+    static func turn(_ a: Double, _ b: Double) -> Double {
         remainder(b - a, 2 * .pi)
     }
 }
