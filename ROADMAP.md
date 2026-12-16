@@ -156,6 +156,8 @@ The [Python captioner retired](https://github.com/RationallyPrime/concept-studio
 
 Ship the finished short beside an editable production. Start with a script, storyboard, named cast, wardrobes, items, places, performances, sound and cleared examples of each supported reference type. Carry the chosen look from the art tests into the boards. Follow a panel into blocking, camera, prompt, raw takes, repairs and the cut. Keep the kitchen as the smaller directing exercise.
 
+**It travels.** A production can be handed over as one folder. [A test](app/Tests/ConceptStudioTests/PortableProductionTests.swift) moves one with cast pictures, a location photo, an approved reference sheet, two takes and a trimmed edit, with nothing left at the old place. It reopens, switches takes, recuts and exports, and no file inside holds the old path. Adapters trained on another Mac are not in the folder. Still to do: the film itself, and the same test by hand on a clean Mac.
+
 **Screening test** · On a clean Mac, watch the short without an account. Open one board, change the reveal, compare saved takes and export a different edit without renting a GPU. A new generation shows its requirements and cost first.
 
 ## The Lightricks retrospective
