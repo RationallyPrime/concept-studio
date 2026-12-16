@@ -212,6 +212,10 @@ struct ShotTakesStep: View {
         } else if take.repair != nil, take.execution.state == .failed {
             Button("Retry repair…") { review(take.id) }.disabled(readOnly)
         }
+        if take.canReuseSettings {
+            Button("Use these settings") { session.useSettings(of: take, in: scene.id) }.disabled(readOnly)
+                .help("Open a new shot set up like this take. Nothing is rendered until you ask.")
+        }
         if let playable = take.completedMovie == nil ? takes.last(where: { $0.completedMovie != nil }) : take {
             Button("Compare in Take review") { review(playable.id) }
         }

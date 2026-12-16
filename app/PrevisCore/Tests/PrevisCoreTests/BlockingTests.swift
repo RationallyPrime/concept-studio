@@ -158,6 +158,26 @@ struct OwnBlockingTests {
         #expect(once == twice)
     }
 
+    /// A mark dropped in the viewport has no facing of its own, so it would follow the placement when that turns.
+    @Test func pinnedBlockingKeepsTheFacingWhenThePlacementTurnsLater() throws {
+        let catalog = try ContentCatalog.bundled()
+        var scene = ShotsSamples.plateStaging().scenes[0]
+        let shot = scene.shots[0]
+        let index = try #require(scene.entities.firstIndex { $0.setPiece == nil && $0.attachment == nil })
+        let actor = scene.entities[index].id
+        let take = try #require(scene.blocking.firstIndex { $0.id == shot.blockingTakeID })
+        scene.blocking[take].tracks.removeAll { $0.entityID == actor }
+        scene.blocking[take].tracks.append(Track(entityID: actor, marks: [ActorMark(
+            id: "dropped", time: 0, hold: 0, easeIn: 0, easeOut: 0, position: .zero, gait: .stand
+        )]))
+        let before = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog).frame(0)
+        let pinned = try #require(scene.pinnedBlocking(for: shot.id))
+        scene.entities[index].placement.heading += 1
+        scene.blocking[take] = pinned
+        let after = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog).frame(0)
+        #expect(after.entities.first { $0.id == actor }?.heading == before.entities.first { $0.id == actor }?.heading)
+    }
+
     @Test func threeBriefsStageThreeShotsWithoutDisturbingEachOther() throws {
         let catalog = try ContentCatalog.bundled()
         var scene = ShotsSamples.plateStaging().scenes[0]

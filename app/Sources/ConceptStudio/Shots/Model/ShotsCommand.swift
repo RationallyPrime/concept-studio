@@ -7,6 +7,8 @@ enum ShotsCommand: Codable, Sendable, Equatable {
     case setLighting(SceneID, LightingPreset)
     case addShot(SceneID, id: ShotID, name: String, cameraMarkID: MarkID)
     case duplicateShot(ShotID, newID: ShotID)
+    /// Adds a saved shot with its own staging, after another shot or at the end of the scene.
+    case restoreShot(SceneID, Shot, blocking: BlockingTake, after: ShotID)
     case renameShot(ShotID, name: String)
     case moveShot(ShotID, by: Int)
     case deleteShot(ShotID)
