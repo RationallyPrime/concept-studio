@@ -1,5 +1,6 @@
 import ConceptCore
 @testable import ConceptStudio
+import CoreGraphics
 import Foundation
 import PrevisCore
 import ShotsMedia
@@ -14,6 +15,7 @@ struct TakeSettingsTests {
     private let scene: PrevisScene
     private let store: ShotsStore
     private let opening: ShotFrameSource
+    private let route: ShotRoute
 
     init() throws {
         session = StudioSession(
@@ -21,7 +23,22 @@ struct TakeSettingsTests {
             computeURL: root.appendingPathComponent("compute.json")
         )
         var project = try ProductionProject.create(at: root)
-        try project.storeAsset(project.newAsset(name: "Ava", role: .character))
+        // H3 needs a trained look for anyone in the cast.
+        let weights = root.appendingPathComponent("ava.safetensors")
+        try Data("ava weights".utf8).write(to: weights)
+        let adapter = try HubImportedAdapter(
+            id: UUID(),
+            source: .init(
+                kind: .model, repo: "example/ava", commit: String(repeating: "a", count: 40),
+                path: "ava.safetensors", sha256: RunArtifacts.sha256(of: weights)
+            ),
+            variant: .fl2va, trigger: ""
+        )
+        try adapter.install(weights, into: root)
+        var ava = project.newAsset(name: "Ava", role: .character)
+        ava.importedAdapters = [adapter]
+        try project.storeAsset(ava)
+        route = ShotRoute(slug: "ava", method: .adapter, strength: 0.8, importedAdapterID: adapter.id)
         var scene = try project.createScene(named: "Window")
         scene.entities = [PrevisEntity(
             id: "ava", assetID: "person.woman", name: "Ava",
@@ -53,7 +70,7 @@ struct TakeSettingsTests {
 
     private func freeze() async throws -> TakeRecord {
         let project = try #require(session.production)
-        var plan = ShotPlan(writtenShot: "Ava looks up.", routes: [.init(slug: "ava", method: .textOnly)])
+        var plan = ShotPlan(writtenShot: "Ava looks up.", routes: [route])
         plan.setSource(opening, for: .first)
         plan.controls[ShotPlan.steps.fieldID] = .int(12)
         plan.branches.remove(.controlVideo)
@@ -87,7 +104,7 @@ struct TakeSettingsTests {
         #expect(staging?.tracks.first?.marks.first?.position == Vec3(1, 0, 0))
         let plan = try project.plan(sceneID: scene.id, shot: draft, scene: store.currentScene)
         #expect(plan.fixedSeed == take.request.seed && plan.writtenShot == "Ava looks up.")
-        #expect(plan.routes == take.request.routes)
+        #expect(plan.routes == [route])
         #expect(plan.controls[ShotPlan.steps.fieldID] == .int(12))
         guard case let .picture(path) = plan.source(for: .first) else { Issue.record("No opening picture"); return }
         let sent = try #require(take.inputs.first { $0.slot == ShotFrameEndpoint.first.branch.rawValue })
@@ -95,7 +112,10 @@ struct TakeSettingsTests {
 
         // It is a draft: nothing queued, no take, and one undo removes it.
         #expect(session.compute.jobs.records.isEmpty && !session.busy)
-        #expect(try project.takes(sceneID: scene.id, shotID: draft.id).isEmpty)
+        try #require(session.flushShots())
+        let saved = try ProductionProject.open(at: root)
+        #expect(saved.brokenScenes.isEmpty && saved.scenes.first?.shots.count == 2)
+        #expect(try saved.takes(sceneID: scene.id, shotID: draft.id).isEmpty)
         #expect(try project.plan(sceneID: scene.id, shot: original).writtenShot == "Ava leaves.")
         store.undo()
         #expect(store.currentScene?.shots == [original])

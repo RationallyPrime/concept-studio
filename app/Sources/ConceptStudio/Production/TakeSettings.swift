@@ -51,8 +51,9 @@ extension ProductionProject {
         draft.shot.resize(frames: take.request.expectedFrameCount)
         draft.plan.routes = take.request.routes
         draft.plan.fixedSeed = take.request.seed
-        // The text as reviewed. Following the Blockout draft would pick up later edits.
-        if !take.request.reviewedPrompt.isEmpty { draft.plan.writtenShot = take.request.reviewedPrompt }
+        // The words this take used. Following the Blockout draft would pick up later edits.
+        let words = take.setup.map { $0.plan.shotText(for: $0.shot) } ?? take.request.reviewedPrompt
+        if !words.isEmpty { draft.plan.writtenShot = words }
         draft.plan.runName = nil
         draft.plan.runNumberOffset = nil
         draft.plan.routeIfAssigned = nil
