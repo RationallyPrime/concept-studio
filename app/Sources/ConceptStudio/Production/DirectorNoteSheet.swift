@@ -22,6 +22,8 @@ struct DirectorNoteSheet: View {
     @State private var proposal = DirectorNote.Proposal()
     @State private var reviewing: DirectorNote.Action?
     @State private var queued = Set<UUID>()
+    @State private var repairs: [TakeRecord] = []
+    @State private var chosen: DirectorRepairChoice?
     @State private var operation = TakeRepair.Operation.region
     @State private var clock = TakeReviewClock()
     @State private var planning = false
@@ -64,6 +66,7 @@ struct DirectorNoteSheet: View {
                 if let context {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
+                            results(context)
                             if !proposal.unsupported.isEmpty { unsupported }
                             if actions.contains(where: { $0.kind == .pause }) {
                                 timing(context)
@@ -91,6 +94,7 @@ struct DirectorNoteSheet: View {
         .padding(20).frame(width: 960, height: 690)
         .interactiveDismissDisabled(planning)
         .task(id: previousSceneID) { await load() }
+        .onChange(of: session.compute.jobs.records) { refreshRepairs() }
         .onDisappear { clock.pause() }
         .sheet(item: $reviewing) { action in
             if let context, context.current.take.request.renderModel != .ltx25 {
@@ -100,9 +104,32 @@ struct DirectorNoteSheet: View {
                     queued: { _ in queued.insert(action.id) },
                     openCompute: { dismiss(); session.workspace = .compute },
                     checkSource: { try context.requireCurrent(marked, in: project) },
+                    next: applied ? nil : actions.first { $0.kind == .pause }?.change,
                     change: action.change, region: action.region(in: context.current.media)
                 )
             }
+        }
+    }
+
+    @ViewBuilder private func results(_ context: DirectorNote) -> some View {
+        if let chosen {
+            Text("The repair is in the cut").font(.headline)
+            Text("Anything below was worked out again from the repaired take. Repairs of the earlier take no longer "
+                + "apply.").font(.caption)
+            if applied {
+                Text("Undo the pause before going back to the earlier take.").font(.caption)
+            } else {
+                Button("Go back to the earlier take") { restoreOriginal(chosen) }.disabled(planning)
+            }
+            Divider()
+        } else if !asked, let next = context.current.take.repair?.next {
+            Text("The note behind this repair also asked").font(.headline)
+            Text(next).font(.callout)
+        }
+        ForEach(repairs) { repair in
+            DirectorRepairReview(
+                project: project, note: context, repair: repair, pauseApplied: applied, working: planning
+            ) { use(repair, in: context) }
         }
     }
 
@@ -269,17 +296,51 @@ struct DirectorNoteSheet: View {
         problem = nil
         do {
             let loaded = try await DirectorNote.load(
-                project: project, scene: scene, edit: edit, cut: cut, placementID: placementID,
+                project: project, scene: scene, edit: chosen?.edit ?? edit, cut: chosen?.cut ?? cut,
+                placementID: placementID,
                 previousSceneID: previousSceneID ?? scene.id
             )
             try Task.checkCancellation()
             first = loaded.current.frames.lowerBound
             last = loaded.current.frames.upperBound - 1
             context = loaded
-            if let pause = loaded.pause { try await pause.compare(with: cut, clock: clock) }
+            refreshRepairs()
+            if let pause = loaded.pause { try await pause.compare(with: chosen?.cut ?? cut, clock: clock) }
         } catch {
             if !Task.isCancelled { problem = StudioSession.describe(error) }
         }
+    }
+
+    private func refreshRepairs() {
+        guard let context else { return }
+        do { repairs = try context.repairs(in: project) } catch { problem = StudioSession.describe(error) }
+    }
+
+    /// Everything the note worked out belonged to the old movie. Only the director’s waiting pause carries over.
+    private func use(_ repair: TakeRecord, in source: DirectorNote) {
+        clock.pause()
+        planning = true
+        Task { @MainActor in
+            defer { planning = false }
+            do {
+                chosen = try await source.choose(repair.id, scene: scene, cut: cut, in: project)
+                changed(nil)
+                await load()
+                if context != nil, let next = repair.repair?.next {
+                    proposal = .init(actions: [.init(kind: .pause, change: next, box: [])])
+                }
+            } catch { problem = StudioSession.describe(error) }
+        }
+    }
+
+    private func restoreOriginal(_ choice: DirectorRepairChoice) {
+        clock.pause()
+        do {
+            try choice.undo(in: project)
+            chosen = nil
+            changed(nil)
+            Task { await load() }
+        } catch { problem = StudioSession.describe(error) }
     }
 
     private func ask(_ source: DirectorNote) {
