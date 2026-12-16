@@ -162,25 +162,27 @@ struct CockpitPodRentalSheet: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { quoted in
-            Text(Self.approvalMessage(for: quoted))
+            Text(Self.approvalMessage(for: quoted, temporaryOutputs: rental.receipt?.temporaryOutputs ?? true))
         }
         .alert("Stop the \(activeProfile.podTitle) pod?", isPresented: $confirmingStop) {
             Button("Stop pod") { Task { await rental.stop() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(
-                "Stopping ends GPU billing and keeps the pod’s output disk. "
-                    + "Any take still in progress on this pod will be interrupted."
-            )
+            Text("Stopping interrupts work. " + rental.stopImpact)
         }
         .alert("Remove the stopped \(activeProfile.podTitle) pod?", isPresented: $confirmingRemoval) {
-            Button("Remove pod and disk", role: .destructive) {
+            Button(
+                rental.receipt?.temporaryOutputs == true ? "Remove pod" : "Remove pod and disk",
+                role: .destructive
+            ) {
                 Task { await rental.remove(approvedOutputs: Set(removalOutputs), podID: removalPodID) }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "RunPod will permanently delete the pod and its output disk. "
+                rental.receipt?.temporaryOutputs == true
+                    ? "This removes the stopped pod. Files on your Mac stay in your project."
+                    : "RunPod will permanently delete the pod and its output disk. "
                     + "Download everything you need before continuing. Files saved on your Mac stay in your project."
                     +
                     (removalOutputs.isEmpty ? "" : "\n\nOutstanding outputs: " + removalOutputs
@@ -189,7 +191,7 @@ struct CockpitPodRentalSheet: View {
         }
     }
 
-    static func approvalMessage(for quoted: CockpitRentalApproval) -> String {
+    static func approvalMessage(for quoted: CockpitRentalApproval, temporaryOutputs: Bool = true) -> String {
         let weightsNote = switch quoted.profile {
         case .h3Only: ""
         case .h3AndLTX: "Includes LTX-2.5 weights (39.71 GB). "
@@ -202,7 +204,9 @@ struct CockpitPodRentalSheet: View {
                 : "Idle stop after \(quoted.idleMinutes) minutes. ")
             + weightsNote
             + "GPU billing starts during boot. "
-            + "RunPod bills storage separately, including while stopped. " + ComputePresentation.spendingNotice
+            + (temporaryOutputs
+                ? "Takes download to your Mac. Stopping erases files still on the pod. "
+                : "RunPod bills storage separately, including while stopped. ") + ComputePresentation.spendingNotice
     }
 
     private var offerList: some View {
@@ -214,10 +218,8 @@ struct CockpitPodRentalSheet: View {
                     : "Rent one Secure Cloud GPU to boot the H3 Lab ComfyUI kit. Stop the pod when you’re done."
             )
             if let inventory = rental.inventory {
-                if let disk = inventory.template.mounts?.persistent {
-                    Text("\(disk.size) GB persistent output disk · \(inventory.template.disk) GB temporary disk")
-                        .foregroundStyle(.secondary)
-                }
+                Text("\(inventory.template.disk) GB temporary disk · Download before stopping")
+                    .foregroundStyle(.secondary)
                 if inventory.offers.isEmpty {
                     Text("No compatible CUDA 13.0 Secure Cloud GPUs are currently in stock.")
                         .foregroundStyle(.secondary)

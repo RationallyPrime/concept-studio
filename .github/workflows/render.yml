@@ -33,6 +33,8 @@ on:
     paths: *render_paths
 env:
   MISE_VERSION: 2026.12.4
+  # All parent images are public. Ignore stale Docker Hub credentials on hosted runners.
+  DOCKER_CONFIG: /tmp/concept-studio-render-docker
 
 jobs:
   render-nodes:

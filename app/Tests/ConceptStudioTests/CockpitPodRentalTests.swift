@@ -6,7 +6,7 @@ import Testing
 
 @MainActor
 struct CockpitPodRentalTests {
-    @Test func rendersUsingTheLiveTemplateContractAndStopsWithOutputCustody() async throws {
+    @Test func newRentalOverridesTheTemplateVolumeAndKeepsItsGuardWithoutAStoredDisk() async throws {
         let wire = CockpitRentalWire()
         let preferences = Self.preferences()
         let rental = Self.model(preferences, wire: wire)
@@ -31,7 +31,10 @@ struct CockpitPodRentalTests {
         #expect(body["env"] == nil)
         let command = try #require(body["cmd"]?.arrayValue?.first?.stringValue)
         #expect(command.hasPrefix(#"export HF_TOKEN="${HF_TOKEN:-${CONCEPTSTUDIO_HF_TOKEN:-}}""#))
-        #expect(body["mounts"] == nil)
+        #expect(body["mounts"] == .object([:]))
+        #expect(rental.receipt?.temporaryOutputs == true)
+        #expect(command.contains(#""temporary_outputs": true"#))
+        #expect(command.contains(#""kit_output": true"#))
         #expect(body["ports"] == .array([.string("8188/http"), .string("8801/http")]))
         #expect(rental.mayBeBilling)
         #expect(rental.readyURL?.absoluteString == "https://exact123-8188.proxy.runpod.net")

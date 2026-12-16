@@ -5,6 +5,23 @@ import Testing
 
 /// RunPod refusing to start a stopped render pod, and a render pod removed outside the app.
 extension CockpitPodRentalTests {
+    @Test(arguments: [0, 20])
+    func recoveredRentalRemembersItsActualStorageAfterRelaunch(size: Int) throws {
+        let wire = CockpitRentalWire()
+        let defaults = Self.preferences()
+        let rental = Self.model(defaults, wire: wire)
+        let mounts = size == 0 ? "{}" : #"{"persistent":{"size":20,"path":"/outputs"}}"#
+        let json = """
+        {"id":"exact123","status":"RUNNING","cost":1.39,"gpu":{"count":1},
+         "name":"ConceptStudioCockpit-recovered","mounts":\(mounts)}
+        """
+        let pod = try JSONDecoder().decode(RentedPod.self, from: Data(json.utf8))
+        try rental.adopt(pod, account: SavedPod.fingerprint("key"))
+        let recovered = try #require(Self.model(defaults, wire: wire).receipt)
+        #expect(recovered.outputDiskGB == size)
+        #expect(recovered.temporaryOutputs == (size == 0))
+    }
+
     @Test func aResumeRefusedByAFullHostLeavesTheRentalStoppedAndRemovable() async throws {
         let wire = CockpitRentalWire()
         let preferences = Self.preferences()

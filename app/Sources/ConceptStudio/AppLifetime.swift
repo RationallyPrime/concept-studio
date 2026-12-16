@@ -27,6 +27,8 @@ struct StudioPrompt: Identifiable {
         /// Stop everything while a trained result has been neither pushed nor saved.
         /// `losing` names what a temporary cloud GPU would delete; empty when its disk keeps everything.
         case stopWithPendingResult(losing: [String])
+        /// `stop` is the button: what this stop covers.
+        case stopWithPendingRenders(String, stop: String)
         /// Raise the spending limit of a running computer.
         case raiseBudget(from: Double, to: Double, hourlyRate: Double?)
     }
@@ -44,6 +46,7 @@ struct StudioPrompt: Identifiable {
                 ? "Stop the cloud GPU before \(work.purpose.verb)?"
                 : "Cancel the current work before \(work.purpose.verb)?"
         case let .stopCockpitPod(purpose, _, _): "Stop H3 Lab before \(purpose.verb)?"
+        case .stopWithPendingRenders: "Stop and lose uncollected renders?"
         case .stopWithPendingResult: "Training outputs still need attention"
         case let .raiseBudget(_, to, _): "Raise the spending limit to \(StudioMoney.format(to))?"
         }
@@ -51,11 +54,12 @@ struct StudioPrompt: Identifiable {
 
     var message: String {
         switch kind {
-        case let .checkRefPackStop(warning), let .discardCaptionDrafts(warning): return warning
+        case let .checkRefPackStop(warning), let .discardCaptionDrafts(warning),
+             let .stopWithPendingRenders(warning, _): return warning
         case let .stopWork(work): return Self.stopMessage(work)
         case let .stopCockpitPod(_, rate, protection):
             let price = rate.map { " H3 Lab can keep billing at \(StudioMoney.perHour($0))." } ?? ""
-            return "Stopping interrupts any take still in progress and retains the output disk." + price
+            return "Stopping interrupts any take still in progress." + price
                 + " " + protection
         case let .stopWithPendingResult(losing) where !losing.isEmpty:
             return "This cloud GPU uses temporary storage, so stopping it deletes " + losing.joined(separator: ", ")
@@ -79,12 +83,14 @@ struct StudioPrompt: Identifiable {
         case let .stopWork(work):
             work.hasRunningPod ? "Stop and \(work.purpose.shortVerb)" : "Cancel work and \(work.purpose.shortVerb)"
         case .stopCockpitPod: "Stop H3 Lab"
+        case let .stopWithPendingRenders(_, stop): stop
         case .stopWithPendingResult: "Collect pending outputs"
         case .raiseBudget: "Raise limit"
         }
     }
 
     var confirmIsDestructive: Bool {
+        if case .stopWithPendingRenders = kind { return true }
         if case .discardCaptionDrafts = kind { return true }
         return false
     }
@@ -95,7 +101,7 @@ struct StudioPrompt: Identifiable {
     var confirmIsDefault: Bool {
         switch kind {
         case .stopWork, .stopCockpitPod, .stopWithPendingResult: true
-        case .checkRefPackStop, .discardCaptionDrafts, .raiseBudget: false
+        case .checkRefPackStop, .discardCaptionDrafts, .raiseBudget, .stopWithPendingRenders: false
         }
     }
 
@@ -110,10 +116,8 @@ struct StudioPrompt: Identifiable {
     }
 
     var cancelTitle: String {
-        switch kind {
-        case .discardCaptionDrafts: "Keep editing"
-        case .checkRefPackStop, .stopWork, .stopCockpitPod, .stopWithPendingResult, .raiseBudget: "Cancel"
-        }
+        if case .discardCaptionDrafts = kind { return "Keep editing" }
+        return "Cancel"
     }
 }
 
@@ -269,7 +273,7 @@ extension StudioSession {
         guard let cockpitPodRental, let identity = h3CloseIdentity else { return true }
         let spend = cockpitPodRental.receipt?.observedSpendUSD
             .map { " Estimated GPU spend: " + StudioMoney.format($0) + "." } ?? ""
-        let protection = cockpitPodRental.protectionSummary + spend + " " + compute.renderStorageCost + "."
+        let protection = cockpitPodRental.protectionSummary + spend + " " + cockpitPodRental.stopImpact
         let choice = await ask(.stopCockpitPod(
             purpose: purpose, hourlyRate: cockpitPodRental.hourlyRate, protection: protection
         ))

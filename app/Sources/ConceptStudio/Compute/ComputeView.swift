@@ -269,7 +269,7 @@ struct ComputeView: View {
                 if let receipt = rental.receipt, rental.mayBeBilling {
                     if let id = receipt.id {
                         recoveryRow("H3 Lab", id: id, rate: receipt.approvedRate) {
-                            if await !(rental.stop()) { session.errorMessage = rental.problem }
+                            await session.stopRecoveredRender(podID: id)
                         }
                     } else {
                         Text(receipt.name).textSelection(.enabled)
@@ -316,7 +316,8 @@ struct ComputeView: View {
             .filter { $0.temporaryStorage != true }
         let recovered = session.compute.store.records.discovered
             .filter { $0.pod.status == "EXITED" && $0.pod.keepsNoFiles != true }
-        if !disks.isEmpty || !recovered.isEmpty || session.compute.rental.receipt?.stopped == true {
+        let renderDisk = session.compute.rental.receipt.flatMap { $0.stopped && !$0.temporaryOutputs ? $0 : nil }
+        if !disks.isEmpty || !recovered.isEmpty || renderDisk != nil {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Stored disks").font(.headline).accessibilityAddTraits(.isHeader)
                 ForEach(recovered) { lease in
@@ -327,7 +328,7 @@ struct ComputeView: View {
                     LabeledContent(disk.pod.id, value: gpu.keptStorageCost(disk)).textSelection(.enabled)
                     Text(gpu.keptContents(disk)).font(.caption).foregroundStyle(StudioStyle.supportingText)
                 }
-                if let disk = session.compute.rental.receipt, disk.stopped {
+                if let disk = renderDisk {
                     LabeledContent(disk.id ?? disk.name, value: session.compute.renderStorageCost)
                         .textSelection(.enabled)
                 }

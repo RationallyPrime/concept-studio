@@ -309,7 +309,7 @@ The app checks the frozen file, then verifies the same path, revision, digest
 and read access on the Hub before creating a queue. The worker stages the file
 in its private job folder and verifies the digest before starting Comfy.
 Only the model loader is added. There is no implicit upload or conditioning-only
-adapter path. Compare with a managed pod before enabling the release image.
+adapter path. Screen adapter fidelity separately from the text fixture.
 
 The worker reads the five `ltx` entries in the image's
 [weight inventory](../../pod/images/render/weights.txt) from the same pinned
@@ -343,5 +343,29 @@ python3 -m pytest -q pod/scripts/tests/test_ltx_serverless.py pod/scripts/tests/
 ```
 
 The fixtures use a simulated Comfy process and miniature weights. They do not
-prove GPU execution, mount performance or billing. A released endpoint still
-needs an approved image digest, access review and cold and warm screenings.
+prove GPU execution, mount performance or billing. The live text checks below cover the scoped rollout.
+
+## 16 December 2026 · Worker screening
+
+RunPod BLACKWELL_96, one worker maximum, zero minimum, five seconds of configured idle time.
+The operator submitted synthetic graphs directly to isolated queues with the same model revisions
+and secret reference that Studio uses. Each movie passed SHA-256 verification and full audio and
+video decoding on the Mac. Queue delay and execution are provider measurements.
+
+| Worker | Picture at 24 fps | Queue delay | Execution |
+| --- | --- | ---: | ---: |
+| H3 Ref2VA with a synthetic buoy RefPack | 124 frames, 768 × 448 | 121.25 s | 101.88 s |
+| LTX text, first job | 121 frames, 512 × 960 | 18.93 s | 58.76 s |
+| LTX text, repeat on the same worker | 121 frames, 512 × 960 | 2.02 s | 55.80 s |
+
+Both LTX files had the same digest. The execution estimate totals $0.22 at $3.69/hour.
+Provider billing may include startup and idle time. Health still showed an idle worker after
+the configured timeout. Both test endpoints were removed after confirming no running or queued jobs.
+The checks cover transport and decoding. They do not assess performance quality, audio sync,
+adapter likeness, the speed-free refinement comparison or a first sign-in through the app.
+
+The private managed template was tested on a Secure Cloud RTX PRO 6000. The create request
+overrode its 10 GB persistent disk with an empty mounts object. RunPod returned no mounts.
+ComfyUI listed exactly the five LTX recipe weights seen in the fetch log. The guard reported
+armed. The same synthetic LTX graph delivered a file identical to both queue downloads before
+the operator stopped and removed the test rental. The operator used the ComfyUI API directly.

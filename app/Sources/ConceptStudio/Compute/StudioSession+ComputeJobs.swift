@@ -205,9 +205,29 @@ extension StudioSession {
                 case .cancel: return
                 }
             }
-            guard gpu === self.gpu else { return }
+            guard await confirmsRenderLoss(stop: "Stop everything"), gpu === self.gpu else { return }
             await stopEverything(discardingPendingResult: discardingPendingResult)
         }
+    }
+
+    /// Names the takes a stop would delete and asks first. False when the person declines, or when the pod or
+    /// its takes changed while they were deciding.
+    private func confirmsRenderLoss(stop: String) async -> Bool {
+        guard !demoMode, let rental = cockpitPodRental, rental.mayBeBilling,
+              !rental.temporaryOutputsAtRisk.isEmpty else { return true }
+        let id = rental.receipt?.id
+        let pending = Set(rental.temporaryOutputsAtRisk)
+        return await ask(.stopWithPendingRenders(rental.stopImpact, stop: stop)) == .confirm
+            && cockpitPodRental === rental && rental.receipt?.id == id
+            && Set(rental.temporaryOutputsAtRisk).isSubset(of: pending)
+    }
+
+    /// Stops only the render pod listed under Rental recovery.
+    func stopRecoveredRender(podID: String) async {
+        guard let rental = cockpitPodRental, rental.receipt?.id == podID,
+              await confirmsRenderLoss(stop: "Stop H3 Lab"),
+              cockpitPodRental === rental, rental.receipt?.id == podID else { return }
+        if await !rental.stop() { errorMessage = rental.problem }
     }
 
     func stopEverything(discardingPendingResult: Bool = false) async {

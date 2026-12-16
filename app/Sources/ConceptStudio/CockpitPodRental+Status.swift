@@ -11,6 +11,19 @@ extension CockpitPodRental {
         return compute?.jobs.uncollectedOutputs(on: id) ?? []
     }
 
+    var temporaryOutputsAtRisk: [String] {
+        receipt?.temporaryOutputs == true ? uncollectedOutputs : []
+    }
+
+    var stopImpact: String {
+        guard receipt?.temporaryOutputs == true else {
+            return "Rendered outputs stay on the pod’s disk. Storage charges continue."
+        }
+        let pending = temporaryOutputsAtRisk
+        return "Stopping erases files still on the pod. Only downloaded files are safe."
+            + (pending.isEmpty ? "" : "\n\nStill on the pod\n" + pending.joined(separator: "\n"))
+    }
+
     static func validPodID(_ id: String) -> Bool {
         id.range(of: #"^[a-zA-Z0-9]+$"#, options: .regularExpression) != nil
     }
@@ -50,13 +63,17 @@ extension CockpitPodRental {
 
     func adopt(_ current: RentedPod, account: String) throws {
         guard receipt == nil, let name = current.name, name.hasPrefix(Self.namePrefix) else { return }
+        let approved = ltxTemplate.flatMap { $0.trimmedImage == current.image ? $0 : nil }
         try save(Receipt(
             name: name,
             account: account,
             gpuID: current.gpu.id ?? "",
             approvedRate: current.cost,
             id: current.id,
-            stopped: !current.mayBeBilling
+            stopped: !current.mayBeBilling,
+            outputDiskGB: current.mounts?.persistent?.size ?? 0,
+            templateID: approved?.trimmedTemplateID,
+            expectedImage: approved?.trimmedImage
         ))
     }
 
@@ -164,7 +181,7 @@ extension CockpitPodRental {
         try save(stopped)
         throw StudioError.message(
             "RunPod has no free GPU on this pod's machine, and a stopped pod can only start there. Try again "
-                + "later, or remove this pod (its output disk is deleted) and rent a new one."
+                + "later, or review removal of this pod and rent a new one."
         )
     }
 }

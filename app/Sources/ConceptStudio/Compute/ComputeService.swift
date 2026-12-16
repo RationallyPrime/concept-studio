@@ -339,8 +339,7 @@ final class ComputeService {
     private func proposeSwap(_ active: Active, request: ComputeStart, account: String) {
         let image = request.render ? "H3 Lab for rendering" : "the training image"
         let spend = active.render ? rental.receipt?.observedSpendUSD ?? 0 : gpu.estimatedPodCost
-        let files = active.render ? "Rendered outputs stay on /outputs. Storage charges continue on the stopped disk."
-            : gpu.switchingFilesSentence
+        let files = active.render ? rental.stopImpact : gpu.switchingFilesSentence
         let idle = request.keepsRunning ? "keep running when idle" : "idle stop after \(request.idle) min"
         let waiting = jobs.records.first { $0.state == .waiting && ($0.kind == .render) == request.render }
         let label = waiting.map { $0.title + " for " + $0.originName } ?? "This job"
