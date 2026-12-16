@@ -10,14 +10,23 @@ options=(--fail --location --silent --show-error --retry 3)
 if [[ -n ${HF_TOKEN:-} ]]; then options+=(-H "Authorization: Bearer $HF_TOKEN"); fi
 while IFS='|' read -r group path digest source; do
     [[ $group != \#* && ($groups == *,all,* || $groups == *,"$group",*) ]] || continue
-    # The legacy all preset is H3-only. Gated LTX downloads need an explicit selection.
-    [[ $group != ltx || $groups == *,ltx,* ]] || continue
+    # The legacy all preset is H3-only. Every gated LTX group requires explicit selection.
+    [[ ($group != ltx && $group != ltx-*) || $groups == *,"$group",* ]] || continue
     dest="$root/$path"
     mkdir -p "$(dirname "$dest")"
-    if [[ -f $dest ]] && echo "$digest  $dest" | sha256sum --status -c -; then continue; fi
+    if [[ -f $dest ]]; then
+        if echo "$digest  $dest" | sha256sum --status -c -; then continue; fi
+        # Never leave a corrupted file visible to ComfyUI if a resumed volume fails verification.
+        rm -f -- "$dest"
+    fi
+    partial="$dest.partial"
+    rm -f -- "$partial"
     echo "Fetching $path"
     curl "${options[@]}" \
-        "https://huggingface.co/$source" --output "$dest.partial"
-    echo "$digest  $dest.partial" | sha256sum -c -
-    mv -f -- "$dest.partial" "$dest"
+        "https://huggingface.co/$source" --output "$partial"
+    if ! echo "$digest  $partial" | sha256sum -c -; then
+        rm -f -- "$partial"
+        exit 1
+    fi
+    mv -f -- "$partial" "$dest"
 done < "$manifest"

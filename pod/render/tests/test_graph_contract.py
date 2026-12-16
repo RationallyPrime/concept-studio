@@ -25,7 +25,7 @@ BRANCH_INPUTS = {
 # Use the same provider list that the Dockerfile installs.
 PINS_DIR = Path(__file__).resolve().parents[2] / "images/render"
 PINS = {}
-for pins_file in ("packs.txt", "runtime-packs.txt"):
+for pins_file in ("packs.txt", "runtime-packs.txt", "ltx-runtime-packs.txt"):
     for line in (PINS_DIR / pins_file).read_text().splitlines():
         if line and not line.startswith("#"):
             directory, _, commit = line.split("|")
@@ -131,13 +131,7 @@ def test_image_registers_production_operations(registry, kind, required, output_
     assert node["output_node"] is (not output_types)
 
 
-def test_ltx_clip_sockets_and_staged_adapter(registry):
-    """The three native LTX branches share a template. Swift adds the model-only LoRA chain."""
-    graph = json.loads((COCKPIT / "ltx-clip.json").read_text())
-    graph["adapter"] = {
-        "class_type": "LoraLoaderModelOnly",
-        "inputs": {"lora_name": "", "strength_model": 1, "model": ["model", 0]},
-    }
+def _assert_graph_sockets(registry, graph):
     for node in graph.values():
         kind = node["class_type"]
         socket_groups = registry[kind]["input"]
@@ -149,3 +143,78 @@ def test_ltx_clip_sockets_and_staged_adapter(registry):
             assert base in schema, (kind, name)
             if dot:
                 assert child in dynamic_inputs(schema[base])[inputs[base]], (kind, name)
+
+
+def test_ltx_clip_sockets_and_staged_adapter(registry):
+    """The three native LTX branches share a template. Swift adds the model-only LoRA chain."""
+    graph = json.loads((COCKPIT / "ltx-clip.json").read_text())
+    graph["adapter"] = {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {"lora_name": "", "strength_model": 1, "model": ["model", 0]},
+    }
+    _assert_graph_sockets(registry, graph)
+    for core_node in ("RepeatImageBatch", "LTXVCropGuides", "CFGGuider"):
+        assert core_node in registry, core_node
+
+
+def test_ltx_ic_runtime_pack_contract(registry):
+    """ComfyUI-LTXVideo stays out of the baked image and registers F08 IC nodes when fetched."""
+    ic_nodes = ("LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide")
+    if os.environ.get("CHECK_LTX_IC") != "1":
+        for kind in ic_nodes:
+            assert kind not in registry, f"{kind} must stay runtime-only, not baked into packs.txt"
+        return
+    for kind in ic_nodes:
+        assert registry[kind]["python_module"] == "custom_nodes.ComfyUI-LTXVideo"
+    assert "MinimaxH3LatentUpscaler3D" not in registry
+    graph = json.loads((COCKPIT / "ltx-clip.json").read_text())
+    graph["portrait"] = {"class_type": "LoadImage", "inputs": {"image": "sheet.png"}}
+    graph["sheetRepeat"] = {
+        "class_type": "RepeatImageBatch",
+        "inputs": {"image": ["portrait", 0], "amount": 121},
+    }
+    graph["ic"] = {
+        "class_type": "LTXICLoRALoaderModelOnly",
+        "inputs": {
+            "model": ["model", 0],
+            "lora_name": "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
+            "strength_model": 1.0,
+        },
+    }
+    graph["baseReference"] = {
+        "class_type": "LTXAddVideoICLoRAGuide",
+        "inputs": {
+            "positive": ["conditioning", 0],
+            "negative": ["conditioning", 1],
+            "latent": ["video", 0],
+            "vae": ["videoVAE", 0],
+            "image": ["sheetRepeat", 0],
+            "frame_idx": 0,
+            "strength": 1.0,
+            "latent_downscale_factor": 1.0,
+            "crop": "disabled",
+            "use_tiled_encode": False,
+            "tile_size": 256,
+            "tile_overlap": 64,
+            "use_streaming": False,
+            "tile_frames": 97,
+        },
+    }
+    graph["baseCFG"] = {
+        "class_type": "CFGGuider",
+        "inputs": {
+            "model": ["ic", 0],
+            "positive": ["baseReference", 0],
+            "negative": ["baseReference", 1],
+            "cfg": 1.0,
+        },
+    }
+    graph["baseTrim"] = {
+        "class_type": "LTXVCropGuides",
+        "inputs": {
+            "positive": ["baseReference", 0],
+            "negative": ["baseReference", 1],
+            "latent": ["split", 0],
+        },
+    }
+    _assert_graph_sockets(registry, graph)

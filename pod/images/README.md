@@ -84,6 +84,7 @@ The two in-repo packs are documented in the
 | ComfyUI-Licon-H3-INT8-Backend | `a3f03b75`, boot pin for the Native/Legacy selector. Its installer verifies and unpacks the private-to-the-pack Kitchen 0.2.35 extension from its public wheel manifest. Core retains its own Kitchen version. | Apache-2.0 |
 | MiniMax H3 latent upscaler | `1ddcc33e`, the main-branch tree whose files and archive time match the kit's 0.2.2 directory. The tag differs in two README files. The existing Enhance path calls `MinimaxH3LatentUpscaler3D`. | No licence file or licence field at this revision (its parent, LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler, is MIT). Not baked into the image: `start-comfy.sh` fetches this pinned commit on the pod at startup (`render/runtime-packs.txt`), so the published image does not redistribute it. |
 | ComfyUI Nvidia VFX Nodes | `38d790de`, version 0.2.1. Its shipped files match the final overlay. Existing Enhance calls the RTX VSR, frame generation and HDR nodes at execution time. | Apache-2.0 (node code), NVIDIA SDK licence (bindings/runtime) |
+| ComfyUI-LTXVideo (optional runtime pack) | `ced6bad9` (v1.1.1). Supplies `LTXICLoRALoaderModelOnly` and `LTXAddVideoICLoRAGuide` for experimental LTX-2.5 IC-LoRA routes (F08 Ingredients). | LTX-2 Community License Agreement. Not baked into the image: `start-comfy.sh` fetches this pinned commit on demand (`render/ltx-runtime-packs.txt`) only when an LTX IC group (`ltx-ingredients`, `ltx-pixel-upscale`, or `ltx-ic`) or `--ltx-runtime-packs-only` is requested. `Dockerfile.render` pre-installs `colour-science==0.4.6` (BSD-3-Clause) into `/opt/render-venv` because `ComfyUI-LTXVideo` unconditionally imports `colour` on load. |
 
 H3Forge reads RefPack v1 bundles directly. The two original BExplains packages are pinned in the CPU parity workflow and are not installed in the render image.
 
@@ -111,11 +112,16 @@ pictures, video and audio belong to the project owner.
 | `controlnet` | Fun ControlNet Union 2.0 pruned INT8 ConvRot patch from Comfy-Org, for a take with control video. |
 | `seedvr2` | SeedVR2 7B INT8 ConvRot and EMA FP16 VAE from Comfy-Org. The diffusion model's hash comes from the kit's weight storage, the VAE's from the manifest. |
 | `ltx` | Lightricks LTX-2.5 distilled INT8 ConvRot, projected Gemma 4 INT8, BF16 video and audio VAEs, and the 2× latent upscaler. Gated, 39.71 GB. Requires an approved Hub account and token. |
+| `ltx-bf16` | Lightricks LTX-2.5 distilled BF16 transformer (42.02 GB), projected Gemma 4 BF16 (26.26 GB), and the shared BF16 video and audio VAEs (deduplicated when combined with `ltx`). Gated (`Lightricks/LTX-2.5`), 70.12 GB standalone / 68.28 GB over `ltx`. Targets 96 GB VRAM (32 GB offload unmeasured). |
+| `ltx-ingredients` | Lightricks LTX-2.5 Ingredients 0.9 IC-LoRA (`loras/ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors`, 1.31 GB). Separately gated (`Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients`). Selecting this group also fetches `ComfyUI-LTXVideo@ced6bad9` at startup. Combine with `ltx` (41.02 GB INT8 trial), `ltx-bf16` (71.43 GB L04 BF16 only), or `ltx,ltx-bf16` (109.30 GB both). |
 | `interpolation` | FILM FP16 and RIFE v4.25 standard/heavy/lite from Comfy-Org, matching the kit manifest. |
 
 The default `RENDER_WEIGHT_GROUPS=base,enhance` stages a full 30-step take and its existing
 default enhancement. Include other comma-separated groups for the presets in that rental.
-The `all` preset remains H3-only. Choose `base,enhance,ltx` for both families. An optional `HF_TOKEN` authenticates downloads to
+The `all` preset remains H3-only; every `ltx` and `ltx-*` group requires explicit selection.
+Pure LTX combinations (`ltx`, `ltx-bf16`, `ltx,ltx-ingredients`, `ltx-bf16,ltx-ingredients`, etc.)
+skip H3's `runtime-packs.txt`, and `ComfyUI-LTXVideo` is fetched only when an IC group is selected.
+Choose `base,enhance,ltx` for both families. An optional `HF_TOKEN` authenticates downloads to
 huggingface.co as the operator. Model access and use are subject to the publishers' terms.
 
 ### Remaining kit dependencies and acceptance
