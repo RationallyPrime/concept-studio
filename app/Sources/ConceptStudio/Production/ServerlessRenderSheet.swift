@@ -99,6 +99,10 @@ struct ServerlessRenderSheet: View {
                 Text("These pictures and the shot text go directly to your LTX worker. No Hub upload.")
             } else { Text(FilmSetupView.price) }
             if variant == .ltx25 {
+                if let adapter = draft?.routes.first(where: { $0.method == .adapter }) {
+                    Text("Use \(adapter.slug) at \(adapter.strength.formatted()) from its pinned Hub revision. "
+                        + "The worker downloads the checkpoint. No weights are uploaded.")
+                }
                 Text("One LTX-2.5 clip with sound. Rendering stores your Hugging Face read token "
                     + "as a RunPod secret to cache the model.")
             } else {

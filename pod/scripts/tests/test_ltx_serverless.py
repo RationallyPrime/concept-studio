@@ -326,3 +326,80 @@ def test_key_validation_precedes_weight_loading(ltx, job, change, monkeypatch):
     monkeypatch.setattr(ltx, "link_weights", lambda *args: pytest.fail("started staging"))
     with pytest.raises(ValueError):
         next(ltx.handler(job))
+
+
+def with_identity(payload, data, strength):
+    digest = hashlib.sha256(data).hexdigest()
+    payload["adapter"] = {
+        "url": f"https://huggingface.co/artist/ltx/resolve/{'c' * 40}/identity.safetensors",
+        "sha256": digest,
+        "bytes": len(data),
+    }
+    graph = payload["graph"]
+    graph["adapter0"] = {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {
+            "model": ["model", 0],
+            "lora_name": f"conceptstudio/{digest}.safetensors",
+            "strength_model": strength,
+        },
+    }
+    graph["guider"]["inputs"]["model"] = ["adapter0", 0]
+
+
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_pinned_identity_reaches_the_one_model_loader(ltx, job, monkeypatch, count):
+    data = b"pinned identity bytes"
+    payload = key_job(ltx, job, count == 2) if count else job["input"]
+    with_identity(payload, data, 0.75)
+    reads = []
+
+    def fetch(asset, path):
+        assert asset == payload["adapter"]
+        path.write_bytes(data)
+        reads.append(path)
+
+    def render(graph, root, **kwargs):
+        assert graph["guider"]["inputs"]["model"] == ["adapter0", 0]
+        assert [k for k, v in graph.items() if v["class_type"] == "LoraLoaderModelOnly"] == [
+            "adapter0"
+        ]
+        fields = graph["adapter0"]["inputs"]
+        target = root / "models/loras" / fields["lora_name"]
+        assert target == reads[-1] and target.read_bytes() == data
+        assert fields["strength_model"] == 0.75
+        path = root / "output" / (graph["71"]["inputs"]["filename_prefix"] + "_001_.mp4")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"studio")
+        return path.resolve()
+
+    monkeypatch.setattr(ltx.worker, "fetch", fetch)
+    monkeypatch.setattr(ltx.worker, "render", render)
+    monkeypatch.setattr(ltx, "probe_movie", lambda *args: None)
+    for _ in range(2):
+        events = list(ltx.handler({"input": payload}))
+        assert any(event.get("files") for event in events)
+    assert len(reads) == 2 and reads[0] != reads[1]
+
+
+@pytest.mark.parametrize(
+    "fault", ["digest", "branch", "wrong_model", "twice", "negative", "inline"]
+)
+def test_adapter_refusals_before_comfy(ltx, job, monkeypatch, fault):
+    payload = job["input"]
+    with_identity(payload, b"expected", 1)
+    graph = payload["graph"]
+    if fault == "branch":
+        payload["adapter"]["url"] = payload["adapter"]["url"].replace("c" * 40, "main")
+    if fault == "wrong_model":
+        graph["guider"]["inputs"]["model"] = ["model", 0]
+    if fault == "twice":
+        graph["adapter1"] = graph["adapter0"]
+    if fault == "negative":
+        graph["adapter0"]["inputs"]["strength_model"] = -0.5
+    if fault == "inline":
+        payload["adapter"]["data"] = ""
+    monkeypatch.setattr(ltx.worker, "fetch", lambda asset, target: target.write_bytes(b"modified"))
+    monkeypatch.setattr(ltx.worker, "render", lambda *args, **kwargs: pytest.fail("started Comfy"))
+    with pytest.raises(ValueError):
+        list(ltx.handler(job))
