@@ -18,55 +18,77 @@ extension HubImportedAdapter {
         let markers = [
             "ltx_2.3", "ltx_2_3", "ltx2.3", "ltx2_3", "ltx23",
             "ltx_2.0", "ltx_2_0", "ltx2.0", "ltx2_0", "ltx20",
+            "ltx_2_19b", "ltx2_19b", "ltx_2_dev", "ltx_2_distilled",
             "ltx_video", "ltxv_0", "ltx_0.9", "ltx_0_9",
         ]
         if markers.contains(where: normalized.contains) { return true }
         return normalized == "lightricks_ltx_2" || normalized == "ltx_2"
+            || normalized.hasSuffix("_ltx_2")
+            || normalized.contains("_ltx_2_")
+            || normalized.hasPrefix("ltx_2_")
     }
 
     static func isH3VideoValue(_ normalized: String) -> Bool {
         ["minimax_h3", "h3_video", "h3_fl2va", "h3_ref2va", "fl2va", "ref2va"].contains { normalized.contains($0) }
     }
 
+    /// Parses safetensors `__metadata__` into structured JSON, decoding JSON-encoded string entries when present.
+    static func headerJSON(_ metadata: [String: String]) -> JSONValue {
+        .object(JSONObject(metadata.map { key, value in
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("{") || trimmed.hasPrefix("["),
+               let parsed = try? JSONValue(parsing: Data(trimmed.utf8)) {
+                return (key, parsed)
+            }
+            return (key, .string(value))
+        }))
+    }
+
     /// Rejects LTX conditioning-only / IC-LoRA recipes (e.g. Ingredients, Layout-To-Render, Alpha-Gen,
-    /// Clean-Plate, Canny/Depth/Pose) that require extra reference inputs rather than model-only LoRA loading.
-    static func rejectConditioningOnlyAdapter(
+    /// Clean-Plate, Canny/Depth/Pose) using structured metadata from both companion files and safetensors headers,
+    /// plus official repo/file names (never scanning Hub owner namespaces or free-text triggers).
+    static func rejectConditioningOnlyLTXAdapter(
         header: SafetensorsHeader.Parsed,
         metadata: [JSONValue],
         sourceRepo: String?,
         sourcePath: String?
     ) throws {
-        let headerKeys = Set(header.metadata.keys.map { normalizeToken($0) })
         let conditioningKeys = [
             "reference_downscale_factor", "ss_reference_downscale_factor",
             "reference_latents_dir", "reference_latents", "ic_lora", "in_context",
         ]
-        for key in conditioningKeys where headerKeys.contains(where: { $0.contains(key) }) {
-            let matchingValue = header.metadata
-                .first { normalizeToken($0.key).contains(key) }?.value
-                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-            if !["", "0", "false", "none", "null"].contains(matchingValue) {
+        for (rawKey, rawValue) in header.metadata {
+            let normalizedKey = normalizeToken(rawKey)
+            guard conditioningKeys.contains(where: normalizedKey.contains) else { continue }
+            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !["", "0", "false", "none", "null"].contains(value) {
                 throw StudioError.message(unsupportedICLoRAMessage)
             }
         }
 
-        let structuredFields = metadata.flatMap(conditioningValues)
-            + Array(header.metadata.values)
-            + [sourceRepo, sourcePath].compactMap(\.self)
+        let sources = metadata + [headerJSON(header.metadata)]
+        let repoName = sourceRepo.flatMap { repo -> String? in
+            let parts = repo.split(separator: "/", maxSplits: 1)
+            return parts.count == 2 ? String(parts[1]) : repo
+        }
+        let fileName = sourcePath.map { ($0 as NSString).lastPathComponent }
+        let structuredFields = sources.flatMap(conditioningValues) + [repoName, fileName].compactMap(\.self)
         let normalized = structuredFields.map(normalizeToken)
         let icMarkers = [
             "ic_lora", "iclora", "in_context_lora", "in_context",
             "ic_lora_ingredients", "ltx_2.5_22b_ic_lora", "ltx_2_5_22b_ic_lora",
-            "ingredients", "layout_to_render", "alpha_gen", "clean_plate",
-            "v2v_ic_lora", "a2a_ic_lora", "i2v_ic_lora", "reference_latents",
+            "layout_to_render", "alpha_gen", "clean_plate",
+            "union_control", "motion_track_control",
+            "v2v_ic_lora", "a2a_ic_lora", "i2v_ic_lora", "t2v_ic_lora", "reference_latents",
         ]
         if normalized.contains(where: { value in icMarkers.contains(where: value.contains) }) {
             throw StudioError.message(unsupportedICLoRAMessage)
         }
-        let explicitModeValues = metadata.flatMap(conditioningModeValues).map(normalizeToken)
+        let explicitModeValues = sources.flatMap(conditioningModeValues).map(normalizeToken)
         let blockedModes: Set = [
-            "ic_lora", "iclora", "in_context", "control", "controlnet",
-            "depth", "canny", "pose", "layout", "ingredients", "alpha_gen", "clean_plate",
+            "ic_lora", "iclora", "in_context", "in_context_lora", "control", "controlnet",
+            "depth", "canny", "pose", "layout", "layout_to_render", "ingredients",
+            "alpha_gen", "clean_plate", "union_control", "motion_track_control",
         ]
         if explicitModeValues.contains(where: { mode in
             blockedModes.contains(mode) || mode.contains("ic_lora") || mode.contains("in_context")
@@ -152,7 +174,8 @@ extension HubImportedAdapter {
         let fields: Set = [
             "base_model", "base_model_name_or_path", "model_name", "model_type", "model_variant",
             "training_mode", "lora_type", "adapter_type", "conditioning", "conditioning_type",
-            "control_type", "task", "tags", "title", "name", "target_model",
+            "control_type", "task", "tags", "target_model", "recipe",
+            "ss_training_mode", "ss_lora_type", "ss_adapter_type", "ss_conditioning_type", "ss_control_type",
             "reference_downscale_factor", "ss_reference_downscale_factor", "reference_latents_dir",
         ]
         return object.pairs.flatMap { key, child in
@@ -177,6 +200,8 @@ extension HubImportedAdapter {
         guard let object = value.objectValue else { return [] }
         let fields: Set = [
             "training_mode", "lora_type", "adapter_type", "conditioning", "conditioning_type", "control_type",
+            "ss_training_mode", "ss_lora_type", "ss_adapter_type", "ss_conditioning_type", "ss_control_type",
+            "task", "recipe",
         ]
         return object.pairs.flatMap { key, child in
             if fields.contains(key.lowercased()) {

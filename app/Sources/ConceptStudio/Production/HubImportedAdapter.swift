@@ -122,11 +122,8 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         sourcePath: String? = nil
     ) throws -> Inspection {
         let header = try SafetensorsHeader.read(at: file)
-        try rejectConditioningOnlyAdapter(
-            header: header, metadata: metadata, sourceRepo: sourceRepo, sourcePath: sourcePath
-        )
         var evidence = metadata.flatMap(modelValues)
-        evidence += modelValues(.object(JSONObject(header.metadata.map { ($0.key, .string($0.value)) })))
+        evidence += modelValues(headerJSON(header.metadata))
         let normalized = evidence.map(Self.normalizeToken)
 
         if normalized.contains(where: {
@@ -172,6 +169,9 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
                     "The adapter's model metadata identifies H3, which conflicts with its LTX-2.5 weights."
                 )
             }
+            try rejectConditioningOnlyLTXAdapter(
+                header: header, metadata: metadata, sourceRepo: sourceRepo, sourcePath: sourcePath
+            )
             try validateLTX25Weights(header)
             return Inspection(model: .ltx25, variant: mentionsLTX25 ? .ltx25 : nil)
         }

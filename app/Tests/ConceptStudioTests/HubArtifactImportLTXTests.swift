@@ -87,12 +87,34 @@ extension HubArtifactImportTests {
                 ordinaryLTXFile, metadata: [.object(["training_mode": .string("v2v_ic_lora")])]
             )
         }
+        try Self.expectICLoRARejection {
+            _ = try HubImportedAdapter.inspect(
+                ordinaryLTXFile, metadata: [.object(["conditioning_type": .string("ingredients")])]
+            )
+        }
+
+        // Header-only training_mode=depth (direct and nested JSON) is rejected just like companion metadata.
+        let depthHeader = dir.appendingPathComponent("depth_header.safetensors")
+        try Self.ltx25AdapterBytes(headerMetadata: [
+            "base_model": "Lightricks/LTX-2.5",
+            "training_mode": "depth",
+        ]).write(to: depthHeader)
+        try Self.expectICLoRARejection { _ = try HubImportedAdapter.inspect(depthHeader, metadata: []) }
+
+        let nestedDepthHeader = dir.appendingPathComponent("nested_depth_header.safetensors")
+        try Self.ltx25AdapterBytes(headerMetadata: [
+            "base_model": "Lightricks/LTX-2.5",
+            "config": #"{"training_mode":"depth"}"#,
+        ]).write(to: nestedDepthHeader)
+        try Self.expectICLoRARejection { _ = try HubImportedAdapter.inspect(nestedDepthHeader, metadata: []) }
 
         // Older LTX versions, incompatible families, and mismatched metadata vs weights.
         let bareLTX = dir.appendingPathComponent("bare_ltx.safetensors")
         try Self.ltx25AdapterBytes(headerMetadata: [:]).write(to: bareLTX)
         for badMeta: JSONValue in [
             .object(["base_model": .string("Lightricks/LTX-2.3")]),
+            .object(["checkpoint": .string("ltx-2-19b-dev.safetensors")]),
+            .object(["model_path": .string("/workspace/models/ltx-2-19b-dev.safetensors")]),
             .object(["base_model": .string("black-forest-labs/FLUX.1-dev")]),
             .object(["base_model": .string("stabilityai/stable-diffusion-xl-base-1.0")]),
             .object(["base_model": .string("Wan-AI/Wan2.2-T2V-14B")]),
@@ -113,6 +135,38 @@ extension HubArtifactImportTests {
             )
         }
         #expect(try HubImportedAdapter.inspectAdapter(bareLTX, metadata: []) == .init(model: .ltx25, variant: nil))
+    }
+
+    @Test func allowsIngredientsInTriggerOrOwnerAndKeepsH3PathIndependent() throws {
+        let dir = temporaryTestDirectory("ltx-f05-ic-counterexamples")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let chefLTXFile = dir.appendingPathComponent("chef_ltx.safetensors")
+        try Self.ltx25AdapterBytes(headerMetadata: [
+            "base_model": "Lightricks/LTX-2.5",
+            "trigger_word": "chef preparing ingredients",
+        ]).write(to: chefLTXFile)
+        #expect(try HubImportedAdapter.inspectAdapter(
+            chefLTXFile, metadata: [],
+            sourceRepo: "ingredients/chef-identity",
+            sourcePath: "ingredients/chef_ltx.safetensors"
+        ) == .init(model: .ltx25, variant: .ltx25))
+        #expect(HubImportedAdapter.suggestedTrigger(file: chefLTXFile, metadata: []) == "chef preparing ingredients")
+
+        let chefH3File = dir.appendingPathComponent("chef_h3.safetensors")
+        try SafetensorsFile(
+            metadata: [
+                "trigger_word": "chef preparing ingredients",
+                "training_mode": "depth",
+            ],
+            tensors: Self.loraPair("diffusion_model.blocks.20.adaln_proj.linear", input: 8, output: 96768)
+        ).serialized().write(to: chefH3File)
+        #expect(try HubImportedAdapter.inspectAdapter(
+            chefH3File, metadata: [.object(["model_variant": .string("Ref2VA")])],
+            sourceRepo: "ingredients/chef-h3",
+            sourcePath: "ingredients/chef_h3.safetensors"
+        ) == .init(model: .h3, variant: .ref2va))
     }
 
     @Test func rejectsBrokenPairsWrongShapesAndMixedKeysOnLTX25() throws {
