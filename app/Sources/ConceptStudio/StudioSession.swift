@@ -381,7 +381,7 @@ final class StudioSession {
     }
 
     var needsCloseConfirmation: Bool {
-        unsavedCaptionCount > 0 || busy || editing || chatGPT.isBusy || openRouter.isBusy
+        unsavedCaptionCount > 0 || busy || editing || chatGPT.isBusy || openRouter.isBusy || huggingFace.isBusy
             || (!demoMode && compute.hasServerlessWork)
             || gpu.hasRunningPod || gpu.isBusy || compute.hasRecoveryWork || compute.isStarting || cockpitPodRental?
             .mayBeBilling == true
