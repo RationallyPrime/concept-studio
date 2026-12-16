@@ -1,5 +1,6 @@
 import AppKit
 import AVKit
+import PrevisCore
 import SwiftUI
 
 struct GenerationView: View {

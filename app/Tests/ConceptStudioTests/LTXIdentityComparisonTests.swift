@@ -48,9 +48,18 @@ extension LTXAdapterTests {
         }
         #expect(throws: StudioError.self) { _ = try comparison.reveal() }
 
-        // Record synthetic clip outputs for every arm and verify complete evidence.
-        try recordSyntheticOutputs(for: &comparison, codes: allBlindCodes, in: root)
+        // A seed choice with zero recorded clips must refuse any conclusive verdict.
+        let prematureVerdict = makeHumanVerdict(from: sheet)
+        #expect(throws: StudioError.self) { try comparison.recordHumanVerdict(prematureVerdict, in: root) }
+
+        // Import clips with treatment-revealing filenames via the app's importOutput path; blind paths stay opaque.
+        try importSyntheticOutputs(for: &comparison, in: root)
         #expect(comparison.evidenceStatus(in: root) == .complete)
+        for entry in comparison.blindSheet().groups.flatMap(\.entries) {
+            let rel = try #require(entry.recordedOutput?.relativePath)
+            #expect(rel.hasSuffix("/\(entry.presentationCode).mp4"))
+            #expect(!rel.contains("adapter") && !rel.contains("noTrigger") && !rel.contains("baseline"))
+        }
 
         // Automated scores stay strictly separate and never populate or unlock human verdict/reveal.
         let seed42Entries = try #require(sheet.groups.first(where: { $0.seed == 42 })?.entries)
@@ -66,7 +75,7 @@ extension LTXAdapterTests {
 
         // Record human verdict choosing a different code than the automated metric, then save & reopen.
         let verdict = makeHumanVerdict(from: sheet)
-        try comparison.recordHumanVerdict(verdict)
+        try comparison.recordHumanVerdict(verdict, in: root)
         let firstReveal = try comparison.reveal()
         try comparison.save(in: root)
 
@@ -76,6 +85,7 @@ extension LTXAdapterTests {
         #expect(reopened.checkpointDigest == fixture.checkpointDigest)
         #expect(reopened.hasCompleteControlGroup && reopened.hasDistinctPresentationCodes)
         #expect(reopened.humanVerdict == verdict)
+        #expect(reopened.effectiveDecision(in: root) == .adoptForCast)
         #expect(reopened.automatedScores.first?.presentationCode == seed42Entries[0].presentationCode)
         #expect(reopened.humanVerdict?.seedChoices[42] == .preferred(code: seed42Entries[1].presentationCode))
         #expect(reopened.evidenceStatus(in: root) == .complete)
@@ -88,17 +98,17 @@ extension LTXAdapterTests {
         #expect(reopenedReveal.allSatisfy { $0.checkpointDigest == fixture.checkpointDigest })
     }
 
-    private func recordSyntheticOutputs(
+    private func importSyntheticOutputs(
         for comparison: inout LTXIdentityComparison,
-        codes: [String],
         in root: URL
     ) throws {
-        let clipsDir = root.appendingPathComponent("results/recorded-clips", isDirectory: true)
-        try FileManager.default.createDirectory(at: clipsDir, withIntermediateDirectories: true)
-        for (index, code) in codes.enumerated() {
-            let file = clipsDir.appendingPathComponent("clip-\(index).mp4")
-            try Data("synthetic-ltx-clip-\(code)".utf8).write(to: file)
-            try comparison.recordOutput(forCode: code, fileURL: file, in: root)
+        let externalStaging = root.appendingPathComponent("external-staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: externalStaging, withIntermediateDirectories: true)
+        for clip in comparison.clips {
+            let revealingName = "seed\(clip.seed)-adapter-\(clip.arm.rawValue)-baseline.mp4"
+            let source = externalStaging.appendingPathComponent(revealingName)
+            try Data("synthetic-ltx-clip-\(clip.presentationCode)".utf8).write(to: source)
+            try comparison.importOutput(forCode: clip.presentationCode, from: source, in: root)
         }
     }
 
@@ -217,8 +227,15 @@ extension LTXAdapterTests {
         let remoteStatus = remoteComparison.evidenceStatus(in: root)
         #expect(!remoteStatus.isComplete)
         #expect(remoteStatus.reasons.contains { $0.contains("Training provenance is unknown") })
+        let remoteSeedChoice = try #require(remoteComparison.blindSheet().groups.first?.entries.first?.presentationCode)
+        #expect(throws: StudioError.self) {
+            try remoteComparison.recordHumanVerdict(
+                .init(seedChoices: [42: .preferred(code: remoteSeedChoice)], decision: .adoptForCast),
+                in: root
+            )
+        }
 
-        // Case B: Verified local provenance, but no-trigger arm is missing -> inconclusive.
+        // Case B: Verified local provenance, but no-trigger arm is missing -> blind reason hides arm/filename.
         let localRoot = temporaryTestDirectory("f44-missing-arm")
         defer { try? FileManager.default.removeItem(at: localRoot) }
         let localFixture = try makeHeldOutFixture(at: localRoot, localInputDigest: "verified-local-digest-003")
@@ -243,22 +260,33 @@ extension LTXAdapterTests {
             try partial.recordOutput(forCode: clip.presentationCode, fileURL: file, in: localRoot)
             recordedFileByArm[clip.arm] = file
         }
+        let noTriggerClip = try #require(partial.clips.first { $0.arm == .noTrigger })
         let missingArmStatus = partial.evidenceStatus(in: localRoot)
         #expect(!missingArmStatus.isComplete)
-        #expect(missingArmStatus.reasons.contains { $0.contains("No-trigger bleed control") })
+        #expect(missingArmStatus.reasons.contains { $0.contains(noTriggerClip.presentationCode) })
+        let combinedMissing = missingArmStatus.reasons.joined(separator: " ")
+        #expect(!combinedMissing.contains("No-trigger") && !combinedMissing.contains("Adapter")
+            && !combinedMissing.contains("noTrigger") && !combinedMissing.contains(".mp4"))
 
-        // Completing the third arm makes it complete; mutating bytes on disk flips it back to inconclusive.
-        let noTriggerClip = try #require(partial.clips.first { $0.arm == .noTrigger })
+        // Completing the third arm allows a conclusive verdict; mutating bytes on disk invalidates it on reopen.
         let noTriggerFile = localClips.appendingPathComponent("noTrigger.mp4")
         try Data("clip-\(noTriggerClip.presentationCode)".utf8).write(to: noTriggerFile)
         try partial.recordOutput(forCode: noTriggerClip.presentationCode, fileURL: noTriggerFile, in: localRoot)
         #expect(partial.evidenceStatus(in: localRoot) == .complete)
+        let pickedCode = try #require(partial.blindSheet().groups.first?.entries.first?.presentationCode)
+        try partial.recordHumanVerdict(
+            .init(seedChoices: [42: .preferred(code: pickedCode)], decision: .adoptForCast), in: localRoot
+        )
+        try partial.save(in: localRoot)
 
         let offFile = try #require(recordedFileByArm[.off])
         try Data("corrupted-bytes".utf8).write(to: offFile)
-        let tamperedStatus = partial.evidenceStatus(in: localRoot)
+        let reopenedTampered = try #require(LTXIdentityComparison.loadAll(in: localRoot).first)
+        let tamperedStatus = reopenedTampered.evidenceStatus(in: localRoot)
         #expect(!tamperedStatus.isComplete)
         #expect(tamperedStatus.reasons.contains { $0.contains("changed on disk") })
+        #expect(!tamperedStatus.reasons.joined(separator: " ").contains("No adapter"))
+        #expect(reopenedTampered.effectiveDecision(in: localRoot) == .inconclusive)
     }
 
     private struct HeldOutFixture {

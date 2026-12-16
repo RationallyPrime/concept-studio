@@ -262,7 +262,9 @@ struct LTXIdentityComparison: Codable, Equatable, Identifiable {
         let codes = clips.map(\.presentationCode)
         return codes.count == Set(codes).count && codes.allSatisfy { !$0.isEmpty }
     }
+}
 
+extension LTXIdentityComparison {
     /// Blind presentation sheet: hides arm, adapter, trigger, and prompt until human selection.
     func blindSheet() -> BlindSheet {
         let groups = seeds.map { seed in
@@ -282,7 +284,9 @@ struct LTXIdentityComparison: Codable, Equatable, Identifiable {
         return BlindSheet(comparisonID: id, planDigest: planDigest, groups: groups)
     }
 
-    mutating func recordOutput(forCode code: String, fileURL: URL, in projectFolder: URL) throws {
+    mutating func recordOutput(
+        forCode code: String, fileURL: URL, in projectFolder: URL, recordedAt: Date = Date()
+    ) throws {
         guard let index = clips.firstIndex(where: { $0.presentationCode == code }) else {
             throw StudioError.message("Unknown blind presentation code “\(code)”.")
         }
@@ -290,13 +294,35 @@ struct LTXIdentityComparison: Codable, Equatable, Identifiable {
         guard let confined = ReferenceAssetPaths.confinedURL(
             relativePath: relative, in: projectFolder, requireExisting: true
         ) else {
-            throw StudioError.message("Recorded clip “\(relative)” must reside inside the project folder.")
+            throw StudioError.message("Recorded clip must reside inside the project folder.")
         }
         let digest = try RunArtifacts.sha256(of: confined)
-        clips[index].recordedOutput = RecordedClip(relativePath: relative, sha256: digest, recordedAt: Date())
+        let wholeSecond = Date(timeIntervalSince1970: recordedAt.timeIntervalSince1970.rounded(.towardZero))
+        clips[index].recordedOutput = RecordedClip(relativePath: relative, sha256: digest, recordedAt: wholeSecond)
     }
 
-    mutating func recordHumanVerdict(_ verdict: HumanVerdict) throws {
+    /// Copies a rendered clip under the opaque presentation code so source filenames cannot disclose treatments.
+    mutating func importOutput(
+        forCode code: String, from sourceURL: URL, in projectFolder: URL, recordedAt: Date = Date()
+    ) throws {
+        guard clips.contains(where: { $0.presentationCode == code }) else {
+            throw StudioError.message("Unknown blind presentation code “\(code)”.")
+        }
+        let resolvedSource = sourceURL.resolvingSymlinksInPath()
+        guard FileManager.default.fileExists(atPath: resolvedSource.path) else {
+            throw StudioError.message("The selected clip file could not be found.")
+        }
+        let clipsFolder = try storageDirectory(in: projectFolder).appendingPathComponent("clips", isDirectory: true)
+        try FileManager.default.createDirectory(at: clipsFolder, withIntermediateDirectories: true)
+        let rawExt = resolvedSource.pathExtension.lowercased()
+        let ext = rawExt.isEmpty || !rawExt.allSatisfy(\.isASCII) ? "mp4" : rawExt
+        let destination = clipsFolder.appendingPathComponent("\(code).\(ext)")
+        let data = try Data(contentsOf: resolvedSource)
+        try AtomicFile.write(data, to: destination)
+        try recordOutput(forCode: code, fileURL: destination, in: projectFolder, recordedAt: recordedAt)
+    }
+
+    mutating func recordHumanVerdict(_ verdict: HumanVerdict, in projectFolder: URL) throws {
         let validCodes = Set(clips.map(\.presentationCode))
         for (seed, choice) in verdict.seedChoices {
             guard seeds.contains(seed) else {
@@ -312,23 +338,43 @@ struct LTXIdentityComparison: Codable, Equatable, Identifiable {
         for code in verdict.bleedObservedCodes where !validCodes.contains(code) {
             throw StudioError.message("Bleed note references unknown code “\(code)”.")
         }
-        let completedSeeds = seeds.filter { seed in
-            Arm.requiredControls.allSatisfy { arm in
-                clips.first(where: { $0.seed == seed && $0.arm == arm })?.recordedOutput != nil
-            }
-        }
         if verdict.decision != .inconclusive {
-            let missing = completedSeeds.filter { verdict.seedChoices[$0] == nil }
-            guard missing.isEmpty else {
+            let status = evidenceStatus(in: projectFolder)
+            guard status.isComplete else {
                 throw StudioError.message(
-                    "Record a blind choice for every completed seed before saving this verdict."
+                    "Only an Inconclusive verdict can be saved until all required clips are recorded, "
+                        + "verified on disk, and backed by verified training provenance."
                 )
             }
-            if completedSeeds.isEmpty, verdict.seedChoices.isEmpty {
-                throw StudioError.message("Select at least one blind choice or mark the comparison inconclusive.")
+            let missingSeeds = seeds.filter { verdict.seedChoices[$0] == nil }
+            guard missingSeeds.isEmpty else {
+                throw StudioError.message(
+                    "Record a blind choice for every seed before saving a conclusive verdict."
+                )
             }
         }
-        humanVerdict = verdict
+        var normalized = verdict
+        normalized.recordedAt = Date(
+            timeIntervalSince1970: verdict.recordedAt.timeIntervalSince1970.rounded(.towardZero)
+        )
+        humanVerdict = normalized
+    }
+
+    /// Re-validates a stored verdict on reopen so incomplete or altered evidence cannot stand as conclusive.
+    func validatedHumanVerdict(given status: EvidenceStatus) -> HumanVerdict? {
+        guard var verdict = humanVerdict else { return nil }
+        if verdict.decision != .inconclusive, !status.isComplete {
+            verdict.decision = .inconclusive
+        }
+        return verdict
+    }
+
+    func validatedHumanVerdict(in projectFolder: URL) -> HumanVerdict? {
+        validatedHumanVerdict(given: evidenceStatus(in: projectFolder))
+    }
+
+    func effectiveDecision(in projectFolder: URL) -> OverallDecision? {
+        validatedHumanVerdict(in: projectFolder)?.decision
     }
 
     /// Stores advisory automated metrics without setting, changing, or unlocking the human verdict.
@@ -366,22 +412,25 @@ struct LTXIdentityComparison: Codable, Equatable, Identifiable {
             }
     }
 
+    /// Verifies evidence completeness and file digests using only blind presentation codes (never arm labels or paths).
     func evidenceStatus(in projectFolder: URL) -> EvidenceStatus {
         var reasons: [String] = []
         if case let .unknown(reason) = trainingProvenance {
             reasons.append(reason)
         }
         if !hasCompleteControlGroup {
-            reasons.append("The control group is incomplete (off, on, and no-trigger arms are required).")
+            reasons.append("The control group is incomplete.")
         }
         for seed in seeds {
-            for arm in Arm.requiredControls {
-                guard let clip = clips.first(where: { $0.seed == seed && $0.arm == arm }) else {
-                    reasons.append("Missing \(arm.label) clip for seed \(seed).")
-                    continue
-                }
+            let seedClips = clips
+                .filter { $0.seed == seed }
+                .sorted { ($0.displayIndex, $0.presentationCode) < ($1.displayIndex, $1.presentationCode) }
+            if Set(Arm.requiredControls).subtracting(seedClips.map(\.arm)).isEmpty == false {
+                reasons.append("Seed \(seed) is missing a required control clip.")
+            }
+            for clip in seedClips {
                 guard let recorded = clip.recordedOutput else {
-                    reasons.append("Missing recorded output for \(arm.label) on seed \(seed).")
+                    reasons.append("Clip \(clip.presentationCode) (seed \(seed)) has not been recorded yet.")
                     continue
                 }
                 guard let url = ReferenceAssetPaths.confinedURL(
@@ -389,7 +438,7 @@ struct LTXIdentityComparison: Codable, Equatable, Identifiable {
                       ),
                       (try? RunArtifacts.sha256(of: url)) == recorded.sha256
                 else {
-                    reasons.append("Recorded output for \(arm.label) on seed \(seed) is missing or changed on disk.")
+                    reasons.append("Clip \(clip.presentationCode) (seed \(seed)) is missing or changed on disk.")
                     continue
                 }
             }

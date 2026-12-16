@@ -29,6 +29,8 @@ struct LTXIdentityComparisonSheet: View {
     @State private var overallDecision: LTXIdentityComparison.OverallDecision = .inconclusive
     @State private var verdictNotes = ""
     @State private var revealed: [LTXIdentityComparison.RevealedClip]?
+    @State private var evidenceStatus: LTXIdentityComparison.EvidenceStatus = .inconclusive(reasons: [])
+    @State private var resolvedClipURLs: [String: URL] = [:]
     @State private var statusMessage: String?
     @State private var errorMessage: String?
 
@@ -152,15 +154,24 @@ struct LTXIdentityComparisonSheet: View {
     }
 
     private func reviewDetail(_ comparison: LTXIdentityComparison) -> some View {
-        let status = comparison.evidenceStatus(in: projectFolder)
         let sheet = comparison.blindSheet()
+        let savedConclusiveInvalidated = comparison.humanVerdict.map {
+            $0.decision != .inconclusive && !evidenceStatus.isComplete
+        } ?? false
         return VStack(alignment: .leading, spacing: 10) {
             Text(comparison.billableSummary).font(.callout)
             Text("Checkpoint digest: \(comparison.checkpointDigest.prefix(16))…")
                 .font(.caption.monospaced()).foregroundStyle(StudioStyle.supportingText)
-            if !status.isComplete {
+            if savedConclusiveInvalidated {
                 StudioNotice(
-                    "Inconclusive: " + status.reasons.joined(separator: " "),
+                    "Saved conclusive verdict was downgraded to Inconclusive because required clips "
+                        + "or provenance are no longer complete and verified on disk.",
+                    symbol: "exclamationmark.triangle"
+                )
+            }
+            if !evidenceStatus.isComplete {
+                StudioNotice(
+                    "Inconclusive: " + evidenceStatus.reasons.joined(separator: " "),
                     symbol: "exclamationmark.triangle"
                 )
             }
@@ -169,7 +180,7 @@ struct LTXIdentityComparisonSheet: View {
                     Text("Seed \(group.seed)").font(.subheadline.bold())
                     HStack(spacing: 12) {
                         ForEach(group.entries) { entry in
-                            blindClipCard(entry)
+                            blindClipCard(entry, comparison: comparison)
                         }
                     }
                     seedChoiceControls(group: group)
@@ -190,6 +201,10 @@ struct LTXIdentityComparisonSheet: View {
                     Text(choice.rawValue).tag(choice)
                 }
             }
+            if !evidenceStatus.isComplete {
+                Text("Conclusive verdicts require every blind clip to be recorded and verified with known provenance.")
+                    .font(.caption).foregroundStyle(StudioStyle.supportingText)
+            }
             TextField("Human review notes", text: $verdictNotes, axis: .vertical).lineLimit(2 ... 3)
             HStack(spacing: 12) {
                 Button("Save human verdict") { saveVerdict(comparison) }
@@ -208,20 +223,25 @@ struct LTXIdentityComparisonSheet: View {
         }
     }
 
-    private func blindClipCard(_ entry: LTXIdentityComparison.BlindEntry) -> some View {
+    private func blindClipCard(
+        _ entry: LTXIdentityComparison.BlindEntry,
+        comparison: LTXIdentityComparison
+    ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(entry.presentationCode).font(.caption.monospaced().bold())
-            if let recorded = entry.recordedOutput,
-               let url = ReferenceAssetPaths.confinedURL(
-                   relativePath: recorded.relativePath, in: projectFolder, requireExisting: true
-               ) {
+            if let url = resolvedClipURLs[entry.presentationCode] {
                 GeneratedVideo(url: url).frame(width: 200, height: 120)
             } else {
-                Text("Not rendered yet")
+                Text("Not recorded yet")
                     .font(.caption).foregroundStyle(StudioStyle.supportingText)
                     .frame(width: 200, height: 120)
                     .border(Color(nsColor: .separatorColor))
             }
+            Button(entry.recordedOutput == nil ? "Attach clip…" : "Replace clip…") {
+                attachClip(forCode: entry.presentationCode, in: comparison)
+            }
+            .controlSize(.small)
+            .disabled(comparison.humanVerdict != nil)
         }
     }
 
@@ -282,6 +302,26 @@ private extension LTXIdentityComparisonSheet {
         }
     }
 
+    func attachClip(forCode code: String, in comparison: LTXIdentityComparison) {
+        errorMessage = nil
+        statusMessage = nil
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        var updated = comparison
+        do {
+            try updated.importOutput(forCode: code, from: file, in: projectFolder)
+            try updated.save(in: projectFolder)
+            reloadComparisons()
+            selectedID = updated.id
+            statusMessage = "Recorded clip \(code) into blind review."
+        } catch {
+            errorMessage = StudioSession.describe(error)
+        }
+    }
+
     func saveVerdict(_ comparison: LTXIdentityComparison) {
         errorMessage = nil
         statusMessage = nil
@@ -292,7 +332,7 @@ private extension LTXIdentityComparisonSheet {
                 decision: overallDecision,
                 notes: verdictNotes
             )
-            try updated.recordHumanVerdict(verdict)
+            try updated.recordHumanVerdict(verdict, in: projectFolder)
             try updated.save(in: projectFolder)
             reloadComparisons()
             selectedID = updated.id
@@ -328,10 +368,25 @@ private extension LTXIdentityComparisonSheet {
             seedChoices = [:]
             overallDecision = .inconclusive
             verdictNotes = ""
+            evidenceStatus = .inconclusive(reasons: [])
+            resolvedClipURLs = [:]
             return
         }
-        seedChoices = current.humanVerdict?.seedChoices ?? [:]
-        overallDecision = current.humanVerdict?.decision ?? .inconclusive
-        verdictNotes = current.humanVerdict?.notes ?? ""
+        let status = current.evidenceStatus(in: projectFolder)
+        evidenceStatus = status
+        var urls: [String: URL] = [:]
+        for clip in current.clips {
+            if let recorded = clip.recordedOutput,
+               let url = ReferenceAssetPaths.confinedURL(
+                   relativePath: recorded.relativePath, in: projectFolder, requireExisting: true
+               ) {
+                urls[clip.presentationCode] = url
+            }
+        }
+        resolvedClipURLs = urls
+        let effective = current.validatedHumanVerdict(given: status)
+        seedChoices = effective?.seedChoices ?? [:]
+        overallDecision = effective?.decision ?? .inconclusive
+        verdictNotes = effective?.notes ?? ""
     }
 }
