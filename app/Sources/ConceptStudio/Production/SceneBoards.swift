@@ -23,6 +23,8 @@ struct SceneBoards: ViewModifier {
     let edit: SceneEdit?
     let cut: SceneCut?
     let store: ShotsStore?
+    let time: CMTime
+    let playback: SceneBoardPlayback
     @Binding var boards: [UUID: SceneBoard]
 
     func body(content: Content) -> some View {
@@ -34,6 +36,34 @@ struct SceneBoards: ViewModifier {
                 catalog: store.catalog, plateFolder: store.plateFolder
             ) { boards[$0] = $1 }
         }
+        .onChange(of: Self.moving(
+            at: time,
+            cut: cut,
+            edit: edit,
+            boards: boards,
+            sceneRevision: scene.revision
+        )) { _, frame in
+            guard let store else { return }
+            playback.show(frame) { [scene, store] id in
+                guard let shot = scene.shots.first(where: { $0.id == id }), ShotFrameRenderer.isAvailable,
+                      let renderer = try? ShotFrameRenderer() else { return nil }
+                return StoryboardFrames.Drawer(
+                    scene, shot: shot, catalog: store.catalog,
+                    plates: store.plateFolder.map(PlateImages.init(folder:)), renderer: renderer
+                )
+            }
+        }
+    }
+
+    /// Only blocking moves. A chosen opening picture stays, and a part's first frame is already drawn.
+    static func moving(
+        at time: CMTime, cut: SceneCut?, edit: SceneEdit?, boards: [UUID: SceneBoard], sceneRevision: Int
+    ) -> SceneBoardPlayback.Frame? {
+        guard let item = cut?.placement(at: time), item.url == nil, let board = boards[item.id], board.file == nil,
+              let shot = edit?.placements.first(where: { $0.placementID == item.id })?.shotID else { return nil }
+        let index = item.boardFrame(at: time)
+        guard index != item.inFrame else { return nil }
+        return .init(placement: item.id, shot: shot, sceneRevision: sceneRevision, index: index)
     }
 
     private var request: Request? {
@@ -101,9 +131,6 @@ extension StudioSession {
         guard showsSteps(for: shotID, in: scene.id) else { return }
         guard item.url == nil else { return showShotStep(.takes) }
         showShotStep(.staging)
-        let last = max(item.inFrame, item.outFrameExclusive - 1)
-        let into = time > item.offset
-            ? Int((time - item.offset).convertScale(Int32(FrameGrid.fps), method: .roundTowardZero).value) : 0
-        sceneShots?.playhead = min(item.inFrame + into, last)
+        sceneShots?.playhead = item.boardFrame(at: time)
     }
 }

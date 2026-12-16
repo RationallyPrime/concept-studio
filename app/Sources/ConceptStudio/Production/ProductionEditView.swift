@@ -26,6 +26,7 @@ private struct SceneEditView: View {
     @State private var playing = false
     @State private var takeNumbers: [UUID: Int] = [:]
     @State private var boards: [UUID: SceneBoard] = [:]
+    @State private var boardPlayback = SceneBoardPlayback()
     @State private var shotTakes: [ShotID: Int] = [:]
     @State private var showingPlacement = false
     @State private var showingNote = false
@@ -43,8 +44,8 @@ private struct SceneEditView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 24) {
                     SceneCutViewer(
-                        cut: cut, player: player, takeNumbers: takeNumbers, boards: boards, time: $time,
-                        playing: $playing
+                        cut: cut, player: player, takeNumbers: takeNumbers, boards: boards,
+                        playback: boardPlayback, time: $time, playing: $playing
                     )
                     exportSettings.frame(idealWidth: 236, maxWidth: 240)
                 }
@@ -107,7 +108,8 @@ private struct SceneEditView: View {
         .instantPrintGround()
         .task(id: revision) { await reload() }
         .modifier(SceneBoards(
-            project: project, scene: scene, edit: edit, cut: cut, store: session.sceneShots, boards: $boards
+            project: project, scene: scene, edit: edit, cut: cut, store: session.sceneShots, time: time,
+            playback: boardPlayback, boards: $boards
         ))
         .onChange(of: session.compute.jobs.records.filter {
             if case let .productionFinish(sceneID, _) = $0.request { return sceneID == scene.id }

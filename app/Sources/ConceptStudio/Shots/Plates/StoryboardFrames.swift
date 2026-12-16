@@ -37,28 +37,57 @@ enum StoryboardFrames {
     ) async {
         guard ShotFrameRenderer.isAvailable, let renderer = try? ShotFrameRenderer() else { return }
         let plates = plateFolder.map(PlateImages.init(folder:))
-        let look = PrevisLook(scene: scene)
         for (shot, frames) in samples {
-            guard let evaluator = try? ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog) else { continue }
+            guard let drawer = Drawer(scene, shot: shot, catalog: catalog, plates: plates, renderer: renderer)
+            else { continue }
             for index in frames {
                 guard !Task.isCancelled else { return }
-                let frame = evaluator.frame(index)
-                let height = 480
-                let size = PixelSize(
-                    width: max(2, Int((Double(height) * shot.canvas.aspect).rounded())),
-                    height: height
-                )
-                var picture: CGImage?
-                if let plate = frame.plate, let plates {
-                    let guide = try? await ShotCompositionGuide(
-                        frame: frame, scene: scene, shot: shot, plate: plate, images: plates, outputSize: size
-                    )
-                    picture = try? await guide?.image(renderer: renderer, look: look, options: .labelledGuide)
-                }
-                if picture == nil { picture = try? await renderer.image(of: frame, look: look, size: size) }
+                let picture = await drawer.image(index)
                 guard !Task.isCancelled else { return }
                 receive(shot.id, index, picture)
             }
+        }
+    }
+
+    /// One shot's blocking, drawn a frame at a time over its plate when it has one.
+    @MainActor struct Drawer {
+        private let scene: PrevisScene
+        private let shot: Shot
+        private let evaluator: ShotEvaluator
+        private let plates: PlateImages?
+        private let renderer: ShotFrameRenderer
+        private let look: PrevisLook
+
+        init?(
+            _ scene: PrevisScene, shot: Shot, catalog: ContentCatalog, plates: PlateImages?,
+            renderer: ShotFrameRenderer
+        ) {
+            guard let evaluator = try? ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog)
+            else { return nil }
+            self.scene = scene
+            self.shot = shot
+            self.evaluator = evaluator
+            self.plates = plates
+            self.renderer = renderer
+            look = PrevisLook(scene: scene)
+        }
+
+        func image(_ index: Int) async -> CGImage? {
+            let frame = evaluator.frame(index)
+            let height = 480
+            let size = PixelSize(
+                width: max(2, Int((Double(height) * shot.canvas.aspect).rounded())),
+                height: height
+            )
+            if let plate = frame.plate, let plates {
+                let guide = try? await ShotCompositionGuide(
+                    frame: frame, scene: scene, shot: shot, plate: plate, images: plates, outputSize: size
+                )
+                if let picture = try? await guide?.image(renderer: renderer, look: look, options: .labelledGuide) {
+                    return picture
+                }
+            }
+            return try? await renderer.image(of: frame, look: look, size: size)
         }
     }
 }
