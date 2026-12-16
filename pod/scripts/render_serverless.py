@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -124,6 +125,11 @@ def check_post(graph: dict, template: dict) -> Path | None:
         expected["30"]["inputs"]["seed"] = seed
         if "11" in graph:
             expected["11"]["inputs"]["image"] = graph["11"]["inputs"]["image"]
+            if "mask_sha256" in window:
+                mask_digest = window["mask_sha256"]
+                if not isinstance(mask_digest, str) or not SHA256.fullmatch(mask_digest):
+                    raise ValueError("Invalid moving mask digest.")
+                expected["20"]["inputs"]["mask_sha256"] = mask_digest
         else:
             del expected["11"], expected["20"]["inputs"]["mask"]
             expected["30"]["inputs"]["denoise"] = repair["span_denoise"]
@@ -479,6 +485,70 @@ def download(asset: dict, cache: Path) -> Path:
     return file
 
 
+def verify_moving_mask_png(path: Path, expected_frames: int) -> None:
+    """Verify a staged moving mask is an intact PNG/APNG carrying every repair frame before Comfy starts."""
+    if expected_frames < 1:
+        raise ValueError("Invalid moving mask frame count.")
+    data = path.read_bytes()
+    if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("Expected an animated PNG moving mask.")
+    pos = 8
+    width = height = 0
+    saw_ihdr = saw_idat = saw_iend = False
+    actl_frames: int | None = None
+    fctl_count = 0
+    while pos < len(data):
+        if pos + 12 > len(data):
+            raise ValueError("Truncated moving mask PNG.")
+        length = int.from_bytes(data[pos : pos + 4], "big")
+        chunk_type = data[pos + 4 : pos + 8]
+        payload_start = pos + 8
+        payload_end = payload_start + length
+        crc_end = payload_end + 4
+        if crc_end > len(data):
+            raise ValueError("Truncated moving mask PNG chunk.")
+        chunk_data = data[payload_start:payload_end]
+        expected_crc = int.from_bytes(data[payload_end:crc_end], "big")
+        if (zlib.crc32(chunk_type + chunk_data) & 0xFFFFFFFF) != expected_crc:
+            raise ValueError("Corrupt moving mask PNG chunk.")
+        if chunk_type == b"IHDR":
+            if length != 13 or saw_ihdr:
+                raise ValueError("Invalid moving mask PNG header.")
+            width = int.from_bytes(chunk_data[0:4], "big")
+            height = int.from_bytes(chunk_data[4:8], "big")
+            if width <= 0 or height <= 0 or width % 32 or height % 32:
+                raise ValueError("Moving mask dimensions must be positive multiples of 32.")
+            saw_ihdr = True
+        elif chunk_type == b"acTL":
+            if length != 8 or actl_frames is not None:
+                raise ValueError("Invalid animated PNG moving mask header.")
+            actl_frames = int.from_bytes(chunk_data[0:4], "big")
+        elif chunk_type == b"fcTL":
+            if length != 26:
+                raise ValueError("Invalid animated PNG moving mask frame control.")
+            fctl_count += 1
+        elif chunk_type == b"IDAT":
+            saw_idat = True
+        elif chunk_type == b"IEND":
+            if length != 0:
+                raise ValueError("Invalid moving mask PNG trailer.")
+            saw_iend = True
+            pos = crc_end
+            break
+        pos = crc_end
+    if not (saw_ihdr and saw_idat and saw_iend) or pos != len(data):
+        raise ValueError("Incomplete moving mask PNG.")
+    if actl_frames is None:
+        if expected_frames != 1:
+            raise ValueError(
+                f"Expected a {expected_frames}-frame animated PNG moving mask; refusing static frame reuse."
+            )
+    elif actl_frames != expected_frames or fctl_count != expected_frames:
+        raise ValueError(
+            f"Expected {expected_frames} moving mask frames in animated PNG (found {actl_frames}/{fctl_count})."
+        )
+
+
 def stage_inputs(graph: dict, assets: dict, root: Path, cache: Path | None = None) -> None:
     paths = inputs_for(graph)
     if paths.keys() != assets.keys():
@@ -530,6 +600,15 @@ def stage_inputs(graph: dict, assets: dict, root: Path, cache: Path | None = Non
             path.hardlink_to(files[asset["sha256"]])
             continue
         verify(path, asset["sha256"], asset.get("bytes"))
+    if (
+        is_post(graph)
+        and graph["71"]["class_type"] == "StudioSaveRepair"
+        and "mask_sha256" in graph["20"]["inputs"]
+    ):
+        window = graph["20"]["inputs"]
+        expected_frames = window["frame_end"] - window["frame_start"] + 1
+        mask_path = root / "input" / graph["11"]["inputs"]["image"]
+        verify_moving_mask_png(mask_path, expected_frames)
 
 
 def api(route: str, body: dict | None = None) -> dict:

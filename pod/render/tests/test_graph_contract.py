@@ -113,6 +113,27 @@ def test_app_inputs_exist(registry, node_id):
             )
 
 
+def test_repair_graph_and_f39_moving_mask_inputs_registered(registry):
+    """Every node in fixed-graph.json['repair'] registers, including F39 mask_sha256 on H3ForgeRenoiseWindow."""
+    repair = GRAPH["repair"]["graph"]
+    for node_id, node in repair.items():
+        kind = node["class_type"]
+        assert kind in registry, (node_id, kind)
+        schema = declared_inputs(registry[kind]["input"])
+        required = set(registry[kind]["input"].get("required", {}))
+        assert required <= set(node["inputs"]), (node_id, kind)
+        assert set(node["inputs"]) <= set(schema), (node_id, kind)
+    renoise_optional = registry["H3ForgeRenoiseWindow"]["input"].get("optional", {})
+    assert "mask_sha256" in renoise_optional
+    assert renoise_optional["mask_sha256"][0] == "STRING"
+    # F43 clean refinement selects Custom with lora="None" on MMH3SpeedPreset.
+    speed_options = dynamic_inputs(registry["MMH3SpeedPreset"]["input"]["required"]["preset"])
+    assert "Custom" in speed_options
+    custom_lora = speed_options["Custom"]["lora"]
+    lora_choices = custom_lora[0] if isinstance(custom_lora[0], list) else custom_lora[1]["options"]
+    assert "None" in lora_choices
+
+
 @pytest.mark.parametrize(
     ("kind", "required", "output_types"),
     [
