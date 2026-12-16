@@ -2,10 +2,8 @@ import ConceptCore
 import CoreGraphics
 import CryptoKit
 import Foundation
-import ImageIO
 import PrevisCore
 import ShotsMedia
-import UniformTypeIdentifiers
 
 /// Offline deterministic Cast & World reference sheet layout and PNG composer.
 /// Draws clean sRGB panels with deterministic crops, larger allocation for priority subjects,
@@ -214,7 +212,7 @@ enum ShotReferenceSheetComposer {
         }
 
         guard let sheetImage = context.makeImage() else { throw renderError }
-        let pngData = try encodePNG(sheetImage)
+        let pngData = try MediaEditor.png(sheetImage)
         let imageDigest = SHA256.hash(data: pngData).map { String(format: "%02x", $0) }.joined()
         return Preview(
             image: sheetImage,
@@ -225,20 +223,6 @@ enum ShotReferenceSheetComposer {
             wearerMap: wearerMap,
             sourceDigests: sourceDigests
         )
-    }
-
-    private static func encodePNG(_ image: CGImage) throws -> Data {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data, UTType.png.identifier as CFString, 1, nil
-        ) else {
-            throw StudioError.message("Could not encode the reference sheet PNG.")
-        }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            throw StudioError.message("Could not finalize the reference sheet PNG.")
-        }
-        return data as Data
     }
 
     private static func croppedImage(_ image: CGImage, crop: ShotReferenceSheet.NormalizedRect) throws -> CGImage {

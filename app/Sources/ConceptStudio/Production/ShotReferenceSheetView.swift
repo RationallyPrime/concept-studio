@@ -134,7 +134,7 @@ struct ShotReferenceSheetEditor: View {
         .instantPrintGround()
         .task { loadInitialState() }
         .onChange(of: draft) { refreshPreview() }
-        .onDisappear { persistDraftIfEdited() }
+        .onDisappear { _ = persistDraftIfEdited() }
     }
 
     private var header: some View {
@@ -380,8 +380,7 @@ struct ShotReferenceSheetEditor: View {
             }
             Spacer()
             Button("Done") {
-                persistDraftIfEdited()
-                dismiss()
+                if persistDraftIfEdited() { dismiss() }
             }
             Button(storedSheet?.approved == nil ? "Approve sheet" : "Approve updated sheet") {
                 approveCurrentDraft()
@@ -416,14 +415,17 @@ private extension ShotReferenceSheetEditor {
         }
     }
 
-    func persistDraftIfEdited() {
-        guard canEdit, let baseline = persistedDraft, draft != baseline else { return }
+    func persistDraftIfEdited() -> Bool {
+        guard canEdit, let baseline = persistedDraft, draft != baseline else { return true }
         do {
             let saved = try project.saveReferenceSheetDraft(draft, sceneID: scene.id, shotID: shot.id)
             storedSheet = saved
             persistedDraft = draft
+            actionError = nil
+            return true
         } catch {
             actionError = StudioSession.describe(error)
+            return false
         }
     }
 
