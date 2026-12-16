@@ -225,7 +225,12 @@ public enum Joint: String, Codable, CodingKeyRepresentable, Sendable, CaseIterab
 public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var id: ShotID
     public var name: String
-    public var frameCount: Int // on the grid
+    public var frameCount: Int {
+        didSet { authoredFrameCount = nil }
+    }
+
+    /// Keep the director's length across grid conversions until the next duration edit.
+    var authoredFrameCount: Int?
     /// A missing model denotes an H3 shot. The production default only applies at creation.
     public var renderModel: ShotRenderModel?
     public var model: ShotRenderModel {
@@ -233,8 +238,15 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     }
 
     public mutating func setRenderModel(_ choice: ShotRenderModel) {
+        guard choice != model else { return }
+        let authored = authoredFrameCount ?? frameCount
         renderModel = choice == .h3 ? nil : choice
-        resize(frames: frameCount)
+        // A guide needs a frame after it, and a trim must end before the take.
+        // Either can also have been added while using the other model.
+        let minimum = max((guideFrames.max() ?? 0) + 2, (editFrameCount ?? 0) + 1)
+        let snapped = choice.snap(max(authored, minimum))
+        resize(frames: snapped < minimum ? snapped + choice.step : snapped)
+        authoredFrameCount = frameCount == authored ? nil : authored
     }
 
     public mutating func resize(frames: Int) {

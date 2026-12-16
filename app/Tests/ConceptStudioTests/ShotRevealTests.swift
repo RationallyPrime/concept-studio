@@ -356,6 +356,15 @@ extension CockpitComfyClientTests {
         #expect(Set(results.compactMap { $0.reveal?.selected }) == selection)
         #expect(try delivered.edit(for: f.scene.id) == f.edit)
         #expect(session.compute.jobs.records.map(\.state) == [.done, .done])
+        // Each take reviews against its own frozen pose movie and cues, not the scene's one staging.
+        for take in results {
+            let rehearsal = try await delivered.rehearsal(
+                for: take, scene: f.scene, shot: f.shot, temporary: root.appendingPathComponent("unused")
+            )
+            #expect(rehearsal.source == .submitted && rehearsal.media.frameCount == f.shot.frameCount)
+            #expect(try guides.contains { try $0.digest == RunArtifacts.sha256(of: rehearsal.url) })
+            #expect(rehearsal.cues == take.cues && !rehearsal.cues.isEmpty)
+        }
     }
 
     private func deliver(

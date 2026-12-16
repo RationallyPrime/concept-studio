@@ -43,3 +43,10 @@ target "render-serverless" {
   contexts = { render-runtime = "target:render-runtime" }
   tags = ["concept-studio-render-serverless:dev"]
 }
+
+target "ltx-serverless" {
+  dockerfile = "pod/images/Dockerfile.serverless-ltx"
+  args = { RENDER_IMAGE = "render-runtime" }
+  contexts = { render-runtime = "target:render-runtime" }
+  tags = ["concept-studio-ltx-serverless:dev"]
+}
