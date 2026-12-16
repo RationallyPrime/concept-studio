@@ -113,7 +113,7 @@ struct StudioPrompt: Identifiable {
     private static func stopMessage(_ work: RunningWork) -> String {
         if let notice = work.serverlessNotice, !work.hasRunningPod { return notice }
         guard work.hasRunningPod else {
-            return "Completed captions are saved. Work still in progress will be cancelled first."
+            return "Finished work is saved. Work still in progress will be cancelled first."
         }
         let price = work.hourlyRate.map { "It costs \(StudioMoney.format($0)) per hour" } ?? "It is still billing"
         let spend = work.spendIncludesReserve
@@ -275,7 +275,8 @@ extension StudioSession {
         var decision = StudioCloseDecision.stop(discardingPendingResult: false)
         if gpu.hasRunningPod || compute
             .hasRecoveryWork || (compute.isStarting && h3CloseIdentity == nil) || busy || editing || chatGPT
-            .isBusy || openRouter.isBusy || gpu.isBusy || (!demoMode && compute.hasServerlessWork) {
+            .isBusy || openRouter.isBusy || huggingFace.isBusy || gpu
+            .isBusy || (!demoMode && compute.hasServerlessWork) {
             switch await ask(.stopWork(runningWork(for: purpose))) {
             case .confirm: break
             case .alternate: decision = .keepRunning
