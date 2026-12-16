@@ -55,10 +55,14 @@ struct RehearsalKeyTests {
         let client = try ImageModelClient(
             keys: StaticKeyStore([.openai: "fixture"]), transport: Reply(png: painted(shot.canvas.pixelSize))
         )
-        let picture = try await client.generate(recipe, inputs: [PictureInput(name: "Blockout", png: rehearsal)])
+        var picture = try await client.generate(recipe, inputs: [PictureInput(name: "Blockout", png: rehearsal)])
         let staging = try #require(store.staging(of: shot.id, last: false))
+        picture.receipt.staging = staging
         var plan = ShotPlan(writtenShot: "Ada stops stirring.")
-        try plan.setSource(project.keepFramePicture(picture, staging: staging), for: .first)
+        try plan.setSource(
+            picture.withFile { try project.importFramePicture($0, receipt: picture.receipt) },
+            for: .first
+        )
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
 
         let reopened = try ProductionProject.open(at: root)
@@ -104,30 +108,56 @@ struct RehearsalKeyTests {
         #expect(stale())
     }
 
-    @Test func theSheetShowsBothPicturesAndTheCautionAndClosingItKeepsNothing() async throws {
+    /// Each attempt keeps the base and the rehearsal it was really made from, whatever the list on the left says now.
+    @Test func eachAttemptKeepsItsOwnBaseAndStaging() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         let session = makeTestSession(
             preferences: preferences.defaults, secrets: MemorySecretStore(["openai": "fixture"])
         )
-        var kept = 0
+        let staging = PictureReceipt.Staging(last: false, digest: "rehearsal")
+        var blockout = try PictureSource(png: painted(.init(width: 90, height: 160)), name: "Blockout")
+        blockout.staging = staging
+        var kept: [PictureReceipt.Staging?] = []
         let view = try PictureSheet(
-            session: session, purpose: .first, destination: "first frame",
-            inputs: [PictureSource(png: painted(.init(width: 90, height: 160)), name: "Blockout")],
-            aspect: 9.0 / 16, caution: { "The staging has changed since this picture was made." },
-            transport: Reply(png: painted(.init(width: 90, height: 160))), keep: { _ in kept += 1 }
+            session: session, purpose: .first, destination: "first frame", inputs: [blockout], aspect: 9.0 / 16,
+            caution: { $0.receipt.staging == staging ? "Made from the rehearsal." : nil },
+            transport: Reply(png: painted(.init(width: 90, height: 160))),
+            keep: { kept.append($0.receipt.staging) }
         )
         let controls = ShotControls(content: view)
         defer { controls.close() }
-        #expect(!controls.containsText("The staging has changed"))
-        try await controls.write("Dusk", in: "Picture direction")
-        try await waitUntil { controls.find("Generate with OpenAI", control: true)?.isAccessibilityEnabled?() == true }
-        try await controls.press("Generate with OpenAI")
-        try await controls.requireText("Base")
+        func generate(_ title: String, direction: String) async throws {
+            try await controls.write(direction, in: "Picture direction")
+            try await waitUntil { controls.find(title, control: true)?.isAccessibilityEnabled?() == true }
+            try await controls.press(title)
+        }
+        #expect(!controls.containsText("Made from the rehearsal."))
+        try await generate("Generate with OpenAI", direction: "Dusk")
+        try await controls.requireText("Made from the rehearsal.")
         try await controls.requireText("Result")
-        try await controls.requireText("The staging has changed since this picture was made.")
-        #expect(kept == 0)
+        #expect(kept.isEmpty)
+
+        // The second attempt is made from words alone.
+        try await controls.press("Remove")
+        try await controls.press("Generate again with OpenAI")
+        try await waitUntil { controls.find("Picture 2", control: true) != nil }
+        try await waitUntil { !controls.containsText("Made from the rehearsal.") }
+        #expect(!controls.containsText("Result"))
+        try await controls.press("Keep in first frame")
+        #expect(kept == [nil])
+
+        // The first still shows its own base, and a picture made from it keeps the rehearsal.
+        try await controls.press("Picture 1")
+        try await controls.requireText("Made from the rehearsal.")
+        try await controls.requireText("Result")
+        try await controls.press("Use as base")
+        try await generate("Generate again with OpenAI", direction: "Warmer")
+        try await waitUntil { controls.find("Picture 3", control: true) != nil }
+        try await controls.requireText("Made from the rehearsal.")
+        try await controls.press("Keep in first frame")
+        #expect(kept == [nil, staging])
     }
 
     @Test func theStartingShapeFollowsTheShot() {

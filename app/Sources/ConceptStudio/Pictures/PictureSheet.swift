@@ -8,7 +8,7 @@ struct PictureSheet: View {
     let purpose: PicturePurpose
     let destination: String
     let aspect: Double?
-    let caution: @MainActor () -> String?
+    let caution: @MainActor (GeneratedPicture) -> String?
     let keep: (GeneratedPicture) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var recipe = PictureRecipe(model: .sunburst)
@@ -32,6 +32,8 @@ struct PictureSheet: View {
         }
 
         let result: GeneratedPicture
+        /// The first picture sent for this attempt. The list on the left can change afterwards.
+        let base: Data?
         var kept = false
     }
 
@@ -41,7 +43,7 @@ struct PictureSheet: View {
         destination: String,
         inputs: [PictureSource],
         aspect: Double? = nil,
-        caution: @escaping @MainActor () -> String? = { nil },
+        caution: @escaping @MainActor (GeneratedPicture) -> String? = { _ in nil },
         transport: any HTTPTransport = URLSessionTransport(),
         keep: @escaping (GeneratedPicture) throws -> Void
     ) {
@@ -278,10 +280,10 @@ struct PictureSheet: View {
 
     private var gallery: some View {
         VStack(spacing: 10) {
-            if comparing, preview == nil, let chosen, let base = sources.first,
+            if comparing, preview == nil, let chosen, let base = chosen.base.flatMap(NSImage.init(data:)),
                let image = NSImage(data: chosen.result.png) {
                 HStack(alignment: .top, spacing: 12) {
-                    compared("Base") { thumbnail(base) }
+                    compared("Base") { Image(nsImage: base).resizable().scaledToFit() }
                     compared("Result") { Image(nsImage: image).resizable().scaledToFit() }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let bytes = preview ?? chosen?.result.png ?? sources.first?.data,
@@ -299,7 +301,7 @@ struct PictureSheet: View {
             if !attempts.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
-                        ForEach(attempts) { item in
+                        ForEach(Array(attempts.enumerated()), id: \.element.id) { index, item in
                             if let image = NSImage(data: item.result.png) {
                                 Button(action: { selection = item.id }, label: {
                                     Image(nsImage: image).resizable().scaledToFit().frame(width: 65, height: 70)
@@ -309,13 +311,13 @@ struct PictureSheet: View {
                                         .overlay(alignment: .topTrailing) {
                                             if item.kept { Image(systemName: "checkmark.circle.fill") }
                                         }
-                                }).buttonStyle(.plain)
+                                }).buttonStyle(.plain).accessibilityLabel("Picture \(index + 1)")
                             }
                         }
                     }.padding(2)
                 }.frame(height: 80)
             }
-            if chosen != nil, preview == nil, let caution = caution() {
+            if let chosen, preview == nil, let caution = caution(chosen.result) {
                 Label(caution, systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(InstantPrint.attentionText)
             }
@@ -326,11 +328,13 @@ struct PictureSheet: View {
                     if let dollars = receipt.estimatedUSD { Text("≈ $\(dollars, specifier: "%.3f") USD") }
                 }.font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    if !sources.isEmpty {
+                    if chosen.base != nil {
                         Toggle("Compare with base", isOn: $comparing)
                     }
                     Button("Use as base") {
-                        sources = [PictureSource(png: chosen.result.png, name: chosen.result.filename)]
+                        var base = PictureSource(png: chosen.result.png, name: chosen.result.filename)
+                        base.staging = chosen.result.receipt.staging
+                        sources = [base]
                         markup = nil; priorPrompt = nil; recipe.prompt = ""; selection = nil
                     }
                     if !chosen.kept {
@@ -393,11 +397,12 @@ struct PictureSheet: View {
             let files = sources
             let inputs = try await Task.detached(priority: .userInitiated) { try files.map { try $0.input() }}.value
             session.preferences.set(recipe.model.rawValue, forKey: purpose.preference)
-            let result = try await client.generate(recipe, inputs: inputs, markup: markup) { data in
+            var result = try await client.generate(recipe, inputs: inputs, markup: markup) { data in
                 await MainActor.run { preview = data }
             }
             try Task.checkCancellation()
-            let item = Candidate(result: result)
+            result.receipt.staging = files.lazy.compactMap(\.staging).first
+            let item = Candidate(result: result, base: inputs.first?.png)
             attempts.append(item)
             selection = item.id
         }

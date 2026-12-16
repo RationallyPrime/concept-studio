@@ -22,8 +22,8 @@ struct PictureAction: View {
     /// Width over height of the frame the picture will fill.
     var aspect: Double?
     var base: @MainActor () async throws -> PictureSource? = { nil }
-    /// What to check before keeping the result, when the base has changed since the sheet opened.
-    var caution: @MainActor () -> String? = { nil }
+    /// What to check before keeping a result.
+    var caution: @MainActor (GeneratedPicture) -> String? = { _ in nil }
     let keep: (GeneratedPicture) throws -> Void
     @State private var start: PictureStart?
     @State private var loading = false

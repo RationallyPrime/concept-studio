@@ -15,8 +15,6 @@ struct ShotStagingStep: View {
     let editBlocking: () -> Void
     @State private var selected = ShotFrameEndpoint.first
     @State private var directing = false
-    /// The rehearsal frame behind the picture being made.
-    @State private var styling: PictureReceipt.Staging?
 
     private var hasBlocking: Bool {
         shot.hasBlocking(in: scene)
@@ -135,27 +133,29 @@ struct ShotStagingStep: View {
             aspect: shot.canvas.aspect,
             base: {
                 let source = plan.source(for: base)
-                styling = source == .blockout ? store.staging(of: shot.id, last: base == .last)
-                    : project.frameStaging(source)
+                var picture: PictureSource
                 if source == .blockout {
+                    let staging = store.staging(of: shot.id, last: base == .last)
                     let image = try await store.pictureGuide(
                         shot: shot,
                         directory: project.directory,
                         last: base == .last
                     )
-                    return try PictureSource(png: MediaEditor.png(image), name: "Blockout")
-                }
-                if let current = try await project.externalFrame(source, scene: scene, shot: shot) {
-                    return try PictureSource(png: MediaEditor.png(current.image), name: base.rawValue)
-                }
-                return nil
-            }, caution: {
-                store.stagingChanged(since: styling, shotID: shot.id) ? Self.stagingMoved : nil
+                    picture = try PictureSource(png: MediaEditor.png(image), name: "Blockout")
+                    picture.staging = staging
+                } else if let current = try await project.externalFrame(source, scene: scene, shot: shot) {
+                    picture = try PictureSource(png: MediaEditor.png(current.image), name: base.rawValue)
+                    picture.staging = project.frameStaging(source)
+                } else { return nil }
+                return picture
+            }, caution: { result in
+                store.stagingChanged(since: result.receipt.staging, shotID: shot.id) ? Self.stagingMoved : nil
             }, keep: { result in
                 guard !store.isReadOnly, session.production?.id == project.id else {
                     throw StudioError.message("Reopen this shot to set its frame.")
                 }
-                try plan.setSource(project.keepFramePicture(result, staging: styling), for: endpoint)
+                let picture = try result.withFile { try project.importFramePicture($0, receipt: result.receipt) }
+                plan.setSource(picture, for: endpoint)
             }
         )
     }

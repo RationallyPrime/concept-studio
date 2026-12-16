@@ -135,7 +135,7 @@ public struct PictureReceipt: Codable, Sendable {
 public struct GeneratedPicture: Sendable, Identifiable {
     public let id = UUID()
     public let png: Data
-    public let receipt: PictureReceipt
+    public var receipt: PictureReceipt
 }
 
 public struct ImageModelClient: Sendable {
