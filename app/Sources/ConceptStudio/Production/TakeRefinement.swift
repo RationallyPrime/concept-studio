@@ -2,12 +2,29 @@ import ConceptCore
 import Foundation
 
 extension TakeRecord {
+    // Set this to the reviewed image digest with the new archive check after the matched H15 runs.
+    static let cleanRefinementImage: String? = nil
+    static let needsCleanWorker = "Refinement without the speed adapter needs a verified H3 worker."
+
+    var hasSpeedAdapter: Bool {
+        let speed = H3CockpitGraph.Draft(request.graph)
+        guard let file = speed.input("49", "preset.lora")?.stringValue else { return false }
+        return !file.isEmpty && file != "None" && speed.input("49", "preset.strength")?.doubleValue != 0
+    }
+
+    func checkRefinementWorker() throws {
+        if refineWithoutSpeed == true, !isRefinement || Self.cleanRefinementImage != H3VideoVariant.renderImage {
+            throw StudioError.message(Self.needsCleanWorker)
+        }
+    }
+
     var isRefinement: Bool {
         origin == "refine"
     }
 
     var displayRecipe: String {
-        isRefinement ? "H3 latent refinement" : request.recipeID.title
+        if refineWithoutSpeed == true { return "H3 refinement without speed adapter" }
+        return isRefinement ? "H3 latent refinement" : request.recipeID.title
     }
 
     var refinementSourceDigest: String? {
@@ -19,7 +36,9 @@ extension TakeRecord {
 extension ProductionProject {
     /// A new take, using the chosen movie's own engine, weights and saved diffusion state.
     /// No edits to the current choice, placements or parent receipt.
-    func freezeRefinement(sceneID: String, shotID: String, takeID: UUID) throws -> TakeRecord {
+    func freezeRefinement(
+        sceneID: String, shotID: String, takeID: UUID, withoutSpeed: Bool = false
+    ) throws -> TakeRecord {
         try requireChosenTake(takeID, shotID: shotID, sceneID: sceneID)
         let parent = try take(sceneID: sceneID, shotID: shotID, id: takeID)
         let latents = parent.outputs.filter { $0.role == .latent }
@@ -29,6 +48,9 @@ extension ProductionProject {
               let media = movie.media, media.covers(request: parent.request),
               latents.count == 1, let latent = latents.first, latent.format == "h3latent" else {
             throw StudioError.message("Choose a completed H3 take with its original movie and saved latent.")
+        }
+        if withoutSpeed, !parent.hasSpeedAdapter {
+            throw StudioError.message("This take has no active speed adapter to remove.")
         }
         let variant = try parent.serverlessVariant
         guard parent.execution.modelRevisions?[H3VideoVariant.repo] == variant.revision,
@@ -50,9 +72,10 @@ extension ProductionProject {
         ))
         var child = try TakeRecord(
             takeID: UUID(), shotID: shotID, sceneRevision: parent.sceneRevision,
-            request: parent.request.refinement(latent: latent), inputs: inputs
+            request: parent.request.refinement(latent: latent, withoutSpeed: withoutSpeed), inputs: inputs
         )
         child.origin = "refine"
+        if withoutSpeed { child.refineWithoutSpeed = true }
         child.refinementSourceCanvas = .init(width: media.width, height: media.height)
         child.parentTakeID = parent.id
         child.execution.hubFiles = parent.execution.hubFiles
@@ -61,8 +84,8 @@ extension ProductionProject {
     }
 }
 
-private extension TakeRequest {
-    func refinement(latent: TakeOutput) throws -> Self {
+extension TakeRequest {
+    func refinement(latent: TakeOutput, withoutSpeed: Bool) throws -> Self {
         let template = try H3CockpitGraph.bundled()
         var result = self
         result.stage = .enhanceOnly
@@ -97,6 +120,17 @@ private extension TakeRequest {
                 throw StudioError.message("Restore the original H3 engine settings to refine this take.")
             }
             draft.nodes[id] = node
+        }
+        if withoutSpeed {
+            // Custom is the only accelerated recipe whose LoRA menu admits None.
+            // The unchanged generation fields describe the parent. Enhance consumes only the refine schedule.
+            draft.set("49", "preset", .string("Custom"))
+            draft.set("49", "preset.lora", .string("None"))
+            draft.set("49", "preset.sigmas", .string(""))
+            draft.set("49", "preset.refine_steps", .int(8))
+            draft.set("49", "preset.refine_sampler", .string("euler"))
+            draft.set("49", "preset.refine_scheduler", .string("simple"))
+            draft.set("49", "preset.refine_denoise", .double(0.25))
         }
         guard let denoise = draft.value(ShotPlan.refineDenoise)?.doubleValue, denoise > 0, denoise <= 1 else {
             throw StudioError.message("Choose an H3 take with refinement denoise above zero and at most one.")

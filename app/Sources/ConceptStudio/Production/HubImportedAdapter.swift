@@ -1,5 +1,6 @@
 import ConceptCore
 import Foundation
+import PrevisCore
 import ShotsMedia
 
 enum H3VideoVariant: String, Codable, CaseIterable, Identifiable {
@@ -18,10 +19,65 @@ enum H3VideoVariant: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum HubAdapterVariant: String, Codable, CaseIterable, Identifiable, Sendable {
+    case fl2va
+    case ref2va
+    case ltx25 = "ltx-2.5"
+
+    var id: Self {
+        self
+    }
+
+    var title: String {
+        switch self {
+        case .fl2va: "FL2VA"
+        case .ref2va: "Ref2VA"
+        case .ltx25: "LTX-2.5"
+        }
+    }
+
+    var displayLabel: String {
+        switch self {
+        case .fl2va: "H3 video · FL2VA"
+        case .ref2va: "H3 video · Ref2VA"
+        case .ltx25: "LTX-2.5 identity"
+        }
+    }
+
+    var renderModel: ShotRenderModel {
+        self == .ltx25 ? .ltx25 : .h3
+    }
+
+    var h3Variant: H3VideoVariant? {
+        switch self {
+        case .fl2va: .fl2va
+        case .ref2va: .ref2va
+        case .ltx25: nil
+        }
+    }
+
+    init(h3Variant: H3VideoVariant) {
+        self = h3Variant == .fl2va ? .fl2va : .ref2va
+    }
+
+    static func choices(for model: ShotRenderModel?) -> [Self] {
+        switch model {
+        case .h3: [.fl2va, .ref2va]
+        case .ltx25: [.ltx25]
+        case nil: allCases
+        }
+    }
+}
+
 struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
+    struct Inspection: Equatable, Sendable {
+        let model: ShotRenderModel
+        let variant: HubAdapterVariant?
+    }
+
     let id: UUID
     let source: HubArtifactOrigin
-    let variant: H3VideoVariant
+    let variant: HubAdapterVariant
     let trigger: String
 
     var name: String {
@@ -32,43 +88,108 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         ".conceptstudio/adapters/\(id.uuidString)/\(name)"
     }
 
-    static func inspect(_ file: URL, metadata: [JSONValue]) throws -> H3VideoVariant? {
+    var renderModel: ShotRenderModel {
+        variant.renderModel
+    }
+
+    var h3Variant: H3VideoVariant? {
+        variant.h3Variant
+    }
+
+    func isCompatible(with model: ShotRenderModel) -> Bool {
+        variant.renderModel == model
+    }
+
+    static func inspect(_ file: URL, metadata: [JSONValue]) throws -> HubAdapterVariant? {
+        try inspectAdapter(file, metadata: metadata, sourceRepo: nil, sourcePath: nil).variant
+    }
+
+    static func inspectAdapter(
+        _ file: URL,
+        metadata: [JSONValue],
+        sourceRepo: String? = nil,
+        sourcePath: String? = nil
+    ) throws -> Inspection {
         let header = try SafetensorsHeader.read(at: file)
         var evidence = metadata.flatMap(modelValues)
-        evidence += modelValues(.object(JSONObject(header.metadata.map { ($0.key, .string($0.value)) })))
-        let normalized = evidence.map { value in
-            value.lowercased().replacingOccurrences(of: "-", with: "_").replacingOccurrences(of: " ", with: "_")
-        }
+        evidence += modelValues(headerJSON(header.metadata))
+        let normalized = evidence.map(Self.normalizeToken)
+
         if normalized.contains(where: {
             $0.replacingOccurrences(of: "_", with: "").contains("h3image")
                 || ["image", "image_only", "text_to_image", "image_to_image"].contains($0)
         }) {
-            throw StudioError.message("This adapter targets H3 Image. Choose an H3 video adapter.")
+            throw StudioError.message("This adapter targets H3 Image. Choose an H3 video or LTX-2.5 identity adapter.")
+        }
+        if normalized.contains(where: Self.isOlderLTXValue) {
+            throw StudioError.message(
+                "This adapter targets an older LTX model version instead of LTX-2.5. "
+                    + "Choose an LTX-2.5 identity adapter or an H3 video adapter."
+            )
         }
         if normalized.contains(where: { value in
-            ["stable_diffusion", "sdxl", "flux", "wan2", "wan_2", "ltx", "qwen_image", "z_image"]
-                .contains(where: value.contains)
+            [
+                "stable_diffusion", "sdxl", "sd_1_5", "sd15", "sd3", "flux",
+                "wan2", "wan_2", "qwen_image", "z_image", "krea", "hunyuan", "mochi", "cogvideo", "cosmos",
+            ].contains(where: value.contains)
         }) {
-            throw StudioError
-                .message("The adapter's model metadata identifies a different model family. Choose H3 video.")
+            throw StudioError.message(
+                "The adapter's model metadata identifies an unsupported model family. "
+                    + "Choose an H3 video or LTX-2.5 identity adapter."
+            )
         }
-        try validateWeights(header)
-        var variants = Set<H3VideoVariant>()
+
+        let mentionsLTX25 = normalized.contains(where: Self.isLTX25Value)
+        let mentionsH3 = normalized.contains(where: Self.isH3VideoValue)
+        var h3Variants = Set<H3VideoVariant>()
         for value in normalized + header.tensorNames.map({ $0.lowercased() }) {
-            if value.contains("fl2va") { variants.insert(.fl2va) }
-            if value.contains("ref2va") || value.contains("transformer_ref") { variants.insert(.ref2va) }
+            if value.contains("fl2va") { h3Variants.insert(.fl2va) }
+            if value.contains("ref2va") || value.contains("transformer_ref") { h3Variants.insert(.ref2va) }
         }
-        return variants.count == 1 ? variants.first : nil
+
+        let hasLTXKeys = hasLTX25WeightKeys(header)
+        let hasH3Keys = hasH3WeightKeys(header)
+        if hasLTXKeys, hasH3Keys {
+            throw StudioError.message("This file mixes H3 and LTX-2.5 LoRA targets and cannot be loaded.")
+        }
+        if hasLTXKeys {
+            guard !mentionsH3, h3Variants.isEmpty else {
+                throw StudioError.message(
+                    "The adapter's model metadata identifies H3, which conflicts with its LTX-2.5 weights."
+                )
+            }
+            try rejectConditioningOnlyLTXAdapter(
+                header: header, metadata: metadata, sourceRepo: sourceRepo, sourcePath: sourcePath
+            )
+            try validateLTX25Weights(header)
+            return Inspection(model: .ltx25, variant: mentionsLTX25 ? .ltx25 : nil)
+        }
+
+        guard !mentionsLTX25 else {
+            throw StudioError.message(
+                "The adapter's model metadata identifies LTX-2.5, which conflicts with its weights."
+            )
+        }
+        try validateH3Weights(header)
+        let detected = h3Variants.count == 1 ? h3Variants.first.map(HubAdapterVariant.init(h3Variant:)) : nil
+        return Inspection(model: .h3, variant: detected)
     }
 
-    private static func modelValues(_ value: JSONValue) -> [String] {
+    static func normalizeToken(_ value: String) -> String {
+        value.lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: " ", with: "_")
+            .replacingOccurrences(of: "/", with: "_")
+    }
+
+    static func modelValues(_ value: JSONValue) -> [String] {
         if let elements = value.arrayValue { return elements.flatMap(modelValues) }
         guard let object = value.objectValue else { return [] }
         let fields: Set = [
             "base_model", "base_model_name_or_path", "model_family", "model_type", "model_variant", "partition",
             "variant", "arch", "ss_base_model_version", "ss_sd_model_name", "modelspec.architecture", "name_or_path",
             "pipeline_tag",
-            "model_name", "checkpoint", "model", "target_model",
+            "model_name", "checkpoint", "model", "target_model", "model_path",
         ]
         return object.pairs.flatMap { key, child in
             if fields.contains(key.lowercased()) {
@@ -79,7 +200,15 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    private static func validateWeights(_ header: SafetensorsHeader.Parsed) throws {
+    private static func hasH3WeightKeys(_ header: SafetensorsHeader.Parsed) -> Bool {
+        header.tensorNames.contains { key in
+            guard let root = stripLoRASuffix(key) else { return false }
+            return renderWeightNames[root] != nil
+        }
+    }
+
+    /// Separate H3 pruned-width validator (including the 8-wide AdaLN check). Never shared with LTX-2.5.
+    private static func validateH3Weights(_ header: SafetensorsHeader.Parsed) throws {
         let weights = header.tensorShapes
         var checked = Set<String>()
         var targets = Set<String>()
@@ -92,7 +221,7 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
                   input[0] > 0, output[1] == input[0] else {
                 throw StudioError.message("The adapter has a missing or incompatible LoRA weight pair for \(root).")
             }
-            try validateShape([output[0], input[1]], expected: target.shape, root: root)
+            try validateH3Shape([output[0], input[1]], expected: target.shape, root: root)
             guard targets.insert(target.name).inserted else {
                 throw StudioError.message("The adapter contains multiple LoRA updates for \(target.name).")
             }
@@ -106,13 +235,13 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
                 throw StudioError.message("This adapter contains an unsupported LoRA tensor (\(key)).")
             }
             let root = String(key.dropLast(".diff".count))
-            try validateShape(shape, expected: prunedTarget(root).shape, root: root)
+            try validateH3Shape(shape, expected: prunedTarget(root).shape, root: root)
         }
         guard !targets.isEmpty else { throw StudioError.message("This file has no supported H3 LoRA weight pairs.") }
     }
 
     /// These suffixes are accepted by the render pod's ComfyUI LoRA loader.
-    private static let pairSuffixes = [
+    static let pairSuffixes = [
         (input: ".lora_A.weight", output: ".lora_B.weight"),
         (input: ".lora_down.weight", output: ".lora_up.weight"),
         (input: "_lora.down.weight", output: "_lora.up.weight"),
@@ -122,7 +251,17 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         (input: ".lora_A.default.weight", output: ".lora_B.default.weight"),
     ]
 
-    private static func validateShape(_ shape: [Int], expected: [Int], root: String) throws {
+    static func stripLoRASuffix(_ key: String) -> String? {
+        for pair in pairSuffixes {
+            if key.hasSuffix(pair.input) { return String(key.dropLast(pair.input.count)) }
+            if key.hasSuffix(pair.output) { return String(key.dropLast(pair.output.count)) }
+        }
+        if key.hasSuffix(".diff") { return String(key.dropLast(".diff".count)) }
+        if key.hasSuffix(".alpha") { return String(key.dropLast(".alpha".count)) }
+        return nil
+    }
+
+    private static func validateH3Shape(_ shape: [Int], expected: [Int], root: String) throws {
         if expected.last == 8, shape.count == 2, shape[1] != 8 {
             throw StudioError.message(
                 "This adapter uses \(shape[1])-wide AdaLN weights. ConceptStudio's pruned H3 checkpoints require 8."

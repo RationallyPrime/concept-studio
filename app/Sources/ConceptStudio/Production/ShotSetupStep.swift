@@ -31,7 +31,8 @@ struct ShotSetupStep: View {
     private var importedTriggers: [String] {
         plan.routes.compactMap { route in
             guard route.method == .adapter, let id = route.importedAdapterID else { return nil }
-            return project.assets.first { $0.slug == route.slug }?.hubAdapters.first { $0.id == id }?.trigger
+            return project.assets.first { $0.slug == route.slug }?.hubAdapters
+                .first { $0.id == id && $0.isCompatible(with: shot.model) }?.trigger
         }.filter { !$0.isEmpty }
     }
 
@@ -362,8 +363,10 @@ struct ShotSetupStep: View {
             : rental.inventory?.offers.map(\.price) ?? []
         return ShotRenderEstimate.coldBasis(rates: rates, requestedCap: rental.spendingLimit)
     }
+}
 
-    private func aspectPicker(_ frame: ShotFrame) -> some View {
+private extension ShotSetupStep {
+    func aspectPicker(_ frame: ShotFrame) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text("Aspect Ratio").font(.callout.weight(.semibold))
@@ -404,7 +407,7 @@ struct ShotSetupStep: View {
         }
     }
 
-    private func numberField(
+    func numberField(
         _ title: String, unit: String, value: Binding<Double>, range: ClosedRange<Double>,
         step: Double, precision: FloatingPointFormatStyle<Double>.Configuration.Precision
     ) -> some View {
@@ -424,9 +427,7 @@ struct ShotSetupStep: View {
             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.separator) }
         }
     }
-}
 
-private extension ShotSetupStep {
     var productionPicker: some View {
         Picker("New shots", selection: Binding(
             get: { project.defaultRenderModel },
