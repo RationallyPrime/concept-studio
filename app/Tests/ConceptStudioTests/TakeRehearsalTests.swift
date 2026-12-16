@@ -78,7 +78,7 @@ struct TakeRehearsalTests {
         )
         var take = f.take(inputs: [input])
         take.cues = f.shot.cues(in: f.scene)
-        #expect(take.cues == [.init(frame: 12, label: "Ada · sit")])
+        #expect(take.cues == [.init(frame: 12, label: "Ada · sit", source: .arrival)])
 
         var (scene, shot) = (f.scene, f.shot)
         scene.revision += 3
@@ -131,7 +131,8 @@ struct TakeRehearsalTests {
         scene.blocking[0].tracks[0].marks[1].position = Vec3(2, 0, 0)
         let shot = scene.shots[0]
         #expect(shot.cues(in: scene) == [
-            .init(frame: 70, label: "Ada · leaves mark 1"), .init(frame: 72, label: "Ada · sit"),
+            .init(frame: 70, label: "Ada · leaves mark 1", source: .departure),
+            .init(frame: 72, label: "Ada · sit", source: .arrival),
         ])
         let evaluator = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: .bundled())
         func x(_ frame: Int) throws -> Double {
@@ -143,6 +144,69 @@ struct TakeRehearsalTests {
         scene.blocking[0].tracks[0].marks[1].time = 1e300
         scene.shots[0].camera.marks[0].time = -.infinity
         #expect(scene.shots[0].cues(in: scene).map(\.label) == ["Ada · leaves mark 1"])
+    }
+
+    /// Ada sits in view. Ben sits at the same moment, far behind the camera.
+    @Test(arguments: [BlockingGuide.pose, .layout])
+    func aMarkSaysWhetherTheGuideSentDrewThatPerson(guide: BlockingGuide) async throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        var scene = f.scene
+        var ben = scene.entities[0]
+        ben.id = "ben"
+        ben.name = "Ben"
+        ben.placement.position = Vec3(0, 0, 60)
+        scene.entities.append(ben)
+        var track = scene.blocking[0].tracks[0]
+        track.entityID = "ben"
+        for index in track.marks.indices {
+            track.marks[index].position = ben.placement.position
+        }
+        scene.blocking[0].tracks.append(track)
+        scene.shots[0].guideFrames = [5]
+        scene.shots[0].dialogue = [
+            .init(id: "in", speakerID: "ada", startFrame: 8, text: "Is the kettle on already, or shall I do it?"),
+            .init(id: "cut", speakerID: "ada", startFrame: 18, text: "Never mind."),
+        ]
+        let shot = scene.shots[0]
+        let cues = try shot.cues(in: scene, sending: guide, drawnFrom: scene, catalog: .bundled())
+        #expect(cues.filter { $0.source == .arrival }.map(\.drawn) == [true, false])
+
+        let name = guide == .pose ? "pose.mp4" : "layout.mp4"
+        let input = TakeInput(
+            role: "controlVideo", slot: "controlVideo", sourceID: "x/control/\(name)", digest: "", retainedPath: name
+        )
+        var take = f.take(inputs: [input])
+        take.request.beats = [.init(
+            text: "Ada says: “Is the kettle on\n already, or shall I do it?” She sits.", frameCount: 22
+        )]
+        take.execution.submittedAt = .now
+        func reach(_ label: String) throws -> String {
+            let cue = try #require(cues.first { $0.label.hasPrefix(label) })
+            return try #require(take.reach(of: cue))
+        }
+        #expect(take.sentGuide == guide)
+        #expect(try reach("Ada · sit").hasPrefix("drawn in"))
+        #expect(try reach("Ben · sit").hasPrefix("not drawn in"))
+        #expect(try reach("Guide").contains("No picture was sent"))
+        #expect(try reach("Ada · “Is the").contains("is in the prompt sent"))
+        #expect(try reach("Ada · “Never").contains("is not in the prompt sent"))
+
+        let clock = TakeReviewClock()
+        let movie = try await reel(flash: 12, frames: 22, in: f.root, "take.mp4")
+        clock.configure([movie], plannedFrames: 22)
+        defer { clock.pause() }
+        clock.check(cues.first { $0.label == "Ben · sit" })
+        let controls = ShotControls(content: TakeReviewTransport(
+            clock: clock, cues: cues, title: { _ in "Take 1" }, comparesRehearsal: false, sent: take
+        ))
+        defer { controls.close() }
+        try await controls.requireText("Ben · sit: " + reach("Ben · sit"))
+
+        // Without a guide the app claims nothing for the movement. An older take says nothing at all.
+        take.inputs = []
+        #expect(try reach("Ada · sit").contains("no moving guide was sent"))
+        #expect(take.reach(of: .init(frame: 12, label: "Ada · sit")) == nil)
     }
 
     @MainActor

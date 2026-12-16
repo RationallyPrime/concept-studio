@@ -87,7 +87,7 @@ extension ProductionProject {
         )
         take.setup = scene.pinnedBlocking(for: shot.id)
             .map { .init(shot: shot, blocking: $0, plan: plan, cast: cast) }
-        take.cues = shot.cues(in: scene)
+        take.cues = try shot.cues(in: scene, sending: take.sentGuide, drawnFrom: renderScene, catalog: catalog)
         take.execution.modelRevisions = revisions
         if let name = plan.runName, !name.isEmpty {
             take.runName = name

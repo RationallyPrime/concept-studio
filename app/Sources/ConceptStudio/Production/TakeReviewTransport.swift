@@ -7,8 +7,19 @@ struct TakeReviewTransport: View {
     let cues: [TakeCue]
     let title: (UUID?) -> String
     let comparesRehearsal: Bool
+    var sent: TakeRecord?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            controls
+            if let cue = clock.cue, let reach = sent?.reach(of: cue) {
+                Text("\(cue.label): \(reach)").font(.caption).foregroundStyle(InstantPrint.frameMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var controls: some View {
         HStack(spacing: 12) {
             Button { clock.toggle() } label: {
                 Image(systemName: clock.playing ? "pause.fill" : "play.fill")
