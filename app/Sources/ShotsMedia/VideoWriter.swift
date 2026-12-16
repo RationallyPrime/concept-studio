@@ -2,10 +2,13 @@ import AVFoundation
 import CoreVideo
 import PrevisCore
 
-/// Writes frame-exact H.264 MP4s: frame `i` is presented at exactly i/24 s, the file ends at N/24 s, and the
+/// Writes frame-exact H.264 MP4s, or ProRes for a movie that will be worked on again: frame `i` is presented at exactly
+/// i/24 s, the file ends at N/24 s, and the
 /// stream carries BT.709 tags. Buffers come from the writer's own IOSurface pool, so the renderer draws straight
 /// into what gets encoded. Lives on the main actor because the buffers never cross a task boundary.
 @MainActor final class VideoWriter {
+    enum Codec { case h264, proRes422HQ }
+
     let url: URL
     let size: PixelSize
     let frameCount: Int
@@ -13,7 +16,13 @@ import PrevisCore
     private let input: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
 
-    init(url: URL, size: PixelSize, frameCount: Int) throws {
+    init(
+        url: URL,
+        size: PixelSize,
+        frameCount: Int,
+        codec: Codec = .h264,
+        transfer: String = AVVideoTransferFunction_ITU_R_709_2
+    ) throws {
         guard size.width > 0, size.height > 0, size.width.isMultiple(of: 2), size.height.isMultiple(of: 2) else {
             throw ShotsMediaError(
                 "A video must have an even, positive width and height, not \(size.width) × \(size.height)."
@@ -23,26 +32,28 @@ import PrevisCore
         self.size = size
         self.frameCount = frameCount
         try? FileManager.default.removeItem(at: url)
-        writer = try AVAssetWriter(url: url, fileType: .mp4)
+        writer = try AVAssetWriter(url: url, fileType: codec == .h264 ? .mp4 : .mov)
         writer.movieTimeScale = 24000
-        let settings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+        var settings: [String: Any] = [
+            AVVideoCodecKey: codec == .h264 ? AVVideoCodecType.h264 : .proRes422HQ,
             AVVideoWidthKey: size.width,
             AVVideoHeightKey: size.height,
-            AVVideoCompressionPropertiesKey: [
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: transfer,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ],
+        ]
+        if codec == .h264 {
+            settings[AVVideoCompressionPropertiesKey] = [
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                 AVVideoExpectedSourceFrameRateKey: 24,
                 AVVideoMaxKeyFrameIntervalKey: 24,
                 AVVideoAllowFrameReorderingKey: false,
                 // About 0.25 bits per pixel: hard grey-box edges and skeleton lines stay clean.
                 AVVideoAverageBitRateKey: max(2_000_000, size.width * size.height * 6),
-            ],
-            AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-            ],
-        ]
+            ] as [String: Any]
+        }
         input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
         adaptor = AVAssetWriterInputPixelBufferAdaptor(
@@ -56,7 +67,7 @@ import PrevisCore
             ]
         )
         guard writer.canAdd(input) else {
-            throw ShotsMediaError("The video writer refused H.264 at \(size.width) × \(size.height).")
+            throw ShotsMediaError("The video writer refused this format at \(size.width) × \(size.height).")
         }
         writer.add(input)
         guard writer.startWriting() else {
@@ -118,10 +129,12 @@ import PrevisCore
         to url: URL,
         size: PixelSize,
         frameCount: Int,
+        codec: Codec = .h264,
+        transfer: String = AVVideoTransferFunction_ITU_R_709_2,
         progress: ((Int) -> Void)? = nil,
         draw: @MainActor (CVPixelBuffer, Int) async throws -> Void
     ) async throws {
-        let writer = try VideoWriter(url: url, size: size, frameCount: frameCount)
+        let writer = try VideoWriter(url: url, size: size, frameCount: frameCount, codec: codec, transfer: transfer)
         do {
             for index in 0 ..< frameCount {
                 try Task.checkCancellation()

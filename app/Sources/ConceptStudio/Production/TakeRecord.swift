@@ -173,6 +173,7 @@ struct TakeRecord: Codable, Identifiable {
     var refineWithoutSpeed: Bool?
     var repair: TakeRepair?
     var reveal: RevealChoice?
+    var recomposition: TakeRecomposition?
     /// The blocking's timed moments when this take was frozen.
     var cues: [TakeCue]?
     let jobID: UUID
@@ -262,11 +263,17 @@ extension ProductionProject {
         try write(take, in: folder)
     }
 
-    func publishNewTake(_ take: TakeRecord, sceneID: String) throws -> URL {
+    /// The receipt and any movie made here arrive together, so a half-made take is never listed.
+    func publishNewTake(_ take: TakeRecord, sceneID: String, movie: URL? = nil) throws -> URL {
         let folder = try attemptFolder(take, sceneID: sceneID)
         let stage = folder.deletingLastPathComponent().appendingPathComponent(".new-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: stage) }
         try write(take, in: stage)
+        if let movie {
+            let outputs = stage.appendingPathComponent("outputs")
+            try FileManager.default.createDirectory(at: outputs, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: movie, to: outputs.appendingPathComponent(movie.lastPathComponent))
+        }
         try FileManager.default.moveItem(at: stage, to: folder)
         return folder
     }

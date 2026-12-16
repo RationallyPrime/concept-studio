@@ -81,9 +81,9 @@ struct TakeReview: View {
                         }
                         repairPanel.disabled(readOnly || current?.request.renderModel == .ltx25)
                         if let current {
-                            RepairMaskButton(
+                            TakeMaskActions(
                                 session: session, project: project, sceneID: scene.id, take: current,
-                                takeName: title(target), marked: clock.marked, opening: clock.pause
+                                takeName: title(target), clock: clock, made: showNewSet
                             ).disabled(readOnly)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -322,13 +322,10 @@ struct TakeReview: View {
         do {
             chosen = try project.edit(for: scene.id).chosenTakeByShot[shot.id].flatMap(UUID.init(uuidString:))
         } catch { session.errorMessage = StudioSession.describe(error) }
-        if let selected = playable.first(where: { $0.id == selectedTakeID }), selected.isRefinement,
+        if let selected = playable.first(where: { $0.id == selectedTakeID }),
+           selected.isRefinement || selected.recomposition != nil,
            let parent = playable.first(where: { $0.id == selected.parentTakeID }) {
-            aID = parent.id
-            bID = selected.id
-            clock.selected = selected.id
-            rebuildPair()
-            return
+            return compare(parent.id, with: selected.id)
         }
         if let selected = takes.first(where: { $0.id == selectedTakeID }), let repair = selected.repair,
            let parent = playable.first(where: { $0.id == selected.parentTakeID }) {
@@ -369,6 +366,19 @@ struct TakeReview: View {
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
+    private func showNewSet(_ child: TakeRecord) {
+        refresh()
+        guard let parent = child.parentTakeID, playable.contains(where: { $0.id == child.id }) else { return }
+        compare(parent, with: child.id)
+    }
+
+    private func compare(_ parent: UUID, with child: UUID) {
+        aID = parent
+        bID = child
+        clock.selected = child
+        rebuildPair()
+    }
+
     private func compareRepair(_ child: TakeRecord) -> Bool {
         guard let repair = child.repair, let parent = reel(child.parentTakeID), let repaired = reel(child.id)
         else { return false }
@@ -384,12 +394,9 @@ struct TakeReview: View {
             else { return nil }
             return .init(id: Self.rehearsalID, url: rehearsal.url, timing: timing)
         }
-        guard let id, let take = playable.first(where: { $0.takeID == id }),
-              let output = take.playableOutput, let media = output.media,
-              let timing = TakeReviewTiming(media: media) else { return nil }
+        guard let id, let take = playable.first(where: { $0.takeID == id }) else { return nil }
         do {
-            let url = try project.reviewMovieURL(output, sceneID: scene.id, shotID: shot.id, takeID: id)
-            return .init(id: id, url: url, timing: timing, audioTracks: media.audioTracks)
+            return try project.reviewReel(for: take, sceneID: scene.id)
         } catch { session.errorMessage = StudioSession.describe(error); return nil }
     }
 
@@ -424,5 +431,15 @@ struct TakeReview: View {
                 bID = playable.first { $0.id != aID }?.id
             }
         }
+    }
+}
+
+private extension ProductionProject {
+    /// A take's delivered movie with its measured timing, ready to play. Nil when it was never measured.
+    func reviewReel(for take: TakeRecord, sceneID: SceneID) throws -> TakeReviewClock.Reel? {
+        guard let output = take.playableOutput, let media = output.media,
+              let timing = TakeReviewTiming(media: media) else { return nil }
+        let url = try reviewMovieURL(output, sceneID: sceneID, shotID: take.shotID, takeID: take.takeID)
+        return .init(id: take.takeID, url: url, timing: timing, audioTracks: media.audioTracks)
     }
 }

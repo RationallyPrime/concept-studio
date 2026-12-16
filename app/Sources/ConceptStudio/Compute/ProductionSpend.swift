@@ -97,7 +97,7 @@ struct ProductionSpend {
             repair.title
         } else if let promotion = take.pixelPromotion {
             promotion.title
-        } else if take.isRefinement {
+        } else if take.isRefinement || take.recomposition != nil {
             take.displayRecipe
         } else {
             take.origin == "replay" || take.parentTakeID != nil ? "Retry" : "Take"

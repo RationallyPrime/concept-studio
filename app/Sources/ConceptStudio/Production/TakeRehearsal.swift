@@ -96,10 +96,10 @@ struct TakeRehearsal {
 }
 
 extension ProductionProject {
-    /// The take that was rendered from the blocking. Repairs and refinements point back to it.
+    /// The take that was rendered from the blocking. Repairs, refinements and new sets point back to it.
     static func rehearsedTake(for take: TakeRecord, among takes: [TakeRecord]) -> TakeRecord {
         var current = take, seen: Set<UUID> = [take.id]
-        while ["repair", "refine"].contains(current.origin),
+        while ["repair", "refine", "recompose"].contains(current.origin),
               let parent = takes.first(where: { $0.id == current.parentTakeID }), seen.insert(parent.id).inserted {
             current = parent
         }

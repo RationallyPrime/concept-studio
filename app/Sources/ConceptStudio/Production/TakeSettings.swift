@@ -22,9 +22,9 @@ struct TakeDraft {
 }
 
 extension TakeRecord {
-    /// Repairs and refinements change a finished movie. They were never set up as a shot.
+    /// Repairs, refinements and new sets change a finished movie. They were never set up as a shot.
     var canReuseSettings: Bool {
-        repair == nil && !isRefinement && finish == nil
+        repair == nil && !isRefinement && finish == nil && recomposition == nil
     }
 }
 

@@ -163,6 +163,10 @@ private extension SceneDeliveryProvenanceResolver {
         if take.repair?.operation == .dialogue {
             return EngineAttribution(id: nil, displayName: "Audio repair", variant: "Repair dialogue line")
         }
+        // The parent take carries the model and its terms.
+        if take.recomposition != nil {
+            return EngineAttribution(id: nil, displayName: "Made on this Mac", variant: "New set")
+        }
         let model = take.request.renderModel ?? .h3
         let modelID = model.rawValue
         let row = ModelTable.shared.row(id: modelID)
@@ -455,10 +459,11 @@ private extension SceneDeliveryProvenanceResolver {
             )
             return true
         }
-        if input.role == "mask", take.repair?.operation == .region {
+        if input.role == "mask", take.repair?.operation == .region || take.recomposition != nil {
             appendReference(
                 role: input.role, slot: slotLabel, digest: input.digest, verified: true,
-                note: "Repair region mask", hubs: hubs, publishedRepo: input.publishedRepo, into: &trace
+                note: take.recomposition == nil ? "Repair region mask" : "Approved performance mask", hubs: hubs,
+                publishedRepo: input.publishedRepo, into: &trace
             )
             return true
         }

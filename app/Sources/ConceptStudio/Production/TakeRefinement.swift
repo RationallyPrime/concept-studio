@@ -23,6 +23,7 @@ extension TakeRecord {
     }
 
     var displayRecipe: String {
+        if let recomposition { return "New set · " + recomposition.setName }
         if ingredients != nil { return "LTX Ingredients" }
         if isLTXPixelPromotion { return "LTX Pixel 2× promotion" }
         if isLTXSingleStageDraft { return "LTX draft (single-stage)" }
