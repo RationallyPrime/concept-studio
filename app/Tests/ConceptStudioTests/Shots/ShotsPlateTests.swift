@@ -221,6 +221,46 @@ struct ShotsPlateTests {
         #expect(store.selection == .none)
     }
 
+    enum Interruption: CaseIterable { case escape, nudge, otherSelection }
+
+    /// The button is still down after the interruption, so the same drag goes on sending movement and a release.
+    @Test(arguments: Interruption.allCases)
+    func aCancelledFloorDragStaysCancelledUntilTheNextPress(_ interruption: Interruption) throws {
+        let store = try plateStore()
+        let frame = try #require(store.frame)
+        let box = try #require(StagingAnalysis.characters(in: frame).first { $0.entityID == woman }?.box)
+        func at(_ offset: Double) -> Point2 {
+            Point2(x: box.x + box.width / 2 + offset, y: box.y + box.height / 2)
+        }
+        var drag = ShotCameraFloorDrag()
+        let session = ViewportLiveSession()
+        drag.handle(.down, at: at(0), in: store)
+        drag.handle(.moved, at: at(0.1), in: store)
+        #expect(!store.preview.isEmpty)
+        func key(_ code: UInt16) {
+            #expect(ViewportKeyboard.handleKeyDown(
+                charactersIgnoringModifiers: nil, keyCode: code, modifiers: [], in: store, session: session
+            ))
+        }
+        switch interruption {
+        case .escape: key(ViewportKeyboard.escapeKeyCode)
+        case .nudge: key(ViewportKeyboard.rightArrowKeyCode)
+        case .otherSelection: store.selection = .none
+        }
+        let document = store.document
+        drag.handle(.moved, at: at(0.15), in: store)
+        #expect(store.preview.isEmpty)
+        drag.handle(.moved, at: at(0.2), in: store)
+        drag.handle(.up, at: at(0.2), in: store)
+        #expect(store.document == document && store.preview.isEmpty)
+
+        store.selection = .entities([woman])
+        drag.handle(.down, at: at(0), in: store)
+        drag.handle(.moved, at: at(0.1), in: store)
+        drag.handle(.up, at: at(0.1), in: store)
+        #expect(store.document != document)
+    }
+
     @Test func rowsOfADescriptionBecomeShotsInOneUndoStep() async throws {
         let store = try plateStore()
         let sceneID = try #require(store.currentSceneID)

@@ -130,6 +130,9 @@ enum PhotoImportName {
            Sources.imageSuffixes.contains("." + suffix) {
             return (data, suffix == "jpeg" ? "jpg" : suffix)
         }
+        if type == .heic || type == .heif {
+            return try (MediaEditor.orientedPNG(data), "png")
+        }
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
         else { throw StudioError.message("This photo could not be converted to JPEG.") }

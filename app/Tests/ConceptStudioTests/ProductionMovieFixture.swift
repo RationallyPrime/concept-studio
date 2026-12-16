@@ -61,6 +61,9 @@ enum ProductionMovieFixture {
             try copy(frames: frames, to: url)
         } else if dialogue {
             try copy("dialogue-\(frames)", ext: "mov", to: url)
+        } else if frames == 48 {
+            // A red garment moves right by 2 px a frame. A hand rests on it, and a blue figure crosses in front.
+            try copy("crossing-48", ext: "mp4", to: url)
         } else {
             try copyNumbered(first: frames == 9 ? 0 : 8, frames: frames, to: url)
         }

@@ -198,8 +198,10 @@ was denied, the browser links to System Settings. Because macOS 15's public Phot
 not expose People & Pets albums, **Use system Photos picker (includes People search)** remains one
 click away in the browser header and permission states whenever you want Apple's built-in People
 search or Limited-access selection without granting full library access.
-Apple Photos converts unsupported still formats, including HEIC, to JPEG for import.
-Finder folder imports convert HEIC and TIFF images to oriented PNG training targets. Matching `.txt` captions and
+When Photos supplies HEIC or HEIF, Studio makes the same upright PNG as Finder import.
+This avoids another round of JPEG compression and can take more disk space. Previous JPEG
+copies stay in the project. Importing the HEIC again adds the PNG separately. Other unsupported
+Photos formats still use JPEG. Finder also converts TIFF to PNG. Matching `.txt` captions and
 `.json` response records travel with their images, including through format conversion and
 filename changes. Captions imported from text show **Imported**; human-final records stay
 protected. Use Captioning's bulk protection action before a rerun to keep imported captions.
