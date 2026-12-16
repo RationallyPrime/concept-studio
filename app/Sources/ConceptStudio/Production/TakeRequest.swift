@@ -16,6 +16,7 @@ struct TakeRequest: Codable {
     let expectedFrameCount: Int
     var graph: JSONObject
     var renderModel: ShotRenderModel?
+    var ltxSingleStageDraft: Bool?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts]
     var routes: [ShotRoute] = []
     var guideFrames: [Int] = []
@@ -77,7 +78,7 @@ extension ShotPlan {
         inputs: [TakeInput],
         graph: H3CockpitGraph,
         wardrobe: [ShotWardrobe] = [],
-        writtenPrompts: [String]? = nil,
+        written: ShotPromptWriter.Written? = nil,
         referenceMap: ShotReferenceMap? = nil,
         windowTiming: ShotWindowTiming? = nil,
         refPackWindows: [TakeRefPackWindow]? = nil
@@ -87,10 +88,10 @@ extension ShotPlan {
         let recipe = recipe(for: shot)
         let lengths = try (windowTiming ?? promptTiming(for: shot)).beatFrames
         let compiled = manualPrompt(prompt, wardrobe: wardrobe)
-        guard recipe == .clip || writtenPrompts?.count == lengths.count else {
+        guard recipe == .clip || written?.prompts.count == lengths.count else {
             throw StudioError.message(ShotPromptWriter.longTakeFailure)
         }
-        let texts = writtenPrompts ?? [compiled.beat]
+        let texts = written?.prompts ?? [compiled.beat]
         let beats = zip(texts, lengths).map { TakeBeat(text: $0, frameCount: $1) }
         var effective = generationOverrides
         var active = renderBranches.intersection(Self.allowedBranches)
@@ -114,7 +115,9 @@ extension ShotPlan {
         }
         effective[.init(node: "35", input: "shots_json")] = .string(JSONValue.array(boxes).pythonDumps())
         let autoSections: [String]
-        if let referenceMap, !referenceMap.isEmpty {
+        if let clipSections = try clipSections(prompt, written: written?.sections ?? [:], references: referenceMap) {
+            autoSections = clipSections
+        } else if let referenceMap, !referenceMap.isEmpty {
             let derived = ShotPromptCompiler.sharedReferenceSections(for: referenceMap)
             if let summary = compiled.shared.first(where: { $0.hasPrefix("summary:") }), derived.count == 3 {
                 autoSections = [derived[0], summary, derived[2]]
@@ -175,12 +178,33 @@ extension ShotPlan {
         return additions + [body]
     }
 
+    private static let sharedKeys = ["subject_definitions", "summary", "retention_analysis"]
+
+    /// The reference sections a shot that edits or continues a clip still needs from the prompt model.
+    func unwrittenClipSections(_ prompt: ShotPrompt, references: ShotReferenceMap?) -> [String] {
+        guard references?.groups.contains(where: \.isSourceClip) == true else { return [] }
+        return Self.sharedKeys.filter { key in !prompt.sections.contains { $0.key == key && !$0.text.isBlank } }
+    }
+
+    /// The director's sections, completed by the prompt model's. The app has no wording of its own for these shots.
+    private func clipSections(
+        _ prompt: ShotPrompt, written: [String: String], references: ShotReferenceMap?
+    ) throws -> [String]? {
+        guard references?.groups.contains(where: \.isSourceClip) == true else { return nil }
+        return try Self.sharedKeys.map { key in
+            let own = prompt.sections.first { $0.key == key }?.text ?? ""
+            guard let text = [own, written[key] ?? ""].first(where: { !$0.isBlank }) else {
+                throw StudioError.message(ShotPromptWriter.clipFailure)
+            }
+            return "\(key): \(text)"
+        }
+    }
+
     private func manualPrompt(_ prompt: ShotPrompt, wardrobe: [ShotWardrobe]) -> (beat: String, shared: [String]) {
         func action(_ text: String) -> [String] {
             withCast(text, prompt: prompt, wardrobe: wardrobe)
         }
-        let sharedKeys = ["subject_definitions", "summary", "retention_analysis"]
-        let shared = prompt.sections.filter { sharedKeys.contains($0.key) }.map { "\($0.key): \($0.text)" }
+        let shared = prompt.sections.filter { Self.sharedKeys.contains($0.key) }.map { "\($0.key): \($0.text)" }
         if !shared.isEmpty, let detailed = prompt.sections.first(where: { $0.key == "detailed_description" }) {
             let detail = action(detailed.text).joined(separator: "\n")
             let audio = prompt.sections.filter { ["overall_soundscape", "non_diegetic_music"].contains($0.key) }
@@ -232,5 +256,21 @@ extension ShotPlan {
             overrides[.init(node: "41", input: "unet_name")] = .string(Self.referenceCheckpoint)
         }
         if !weights.isEmpty { overrides[CockpitLoRAValues.rows] = .array(weights) }
+    }
+}
+
+extension TakeRequest {
+    /// The frozen reference sections by key.
+    var referenceSections: [String: String] {
+        let text = controls["35.reference_sections"]?.stringValue ?? ""
+        let headings = text.matches(of: /(?m)^(subject_definitions|summary|retention_analysis):/)
+        let ends = headings.dropFirst().map(\.range.lowerBound) + [text.endIndex]
+        return Dictionary(zip(headings, ends).map { heading, end in
+            (
+                String(heading.output.1),
+                text[heading.range.upperBound ..< end]
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }) { first, _ in first }
     }
 }

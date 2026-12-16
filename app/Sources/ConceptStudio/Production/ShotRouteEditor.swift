@@ -29,6 +29,8 @@ struct ShotRouteEditor: View {
     let model: ShotRenderModel
     let outfits: [ProductionAsset]
     @Binding var wornOutfit: String?
+    /// The selected pack's clips as this shot will send them.
+    var clips: [ShotVideoReference] = []
     @State private var checkpoints: [String: [String]] = [:]
     @State private var builds: [ReferenceAssetRecord] = []
 
@@ -69,6 +71,7 @@ struct ShotRouteEditor: View {
                 Text("The name and asset description go into the shot prompt. Pictures stay in Cast & World.")
             case .refpack:
                 refPackPicker.disabled(model != .h3)
+                if model == .h3, asset?.role.usesClip == true { clipUse }
             case .adapter:
                 adapterSettings
             }
@@ -222,6 +225,18 @@ struct ShotRouteEditor: View {
                     Text("\(label) (\(record.totalTokensRefPack) tok)").tag(Optional(id))
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var clipUse: some View {
+        field("Clip", help: ShotStepHelp.clipUse, selection: Binding(
+            get: { route.videoUse ?? .movement }, set: { route.videoUse = $0 }
+        )) {
+            ForEach(ShotVideoReference.Use.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        ForEach(clips, id: \.label) { clip in
+            Text(clip.summary).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

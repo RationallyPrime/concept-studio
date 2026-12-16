@@ -47,7 +47,7 @@ struct LongTakeCoverageTests {
         let written = prompts
         let take = try await project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(),
-            writePrompts: { _ in written }, adapterFolder: { _ in throw CancellationError() }
+            writePrompts: { _ in .init(prompts: written) }, adapterFolder: { _ in throw CancellationError() }
         )
         let frozen = try #require(take.request.refPackWindows)
         let after = try coverage([take])
@@ -91,7 +91,7 @@ struct LongTakeCoverageTests {
         let written = prompts
         let take = try await project.freezeTake(
             scene: scene, shot: scene.shots[0], plan: plan, catalog: .bundled(),
-            writePrompts: { _ in written }, adapterFolder: { _ in throw CancellationError() }
+            writePrompts: { _ in .init(prompts: written) }, adapterFolder: { _ in throw CancellationError() }
         )
         func isCurrent(_ scene: PrevisScene, _ project: ProductionProject) throws -> Bool {
             try LongTakeCoverage.of(
