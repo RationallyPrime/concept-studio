@@ -36,6 +36,15 @@ struct ShotRouteEditor: View {
         project.assets.first { $0.slug == route.slug }
     }
 
+    private var compatibleAdapters: [HubImportedAdapter] {
+        asset?.hubAdapters.filter { $0.isCompatible(with: model) } ?? []
+    }
+
+    private var selectedImportedAdapter: HubImportedAdapter? {
+        guard let id = route.importedAdapterID else { return nil }
+        return asset?.hubAdapters.first { $0.id == id }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
@@ -76,7 +85,7 @@ struct ShotRouteEditor: View {
                 }
             }.buttonStyle(.link)
         }
-        .task(id: route.method) {
+        .task(id: "\(route.method.rawValue)-\(model.rawValue)") {
             if route.method == .refpack, model == .h3 {
                 builds = project.refPackBuilds(slug: route.slug)
                 if route.buildID == nil, let latest = builds.first {
@@ -87,8 +96,8 @@ struct ShotRouteEditor: View {
             } else if route.method == .adapter {
                 if let id = asset?.adapterID, let folder = try? session.adapterLibrary.resolve(id) {
                     checkpoints = ShotPlan.checkpoints(in: folder, model: model)
-                } else if model == .h3, route.importedAdapterID == nil {
-                    route.importedAdapterID = asset?.hubAdapters.last?.id
+                } else if route.importedAdapterID == nil {
+                    route.importedAdapterID = compatibleAdapters.last?.id
                 }
             }
         }
@@ -109,10 +118,22 @@ struct ShotRouteEditor: View {
     }
 
     @ViewBuilder private var adapterSettings: some View {
-        if model == .ltx25, route.importedAdapterID != nil {
-            Button("Use a retrieved LTX-2.5 checkpoint") { route.importedAdapterID = nil }
+        let adapters = compatibleAdapters
+        let incompatible = selectedImportedAdapter.flatMap { $0.isCompatible(with: model) ? nil : $0 }
+        if let incompatible {
+            StudioNotice(
+                model == .ltx25
+                    ? "Selected adapter \(incompatible.name) is for H3 (\(incompatible.variant.title)). "
+                    + "Choose an LTX-2.5 adapter or Text only before rendering."
+                    : "Selected adapter \(incompatible.name) is for \(incompatible.variant.title). "
+                    + "Choose an H3 adapter or RefPack before rendering.",
+                symbol: "exclamationmark.triangle"
+            )
+            if adapters.isEmpty {
+                Button("Use a retrieved \(model.title) checkpoint") { route.importedAdapterID = nil }
+            }
         }
-        if model == .h3, let adapters = asset?.hubAdapters, !adapters.isEmpty {
+        if !adapters.isEmpty || route.importedAdapterID != nil {
             field("Adapter", help: ShotStepHelp.adapter, selection: $route.importedAdapterID) {
                 Text(asset?.adapterID == nil ? "Choose an imported adapter" : "Retrieved training checkpoint")
                     .tag(nil as UUID?)
@@ -120,13 +141,16 @@ struct ShotRouteEditor: View {
                     Text("\(adapter.name) · \(adapter.variant.title) · \(adapter.source.commit.prefix(7))")
                         .tag(Optional(adapter.id))
                 }
-                if let id = route.importedAdapterID, !adapters.contains(where: { $0.id == id }) {
+                if let incompatible {
+                    Text("\(incompatible.name) · \(incompatible.variant.title) (incompatible)")
+                        .tag(Optional(incompatible.id)).disabled(true)
+                } else if let id = route.importedAdapterID, !adapters.contains(where: { $0.id == id }) {
                     Text("Imported adapter missing").tag(Optional(id)).disabled(true)
                 }
             }
         }
         if route.importedAdapterID == nil,
-           model == .ltx25 || asset?.hubAdapters.isEmpty != false || asset?.adapterID != nil {
+           adapters.isEmpty || asset?.adapterID != nil {
             trainingCheckpointSettings
         }
         if model == .h3, let warning = project.adapterVariantWarning(

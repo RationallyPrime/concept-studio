@@ -1,4 +1,5 @@
 import ConceptCore
+import PrevisCore
 import ShotsMedia
 import SwiftUI
 
@@ -16,7 +17,7 @@ struct HubArtifactImportSheet: View {
     @State private var destination: UUID?
     @State private var name = ""
     @State private var role = ReferenceAssetRole.character
-    @State private var variant: H3VideoVariant?
+    @State private var variant: HubAdapterVariant?
     @State private var trigger = ""
     @State private var useSuggestion = false
     @State private var task: Task<Void, Never>?
@@ -103,14 +104,20 @@ struct HubArtifactImportSheet: View {
         }
         switch item.payload {
         case let .adapter(_, detected, _):
+            let choices = HubAdapterVariant.choices(for: item.adapterModel)
             if detected == nil {
-                Text("The weights alone can’t identify the training checkpoint. "
-                    + "Check the training settings before confirming an H3 video checkpoint.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text(
+                    item.adapterModel == .ltx25
+                        ? "The weights match LTX-2.5 (22B), but the file has no version metadata. "
+                        + "Confirm it is an LTX-2.5 identity adapter (not LTX-2.3 or an IC-LoRA) before importing."
+                        : "The weights alone can’t identify the training checkpoint. "
+                        + "Check the training settings before confirming an H3 video checkpoint."
+                )
+                .font(.callout).foregroundStyle(.secondary)
             }
             Picker("Trained for", selection: $variant) {
-                Text("Unknown").tag(nil as H3VideoVariant?)
-                ForEach(H3VideoVariant.allCases) { Text("H3 video · \($0.title)").tag(Optional($0)) }
+                Text("Unknown").tag(nil as HubAdapterVariant?)
+                ForEach(choices) { Text($0.displayLabel).tag(Optional($0)) }
             }.disabled(detected != nil)
             TextField("Trigger phrase (optional)", text: $trigger).textFieldStyle(.roundedBorder)
         case let .refPack(pack):
