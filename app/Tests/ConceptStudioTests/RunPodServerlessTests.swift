@@ -26,8 +26,8 @@ private actor RunPodWire: HTTPTransport {
 @MainActor struct RunPodServerlessTests {
     private let image = "ghcr.io/rationallyprime/concept-studio-refpack-serverless:test"
 
-    @Test(arguments: H3VideoVariant.allCases)
-    func unsupportedSamplingCannotReachTheQueue(route: H3VideoVariant) async throws {
+    @Test(arguments: H3VideoVariant.allCases.map(ServerlessRenderRoute.h3))
+    func unsupportedSamplingCannotReachTheQueue(route: ServerlessRenderRoute) async throws {
         let wire = RunPodWire([:])
         let client = RunPodServerless(key: "key", transport: wire, render: route)
         let endpoint = RunPodServerless.Endpoint(endpointID: "queue", templateID: "template", image: image)
@@ -47,8 +47,8 @@ private actor RunPodWire: HTTPTransport {
         #expect(await wire.requests.isEmpty)
     }
 
-    @Test(arguments: H3VideoVariant.allCases)
-    func renderEndpointsUseTheCorrectSnapshotAndBoundedWorker(route: H3VideoVariant) async throws {
+    @Test(arguments: H3VideoVariant.allCases.map(ServerlessRenderRoute.h3))
+    func renderEndpointsUseTheCorrectSnapshotAndBoundedWorker(route: ServerlessRenderRoute) async throws {
         let wire = RunPodWire([
             "POST api.runpod.io/v2/templates": (200, #"{"id":"template"}"#),
             "POST api.runpod.io/graphql": (200, #"{"data":{"saveEndpoint":{"id":"queue"}}}"#),
@@ -69,7 +69,7 @@ private actor RunPodWire: HTTPTransport {
         #expect(input["executionTimeoutMs"] == .int(900_000))
         #expect(requests[2].body?["policy"]?.objectValue?["executionTimeout"] == .int(900_000))
         #expect(requests[2].body?["policy"]?.objectValue?["ttl"] == .int(1_860_000))
-        #expect(H3VideoVariant.fl2va.reference != H3VideoVariant.ref2va.reference)
+        #expect(ServerlessRenderRoute.fl2va.reference != ServerlessRenderRoute.ref2va.reference)
     }
 
     @Test func hubResolutionMatchesOnlyTheFrozenDigestAndChecksThePinnedPath() async throws {
@@ -192,7 +192,7 @@ private actor RunPodWire: HTTPTransport {
     }
 
     @Test func checkedRenderEndpointMustStillScaleToZeroAndHaveItsPinnedImage() async throws {
-        let route = H3VideoVariant.fl2va
+        let route = ServerlessRenderRoute.fl2va
         let endpoint = RunPodServerless.Endpoint(
             endpointID: "queue",
             templateID: "template",

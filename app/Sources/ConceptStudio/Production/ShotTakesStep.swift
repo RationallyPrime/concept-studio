@@ -84,6 +84,10 @@ struct ShotTakesStep: View {
                     Text("The prompt rewrite did not happen. This take used your shot text.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                if let warning = take.execution.warning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(InstantPrint.attentionText)
+                }
                 if let prompt = take.submittedPrompt {
                     DisclosureGroup("Submitted prompts") {
                         Text(prompt).textSelection(.enabled)

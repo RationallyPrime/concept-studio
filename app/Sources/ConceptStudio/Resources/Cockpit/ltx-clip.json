@@ -5,7 +5,7 @@
   "upscale": {"class_type": "LTXVLatentUpsampler", "inputs": {"samples": ["split", 0], "upscale_model": ["upscaler", 0], "vae": ["videoVAE", 0]}},
   "decodeAudio": {"class_type": "LTXVAudioVAEDecode", "inputs": {"samples": ["refined", 1], "audio_vae": ["audioVAE", 0]}},
   "sampler": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler_ancestral"}},
-  "guider": {"class_type": "LTXVDualCFGGuider", "inputs": {"video_cfg": 1.0, "audio_cfg": 1.0, "model": ["model", 0], "positive": ["conditioning", 0], "negative": ["conditioning", 1]}},
+  "guider": {"class_type": "LTXVDualCFGGuider", "inputs": {"video_cfg": 1, "audio_cfg": 1, "model": ["model", 0], "positive": ["conditioning", 0], "negative": ["conditioning", 1]}},
   "refine": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["refineNoise", 0], "guider": ["guider", 0], "sampler": ["sampler", 0], "sigmas": ["refineSigmas", 0], "latent_image": ["refineAV", 0]}},
   "refineNoise": {"class_type": "RandomNoise", "inputs": {"noise_seed": 42}},
   "split": {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": ["sample", 0]}},
