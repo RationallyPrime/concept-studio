@@ -63,6 +63,8 @@ actor UnreachableAgentTransport: HTTPTransport {
     private(set) var createBodies: [JSONObject] = []
     private var createdCloud: String?
     private var createdImage: String?
+    private var modelFiles: [RunFile] = []
+    private var createdMounts = #"{"network":[{"volumeId":"test","path":"/workspace"}]}"#
 
     init(failFirstStop: Bool = false, agentAvailable: Bool = false, inferenceReady: Bool = false, gpuCount: Int = 1) {
         failedFirstStop = !failFirstStop
@@ -115,6 +117,11 @@ actor UnreachableAgentTransport: HTTPTransport {
         listFails = fail
     }
 
+    /// What the run's model repository on the Hub lists.
+    func publish(_ files: [RunFile]) {
+        modelFiles = files
+    }
+
     /// The account `GET huggingface.co/api/whoami-v2` reports; nil answers 401.
     func signIn(_ account: String?) {
         hubAccount = account
@@ -155,12 +162,7 @@ actor UnreachableAgentTransport: HTTPTransport {
                 body: JSONValue.object(["data": .array([.object(["id": .string(servedModel)])])]).pythonDumpsData()
             )
         }
-        if url.host() == "huggingface.co" {
-            guard let hubAccount, request.value(forHTTPHeaderField: "Authorization") != nil else {
-                return HTTPResponse(status: 401)
-            }
-            return HTTPResponse(status: 200, body: JSONValue.object(["name": .string(hubAccount)]).pythonDumpsData())
-        }
+        if url.host() == "huggingface.co" { return hubReply(request, url: url) }
         if url.host() != "api.runpod.io" {
             guard agentAvailable else { return HTTPResponse(status: unavailableStatus) }
             agentRequests.append(request)
@@ -179,12 +181,10 @@ actor UnreachableAgentTransport: HTTPTransport {
             createBodies.append(unwrapped)
             createdCloud = unwrapped["cloud"]?.stringValue
             // RunPod resolves the template into the image it names, as `tag@digest`.
-            createdImage = unwrapped["templateId"]?.stringValue.map {
-                "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:\($0)@sha256:" + String(
-                    repeating: "0",
-                    count: 64
-                )
-            }
+            createdImage = unwrapped["templateId"]?.stringValue.map(Self.image)
+            // A pod that names a template inherits the template's disk unless it mounts something itself.
+            createdMounts = unwrapped["mounts"]?.pythonDumps()
+                ?? Self.templateDisk
             if createFails { return HTTPResponse(status: 500) }
         }
         if url.path().hasSuffix("action") {
@@ -309,6 +309,31 @@ actor UnreachableAgentTransport: HTTPTransport {
         }
     }
 
+    private func hubReply(_ request: URLRequest, url: URL) -> HTTPResponse {
+        if url.path().contains("/api/models/"), url.path().contains("/tree/") {
+            let tree = modelFiles.map { file in
+                JSONValue.object([
+                    "type": .string("file"), "path": .string(file.path), "oid": .string("pointer"),
+                    "lfs": .object(["oid": .string(file.sha256), "size": .int(file.size)]),
+                ])
+            }
+            return HTTPResponse(status: 200, body: JSONValue.array(tree).pythonDumpsData())
+        }
+        guard let hubAccount, request.value(forHTTPHeaderField: "Authorization") != nil else {
+            return HTTPResponse(status: 401)
+        }
+        return HTTPResponse(status: 200, body: JSONValue.object(["name": .string(hubAccount)]).pythonDumpsData())
+    }
+
+    static let templateDisk = #"{"persistent":{"size":300,"path":"/workspace"}}"#
+
+    static func image(template: String) -> String {
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:\(template)@sha256:" + String(
+            repeating: "0",
+            count: 64
+        )
+    }
+
     private func provider(_ request: URLRequest, url: URL) -> String {
         if request.httpMethod == "GET", url.path().hasPrefix("/v2/pods/"), url.lastPathComponent != "test",
            stoppedPods.contains(url.lastPathComponent) {
@@ -334,7 +359,7 @@ actor UnreachableAgentTransport: HTTPTransport {
         return "{\"id\":\"test\",\"status\":\"\(stopped ? "EXITED" : "RUNNING")\",\"cost\":1,"
             + "\"gpu\":{\"count\":\(gpuCount)},\"name\":\"ConceptStudio-test\""
             + cloudField + imageField
-            + ",\"mounts\":{\"network\":[{\"volumeId\":\"test\",\"path\":\"/workspace\"}]}}"
+            + ",\"mounts\":\(createdMounts)}"
     }
 }
 
@@ -412,6 +437,15 @@ final class ClosureSecretStore: SecretStore, @unchecked Sendable {
 
     func save(_ value: String, account: String) throws {
         if value.isEmpty { try deleteHandler(account) } else { try saveHandler(value, account) }
+    }
+}
+
+@MainActor
+extension GPUWorkspace {
+    /// Rents beside the fixture's network volume, so files outlive a stop.
+    func useSavedStorage() {
+        selectedVolume = volumes.first?.id ?? ""
+        selectAvailableOffer()
     }
 }
 

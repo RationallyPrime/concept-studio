@@ -38,23 +38,6 @@ struct GPUWalkthroughTests {
         #expect(workspace.availableOffers.isEmpty)
     }
 
-    @Test func noSavedStorageUsesAPodDiskAndKeepsTheContainerDiskTemporary() async throws {
-        let transport = GPUTransport(#"{"id":"pod1","status":"STARTING","cost":1,"gpu":{"count":1}}"#)
-        let provider = RunPodProvider(key: "fixture", transport: transport)
-        _ = try await provider.create(.init(
-            name: "ConceptStudio-fixture", offer: offer("large", locations: []), count: 1,
-            templateID: "fixture", minCudaVersion: "13.0", volume: nil, env: [:]
-        ))
-        let request = try #require(await transport.requests.first)
-        let data = try #require(request.httpBody)
-        let body = try #require(JSONValue(parsing: data).objectValue)
-        #expect(body["disk"] == .int(50))
-        #expect(body["dataCenterIds"] == nil)
-        #expect(body["mounts"] == .object(["persistent": .object([
-            "size": .int(300), "path": .string("/workspace"),
-        ])]))
-    }
-
     @Test(arguments: [400, 422, 402, 403, 429])
     func providerErrorsRetainTheirActualRefusalAndValidationReasons(_ status: Int) async throws {
         let provider = RunPodProvider(key: "fixture", transport: RunPodFailureTransport(
@@ -96,6 +79,7 @@ struct GPUWalkthroughTests {
         #expect(workspace.selectedVolume.isEmpty)
         await workspace.rent()
         workspace.monitorTask?.cancel()
+        workspace.saved?.temporaryStorage = nil // Rented by a version that gave each pod its own disk.
         let podID = try #require(workspace.pod?.id)
         #expect(workspace.currentVolumeID == "pod:" + podID)
         workspace.result = .init(
@@ -125,27 +109,28 @@ struct GPUWalkthroughTests {
         #expect(workspace.pod == nil)
     }
 
-    @MainActor @Test func choosingNoSavedStorageSurvivesTheNextLaunch() async throws {
+    @MainActor @Test func rentalsUseTemporaryStorageUntilAVolumeIsChosenAndRememberThatChoice() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let first = makeWorkspace(GPUTransport(), preferences)
         first.provider = DemoGPUProvider()
         await first.refreshOffers()
-        #expect(!first.selectedVolume.isEmpty)
-        first.chooseStorage("")
+        let volume = try #require(first.volumes.first?.id)
+        #expect(first.selectedVolume.isEmpty)
+        first.chooseStorage(volume)
+
+        let again = makeWorkspace(GPUTransport(), preferences)
+        try again.configure(runpodKey: "", hubToken: "", imageName: "")
+        again.provider = DemoGPUProvider()
+        await again.refreshOffers()
+        #expect(again.selectedVolume == volume)
+        again.chooseStorage("")
 
         let relaunched = makeWorkspace(GPUTransport(), preferences)
         try relaunched.configure(runpodKey: "", hubToken: "", imageName: "", networkVolumeID: "settings-volume")
         relaunched.provider = DemoGPUProvider()
         await relaunched.refreshOffers()
         #expect(relaunched.selectedVolume.isEmpty)
-
-        let volume = try #require(relaunched.volumes.first?.id)
-        relaunched.chooseStorage(volume)
-        let again = makeWorkspace(GPUTransport(), preferences)
-        again.provider = DemoGPUProvider()
-        await again.refreshOffers()
-        #expect(again.selectedVolume == volume)
     }
 
     @MainActor @Test func confirmedRemovalDeletesUndeliveredPodDiskOutputs() async {
@@ -154,6 +139,7 @@ struct GPUWalkthroughTests {
         workspace.selectedVolume = ""
         await workspace.rent()
         workspace.monitorTask?.cancel()
+        workspace.saved?.temporaryStorage = nil // Rented by a version that gave each pod its own disk.
         workspace.result = .init(
             runID: "concept-pending", outputRepo: "", destination: .download,
             volumeID: workspace.currentVolumeID, state: .pending

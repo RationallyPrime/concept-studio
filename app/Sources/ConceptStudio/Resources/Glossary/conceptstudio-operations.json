@@ -177,7 +177,7 @@
       "Cloud GPUs"
     ],
     "plain_language": "A graphics processor in a data centre that you rent by the hour to train your model. ConceptStudio rents it from RunPod, starts it for you, and tries to stop it when it sits idle or reaches your spending limit. RunPod calls it a pod.",
-    "good_stuff": "A RunPod pod running ConceptStudio's container image on one or more GPUs. RunPod bills it to your RunPod account while it runs. Its graphics memory, separate from your Mac's RAM, decides which models it can train. Stopping keeps its disk and any saved storage; removing it deletes its own disk. Saved storage stays, and is billed, until you delete it in RunPod.",
+    "good_stuff": "A RunPod pod running ConceptStudio's container image on one or more GPUs. RunPod bills it to your RunPod account while it runs. Its graphics memory, separate from your Mac's RAM, decides which models it can train. Stopping it deletes its temporary storage. Saved storage stays, and is billed, until you delete it in RunPod.",
     "related_terms": [
       "gpu",
       "gpu-memory",
@@ -197,7 +197,7 @@
       "Network volume"
     ],
     "plain_language": "Storage on RunPod that you can reuse with any cloud GPU in the same data centre.",
-    "good_stuff": "A RunPod network volume, billed separately to your RunPod account. It keeps datasets, checkpoints and results across stops and replacement cloud GPUs, and only cloud GPUs in its data centre can use it. Without it, ConceptStudio uses the cloud GPU's own disk, which survives stopping but is deleted when that cloud GPU is removed.",
+    "good_stuff": "A RunPod network volume, billed separately to your RunPod account. It keeps datasets, checkpoints and results across stops and replacement cloud GPUs, and only cloud GPUs in its data centre can use it. Without it, ConceptStudio uses temporary storage, which is deleted when the cloud GPU stops.",
     "related_terms": [
       "pod-disk",
       "secure-vs-community-cloud",
@@ -777,16 +777,17 @@
   },
   {
     "id": "pod-disk",
-    "term": "Pod disk vs. Saved storage",
+    "term": "Temporary vs. Saved storage",
     "section_id": "using-conceptstudio",
     "aliases": [
+      "Temporary storage",
       "Pod disk",
       "cloud GPU's own disk",
       "container disk",
       "volume disk"
     ],
-    "plain_language": "A pod disk comes attached to one cloud GPU and disappears when you remove it; saved storage is separate storage you can reuse across different cloud GPUs in the same data centre.",
-    "good_stuff": "Every cloud GPU includes its own disk (300 GB by default in ConceptStudio), which holds cached base models, datasets and outputs across stops—still billed by RunPod while stopped—and is permanently deleted when that cloud GPU is removed. Saved storage (a RunPod network volume) is billed separately, outlives any individual pod and can be mounted by any Secure Cloud GPU in the same data centre.",
+    "plain_language": "Temporary storage belongs to one cloud GPU and is deleted when it stops; saved storage is separate storage you can reuse across different cloud GPUs in the same data centre.",
+    "good_stuff": "New cloud GPUs use 300 GB of temporary storage for base models, datasets and outputs. Stopping the cloud GPU deletes it, so ConceptStudio publishes each checkpoint to Hugging Face or copies it to this Mac as it finishes. Cloud GPUs rented by older versions keep their own disk, which RunPod bills until you remove them. Saved storage (a RunPod network volume) is billed separately, outlives any individual pod and can be mounted by any Secure Cloud GPU in the same data centre.",
     "related_terms": [
       "network-storage",
       "cloud-gpu",

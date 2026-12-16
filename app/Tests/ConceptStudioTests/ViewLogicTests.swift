@@ -68,7 +68,7 @@ struct ViewLogicTests {
         async let first = session.ask(.discardCaptionDrafts(warning: "first"))
         await waitForPrompt(session)
         let older = session.pendingPrompt?.id
-        async let second = session.ask(.stopWithPendingResult)
+        async let second = session.ask(.stopWithPendingResult(losing: []))
         await waitForPrompt(session, other: older)
         #expect(await first == .cancel)
         if let prompt = session.pendingPrompt { session.answer(prompt, .alternate) }
@@ -89,7 +89,7 @@ struct ViewLogicTests {
         let preferences = UserDefaults(suiteName: suite) ?? .standard
         defer { preferences.removePersistentDomain(forName: suite) }
         let session = makeTestSession(preferences: preferences)
-        let waiting = Task { await session.ask(.stopWithPendingResult) }
+        let waiting = Task { await session.ask(.stopWithPendingResult(losing: [])) }
         await waitForPrompt(session)
         #expect(session.pendingPrompt != nil)
         waiting.cancel()
@@ -98,7 +98,7 @@ struct ViewLogicTests {
         // Already cancelled before asking: answers at once and shows nothing.
         let early = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return await session.ask(.stopWithPendingResult)
+            return await session.ask(.stopWithPendingResult(losing: []))
         }
         #expect(await early.value == .cancel)
         #expect(session.pendingPrompt == nil)
@@ -110,7 +110,7 @@ struct ViewLogicTests {
         }
         #expect(!prompt(.discardCaptionDrafts(warning: "1 edit")).confirmIsDefault)
         #expect(!prompt(.raiseBudget(from: 5, to: 10, hourlyRate: 1)).confirmIsDefault)
-        #expect(prompt(.stopWithPendingResult).confirmIsDefault)
+        #expect(prompt(.stopWithPendingResult(losing: [])).confirmIsDefault)
         let work = StudioPrompt.RunningWork(
             hasRunningPod: true, hourlyRate: 1, spent: 0, offerKeepRunning: true, purpose: .quit
         )

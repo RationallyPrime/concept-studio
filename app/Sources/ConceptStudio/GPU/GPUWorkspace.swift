@@ -24,7 +24,6 @@ final class GPUWorkspace {
     }
 
     var selectedVolume = ""
-    @ObservationIgnored var hasLoadedVolumes = false
     var gpuCount = 1
     static let defaultRentalBudget = 10.0
     static let defaultIdleMinutes = 15
@@ -53,6 +52,7 @@ final class GPUWorkspace {
         didSet {
             if oldValue?.id == pod?.id, oldValue?.mayBeBilling == true, pod?.mayBeBilling == false {
                 recordInterruptedTraining(at: billingDate())
+                settleErasedStorage()
             }
             if oldValue?.id != pod?.id || oldValue?.isRunning != pod?.isRunning {
                 agentStartRevision += 1
@@ -287,6 +287,17 @@ final class GPUWorkspace {
     @ObservationIgnored var checkpointHubRefresh: (runID: String, nextAttempt: Date, fingerprint: String?)?
     @ObservationIgnored var retrievalTask: Task<Void, Never>?
     @ObservationIgnored var lastAutomaticRetrieval = Date.distantPast
+    @ObservationIgnored var checkpointDeliveryTask: Task<Void, any Error>?
+    @ObservationIgnored var lastCheckpointCheck = Date.distantPast
+    @ObservationIgnored var checkpointCheckInterval: TimeInterval = 30
+    /// Checksums of the checkpoints verified on this Mac since launch, by local path.
+    @ObservationIgnored var deliveredCheckpoints: [String: String] = [:]
+    /// Checksums seen on the Hub since launch, by model repository.
+    @ObservationIgnored var publishedCheckpoints: [String: Set<String>] = [:]
+    /// A checkpoint that has to leave the temporary cloud GPU and is nowhere else yet.
+    var undeliveredCheckpoint: RunFile?
+    var checkpointDeliveryFailure: String?
+    var erasedStorageNote: String?
     /// Minimum gap between automatic retrieval attempts after one fails.
     @ObservationIgnored var automaticRetrievalInterval: TimeInterval = 60
     @ObservationIgnored var historyRunID: String?
@@ -296,8 +307,10 @@ final class GPUWorkspace {
     static let keptPodsKey = "ConceptStudio.keptPods"
     static let activePodKey = "ConceptStudio.activePod"
     static let pendingResultKey = "ConceptStudio.pendingResult"
-    /// Set when the person chose "No saved storage", so later launches do not select a network volume.
+    /// Set when the person chose temporary storage, so the Settings volume ID does not come back.
     static let noSavedStorageKey = "ConceptStudio.noSavedStorage"
+    /// The network volume the person chose for new rentals. Without one, rentals use temporary storage.
+    static let chosenVolumeKey = "ConceptStudio.chosenVolume"
 
     init(
         demoMode: Bool,
@@ -375,7 +388,9 @@ extension GPUWorkspace {
         self.diagnosticsToken = diagnosticsToken
         imageName = ""
         self.sshPublicKey = publicKey
-        if let networkVolumeID, !prefersNoSavedStorage { selectedVolume = networkVolumeID }
+        if !prefersNoSavedStorage {
+            selectedVolume = networkVolumeID ?? preferences.string(forKey: Self.chosenVolumeKey) ?? selectedVolume
+        }
         if result == nil, let data = preferences.data(forKey: Self.pendingResultKey) {
             result = try? JSONDecoder().decode(TrainingResult.self, from: data)
             if let result, !RunArtifacts.validRunID(result.runID) { self.result = nil }
@@ -460,7 +475,9 @@ extension GPUWorkspace {
                 do {
                     try compute.store.update { $0.training = saved }
                     compute.refreshAwake()
-                    if pod.status == "EXITED" { try compute.jobs.confirmStopped(podID: pod.id) }
+                    if pod.status == "EXITED" {
+                        try compute.jobs.confirmStopped(podID: pod.id, temporaryOutputs: usesTemporaryStorage)
+                    }
                 } catch { failure = error.localizedDescription }
             } else if !demoMode, let data = try? JSONEncoder().encode(saved) {
                 preferences.set(data, forKey: Self.activePodKey)
@@ -487,7 +504,10 @@ extension GPUWorkspace {
     /// The person's storage choice, remembered across launches like the Settings volume ID.
     func chooseStorage(_ volumeID: String) {
         selectedVolume = volumeID
-        if !demoMode { preferences.set(volumeID.isEmpty, forKey: Self.noSavedStorageKey) }
+        if !demoMode {
+            preferences.set(volumeID.isEmpty, forKey: Self.noSavedStorageKey)
+            preferences.set(volumeID.isEmpty ? nil : volumeID, forKey: Self.chosenVolumeKey)
+        }
         selectAvailableOffer()
     }
 

@@ -19,6 +19,7 @@ struct GPUCheckpointDeliveryTests {
         try workspace.configure(runpodKey: "provider-only", hubToken: "hub-write", imageName: "test")
         workspace.projectFolder = project
         await workspace.refreshOffers()
+        workspace.useSavedStorage()
         await workspace.rent()
         workspace.monitorTask?.cancel()
         await workspace.monitorTask?.value

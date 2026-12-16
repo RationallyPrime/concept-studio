@@ -10,7 +10,7 @@ extension GPUWorkspace {
     func createTrainingPod() async {
         await perform(operation: .rental) {
             guard !self.hasRunningPod else {
-                throw StudioError.message("Stop your running cloud GPU before renting another. Its files will be kept.")
+                throw StudioError.message("Stop your running cloud GPU before renting another.")
             }
             guard let provider = self.provider,
                   let offer = self.availableOffers.first(where: { $0.id == self.selectedGPU }),
@@ -38,7 +38,7 @@ extension GPUWorkspace {
                 if !credentials.agentSecret.isEmpty { try? await provider.deleteSecret(name: credentials.agentSecret) }
                 throw CancellationError()
             }
-            self.message = "Creating your cloud GPU and attaching its storage…"
+            self.message = "Creating your cloud GPU…"
             guard self.selectedGPU == offer.id, rate == self.quotedHourlyRate, self.budget == cap,
                   self.idleMinutes == idle, self.keepsRunningWhenIdle == keepIdle, count == self.gpuCount,
                   self.selectedVolume == (volume?.id ?? ""),
@@ -77,6 +77,8 @@ extension GPUWorkspace {
             self.recordVerifiedProviderPod(created, keyFingerprint: rentingKey)
             self.saved?.templateID = template
             self.saved?.networkVolume = volume
+            self.saved?.temporaryStorage = volume == nil && created.keepsNoFiles != false
+            self.erasedStorageNote = nil
             self.recordRentalStart(created)
             self.connectAgent(created)
             self.lastActivity = Date()

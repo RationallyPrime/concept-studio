@@ -163,6 +163,7 @@ final class ComputeService {
         ) {
             guard let provider = workspace.provider else { throw StudioError.message("Add your RunPod key.") }
             if let resumeID, let record {
+                guard record.temporaryStorage != true else { throw GPUWorkspace.nothingToRestart }
                 let current = try await provider.status(id: resumeID)
                 guard current.id == resumeID, current.status == "EXITED",
                       record.runpodKey.isEmpty || record.runpodKey == workspace.runpodKeyFingerprint,
@@ -338,9 +339,7 @@ final class ComputeService {
     private func proposeSwap(_ active: Active, request: ComputeStart, account: String) {
         let image = request.render ? "H3 Lab for rendering" : "the training image"
         let spend = active.render ? rental.receipt?.observedSpendUSD ?? 0 : gpu.estimatedPodCost
-        let files = active.render ? rental.stopImpact :
-            "Workspace files stay on the current disk. Storage charges continue on the stopped disk. "
-            + gpu.undeliveredPodOutputs.joined(separator: ", ")
+        let files = active.render ? rental.stopImpact : gpu.switchingFilesSentence
         let idle = request.keepsRunning ? "keep running when idle" : "idle stop after \(request.idle) min"
         let waiting = jobs.records.first { $0.state == .waiting && ($0.kind == .render) == request.render }
         let label = waiting.map { $0.title + " for " + $0.originName } ?? "This job"
@@ -434,6 +433,7 @@ final class ComputeService {
                   try await !(agent.services()).contains(where: \.hasGPUWork)
             else { throw StudioError.message("Compute could not verify that the training services are idle.") }
             guard gpu.runpodKeyFingerprint == account, gpu.pod?.id == active.id else { throw Self.recoveryRequired }
+            try gpu.requireNothingLostByStopping()
             try store.update { $0.awaitingStop = ComputeStop(
                 account: account,
                 id: active.id,
@@ -451,7 +451,8 @@ final class ComputeService {
         guard stopped.id == expected.id, stopped.status == "EXITED", store.records.awaitingStop == expected else {
             throw StudioError.message("RunPod has not confirmed that pod " + expected.id + " stopped.")
         }
-        try jobs.confirmStopped(podID: expected.id)
+        let training = gpu.saved.flatMap { $0.pod.id == expected.id ? $0 : nil }
+        try jobs.confirmStopped(podID: expected.id, temporaryOutputs: training?.temporaryStorage == true)
         let trainingSpend = gpu.saved.flatMap { $0.pod.id == expected.id ? $0.accruedGPUCostUSD : nil }
         let renderSpend = rental.receipt.flatMap { $0.id == expected.id ? $0.observedSpendUSD : nil }
         try store.update {

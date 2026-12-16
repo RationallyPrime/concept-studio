@@ -310,10 +310,14 @@ Complete captioning and dataset preparation before training on a single GPU.
 
 ConceptStudio automatically chooses its pre-built, vetted GHCR container image
 (`ghcr.io/rationallyprime/concept-captioner-pod-*`) for your selected trainer; custom training
-container images are not supported. The GPU list shows stock beside your selected network volume.
-With **No saved storage**, the GPU receives a 300 GB persistent disk: **Stop** keeps its files,
-**Remove** deletes them. A network volume can be reused by another GPU in the same data center.
-Both storage choices continue billing while the GPU is stopped.
+container images are not supported. New GPUs use 300 GB of **Temporary** storage unless you choose
+a network volume. Stopping the GPU deletes temporary files and ends storage billing with it, so each
+finished checkpoint is published to Hugging Face or copied to the project's `results` folder while
+training continues. A run that saves to this Mac needs the app open and the Mac awake for those
+copies. A network volume keeps its files after a stop, can be reused by another GPU in the same data
+center, and is billed until you delete it in RunPod. With one selected, the GPU list shows stock in
+its data center. GPUs rented by older versions keep their own 300 GB disk: **Stop** keeps its files
+and RunPod bills it until **Remove** deletes it.
 
 The app checks which tools the running GPU image contains. Training, generation, captioning,
 Upscale, reports and cleanup are offered only when their tools are installed. Missing tools
@@ -454,8 +458,9 @@ rely on the Mac to check the limits.
 - **Offline stops and saved files.** When the pod confirms its rate, cap and idle settings,
   it can request a stop at the spending limit even if your Mac sleeps or ConceptStudio closes.
   With idle stop enabled, it can also request a stop after training finishes and the idle limit
-  is reached. Stopping the pod keeps the files already on its persistent disk or attached
-  network volume. RunPod continues to bill for storage.
+  is reached. A GPU on temporary storage loses its files at that stop: while the app is closed, only
+  checkpoints already published to Hugging Face or copied to the Mac survive. Files on a network
+  volume, or on an older rental's own disk, stay and RunPod continues to bill for them.
 - **Community Cloud GPUs**, unknown-cloud pods and pods using an unverified image never receive
   your account's RunPod API key from ConceptStudio. The watchdog can stop local GPU services
   without that key. On Community Cloud the automatic stop only works while ConceptStudio is
@@ -471,6 +476,8 @@ When the spending guard triggers, it rejects new service starts (`409 watchdog_t
 and retries unconfirmed stop requests with bounded backoff. While ConceptStudio is open,
 unsaved results and app-managed work such as dataset publishing hold off the **idle** stop
 and restart the countdown when finished. **Stop everything** cancels local work, waits for it to settle and stops the GPU.
+During training on temporary storage it first saves the newest finished checkpoint. If that fails, it
+says what would be lost and asks whether to stop anyway. Spending limits never wait for a copy.
 The Close and Quit warning offers Stop as the default choice and shows whether the pod
 has confirmed its settings or needs the app open. An unconfirmed stop keeps the project open.
 A saved running GPU's cost and Stop controls appear on Welcome after relaunch, even before a
@@ -480,9 +487,9 @@ If the Mac was offline when RunPod stopped the GPU, the spending screen shows a 
 estimate counts against the existing limit. Posted hourly GPU charges can narrow the range.
 To restart, choose a limit above the upper estimate or confirm a specific additional allowance.
 
-Stopping clears temporary container storage, keeps the persistent pod disk or network volume,
-and leaves storage billing active. A stopped GPU can stay in the kept list while you rent
-another. Recovering an existing GPU also recovers its unsaved-output warning. Check your own
+Stopping clears temporary storage. A GPU that used it has nothing to restart, so renting another
+removes it. A network volume or an older rental's own disk keeps its files and its storage bill, and
+that stopped GPU can stay in the kept list while you rent another. Recovering an existing GPU also recovers its unsaved-output warning. Check your own
 copy before acknowledging it. Removing the GPU permanently deletes its disk. Network volumes survive removal. See
 [RunPod's storage rules](https://docs.runpod.io/pods/storage/types).
 

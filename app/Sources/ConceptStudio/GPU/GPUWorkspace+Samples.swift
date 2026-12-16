@@ -150,6 +150,10 @@ extension GPUWorkspace {
         }
     }
 
+    private var keptPlace: String {
+        usesTemporaryStorage ? "on the cloud GPU until it stops" : "on this run's saved storage"
+    }
+
     /// Keeps a row's checkpoint from the trainer's pruning. Returns whether it is now kept.
     @discardableResult
     func keepCheckpoint(_ row: SampleGrid.Row, refresh: Bool = true) async -> Bool {
@@ -168,7 +172,7 @@ extension GPUWorkspace {
         do {
             _ = try await agent.keepCheckpoint(runID: id, path: checkpoint)
             if refresh { await refreshSampleGrid() }
-            message = "\(row.title) is kept on this run's saved storage. The trainer will not remove it."
+            message = "\(row.title) is kept \(keptPlace). The trainer will not remove it."
             return true
         } catch {
             message = error.localizedDescription
@@ -190,12 +194,12 @@ extension GPUWorkspace {
         // Stopping now would leave a finished result unsaved. Agreeing to keep a checkpoint is not
         // agreeing to that, so the stop is left to Stop everything, which asks about it by name.
         guard !resultNeedsSaving else {
-            message = "\(row.title) is kept on this run's saved storage. The cloud GPU was not stopped and is "
+            message = "\(row.title) is kept \(keptPlace). The cloud GPU was not stopped and is "
                 + "still billing: this run has a finished result that is not saved yet. Save it first, or use "
                 + "Stop everything to stop without it."
             return
         }
         await stopEverything(forSample: confirmed)
-        message = "\(row.title) is kept on this run's saved storage. " + message
+        message = (usesTemporaryStorage ? "" : "\(row.title) is kept \(keptPlace). ") + message
     }
 }

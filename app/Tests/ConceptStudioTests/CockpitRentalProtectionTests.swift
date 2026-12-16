@@ -131,6 +131,15 @@ struct CockpitRentalProtectionTests {
         let prompt = try #require(session.pendingPrompt)
         #expect(prompt.message.contains("river-take"))
         session.answer(prompt, .cancel)
+
+        let row = Task { await session.stopRecoveredRender(podID: "exact123") }
+        try #require(await eventually(within: 2) { session.pendingPrompt != nil })
+        let single = try #require(session.pendingPrompt)
+        #expect(single.message.contains("river-take"))
+        #expect(single.confirmTitle == "Stop H3 Lab")
+        session.answer(single, .cancel)
+        await row.value
+        #expect(rental.mayBeBilling)
         clock.withLock { $0.addTimeInterval(3600) }
         await rental.refresh()
         #expect(rental.receipt?.stopped == true)

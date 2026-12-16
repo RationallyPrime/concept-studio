@@ -11,7 +11,7 @@ extension ComputeService {
                     try gpu.saveAgentToken(token, "pod." + current.id)
                 }
                 let tracked = store.records.training.flatMap { $0.pod.id == current.id ? $0 : nil }
-                let saved = tracked ?? SavedPod(
+                var saved = tracked ?? SavedPod(
                     pod: current, started: pending.started, accruedGPUCostUSD: store.records.replacementSpendFloor ?? 0,
                     approvedHourlyRate: pending.rate, hourlyRate: max(pending.rate, current.cost),
                     budget: pending.cap, templateID: pending.templateID, trainer: pending.trainer,
@@ -22,6 +22,7 @@ extension ComputeService {
                     cloud: current.resolvedCloud,
                     adoptedPendingWatchdogReconcile: true
                 )
+                if tracked == nil { saved.temporaryStorage = pending.volumeID == nil && current.keepsNoFiles != false }
                 try store.update { $0.training = saved; $0.pending = nil; $0.replacementSpendFloor = nil }
                 gpu.saved = saved
                 gpu.pod = current
