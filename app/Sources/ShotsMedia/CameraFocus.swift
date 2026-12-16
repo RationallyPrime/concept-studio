@@ -22,10 +22,8 @@ enum CameraFocus {
     }
 
     private static func same(_ a: PromptFacts.Focus, _ b: PromptFacts.Focus) -> Bool {
-        if let entity = a.entityID { return entity == b.entityID }
-        guard b.entityID == nil else { return false }
-        guard let from = a.distance, let to = b.distance else { return a.distance == b.distance }
-        return abs(from - to) <= Threshold.sameFocus * max(from, to)
+        // Exact distances: a pull made of small steps has to keep its whole length.
+        a.entityID == b.entityID && (a.entityID != nil || a.distance == b.distance)
     }
 
     /// The entity in the picture whose middle is nearest the focus distance, or nil when nothing stands there.

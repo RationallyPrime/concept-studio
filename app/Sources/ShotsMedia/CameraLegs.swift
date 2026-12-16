@@ -80,7 +80,8 @@ enum CameraLegs {
             shake: shake(scene: scene, shotID: shotID, catalog: catalog, quiet: samples),
             subjects: subjects, cuts: pictureCuts,
             focus: CameraFocus.read(
-                frames, at: cuts.keyed.flatMap { [$0.from, $0.to] } + pictureCuts.flatMap { [$0 - 1, $0] }
+                frames, at: cuts.keyed.flatMap { [$0.from, $0.to] }
+                    + instants(of: shot.camera.marks, last: frames.count - 1).flatMap { [$0 - 1, $0] }
             )
         )
     }

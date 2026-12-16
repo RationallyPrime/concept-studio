@@ -42,6 +42,25 @@ extension CameraLegs {
         )
     }
 
+    private static func departure(from time: Double, hold: Double, to next: Double) -> Double {
+        min(time + hold, max(time, next - Threshold.holdCutShort))
+    }
+
+    private static func firstFrame(after time: Double, departing depart: Double) -> Int {
+        Int((max(time, depart + Threshold.minimumLegSeconds) * Double(FrameGrid.fps)).rounded(.down)) + 1
+    }
+
+    /// The first frame after each camera mark reached at once from the one before, whatever changes there.
+    static func instants(of marks: [CameraMark], last: Int) -> [Int] {
+        let sorted = marks.sorted { $0.time < $1.time }
+        return zip(sorted, sorted.dropFirst()).compactMap { from, to in
+            let depart = departure(from: from.time, hold: from.hold, to: to.time)
+            guard FrameGrid.frame(atTime: depart) >= FrameGrid.frame(atTime: to.time) else { return nil }
+            let past = firstFrame(after: to.time, departing: depart)
+            return (1 ... max(1, last)).contains(past) ? past : nil
+        }
+    }
+
     /// Whether the picture changes between two neighbouring frames by as much as a named move: another place, angle
     /// or lens.
     static func isCut(from a: CameraFrame, to b: CameraFrame) -> Bool {
@@ -90,13 +109,12 @@ extension CameraLegs {
         }
         var frames = sorted.first.map { [at($0.time, .up)] } ?? [], jumps: [Int] = [], legs: [ClosedRange<Int>] = []
         for (from, to) in zip(sorted, sorted.dropFirst()) {
-            let depart = min(from.time + from.hold, max(from.time, to.time - Threshold.holdCutShort))
+            let depart = departure(from: from.time, hold: from.hold, to: to.time)
             frames += [at(depart, .down), at(to.time, .up)]
             if frame(depart) < frame(to.time) {
                 legs.append(frame(depart) ... frame(to.time))
             } else {
-                let past = Int((max(to.time, depart + Threshold.minimumLegSeconds) * Double(FrameGrid.fps))
-                    .rounded(.down)) + 1
+                let past = firstFrame(after: to.time, departing: depart)
                 if past > 0, past <= last,
                    length(difference(to.position, from.position)) >= Threshold.realMovement || turnsAt(past) {
                     frames += [past - 1, past]

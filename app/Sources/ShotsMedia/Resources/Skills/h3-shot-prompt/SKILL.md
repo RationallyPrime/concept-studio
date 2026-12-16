@@ -33,7 +33,7 @@ You receive the shot's facts as JSON:
   clip is one continuous shot.
 - `focus`: where the camera's focus is from each `frame` on. `entityID` is the subject that is sharp, one of
   `subjects`; `distance` is in metres, and without it everything is sharp. Between two points focus moves steadily
-  from one to the other. Absent when the director set no focus.
+  from one to the other; two points one frame apart are an instant change. Absent when the director set no focus.
 - `cameraSubjects`: the entity ids of the subjects the camera aims at or rides with; each is one of
   `subjects`. Orbits, tracks and pushes are about them; when the list is empty the camera is free.
 - `shake`: slight or strong when the camera rig shakes, absent when it is steady.

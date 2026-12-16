@@ -72,6 +72,32 @@ struct CameraIntentTests {
         #expect(reopened == facts)
     }
 
+    /// Each step is too small to notice on its own. Nothing stands at these distances, so only the numbers tell.
+    @Test func aFocusPullInSmallStepsKeepsItsWholeLength() throws {
+        let steps = [1.00, 1.04, 1.08, 1.12]
+        let marks = steps.enumerated().map { index, distance in
+            var mark = mark(Double(index), at: Vec3(0, 1.6, 20))
+            mark.focusDistance = distance
+            return mark
+        }
+        let focus = try #require(try facts(shotScene(frames: 97, marks: marks)).focus)
+        #expect(focus.first == .init(frame: 0, distance: 1) && focus.contains { $0.distance == 1.12 }, "\(focus)")
+    }
+
+    @Test func focusThatJumpsBetweenTwoMarksAtTheSameTimeIsInstantAndNoCut() throws {
+        let place = Vec3(0, 1.6, 20)
+        var marks = [mark(0, at: place), mark(2, at: place), mark(2, at: place), mark(4, at: place)]
+        marks[2].id = "cam_after"
+        for (index, distance) in [4.0, 4, 8, 8].enumerated() {
+            marks[index].focusDistance = distance
+        }
+        let facts = try facts(shotScene(frames: 97, marks: marks))
+        let focus = try #require(facts.focus)
+        #expect(focus.map(\.distance) == [4, 4, 8], "\(focus)")
+        #expect(focus.count == 3 && focus[2].frame == focus[1].frame + 1 && abs(focus[2].frame - 48) <= 1)
+        #expect(facts.cameraCuts == nil && facts.cameraLegs.map(\.move) == [.static])
+    }
+
     @Test func focusThatFollowsAWalkingSubjectIsOnePoint() throws {
         var marks = [mark(0, at: Vec3(0, 1.6, 6)), mark(4, at: Vec3(0, 1.6, 6))]
         for index in marks.indices {
