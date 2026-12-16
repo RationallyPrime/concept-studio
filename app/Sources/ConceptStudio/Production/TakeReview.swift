@@ -221,8 +221,11 @@ struct TakeReview: View {
     }
 
     private var canRehearse: Bool {
-        shot.hasBlocking(in: scene) || source?.inputs
-            .contains { $0.slot == H3CockpitGraph.Branch.controlVideo.rawValue } == true
+        shot.hasBlocking(in: scene) || sentGuide
+    }
+
+    private var sentGuide: Bool {
+        source?.inputs.contains { $0.slot == H3CockpitGraph.Branch.controlVideo.rawValue } == true
     }
 
     /// The take behind A that was rendered from the blocking.
@@ -324,6 +327,8 @@ struct TakeReview: View {
         clock.selected = ids.contains(selectedTakeID) ? selectedTakeID : ids.first
         aID = ids.first(where: { $0 == chosen }) ?? ids.first
         bID = clock.selected != aID ? clock.selected : ids.first(where: { $0 != aID })
+        // A lone take opens beside the guide it was sent. Redrawing one waits to be asked for.
+        if bID == nil, sentGuide { bID = Self.rehearsalID }
         rebuildPair()
     }
 

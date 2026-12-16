@@ -231,7 +231,12 @@ struct TakeReviewMarks: View {
                         .frame(width: end - start).offset(x: start)
                         .allowsHitTesting(false)
                     ForEach(cues, id: \.self) { cue in
-                        Rectangle().fill(InstantPrint.attention).frame(width: cue == clock.cue ? 3 : 1)
+                        // Short, so a cue never reads as the playhead.
+                        Rectangle().fill(InstantPrint.attention)
+                            .frame(width: cue == clock.cue ? 4 : 2, height: 12).frame(
+                                maxHeight: .infinity,
+                                alignment: .top
+                            )
                             .offset(x: (CGFloat(cue.frame) + 0.5) / frames * width)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
