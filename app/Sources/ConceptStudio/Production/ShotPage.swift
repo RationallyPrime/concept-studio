@@ -136,7 +136,7 @@ struct ShotPage: View {
         .sheet(isPresented: $showingServerless) {
             ServerlessRenderSheet(
                 session: session, project: project, draft: draft, model: shot.model, keys: preparedKeys,
-                renderRepos: $renderRepos,
+                priorTakes: playable, renderRepos: $renderRepos,
                 longTake: draft?.recipe(for: shot) == .longTake,
                 onCancel: { showingServerless = false },
                 onSubmit: { token, retainLatent, publication in
