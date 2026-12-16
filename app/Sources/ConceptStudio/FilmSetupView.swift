@@ -4,7 +4,7 @@ import SwiftUI
 struct FilmSetupButton: View {
     let session: StudioSession
     var operation: FilmSetup.Operation = .take(publish: false, long: false)
-    var route: H3VideoVariant = .fl2va
+    var route: ServerlessRenderRoute = .fl2va
     var label = "Set up filmmaking"
     var onReturn: () -> Void = {}
     var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
@@ -22,7 +22,7 @@ struct FilmSetupButton: View {
 struct FilmSetupView: View {
     @Bindable var session: StudioSession
     let operation: FilmSetup.Operation
-    let route: H3VideoVariant
+    let route: ServerlessRenderRoute
     var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
     @Environment(\.dismiss) private var dismiss
     @State private var expanded: FilmSetup.Requirement?
@@ -149,8 +149,8 @@ struct FilmSetupView: View {
             }
         case .modelAccess:
             Text("Use the same Hugging Face account that created the read token. "
-                + "Request access to the H3 weights and return here to recheck.")
-            Link("Render model access", destination: H3VideoVariant.modelPageURL)
+                + "Request access to the \(route.title) weights and return here to recheck.")
+            Link("Render model access", destination: route.modelPageURL)
         case .publishing:
             Text("Only needed to publish local assets, including RefPacks for a serverless take.")
             HuggingFaceAccountView(session: session)
@@ -195,7 +195,7 @@ extension FilmSetup.Requirement {
         switch self {
         case .runPod: "RunPod · Render and build RefPacks"
         case .readToken: "Hugging Face · Give the worker read access"
-        case .modelAccess: "Hugging Face · Unlock the H3 model"
+        case .modelAccess: "Hugging Face · Unlock the render model"
         case .publishing: "Hugging Face · Publish local assets"
         case .prompt: "Write prompts with AI"
         case .picture: "Make and edit pictures"

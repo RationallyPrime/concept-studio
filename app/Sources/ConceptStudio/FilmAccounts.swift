@@ -6,13 +6,13 @@ import Observation
 /// A successful setup check never substitutes for the final paid-job preflight.
 @MainActor @Observable
 final class FilmAccounts {
-    private var checks: [H3VideoVariant: FilmSetup] = [:]
-    @ObservationIgnored private var running: [H3VideoVariant: Task<Void, Never>] = [:]
+    private var checks: [ServerlessRenderRoute: FilmSetup] = [:]
+    @ObservationIgnored private var running: [ServerlessRenderRoute: Task<Void, Never>] = [:]
     private(set) var account = ""
     private(set) var tokenID = ""
     private var picture: FilmSetup.State = .missing
 
-    func setup(for route: H3VideoVariant) -> FilmSetup {
+    func setup(for route: ServerlessRenderRoute) -> FilmSetup {
         var setup = checks[route] ?? FilmSetup()
         setup.states[.picture] = picture
         return setup
@@ -37,7 +37,7 @@ final class FilmAccounts {
     }
 
     func refresh(
-        _ session: StudioSession, route: H3VideoVariant,
+        _ session: StudioSession, route: ServerlessRenderRoute,
         transport: any HTTPTransport = URLSessionTransport(timeout: 15), recheck: Bool = false
     ) async {
         guard !session.demoMode, !Task.isCancelled else { return }
@@ -81,7 +81,7 @@ final class FilmAccounts {
     }
 
     private func check(
-        _ session: StudioSession, route: H3VideoVariant, provider: RunPodProvider?, token: String,
+        _ session: StudioSession, route: ServerlessRenderRoute, provider: RunPodProvider?, token: String,
         transport: any HTTPTransport
     ) async {
         func valid() -> Bool {
@@ -137,7 +137,7 @@ extension StudioSession {
         return kind.hasPrefix("gateway/") ? "gateway" : kind
     }
 
-    func filmSetup(for route: H3VideoVariant) -> FilmSetup {
+    func filmSetup(for route: ServerlessRenderRoute) -> FilmSetup {
         var setup = filmAccounts.setup(for: route)
         if demoMode { return FilmSetup() }
         if filmAccounts.account != gpu.runpodKeyFingerprint { setup = FilmSetup() }
@@ -201,7 +201,7 @@ extension StudioSession {
 }
 
 extension StudioSession {
-    func checkedRenderToken(for route: H3VideoVariant) -> String? {
+    func checkedRenderToken(for route: ServerlessRenderRoute) -> String? {
         guard !demoMode, filmAccounts.account == gpu.runpodKeyFingerprint,
               filmAccounts.setup(for: route).states[.modelAccess] == .met,
               let token = try? secrets.read(gpu.renderTokenKey)?.trimmingCharacters(in: .whitespacesAndNewlines),

@@ -107,6 +107,7 @@ extension ProductionProject {
         let endpoints = ShotFrameEndpoint.allCases
         let renderKeys = endpoints.contains { plan.source(for: $0) == .blockout }
         let follow = shot.model == .h3 && plan.branches.contains(.controlVideo)
+        let layout = plan.blockingGuide == .layout
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temporary) }
 
@@ -115,7 +116,7 @@ extension ProductionProject {
         if renderKeys || follow {
             package = try await exportBlocking(
                 scene: scene, shot: shot, catalog: catalog, temporary: temporary,
-                passes: follow ? [.pose] : [], renderKeys: renderKeys, inputs: &inputs
+                passes: follow ? [layout ? .layout : .pose] : [], renderKeys: renderKeys, inputs: &inputs
             )
         }
         func retainExport(_ file: PackageFile?, branch: H3CockpitGraph.Branch, socket: H3CockpitFieldAddress) throws {
@@ -149,8 +150,12 @@ extension ProductionProject {
             }
         }
         if follow {
+            guard !layout || package?.hasLayoutBoxes == true else {
+                throw StudioError
+                    .message("No actor is visible in the layout. Stage someone in view or turn Follow off.")
+            }
             try retainExport(
-                files.first { $0.role == .control && $0.variant == .pose },
+                files.first { $0.role == .control && $0.variant == (layout ? .layout : .pose) },
                 branch: .controlVideo, socket: .init(node: "100", input: "video")
             )
         }

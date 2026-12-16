@@ -53,6 +53,11 @@ struct ProjectReferenceEditor: View {
         if let productionAsset, let directory, entry == nil, productionAsset.role.defaultMediaKind == .image {
             pictures = productionAsset.currentPictureBuildInputs(in: directory)
             _media = State(initialValue: pictures.map(\.fileURL))
+        } else if let clip = productionAsset?.clip, let directory, entry == nil {
+            do {
+                pictures = try [clip.buildInput(in: directory)]
+                _media = State(initialValue: pictures.map(\.fileURL))
+            } catch { _errorText = State(initialValue: StudioSession.describe(error)) }
         }
         productionInputs = Dictionary(pictures.map { ($0.fileURL, $0) }, uniquingKeysWith: { first, _ in first })
         _config = State(initialValue: initialConfig)

@@ -77,7 +77,9 @@ import PrevisCore
                 throw ShotsMediaError("The exported package isn't valid: \(problems.joined(separator: " "))")
             }
             let url = try await destination.deliver(staged: staging, manifest: manifest)
-            return ExportedPackage(url: url, manifest: manifest)
+            var package = ExportedPackage(url: url, manifest: manifest)
+            package.hasLayoutBoxes = writer.hasLayoutBoxes
+            return package
         } catch {
             try? FileManager.default.removeItem(at: staging)
             throw error
