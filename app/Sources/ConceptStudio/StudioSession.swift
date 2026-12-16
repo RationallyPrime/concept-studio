@@ -116,6 +116,7 @@ final class StudioSession {
         didSet {
             guard let production, production.id == oldValue?.id else {
                 sceneStores.removeAll()
+                editHistories.removeAll()
                 stillDraft = StillDraft()
                 sceneShots = nil
                 return
@@ -137,6 +138,7 @@ final class StudioSession {
     var showingNewScene = false
     var adapterShots: ShotsStore?
     @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]
+    @ObservationIgnored var editHistories: [String: SceneEditHistory] = [:]
     var shotStep = ShotStep.setup
     var editingBlockout = false
     var sceneShots: ShotsStore?

@@ -135,7 +135,8 @@ struct ShotPage: View {
         }
         .sheet(isPresented: $showingServerless) {
             ServerlessRenderSheet(
-                session: session, project: project, draft: draft, model: shot.model, keys: preparedKeys,
+                session: session,
+                project: project, draft: draft, model: shot.model, keys: preparedKeys,
                 priorTakes: playable, renderRepos: $renderRepos,
                 longTake: draft?.recipe(for: shot) == .longTake,
                 onCancel: { showingServerless = false },
@@ -153,6 +154,7 @@ struct ShotPage: View {
         .instantPrintGround()
         .preference(key: ShotPrimaryAction.self, value: footer)
         .modifier(TakeChoiceModifier(
+            session: session,
             project: project,
             sceneID: scene.id,
             shotID: shot.id,
@@ -209,7 +211,8 @@ struct ShotPage: View {
     @ViewBuilder private var stepContent: some View {
         if session.shotStep == .takes {
             ShotTakesStep(
-                session: session, project: project, scene: scene, takes: takes, finishes: finishes,
+                session: session,
+                project: project, scene: scene, takes: takes, finishes: finishes,
                 selected: $selected, chosen: chosen, placed: placed, readOnly: store.isReadOnly, live: live,
                 liveTakeID: previewTakeID, choosing: choosing != nil,
                 nextShot: nextShot,
@@ -242,12 +245,14 @@ struct ShotPage: View {
                 )
             case .cast:
                 ShotCastStep(
-                    session: session, project: project, store: store, shot: shot, plan: plan, remove: removeAssignment
+                    session: session,
+                    project: project, store: store, shot: shot, plan: plan, remove: removeAssignment
                 )
             case .staging:
                 VStack(alignment: .leading) {
                     ShotStagingStep(
-                        session: session, project: project, edit: edit, store: store, scene: scene, shot: shot,
+                        session: session,
+                        project: project, edit: edit, store: store, scene: scene, shot: shot,
                         plan: plan, advanced: session.advancedUser, editBlocking: editBlocking
                     )
                     ShotAnchorButton(project: project, shot: shot, plan: plan).disabled(store.isReadOnly)
@@ -348,7 +353,7 @@ extension ShotPage {
         } else {
             do {
                 try store.flush() // Blockout's latest order and length, which it saves after a short delay.
-                try project.addToScene(shotID: shot.id, sceneID: scene.id)
+                try session.addToScene(shot.id, in: scene.id, of: project)
                 refreshTakes()
             } catch { session.errorMessage = StudioSession.describe(error) }
         }

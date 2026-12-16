@@ -1,20 +1,20 @@
 import AppKit
 import SwiftUI
 
-/// The studio session owns Shots history. Other workspaces and windows keep the standard Edit commands.
+/// The studio session owns Blockout and Edit history. Other workspaces and windows keep the standard Edit commands.
 struct ShotsUndoCommands: Commands {
     let session: StudioSession
     @StateObject private var native = ShotsUndoCommandState()
 
     var body: some Commands {
-        if let store = native.activeStore(for: session) {
+        if let target = native.activeTarget(for: session) {
             CommandGroup(replacing: .undoRedo) {
-                Button("Undo") { native.undo(in: store) }
+                Button("Undo") { native.undo(in: target) }
                     .keyboardShortcut("z", modifiers: .command)
-                    .disabled(!native.canUndo(in: store))
-                Button("Redo") { native.redo(in: store) }
+                    .disabled(!native.canUndo(in: target))
+                Button("Redo") { native.redo(in: target) }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(!native.canRedo(in: store))
+                    .disabled(!native.canRedo(in: target))
             }
         }
     }
@@ -27,7 +27,7 @@ final class ShotsUndoCommandState: NSObject, ObservableObject {
         var window: ObjectIdentifier?
         var owner: ObjectIdentifier?
         var workspace: StudioWorkspace?
-        var store: ObjectIdentifier?
+        var target: ObjectIdentifier?
         var documentCanUndo: Bool
         var documentCanRedo: Bool
         var editor: ObjectIdentifier?
@@ -36,7 +36,7 @@ final class ShotsUndoCommandState: NSObject, ObservableObject {
     }
 
     @Published private var history = NativeHistory(
-        window: nil, owner: nil, workspace: nil, store: nil,
+        window: nil, owner: nil, workspace: nil, target: nil,
         documentCanUndo: false, documentCanRedo: false,
         editor: nil, canUndo: false, canRedo: false
     )
@@ -73,30 +73,29 @@ final class ShotsUndoCommandState: NSObject, ObservableObject {
         currentWindow()?.firstResponder as? NSTextView
     }
 
-    func activeStore(for session: StudioSession) -> ShotsStore? {
-        guard session.workspace.isShots,
-              let owner = currentWindow()?.delegate as? WindowCloseGuard.Coordinator,
+    func activeTarget(for session: StudioSession) -> (any StudioUndoTarget)? {
+        guard let owner = currentWindow()?.delegate as? WindowCloseGuard.Coordinator,
               owner.session === session else { return nil }
-        return session.shots
+        return session.undoTarget
     }
 
-    func canUndo(in store: ShotsStore) -> Bool {
+    func canUndo(in target: any StudioUndoTarget) -> Bool {
         if let editor { return editor.undoManager?.canUndo == true }
-        return store.canUndo
+        return target.canUndo
     }
 
-    func canRedo(in store: ShotsStore) -> Bool {
+    func canRedo(in target: any StudioUndoTarget) -> Bool {
         if let editor { return editor.undoManager?.canRedo == true }
-        return store.canRedo
+        return target.canRedo
     }
 
-    func undo(in store: ShotsStore) {
-        if let editor { editor.undoManager?.undo() } else { store.undo() }
+    func undo(in target: any StudioUndoTarget) {
+        if let editor { editor.undoManager?.undo() } else { target.undo() }
         refresh()
     }
 
-    func redo(in store: ShotsStore) {
-        if let editor { editor.undoManager?.redo() } else { store.redo() }
+    func redo(in target: any StudioUndoTarget) {
+        if let editor { editor.undoManager?.redo() } else { target.redo() }
         refresh()
     }
 
@@ -107,14 +106,14 @@ final class ShotsUndoCommandState: NSObject, ObservableObject {
     func refresh() {
         let window = currentWindow()
         let owner = (window?.delegate as? WindowCloseGuard.Coordinator)?.session
-        let editor = editor
+        let editor = editor, target = owner?.undoTarget
         let updated = NativeHistory(
             window: window.map(ObjectIdentifier.init),
             owner: owner.map(ObjectIdentifier.init),
             workspace: owner?.workspace,
-            store: owner?.shots.map(ObjectIdentifier.init),
-            documentCanUndo: owner?.shots?.canUndo == true,
-            documentCanRedo: owner?.shots?.canRedo == true,
+            target: target.map(ObjectIdentifier.init),
+            documentCanUndo: target?.canUndo == true,
+            documentCanRedo: target?.canRedo == true,
             editor: editor.map(ObjectIdentifier.init),
             canUndo: editor?.undoManager?.canUndo == true,
             canRedo: editor?.undoManager?.canRedo == true

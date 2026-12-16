@@ -91,6 +91,8 @@ The app already has [region, span and dialogue repairs](app/Sources/ConceptStudi
 
 **Screening test** · Approve the pause alone. Hear the extra beat. Compare the two cuts in sync, confirm the picture outside the change survives and return to the original take in one move.
 
+**Undo in Edit.** Trims, removals, repeats, moves, added shots, take choices, repairs used from a note, finishing and loudness [can be undone and redone](app/Sources/ConceptStudio/Production/SceneEditHistory.swift) with ⌘Z or the button above the cut. A step applies only if the saved edit is the one it left behind, so it never overwrites a change it did not record. The history lasts while the production is open. Still to do: a pass by hand on the kitchen edit.
+
 ### 04 · There Is Only One Ball
 *One uninterrupted minute · Continuity test*
 
