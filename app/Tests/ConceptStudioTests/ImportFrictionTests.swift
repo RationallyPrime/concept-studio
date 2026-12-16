@@ -486,7 +486,7 @@ extension ImportFrictionTests {
         let project = try #require(session.project)
         #expect(project.images.count == 3)
         #expect(project.images.contains { $0.id.hasPrefix("portrait-") && $0.id.hasSuffix(".png") })
-        #expect(project.images.contains { $0.id.hasPrefix("photo-20260715-143022-") && $0.id.hasSuffix(".jpg") })
+        #expect(project.images.contains { $0.id.hasPrefix("photo-20260715-143022-") && $0.id.hasSuffix(".png") })
         #expect(project.images.contains { $0.id.hasPrefix("wave-") && $0.id.hasSuffix(".mp4") })
 
         let reopened = try await StudioProject.open(at: project.directory)
@@ -497,6 +497,29 @@ extension ImportFrictionTests {
         }
         let tempVideoDir = try #require(tempVideoDirBox.withLock { $0 })
         #expect(!FileManager.default.fileExists(atPath: tempVideoDir.path))
+    }
+
+    @Test func sameRotatedHEICFromPhotosAndDiskHasOneUprightTrainingImage() async throws {
+        let root = temporaryTestDirectory("two-doors")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try Data(contentsOf: MediaFixtures.rotatedHEIC)
+        var disk = try StudioProject.create(at: root.appendingPathComponent("Disk"))
+        try await disk.importFiles([MediaFixtures.rotatedHEIC])
+        let diskFile = try #require(disk.images.first?.url)
+
+        let session = makeTestSession(preferences: isolatedDefaults())
+        session.project = try StudioProject.create(at: root.appendingPathComponent("Library"))
+        let photo = PickedPhoto(content: .image(original), suggestedName: nil)
+        let summary = try await session.runPhotoImportBatch([{ photo }, { photo }])
+        #expect(summary.added == 1 && summary.already == 1)
+        let file = try #require(session.project?.images.first?.url)
+        #expect(file.pathExtension == "png")
+        let bytes = try Data(contentsOf: file)
+        let fromDisk = try Data(contentsOf: diskFile)
+        #expect(bytes == fromDisk)
+        let upright = try MediaEditor.orientedImage(bytes)
+        #expect(upright.width == 1350 && upright.height == 1800)
+        #expect(try Data(contentsOf: MediaFixtures.rotatedHEIC) == original)
     }
 
     @Test func albumImportPropagatesCancellationAndStopsExporting() async throws {

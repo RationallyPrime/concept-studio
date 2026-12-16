@@ -53,8 +53,7 @@ extension ProductionProject {
             namingText = request.reviewedPrompt
         } else {
             let graph = try ShotPlan.graph()
-            let overrides = plan.generationOverrides
-            try H3CockpitGraph.checkStockSampling { graph.value(at: $0, overrides: overrides) }
+            let overrides = try plan.checkedGenerationOverrides(in: graph)
             let problems = ShotPromptCompiler.problems(prompt, scene: context.scene, referenceMap: context.references)
             guard problems.isEmpty else { throw StudioError.message(problems.joined(separator: "\n")) }
             let wardrobe = wardrobe(for: plan, prompt: prompt, references: context.references)
@@ -241,6 +240,14 @@ extension ProductionProject {
 
 @MainActor
 private extension ShotPlan {
+    func checkedGenerationOverrides(in graph: H3CockpitGraph) throws -> H3CockpitGraph.Overrides {
+        let values = generationOverrides
+        try H3CockpitGraph.checkStockSampling(sage: branches.contains(.sageAttention)) {
+            graph.value(at: $0, overrides: values)
+        }
+        return values
+    }
+
     func writeTakePrompts(
         for shot: Shot,
         scene: PrevisScene,

@@ -204,8 +204,11 @@ enum MediaEditor {
     static func normalizedImport(_ data: Data, name: String) throws -> (data: Data, name: String) {
         let suffix = Sources.suffix(of: name).lowercased()
         guard convertibleImageSuffixes.contains(suffix) else { return (data, name) }
-        let image = try orientedImage(data)
-        return try (png(image), Sources.stem(of: name) + ".png")
+        return try (orientedPNG(data), Sources.stem(of: name) + ".png")
+    }
+
+    static func orientedPNG(_ data: Data) throws -> Data {
+        try png(orientedImage(data))
     }
 
     static func orientedImage(_ data: Data) throws -> CGImage {
