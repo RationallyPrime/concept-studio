@@ -165,6 +165,7 @@ struct TakeRecord: Codable, Identifiable {
     var origin = "render"
     var parentTakeID: UUID?
     var refinementSourceCanvas: ShotCanvas?
+    var refineWithoutSpeed: Bool?
     var repair: TakeRepair?
     var reveal: RevealChoice?
     /// The blocking's timed moments when this take was frozen.

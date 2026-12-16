@@ -139,12 +139,18 @@ extension ProductionProject {
     }
 
     func defaultRoute(for slug: String, model: ShotRenderModel = .h3) -> ShotRoute {
-        if model == .ltx25 { return ShotRoute(slug: slug, method: .textOnly) }
+        if model == .ltx25 {
+            if let asset = assets.first(where: { $0.slug == slug }),
+               let adapter = asset.hubAdapters.last(where: { $0.isCompatible(with: .ltx25) }) {
+                return ShotRoute(slug: slug, method: .adapter, importedAdapterID: adapter.id)
+            }
+            return ShotRoute(slug: slug, method: .textOnly)
+        }
         if let latest = refPackBuilds(slug: slug).first {
             return ShotRoute(slug: slug, method: .refpack, buildID: latest.buildDirectory.lastPathComponent)
         }
         if let asset = assets.first(where: { $0.slug == slug }) {
-            if let adapter = asset.hubAdapters.last {
+            if let adapter = asset.hubAdapters.last(where: { $0.isCompatible(with: .h3) }) {
                 return ShotRoute(slug: slug, method: .adapter, importedAdapterID: adapter.id)
             }
             if asset.adapterID != nil { return ShotRoute(slug: slug, method: .adapter) }
@@ -271,7 +277,7 @@ extension ProductionProject {
               let asset = assets.first(where: { $0.slug == route.slug }) else { return nil }
         let variant: H3VideoVariant?
         if let id = route.importedAdapterID {
-            variant = asset.hubAdapters.first { $0.id == id }?.variant
+            variant = asset.hubAdapters.first { $0.id == id }?.h3Variant
         } else if let adapterID = asset.adapterID, let runID = route.runID, route.checkpoint != nil,
                   let url = try? adapterFolder?(adapterID) {
             let scoped = url.startAccessingSecurityScopedResource()
@@ -326,14 +332,35 @@ extension ProductionProject {
     private func adapterSource(
         _ route: ShotRoute, asset: ProductionAsset, model: ShotRenderModel, adapterFolder: (UUID) throws -> URL
     ) throws -> RouteSource {
-        if model == .ltx25, route.importedAdapterID != nil {
-            throw StudioError
-                .message("The imported adapter is for H3. Train \(asset.name) on LTX-2.5 or use Text only.")
-        }
         if let importedID = route.importedAdapterID {
-            guard let adapter = asset.hubAdapters.first(where: { $0.id == importedID }),
-                  let url = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: directory)
-            else { throw StudioError.message("Restore the selected imported adapter for \(asset.name).") }
+            guard let adapter = asset.hubAdapters.first(where: { $0.id == importedID }) else {
+                if model == .ltx25 {
+                    throw StudioError.message(
+                        "Restore the selected imported LTX-2.5 adapter for \(asset.name) or use Text only."
+                    )
+                }
+                throw StudioError.message("Restore the selected imported adapter for \(asset.name).")
+            }
+            guard adapter.isCompatible(with: model) else {
+                if model == .ltx25 {
+                    throw StudioError.message(
+                        "The imported adapter \(adapter.name) is for H3 (\(adapter.variant.title)). "
+                            + "Choose an LTX-2.5 adapter or use Text only for \(asset.name)."
+                    )
+                }
+                throw StudioError.message(
+                    "The imported adapter \(adapter.name) is for \(adapter.variant.title). "
+                        + "Choose an H3 adapter or RefPack for \(asset.name)."
+                )
+            }
+            guard let url = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: directory) else {
+                if model == .ltx25 {
+                    throw StudioError.message(
+                        "Restore the selected imported LTX-2.5 adapter for \(asset.name) or use Text only."
+                    )
+                }
+                throw StudioError.message("Restore the selected imported adapter for \(asset.name).")
+            }
             return RouteSource(
                 url: url, role: "adapter", identity: importedID.uuidString, expectedDigest: adapter.source.sha256,
                 imported: adapter.source

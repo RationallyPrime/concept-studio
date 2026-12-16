@@ -255,7 +255,31 @@ def retain_latent(movie: Path, graph: dict) -> Path:
     return target
 
 
-def restore_latent(root: Path, graph: dict, movie_digest: str) -> None:
+def refinement_source(source: dict, without_speed: bool) -> dict:
+    """Only the requested speed change may differ from the retained engine."""
+    if not without_speed:
+        return source
+    result = deepcopy(source)
+    speed = result["engine"]["49"]
+    if speed.get("preset.lora", "None") in ("", "None") or not speed.get("preset.strength"):
+        raise ValueError("The original take has no active speed adapter.")
+    speed.update(
+        {
+            "preset": "Custom",
+            "preset.lora": "None",
+            "preset.sigmas": "",
+            "preset.refine_steps": 8,
+            "preset.refine_sampler": "euler",
+            "preset.refine_scheduler": "simple",
+            "preset.refine_denoise": 0.25,
+        }
+    )
+    return result
+
+
+def restore_latent(
+    root: Path, graph: dict, movie_digest: str, *, without_speed: bool = False
+) -> None:
     name = refinement_name(graph)
     directory = root / "output" / "MMH3_sequences" / name
     with zipfile.ZipFile(root / "input" / name) as archive:
@@ -265,7 +289,8 @@ def restore_latent(root: Path, graph: dict, movie_digest: str) -> None:
         ):
             raise ValueError("Invalid retained latent archive.")
         receipt = json.loads(archive.read("receipt.json"))
-        if receipt["source"] != latent_source(graph, movie_digest):
+        expected = refinement_source(receipt["source"], without_speed)
+        if expected != latent_source(graph, movie_digest):
             raise ValueError(
                 "The source movie or its H3 engine settings changed before refinement."
             )
@@ -630,6 +655,9 @@ def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]
     payload = job["input"]
     graph = payload["graph"]
     required = check_graph(graph, json.loads(GRAPH.read_text()))
+    without_speed = payload.get("refine_without_speed", False)
+    if type(without_speed) is not bool or (without_speed and "81" not in graph):
+        raise ValueError("Only a retained-latent refinement can omit the speed adapter.")
     keep = payload.get("retain_latent", False)
     if type(keep) is not bool or (keep and (is_post(graph) or "81" in graph)):
         raise ValueError("Only a new H3 take can retain its original latent.")
@@ -643,7 +671,7 @@ def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]
             )
             stage_inputs(graph, payload.get("assets", {}), root, cache)
             if "81" in graph:
-                restore_latent(root, graph, payload["parent_sha256"])
+                restore_latent(root, graph, payload["parent_sha256"], without_speed=without_speed)
             if linked:
                 linked.result()
         staged = time.monotonic()
