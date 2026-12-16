@@ -40,7 +40,7 @@ enum ProductionMovieFixture {
         try copy("numbered-\(first)-\(frames)", ext: "mov", to: destination)
     }
 
-    private static func copy(_ name: String, ext: String, to destination: URL) throws {
+    static func copy(_ name: String, ext: String, to destination: URL) throws {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Fixtures/Production/\(name).\(ext)")
         try FileManager.default.copyItem(at: source, to: destination)

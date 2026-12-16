@@ -68,7 +68,7 @@ struct ShotTakesStep: View {
                             [take.runName ?? "", "#\(number)"].filter { !$0.isEmpty }.joined(separator: " · ")
                         )
                     }
-                    if take.isRefinement {
+                    if take.isRefinement || take.recomposition != nil {
                         detail("Pass", take.displayRecipe)
                     } else {
                         detail("Speed", take.recordedSpeed)
