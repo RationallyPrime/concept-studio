@@ -142,9 +142,7 @@ extension StudioSession {
         // Both the saved token and the remembered queue are scoped to the current account.
         try requireServerlessAccount(account)
         try keyStore.save(trimmedToken, account: gpu.renderTokenKey)
-        if route != .ltx25 {
-            try await provider.storeSecret(name: H3VideoVariant.secret, value: trimmedToken)
-        }
+        try await provider.storeSecret(name: H3VideoVariant.secret, value: trimmedToken)
         try requireServerlessAccount(account)
         message = "Preparing the \(route.rawValue.uppercased()) queue…"
         let endpoint = try await runpod.ensureEndpoint(gpu.renderEndpoint(route), image: image)

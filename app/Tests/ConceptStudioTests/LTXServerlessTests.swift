@@ -8,6 +8,7 @@ import Testing
 private actor LTXWire: HTTPTransport {
     static let image = "fixture/ltx@sha256:" + String(repeating: "a", count: 64)
     let lifecycle = ServerlessLifecycleWire(streams: [.fail(.networkConnectionLost)])
+    private var storedReadToken = false
     var gated = false
     var wrongRevision = false
     private(set) var body: Data?
@@ -34,6 +35,13 @@ private actor LTXWire: HTTPTransport {
             #expect(path.hasPrefix("/Lightricks/LTX-2.5/resolve/\(route.revision)/diffusion_models/"))
             return HTTPResponse(status: gated ? 403 : 200, body: Data())
         }
+        if path.hasSuffix("/account/secrets") {
+            if request.httpMethod == "GET" { return ok(["secrets": .array([])]) }
+            let secret = try JSONValue(parsing: #require(request.httpBody)).objectValue
+            storedReadToken = secret?["name"]?.stringValue == H3VideoVariant.secret
+                && secret?["value"]?.stringValue == "fixture"
+            return ok([:])
+        }
         if path.hasSuffix("/catalog/gpus") {
             return ok(["gpus": .array([.object([
                 "pool": .string("BLACKWELL_96"), "price": .object(["serverless": .double(2.5)]),
@@ -54,6 +62,9 @@ private actor LTXWire: HTTPTransport {
                 self.body = body
             } else if path.hasSuffix("/templates") {
                 #expect(json?["image"]?.stringValue == Self.image)
+                #expect(storedReadToken)
+                #expect(json?["env"]?.objectValue?["HF_TOKEN"]?.stringValue == PodSecrets
+                    .reference(H3VideoVariant.secret))
                 #expect(json?["env"]?.objectValue == route.environment)
             } else if path.hasSuffix("/graphql") {
                 let input = json?["variables"]?.objectValue?["input"]?.objectValue
