@@ -127,16 +127,32 @@ private struct VisibleStaging: Encodable {
         let formation: [Vec3]
     }
 
+    struct Plate: Encodable {
+        let file: String
+        let match: PlateMatch?
+    }
+
     let canvas: ShotCanvas
     let camera: [Double]
     let entities: [Entity]
-    let plate: String?
-    let match: PlateMatch?
+    /// The photograph behind the actors, and any others its surfaces can be filled in from.
+    let plates: [Plate]
     let lighting: LightingPreset
 
-    init(_ frame: SceneFrame, lighting: LightingPreset) {
-        let view = frame.camera
-        canvas = frame.canvas
+    init(_ frame: SceneFrame, shot: Shot, scene: PrevisScene) {
+        var view = frame.camera
+        if let plate = frame.plate {
+            // With a plate the guide takes the key's shape, as `pictureGuide` draws it.
+            canvas = ShotCompositionGuide.canvas(shot: shot, plate: plate)
+            view.verticalFOV = ShotCompositionGuide.verticalFOV(
+                of: view, sensor: shot.camera.sensor, aspect: canvas.pixelSize.aspect
+            )
+            let sources = plate.match == nil ? [] : scene.plates.filter { $0.id != plate.id && $0.match != nil }
+            plates = ([plate] + sources).map { Plate(file: $0.file, match: $0.match) }
+        } else {
+            canvas = frame.canvas
+            plates = []
+        }
         camera = [
             view.position.x, view.position.y, view.position.z, view.pan, view.tilt, view.roll, view.verticalFOV,
         ]
@@ -147,9 +163,7 @@ private struct VisibleStaging: Encodable {
                 setPiece: $0.setPiece, formation: $0.formationPoses.flatMap { [$0.bounds.min, $0.bounds.max] }
             )
         }
-        plate = frame.plate?.file
-        match = frame.plate?.match
-        self.lighting = lighting
+        lighting = scene.lighting
     }
 }
 
@@ -157,11 +171,12 @@ extension ShotsStore {
     /// Identifies what a shot's first or last rehearsal frame shows. Later marks, names and timing do not change it.
     func staging(of shotID: ShotID, last: Bool) -> PictureReceipt.Staging? {
         guard let scene = document.scenes.first(where: { $0.shots.contains { $0.id == shotID } }),
+              let shot = scene.shots.first(where: { $0.id == shotID }),
               let evaluator = try? ShotEvaluator(scene: scene, shotID: shotID, catalog: catalog) else { return nil }
         let frame = evaluator.frame(last ? evaluator.frameCount - 1 : 0)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        guard let data = try? encoder.encode(VisibleStaging(frame, lighting: scene.lighting)) else { return nil }
+        guard let data = try? encoder.encode(VisibleStaging(frame, shot: shot, scene: scene)) else { return nil }
         return .init(last: last, digest: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
     }
 

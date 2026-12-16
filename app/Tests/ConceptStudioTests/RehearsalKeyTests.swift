@@ -108,6 +108,32 @@ struct RehearsalKeyTests {
         #expect(stale())
     }
 
+    /// With a plate the styled frame is drawn in the key's shape, so reshaping the key changes what it shows.
+    @Test func reshapingTheKeyOverAPlateMarksThePictureStale() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, store, shot) = try staged()
+        let scene = try #require(store.currentScene)
+        let portrait = ShotCanvas(width: 1440, height: 2560)
+        let bare = store.staging(of: shot.id, last: false)
+        try store.perform(.setKeyCanvas(shot.id, portrait))
+        #expect(!store.stagingChanged(since: bare, shotID: shot.id))
+        try store.perform(.setKeyCanvas(shot.id, nil))
+
+        let plate = LocationPlate(
+            id: "kitchen",
+            name: "Kitchen",
+            file: "kitchen.png",
+            size: .init(width: 1920, height: 1080)
+        )
+        try store.perform([.addPlate(scene.id, plate), .setShotPlate(shot.id, plate.id)])
+        #expect(store.stagingChanged(since: bare, shotID: shot.id))
+        let landscape = try #require(store.staging(of: shot.id, last: false))
+        try store.perform(.setKeyCanvas(shot.id, portrait))
+        #expect(store.stagingChanged(since: landscape, shotID: shot.id))
+        store.undo()
+        #expect(!store.stagingChanged(since: landscape, shotID: shot.id))
+    }
+
     /// Each attempt keeps the base and the rehearsal it was really made from, whatever the list on the left says now.
     @Test func eachAttemptKeepsItsOwnBaseAndStaging() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
