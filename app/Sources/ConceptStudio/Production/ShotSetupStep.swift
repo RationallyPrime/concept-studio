@@ -64,6 +64,11 @@ struct ShotSetupStep: View {
                 advancedGeneration.disabled(store.isReadOnly)
             }
             Text(priceBasis).font(.callout).foregroundStyle(.secondary)
+            LongTakeCoverageView(
+                project: project, scene: scene, shot: shot, plan: plan, takes: takes,
+                builds: session.compute.jobs.records.filter { $0.kind == .referenceBuild && $0.state == .done }
+                    .map(\.id)
+            )
         }
         .textFieldStyle(.roundedBorder)
         .task(id: selectedAdapters.compactMap(\.adapterID)) {
