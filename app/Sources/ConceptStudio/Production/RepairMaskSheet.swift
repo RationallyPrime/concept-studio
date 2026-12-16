@@ -8,6 +8,7 @@ struct RepairMaskSheet: View {
     let take: TakeRecord
     let takeName: String
     let movie: URL
+    let media: TakeMedia
     let marked: Range<Int>
     @Environment(\.dismiss) private var dismiss
     @State var mask: RepairMask
@@ -21,7 +22,7 @@ struct RepairMaskSheet: View {
     @State private var problem: String?
 
     init(
-        project: ProductionProject, sceneID: String, take: TakeRecord, takeName: String, movie: URL,
+        project: ProductionProject, sceneID: String, take: TakeRecord, takeName: String, movie: URL, media: TakeMedia,
         marked: Range<Int>, mask: RepairMask
     ) {
         self.project = project
@@ -29,6 +30,7 @@ struct RepairMaskSheet: View {
         self.take = take
         self.takeName = takeName
         self.movie = movie
+        self.media = media
         self.marked = marked
         _mask = State(initialValue: mask)
         _frame = State(initialValue: mask.frames.lowerBound)
@@ -121,7 +123,7 @@ struct RepairMaskSheet: View {
             let scale = rect.width / CGFloat(mask.width)
             ZStack(alignment: .topLeading) {
                 Color.black
-                PhotoView(url: movie, time: TakeReviewTiming.shotTime(frame)).allowsHitTesting(false)
+                PhotoView(url: movie, time: media.time(ofFrame: frame)).allowsHitTesting(false)
                 if let shown {
                     InstantPrint.developer.opacity(0.55)
                         .mask { Image(decorative: shown, scale: 1).resizable() }
@@ -275,7 +277,7 @@ extension RepairMaskSheet {
 
     private func follow() {
         run {
-            let followed = try await RepairMaskTracker.follow(mask, movie: movie)
+            let followed = try await RepairMaskTracker.follow(mask, movie: movie, media: media)
             try Task.checkCancellation()
             keep(followed)
         }
@@ -376,6 +378,7 @@ struct RepairMaskButton: View {
         let id = UUID()
         let mask: RepairMask
         let movie: URL
+        let media: TakeMedia
         let marked: Range<Int>
     }
 
@@ -383,11 +386,11 @@ struct RepairMaskButton: View {
         Button("Track a mask…") {
             opening()
             do {
-                guard let output = take.completedMovie else { return }
+                guard let output = take.completedMovie, let media = output.media else { return }
                 opened = try Opened(
                     mask: RepairMaskSheet.open(take, sceneID: sceneID, marked: marked, in: project),
                     movie: project.reviewMovieURL(output, sceneID: sceneID, shotID: take.shotID, takeID: take.id),
-                    marked: marked
+                    media: media, marked: marked
                 )
             } catch { session.errorMessage = StudioSession.describe(error) }
         }
@@ -395,7 +398,7 @@ struct RepairMaskButton: View {
         .sheet(item: $opened) { opened in
             RepairMaskSheet(
                 project: project, sceneID: sceneID, take: take, takeName: takeName,
-                movie: opened.movie, marked: opened.marked, mask: opened.mask
+                movie: opened.movie, media: opened.media, marked: opened.marked, mask: opened.mask
             )
         }
     }

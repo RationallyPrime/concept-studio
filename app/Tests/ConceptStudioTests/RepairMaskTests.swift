@@ -1,3 +1,4 @@
+import AppKit
 @testable import ConceptStudio
 import CoreGraphics
 import Foundation
@@ -11,6 +12,7 @@ struct RepairMaskTests {
         let sceneID: String
         let take: TakeRecord
         let movie: URL
+        let media: TakeMedia
         var mask: RepairMask
     }
 
@@ -23,6 +25,7 @@ struct RepairMaskTests {
         return try Fixture(
             project: project, sceneID: scene.id, take: take,
             movie: project.reviewMovieURL(output, sceneID: scene.id, shotID: shot, takeID: take.id),
+            media: #require(output.media),
             mask: RepairMaskSheet.open(take, sceneID: scene.id, marked: frames, in: project)
         )
     }
@@ -51,7 +54,7 @@ struct RepairMaskTests {
         defer { try? FileManager.default.removeItem(at: root) }
         var f = try await fixture(root)
         f.mask.change.draw(garment(0), at: 0)
-        f.mask = try await RepairMaskTracker.follow(f.mask, movie: f.movie)
+        f.mask = try await RepairMaskTracker.follow(f.mask, movie: f.movie, media: f.media)
         for frame in [8, 16] {
             let found = try RepairMaskRegion.bounds(#require(f.mask.change.outline(at: frame)))
             #expect(abs(found.midX - CGFloat(90 + frame * 2)) < 6 && abs(found.midY - 95) < 6)
@@ -68,11 +71,28 @@ struct RepairMaskTests {
         // A correction after the crossing is followed both from itself on and not over earlier work.
         let before = f.mask.change.followed.filter { $0.key < lost }
         f.mask.change.draw(garment(40), at: 40)
-        f.mask = try await RepairMaskTracker.follow(f.mask, movie: f.movie)
+        f.mask = try await RepairMaskTracker.follow(f.mask, movie: f.movie, media: f.media)
         #expect(f.mask.change.followed.filter { $0.key < lost } == before)
         #expect(f.mask.state(at: 39) == .lost)
         let end = try RepairMaskRegion.bounds(#require(f.mask.change.outline(at: 47)))
         #expect(abs(end.midX - 184) < 6)
+    }
+
+    /// The fixture’s container rounds every frame to a millisecond, so ideal 24 fps ticks fall a frame short.
+    @Test func everyFrameIsReadFromItsOwnPicture() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root)
+        #expect(f.media.presentationTimes[1] == 0.042)
+        for frame in 0 ..< 20 {
+            let picture = try await RepairMaskTracker.picture(of: frame, in: f.movie, media: f.media)
+            let colours = NSBitmapImageRep(cgImage: picture)
+            let left = 60 + frame * 2
+            let inside = try #require(colours.colorAt(x: left + 1, y: 120)?.usingColorSpace(.sRGB))
+            let outside = try #require(colours.colorAt(x: left - 2, y: 120)?.usingColorSpace(.sRGB))
+            #expect(inside.redComponent - inside.greenComponent > 0.4, "frame \(frame)")
+            #expect(outside.redComponent - outside.greenComponent < 0.3, "frame \(frame)")
+        }
     }
 
     @Test func theHandStaysOutAndTheApprovedMaskReopens() async throws {
@@ -83,7 +103,7 @@ struct RepairMaskTests {
         f.mask.change.draw(garment(10), at: 10)
         f.mask.protected = [RepairMaskRegion()]
         f.mask.protected[0].draw(hand(10), at: 10)
-        f.mask = try await RepairMaskTracker.follow(f.mask, movie: f.movie)
+        f.mask = try await RepairMaskTracker.follow(f.mask, movie: f.movie, media: f.media)
         for frame in [4, 10, 15] {
             let pixels = f.mask.pixels(at: frame)
             #expect(value(pixels, 105 + frame * 2, 71) == 0, "hand at \(frame)")
@@ -211,7 +231,7 @@ struct RepairMaskTests {
         f.mask.change.draw(garment(12), at: 12)
         let controls = ShotControls(content: RepairMaskSheet(
             project: f.project, sceneID: f.sceneID, take: f.take, takeName: "Take 1",
-            movie: f.movie, marked: 12 ..< 36, mask: f.mask
+            movie: f.movie, media: f.media, marked: 12 ..< 36, mask: f.mask
         ))
         defer { controls.close() }
         try await controls.press("Follow")

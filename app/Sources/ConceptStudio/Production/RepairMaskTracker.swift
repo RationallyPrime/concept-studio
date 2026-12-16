@@ -39,16 +39,14 @@ enum RepairMaskTracker {
     }
 
     /// Follow every part that still has frames waiting. The result is whole or the call throws.
-    static func follow(_ mask: RepairMask, movie: URL) async throws -> RepairMask {
+    static func follow(_ mask: RepairMask, movie: URL, media: TakeMedia) async throws -> RepairMask {
         let size = CGSize(width: mask.width, height: mask.height)
         func carry(_ region: RepairMaskRegion) async throws -> RepairMaskRegion {
             var region = region
             for span in region.spans(in: mask.frames) {
                 let box = RepairMaskRegion.bounds(region.drawn[span.source] ?? [])
                 let boxes = try await follow(box, from: span.source, through: span.frames, size: size) { frame in
-                    try await MediaEditor.frame(
-                        url: movie, at: TakeReviewTiming.shotTime(frame), pixels: max(mask.width, mask.height)
-                    ).image
+                    try await picture(of: frame, in: movie, media: media)
                 }
                 region.follow(span, boxes: boxes)
             }
@@ -60,6 +58,12 @@ enum RepairMaskTracker {
             result.protected[index] = try await carry(mask.protected[index])
         }
         return result
+    }
+
+    static func picture(of frame: Int, in movie: URL, media: TakeMedia) async throws -> CGImage {
+        try await MediaEditor.frame(
+            url: movie, at: media.time(ofFrame: frame), pixels: max(media.width, media.height)
+        ).image
     }
 
     /// Vision works synchronously and can wait for its own workers, so it stays on one queue.
