@@ -215,6 +215,7 @@ public extension Shot {
             scratchAudio: c.optional("scratchAudio")
         )
         renderModel = try c.optional("renderModel")
+        authoredFrameCount = try c.optional("authoredFrameCount")
     }
 }
 

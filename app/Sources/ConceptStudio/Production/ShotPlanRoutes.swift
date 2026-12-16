@@ -231,6 +231,11 @@ extension ProductionProject {
     }
 
     func routeIssues(scene: PrevisScene, shot: Shot, plan: ShotPlan, adapterFolder: (UUID) throws -> URL) -> [String] {
+        castIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
+            + [plan.keyframeIssue(for: shot)].compactMap(\.self)
+    }
+
+    func castIssues(scene: PrevisScene, shot: Shot, plan: ShotPlan, adapterFolder: (UUID) throws -> URL) -> [String] {
         var issues: [String] = []
         let bound = Set(scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs)
         for missing in bound.subtracting(plan.routes.map(\.slug)).sorted() {
@@ -240,11 +245,7 @@ extension ProductionProject {
         if Set(plan.routes.map(\.slug)).count != plan.routes.count {
             issues.append("Choose one route per participant.")
         }
-        if shot.model == .ltx25 {
-            if plan.source(for: .last) != .none,
-               plan.source(for: .first) == .none { issues.append(LTXClip.lastNeedsFirst) }
-            return issues
-        }
+        if shot.model == .ltx25 { return issues }
         if let prompt = try? plan.renderPrompt(for: shot, sceneRevision: scene.revision),
            let context = try? renderContext(scene: scene, shot: shot, plan: plan) {
             issues += ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: context.references)
