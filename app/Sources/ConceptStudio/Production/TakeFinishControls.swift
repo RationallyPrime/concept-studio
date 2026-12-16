@@ -15,6 +15,7 @@ struct TakeFinishControls: View {
     @State private var cleanTake: UUID?
     @State private var presentedQuote: ProductionOperationQuote?
     @State private var submitting = false
+    @State private var enlarging = false
 
     private var media: TakeMedia? {
         take?.completedMovie?.media
@@ -71,6 +72,13 @@ struct TakeFinishControls: View {
                 )
             }, title: "Review H3 latent refinement…")
                 .disabled(submitting || pending)
+        }
+        if !readOnly, session.advancedUser, let take, take.isPromotableLTXDraft {
+            Button("Pixel 2×…") { enlarging = true }
+                .help("Experimental. Review the size, model files and price before anything renders.")
+                .sheet(isPresented: $enlarging) {
+                    LTXPixelSheet(session: session, project: project, sceneID: sceneID, draft: take)
+                }
         }
         let quote = ProductionOperationQuote(rental: session.compute.rental)
         Button {

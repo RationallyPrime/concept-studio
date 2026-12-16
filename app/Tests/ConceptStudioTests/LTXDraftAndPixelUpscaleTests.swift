@@ -149,8 +149,6 @@ extension LTXClipTests {
         #expect(graph.input("movie", "audio") == .array([.string("sourceFrames"), .int(1)]))
         #expect(nodes["decodeAudio"] == nil && nodes["upscale"] == nil && nodes["refine"] == nil)
         #expect(nodes.pairs.filter { $0.1.objectValue?["class_type"] == .string("SamplerCustomAdvanced") }.count == 1)
-        #expect(LTXPixelPromotion.screenedWorkerImage == nil)
-        #expect(throws: StudioError.self) { try LTXPixelPromotion.requireScreenedEvidence() }
 
         // Unsupported canvases and missing source filename are refused cleanly.
         for bad in [
@@ -232,13 +230,11 @@ extension SceneFinishingTests {
             && graph.input("movie", "audio") == .array([.string("sourceFrames"), .int(1)]))
         #expect(throws: StudioError.self) { _ = try child.serverlessVariant }
 
-        // Unscreened drafts and Pixel 2× children cannot enter enqueueTakes.
+        // An enlargement cannot enter the queue under another price than the one reviewed.
         await MainActor.run {
             let queue = ComputeJobList()
-            for gated in [draftB, child] {
-                #expect(throws: StudioError.self) {
-                    try queue.enqueueTakes([gated], sceneID: scene.id, in: project, budget: 5)
-                }
+            #expect(throws: StudioError.self) {
+                try queue.enqueueTakes([child], sceneID: scene.id, in: project, budget: 4)
             }
             #expect(queue.records.isEmpty)
         }
