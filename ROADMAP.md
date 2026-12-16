@@ -175,6 +175,8 @@ Ship the finished short beside an editable production. Start with a script, stor
 
 **Six Steps to Get There, Three to Make It Pretty** · Reuse one Pika Flex draft after latent enlargement. Compare partial denoise with the speed adapter attached and removed, holding the identity adapter fixed. Count the actual steps and report the cost per keeper. The title is a wager. The refinement schedule stays an experiment.
 
+**F43 · Refine without speed adapter.** Keep the original take and its retained latent. The optional second pass drops only the speed adapter and uses eight Euler/simple steps at 0.25 denoise. Swift and worker fixtures check the cast, attention, movie digest and schedule, including rejection of altered inputs. Paid use stays unavailable until a verified worker is pinned. Still owed on H15 D/E/F — compare motion, likeness and cost from the same draft before choosing any default.
+
 **Where Did You Put the Knobs?** · Check the running app before adding controls. Trace each useful H3Forge and ClipLoops setting into a frozen request. Keep ordinary shot direction simple. Put missing controls in Advanced, including attention and precision, unequal beat lengths and handovers, painted repair keys, feathering, audio repair, draft quality, refinement and finishing. NAG strength and FETA weight already have controls. Check the actual effect of each.
 
 **Screening test** · Open the same shot in Studio and an inspectable Cockpit workflow. Compare the effective dimensions, frame count, seeds, LoRAs, speed preset, guidance and guides at Generate. A direct ComfyUI node probe tests the model. Only a pass through the production nodes tests the product.
