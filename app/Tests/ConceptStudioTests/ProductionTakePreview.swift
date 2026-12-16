@@ -51,8 +51,8 @@ extension PreviewRenderTests {
         try await capture(
             "production-take-excerpt",
             view: TakeExcerptSheet(
-                session: session, project: project, sceneID: scene.id, take: selected, name: "Arrival take 3",
-                frame: 24, marked: 24 ... 71, audioTrack: 0
+                session: session, project: project, sceneID: scene.id, take: selected,
+                takeName: "Take 3", name: "Arrival take 3", frame: 24, marked: 24 ... 71, audioTrack: 0
             ).instantPrintGround(),
             output: output, filter: filter, captures: &captures
         )

@@ -184,6 +184,10 @@ struct TakeExcerptTests {
         let clip = try #require(saved.clip)
         try Data("another clip".utf8).write(to: clip.source(in: root))
         #expect(throws: StudioError.self) { try clip.buildInput(in: root) }
+        // Saving the same part again is the remedy the message gives. It mends that asset.
+        let mended = try project.saveExcerpt(file, excerpt, name: "Copy", role: .motion)
+        #expect(mended.id == saved.id && mended.name == "Stirring" && project.assets.count == 1)
+        _ = try #require(mended.clip).buildInput(in: root)
     }
 
     /// LTX sound can stop about a frame before its picture. A real gap is refused.

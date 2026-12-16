@@ -9,7 +9,8 @@ struct TakeExcerptButton: View {
     let project: ProductionProject
     let sceneID: SceneID
     let take: TakeRecord?
-    let name: String
+    let shotName: String
+    let takeName: String
     let clock: TakeReviewClock
     @State private var saving = false
 
@@ -19,16 +20,18 @@ struct TakeExcerptButton: View {
             saving = true
         }
         .disabled(take == nil)
-        .help("Save a still, the movement or the sound from this take to Cast & World")
+        .help(take == nil ? "Select a take to save a part of it"
+            : "Save a still, the movement or the sound from \(takeName.lowercased()) to Cast & World")
         .sheet(isPresented: $saving) {
             if let take {
                 TakeExcerptSheet(
-                    session: session, project: project, sceneID: sceneID, take: take, name: name,
+                    session: session, project: project, sceneID: sceneID, take: take,
+                    takeName: takeName, name: "\(shotName) \(takeName.lowercased())",
                     frame: clock.frame, marked: clock.marked.lowerBound ... max(
                         clock.marked.lowerBound,
                         clock.marked.upperBound - 1
                     ),
-                    audioTrack: clock.audible.flatMap { $0.reel == take.id ? $0.index : nil } ?? 0
+                    audioTrack: clock.audible.map { $0.reel == take.id ? $0.index ?? 0 : nil } ?? 0
                 )
             }
         }
@@ -42,7 +45,9 @@ struct TakeExcerptSheet: View {
     let take: TakeRecord
     let frame: Int
     let marked: ClosedRange<Int>
-    let audioTrack: Int
+    /// The sound being listened to. Nil while that is another picture's.
+    let audioTrack: Int?
+    let takeName: String
     @Environment(\.dismiss) private var dismiss
     @State private var kind = TakeExcerpt.Kind.still
     @State private var role = ReferenceAssetRole.character
@@ -52,8 +57,8 @@ struct TakeExcerptSheet: View {
     @State private var task: Task<Void, Never>?
 
     init(
-        session: StudioSession, project: ProductionProject, sceneID: SceneID, take: TakeRecord, name: String,
-        frame: Int, marked: ClosedRange<Int>, audioTrack: Int
+        session: StudioSession, project: ProductionProject, sceneID: SceneID, take: TakeRecord,
+        takeName: String, name: String, frame: Int, marked: ClosedRange<Int>, audioTrack: Int?
     ) {
         self.session = session
         self.project = project
@@ -62,6 +67,7 @@ struct TakeExcerptSheet: View {
         self.frame = frame
         self.marked = marked
         self.audioTrack = audioTrack
+        self.takeName = takeName
         _name = State(initialValue: name)
     }
 
@@ -71,26 +77,27 @@ struct TakeExcerptSheet: View {
 
     private var rangeText: String {
         let start = TakeReviewTransport.timecode(frames.lowerBound)
-        if kind == .still { return "The frame at \(start)." }
+        if kind == .still { return "\(takeName), the frame at \(start)." }
         let end = TakeReviewTransport.timecode(frames.upperBound)
-        return "\(frames.count) frames, \(start) to \(end)."
-            + (kind == .movement ? " The take’s sound is left out." : " The picture is left out.")
+        let range = "\(takeName), \(frames.count) frames, \(start) to \(end)."
+        if kind == .movement { return range + " Its sound is left out." }
+        guard let audioTrack else {
+            return "You are listening to another picture. "
+                + "Choose \(takeName.lowercased()) under Listen to save its sound."
+        }
+        let tracks = take.completedMovie?.media?.audioTracks ?? 0
+        return range + (tracks > 1 ? " Sound track \(audioTrack + 1) of \(tracks)." : "") + " The picture is left out."
+    }
+
+    private var canSave: Bool {
+        task == nil && (kind != .sound || audioTrack != nil)
+            && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Save to Cast & World").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Picker("Source", selection: $kind) {
-                ForEach(TakeExcerpt.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden()
-            Text(rangeText).font(.callout).foregroundStyle(.secondary)
-            TextField("Name", text: $name)
-            if kind.roles.count > 1 {
-                Picker("Role", selection: $role) {
-                    ForEach(kind.roles) { Text($0.title).tag($0) }
-                }
-            }
-            TextField("Description (optional)", text: $notes, axis: .vertical).lineLimit(2 ... 4)
+            fields.disabled(task != nil)
             Text("It is saved in this project only. Build a RefPack from it in Cast & World when you want to use it.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
@@ -100,7 +107,7 @@ struct TakeExcerptSheet: View {
                 if task != nil { ProgressView().controlSize(.small) }
                 Button("Save") { save() }.keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                    .disabled(task != nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSave)
             }
         }
         .padding(24).frame(width: 440)
@@ -108,8 +115,26 @@ struct TakeExcerptSheet: View {
         .onDisappear { task?.cancel() }
     }
 
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Picker("Source", selection: $kind) {
+                ForEach(TakeExcerpt.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden()
+            Text(rangeText).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField("Name", text: $name)
+            if kind.roles.count > 1 {
+                Picker("Role", selection: $role) {
+                    ForEach(kind.roles) { Text($0.title).tag($0) }
+                }
+            }
+            TextField("Description (optional)", text: $notes, axis: .vertical).lineLimit(2 ... 4)
+        }
+    }
+
     private func save() {
         errorText = ""
+        // The export takes a moment. Everything it saves is decided here.
+        let kind = kind, role = role, frames = frames, track = audioTrack ?? 0
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let description = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("excerpt-\(UUID().uuidString)")
@@ -117,13 +142,15 @@ struct TakeExcerptSheet: View {
             defer { task = nil; try? FileManager.default.removeItem(at: folder) }
             do {
                 let (file, excerpt) = try await project.extract(
-                    kind, from: take, sceneID: sceneID, frames: frames, audioTrack: audioTrack, into: folder
+                    kind, from: take, sceneID: sceneID, frames: frames, audioTrack: track, into: folder
                 )
                 try Task.checkCancellation()
                 guard var current = session.production, current.id == project.id else { return }
-                try current.saveExcerpt(file, excerpt, name: title, role: role, description: description)
+                let saved = try current.saveExcerpt(
+                    file, excerpt, name: title, role: role, description: description
+                )
                 session.production = current
-                session.message = "Saved \(title) in Cast & World."
+                session.message = "Saved \(saved.name) in Cast & World."
                 dismiss()
             } catch {
                 if !Task.isCancelled { errorText = StudioSession.describe(error) }
@@ -145,7 +172,8 @@ struct CastClipPrint: View {
             if let player {
                 VideoPlayer(player: player).frame(width: 320, height: clip.excerpt.kind == .sound ? 44 : 180)
             } else {
-                Text("The saved clip is missing. Save it from Take review again.").font(.callout)
+                Text("The saved clip is missing. Save the same part from Take review again to restore it.")
+                    .font(.callout)
             }
         }
         .task(id: clip.path) {

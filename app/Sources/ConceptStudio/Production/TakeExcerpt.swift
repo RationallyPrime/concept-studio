@@ -44,7 +44,10 @@ struct ProductionClip: Codable, Equatable {
 
     func source(in project: URL) throws -> URL {
         guard let url = ReferenceAssetPaths.confinedURL(relativePath: path, in: project) else {
-            throw StudioError.message("The clip saved from a take is missing. Save it from Take review again.")
+            throw StudioError
+                .message(
+                    "The clip saved from a take is missing. Save the same part from Take review again to restore it."
+                )
         }
         return url
     }
@@ -53,7 +56,10 @@ struct ProductionClip: Codable, Equatable {
     func buildInput(in project: URL) throws -> ReferenceAssetBuildInput {
         let url = try source(in: project)
         guard try RunArtifacts.sha256(of: url) == sha256 else {
-            throw StudioError.message("The clip saved from a take has changed. Save it from Take review again.")
+            throw StudioError
+                .message(
+                    "The clip saved from a take has changed. Save the same part from Take review again to restore it."
+                )
         }
         return ReferenceAssetBuildInput(
             sampleID: url.lastPathComponent, fileURL: url, kind: excerpt.kind == .sound ? .audio : .video
@@ -115,13 +121,15 @@ extension ProductionProject {
         }
     }
 
-    /// Adds a new asset holding the excerpt. Nothing is built, uploaded or assigned to a shot.
+    /// Adds a new asset holding the excerpt, or puts back the file an earlier one lost. Nothing is built, uploaded or
+    /// assigned to a shot.
     @discardableResult
     mutating func saveExcerpt(
         _ file: URL, _ excerpt: TakeExcerpt, name: String, role: ReferenceAssetRole, description: String = ""
     ) throws -> ProductionAsset {
         guard excerpt.kind.roles.contains(role) else { throw StudioError.message("Choose a role for this source.") }
         if let existing = asset(from: excerpt, role: role) {
+            if let restored = try restore(file, excerpt, in: existing) { return restored }
             throw StudioError.message("\(existing.name) in Cast & World already holds this part of the take.")
         }
         var asset = newAsset(name: name, role: role)
@@ -147,6 +155,31 @@ extension ProductionProject {
             }
             throw error
         }
+    }
+
+    /// Nil when the asset still has its file. Its name, role, description and picture id stay as they are.
+    private mutating func restore(
+        _ file: URL, _ excerpt: TakeExcerpt, in asset: ProductionAsset
+    ) throws -> ProductionAsset? {
+        var asset = asset
+        if let clip = asset.clip {
+            guard (try? clip.buildInput(in: directory)) == nil else { return nil }
+            var written: [URL] = []
+            asset.clip = try copyClip(
+                file, excerpt, sha256: RunArtifacts.sha256(of: file), assetID: asset.id, written: &written
+            )
+        } else if let picture = asset.pictures.first(where: { $0.excerpt == excerpt }) {
+            guard (try? picture.source(in: directory, useCut: false)) == nil else { return nil }
+            guard let target = ReferenceAssetCatalog.safeRelativeURL(picture.original, base: directory) else {
+                throw StudioError.message("The picture folder must be inside this production.")
+            }
+            try FileManager.default.createDirectory(
+                at: target.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try FileManager.default.copyItem(at: file, to: target)
+        }
+        try storeAsset(asset)
+        return asset
     }
 
     func copyClip(
