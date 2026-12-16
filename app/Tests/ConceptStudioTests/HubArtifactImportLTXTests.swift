@@ -303,6 +303,43 @@ extension HubArtifactImportTests {
         #expect(decoded.variant == .fl2va && decoded.renderModel == .h3 && decoded.h3Variant == .fl2va)
     }
 
+    private static func verifyQueue(_ take: TakeRecord, in project: ProductionProject, file: URL) async throws {
+        let bytes = try Data(contentsOf: file)
+        let input = try #require(take.inputs.first)
+        let origin = try #require(input.hubSources?.first)
+        let wire = LTXHubFixture(files: [origin.path: bytes])
+        let hub = RenderHub(token: "hf_offline_fixture", transport: wire)
+        let original = try take.ltxPayload(in: project.directory)
+        var pinned = take
+        let payload = try await pinned.pinLTXIdentity(original, hub: hub)
+        #expect(pinned.execution.hubFiles?[input.digest]?.sha256 == input.digest)
+        let adapter = try #require(payload["adapter"]?.objectValue)
+        #expect(adapter["url"]?
+            .stringValue == "https://huggingface.co/artist/nora-ltx/resolve/\(origin.commit)/\(origin.path)")
+        let client = RunPodServerless(key: "offline", transport: wire, render: .ltx25)
+        let sent = try JSONValue.object(client.submission(payload)).pythonDumpsData()
+        #expect(sent.range(of: Data("hf_offline_fixture".utf8)) == nil)
+        try RunPodServerlessTests.validateWithWorker(sent, in: project.directory)
+        var replay = try project.replay(pinned)
+        let replayInput = try replay.ltxPayload(in: project.directory)
+        let repeated = try await replay.pinLTXIdentity(replayInput, hub: hub)
+        #expect(repeated["adapter"] == payload["adapter"])
+        #expect(repeated["graph"]?.objectValue?["adapter0"] == payload["graph"]?.objectValue?["adapter0"])
+        var unpinned = take
+        unpinned.inputs[0].hubSources = [.init(
+            kind: .model, repo: origin.repo, commit: "main", path: origin.path, sha256: input.digest
+        )]
+        #expect(throws: StudioError.self) { try unpinned.ltxPayload(in: project.directory) }
+        let denied = RenderHub(token: "denied", transport: wire)
+        await #expect(throws: RenderHubUnreadable.self) { try await pinned.pinLTXIdentity(original, hub: denied) }
+        var wrong = take
+        wrong.inputs[0].strength = 0.3
+        #expect(throws: StudioError.self) { try wrong.ltxPayload(in: project.directory) }
+        try Data("changed".utf8).write(to: file)
+        #expect(throws: StudioError.self) { try take.ltxPayload(in: project.directory) }
+        try bytes.write(to: file)
+    }
+
     private static func verifyLTXFreezeAndTamperRestore(
         project: inout ProductionProject,
         actor: ProductionAsset,
@@ -343,6 +380,7 @@ extension HubArtifactImportTests {
         let guiderInputs = try #require(take.request.graph["guider"]?.objectValue?["inputs"]?.objectValue)
         #expect(guiderInputs["model"] == .array([.string("adapter0"), .int(0)]))
 
+        try await verifyQueue(take, in: project, file: retainedURL)
         let stored = project.directory.appendingPathComponent(adapter.relativePath)
         try Data("tampered bytes".utf8).write(to: stored)
         #expect(throws: StudioError.self) {
@@ -404,6 +442,20 @@ private actor LTXHubFixture: HTTPDownloadTransport {
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let path = try #require(request.url?.path)
+        if path.hasSuffix("/revision/" + Self.sha) {
+            let rows = files.map { name, bytes -> JSONValue in
+                let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                return .object([
+                    "rfilename": .string(name), "size": .int(bytes.count), "lfs": .object(["sha256": .string(digest)]),
+                ])
+            }
+            return HTTPResponse(status: 200, body: JSONValue.object([
+                "sha": .string(Self.sha), "siblings": .array(rows),
+            ]).pythonDumpsData())
+        }
+        if request.httpMethod == "HEAD", request.value(forHTTPHeaderField: "Authorization") == "Bearer denied" {
+            return HTTPResponse(status: 403, body: Data())
+        }
         if path.hasSuffix("/revision/main") {
             return HTTPResponse(status: 200, body: JSONValue.object(["sha": .string(Self.sha)]).pythonDumpsData())
         }

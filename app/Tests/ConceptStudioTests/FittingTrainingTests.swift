@@ -16,7 +16,7 @@ import Testing
         )
         return FittingExample(
             person: .init(url: project.images[0].url, asset: actor),
-            outfit: .init(url: project.images[1].url, asset: coat),
+            reference: .init(url: project.images[1].url, asset: coat),
             target: project.images[2].url, detail: "Standing beside a window."
         )
     }
@@ -47,7 +47,7 @@ import Testing
                 throw StudioError.message("Ordinary media must not be captured.")
             })
             let uploads = await agent.uploads
-            let originals = try [review.person, review.outfit, review.target].map { try Data(contentsOf: $0) }
+            let originals = try [review.person, review.reference, review.target].map { try Data(contentsOf: $0) }
             #expect(uploads.count == 5)
             #expect(uploads.first { $0.name == "references~1-character~0001.jpg" }?.data == originals[0])
             #expect(uploads.first { $0.name == "references~2-outfit~0001.jpg" }?.data == originals[1])
@@ -73,6 +73,69 @@ import Testing
             #expect(run.isFitting && run.itemCount == 1)
             #expect(saved.fittingDigest == set.digest && run.localInputDigest == set.digest)
             #expect(run.datasetRepo.isEmpty)
+        }
+    }
+
+    @Test func itemPairsReopenAndReachTheReferenceTrainerInReviewedOrder() async throws {
+        let project = try await makeDemoProject()
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        var first = example(in: project)
+        first.reference?.asset = ProductionAsset(
+            assetID: UUID(), slug: "ball", name: "Ball", role: .item, description: "Keep the blue stripes."
+        )
+        first.detail = "<Subject 1> catches <Subject 2>."
+        var second = first
+        second.target = try #require(project.images.dropFirst(3).first?.url)
+        second.detail = "<Subject 1> throws <Subject 2>."
+        let saved = try FittingDataset.save([first, second], in: project.directory, triggers: ["NORA7"], role: .item)
+        let set = try FittingDataset.load(in: project.directory, digest: saved.digest)
+        #expect(set.rows.map(\.role) == [.item, .item])
+        let agent = H3TestAgent()
+        let workspace = H3TrainingTests.connected(preferences, folder: project.directory, agent: agent)
+        workspace.chooseTrainingModel(GPUWorkspace.h3BaseModel)
+        workspace.triggerWords = "NORA7"
+        try workspace.chooseFitting(set)
+        await workspace.train(datasetRepo: "", captureLocal: { throw StudioError.message("Expected pairs.") })
+        let uploads = await agent.uploads
+        let data = try #require(uploads.first { $0.name == "pairs.json" }?.data)
+        let manifest = try JSONDecoder().decode([String: JSONValue].self, from: data)
+        #expect(manifest["roles"] == .array([.string("character"), .string("item")]))
+        for (index, row) in set.rows.enumerated() {
+            let number = "000\(index + 1)"
+            #expect(row.caption.contains("NORA7. " + [first.detail, second.detail][index]))
+            #expect(row.caption.contains("Keep the blue stripes."))
+            #expect(!row.caption.contains("wears"))
+            #expect(uploads.contains { $0.name == "references~1-character~\(number).jpg" })
+            #expect(uploads.contains { $0.name == "references~2-item~\(number).jpg" })
+            #expect(uploads.first { $0.name == "answers~\(number).txt" }?.data == Data(row.caption.utf8))
+        }
+        let starts = await agent.starts
+        let params = try #require(starts.first { $0.service == "trainer-aitoolkit" }?.params)
+        let model = try #require(params["extra"]?.objectValue?["model"]?.objectValue)
+        #expect(model["model_kwargs"]?.objectValue?["partition"] == .string("ref2va_pruned"))
+        let row = try #require(set.rows.first)
+        try Data(contentsOf: row.person).write(to: row.reference, options: .atomic)
+        #expect(throws: StudioError.self) { try FittingDataset.load(in: project.directory, digest: saved.digest) }
+    }
+
+    @Test func propRequiresTwoDistinctRolesAnExplicitActionAndAnUnseenAnswer() async throws {
+        let project = try await makeDemoProject()
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        var pair = example(in: project)
+        pair.reference = pair.person
+        pair.detail = "<Subject 1> lifts <Subject 2>."
+        #expect(throws: StudioError.self) { try pair.example(triggers: ["NORA7"], role: .item) }
+        pair.reference = .init(url: project.images[1].url)
+        pair.target = pair.reference?.url
+        #expect(throws: StudioError.self) {
+            try FittingDataset.save([pair], in: project.directory, triggers: ["NORA7"], role: .item)
+        }
+        pair.target = project.images[2].url
+        for line in ["", "<Subject 1> lifts a ball.", "<Subject 1> lifts <Subject 3>."] {
+            pair.detail = line
+            #expect(throws: StudioError.self) { try pair.example(triggers: ["NORA7"], role: .item) }
         }
     }
 
@@ -146,10 +209,10 @@ import Testing
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let original = example(in: project)
         var wrong = original
-        wrong.outfit = original.person
+        wrong.reference = original.person
         #expect(throws: StudioError.self) { try wrong.example(triggers: ["NORA7"]) }
         wrong = original
-        wrong.target = original.outfit?.url
+        wrong.target = original.reference?.url
         #expect(throws: StudioError.self) {
             try FittingDataset.save([wrong], in: project.directory, triggers: ["NORA7"])
         }
@@ -184,7 +247,7 @@ import Testing
         #expect(resumed?.params["resume"] == .bool(true))
         let starts = await agent.starts.count
         let row = try #require(set.rows.first)
-        try FileManager.default.removeItem(at: row.outfit)
+        try FileManager.default.removeItem(at: row.reference)
         workspace.result?.state = .saved(folder: project.directory.path)
         await workspace.resumeRun(run, totalSteps: 600)
         #expect(await agent.starts.count == starts)

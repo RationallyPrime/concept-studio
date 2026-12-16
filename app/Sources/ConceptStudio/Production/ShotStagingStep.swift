@@ -125,6 +125,11 @@ struct ShotStagingStep: View {
             if selected == .last, plan.source(for: .first) != .none {
                 pictureAction(.last, from: .first)
             }
+            if store.stagingChanged(since: project.frameStaging(source), shotID: shot.id) {
+                Label(Self.stagingMoved, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(InstantPrint.attentionText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if isPicture {
                 Button { choosePicture(for: selected) } label: {
                     Text("Replace picture…").frame(maxWidth: .infinity)
@@ -133,26 +138,34 @@ struct ShotStagingStep: View {
         }
     }
 
+    private static let stagingMoved = "The staging has changed since this picture was made."
+
     private func pictureAction(_ endpoint: ShotFrameEndpoint, from base: ShotFrameEndpoint) -> some View {
         PictureAction(
             session: session,
             purpose: endpoint == .first ? .first : .last,
             destination: endpoint.rawValue.lowercased(),
             title: base == endpoint ? "Make or edit with AI…" : "Edit first frame…",
+            aspect: shot.canvas.aspect,
             base: {
                 let source = plan.source(for: base)
+                var picture: PictureSource
                 if source == .blockout {
+                    let staging = store.staging(of: shot.id, last: base == .last)
                     let image = try await store.pictureGuide(
                         shot: shot,
                         directory: project.directory,
                         last: base == .last
                     )
-                    return try PictureSource(png: MediaEditor.png(image), name: "Blockout")
-                }
-                if let current = try await project.externalFrame(source, scene: scene, shot: shot) {
-                    return try PictureSource(png: MediaEditor.png(current.image), name: base.rawValue)
-                }
-                return nil
+                    picture = try PictureSource(png: MediaEditor.png(image), name: "Blockout")
+                    picture.staging = staging
+                } else if let current = try await project.externalFrame(source, scene: scene, shot: shot) {
+                    picture = try PictureSource(png: MediaEditor.png(current.image), name: base.rawValue)
+                    picture.staging = project.frameStaging(source)
+                } else { return nil }
+                return picture
+            }, caution: { result in
+                store.stagingChanged(since: result.receipt.staging, shotID: shot.id) ? Self.stagingMoved : nil
             }, keep: { result in
                 guard !store.isReadOnly, session.production?.id == project.id else {
                     throw StudioError.message("Reopen this shot to set its frame.")

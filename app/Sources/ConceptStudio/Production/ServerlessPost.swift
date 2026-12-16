@@ -119,6 +119,7 @@ extension TakeRecord {
 
     var serverlessVariant: ServerlessRenderRoute {
         get throws {
+            if hasTimedGuide { throw StudioError.message(ShotAnchor.podOnly) }
             if request.renderModel == .ltx25 {
                 guard !isServerlessPost else { throw StudioError.message("Use a pod to finish an LTX-2.5 take.") }
                 return .ltx25
