@@ -214,11 +214,10 @@ struct DirectorNoteTests {
         let session = makeTestSession()
         session.production = f.project
         let model = NoteClient()
-        var applied: DirectorPause?
+        let history = session.editHistory(for: f.scene.id)
         let sheet = DirectorNoteSheet(
             session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
-            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: model) },
-            changed: { applied = $0 }
+            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: model) }
         )
         let controls = ShotControls(content: sheet)
         defer { controls.close() }
@@ -228,12 +227,13 @@ struct DirectorNoteTests {
         try await controls.requireText("Review coat and price…")
         try await controls.press("Apply pause only")
         try await controls.requireText("Undo pause")
-        #expect(try f.project.edit(for: f.scene.id) == applied?.proposed)
+        #expect(try f.project.edit(for: f.scene.id) == history.done.last?.after)
+        #expect(history.done.map(\.name) == ["pause"])
         try await controls.requireText("Review coat and price…")
         try await controls.requireText("Review hand and price…")
         try await controls.press("Undo pause")
         #expect(try f.project.edit(for: f.scene.id) == f.edit)
-        #expect(applied == nil)
+        #expect(!history.canUndo && history.canRedo)
         #expect(session.compute.jobs.records.isEmpty)
         #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.scene.shots[1].id).count == 1)
     }
@@ -248,7 +248,7 @@ struct DirectorNoteTests {
         let model = NoteClient(tail: #""keep":["sound","length"],"unsupported":["Make it rain"]"#)
         let sheet = DirectorNoteSheet(
             session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
-            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: model) }, changed: { _ in }
+            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: model) }
         )
         let controls = ShotControls(content: sheet)
         defer { controls.close() }
