@@ -7,8 +7,26 @@ struct TakeReviewTransport: View {
     let cues: [TakeCue]
     let title: (UUID?) -> String
     let comparesRehearsal: Bool
+    var sent: TakeRecord?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            controls
+            if let cue, let reach = sent?.reach(of: cue) {
+                Text("\(cue.label): \(reach)").font(.caption).foregroundStyle(InstantPrint.frameMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// The picked moment as the take in view recorded it. Another take may not have it, or may have drawn it
+    /// differently.
+    private var cue: TakeCue? {
+        guard let picked = clock.cue else { return nil }
+        return cues.first { $0 == picked } ?? cues.first { $0.frame == picked.frame && $0.label == picked.label }
+    }
+
+    private var controls: some View {
         HStack(spacing: 12) {
             Button { clock.toggle() } label: {
                 Image(systemName: clock.playing ? "pause.fill" : "play.fill")

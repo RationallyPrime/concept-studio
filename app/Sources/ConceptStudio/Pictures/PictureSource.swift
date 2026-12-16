@@ -43,7 +43,10 @@ extension PictureReceipt {
     }
 
     static func read(_ url: URL) -> Self? {
-        let file = sidecar(url)
+        read(sidecar: sidecar(url))
+    }
+
+    static func read(sidecar file: URL) -> Self? {
         guard let properties = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
               properties.isRegularFile == true, properties.isSymbolicLink != true,
               let data = try? Data(contentsOf: file) else { return nil }

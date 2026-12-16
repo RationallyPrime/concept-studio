@@ -20,24 +20,55 @@ package enum BlockingGuide: String, Codable {
 
 package extension ShotEvaluator {
     /// Measure the first joint or piece of limb that the pose pass actually draws.
-    /// Keep the set and props for occlusion, but exclude the other performers.
     func firstPoseFrame(of actorID: EntityID) throws -> Int? {
-        let size = frame(0).canvas.pixelSize
-        guard let mask = CGContext(
-            data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: size.width,
-            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
-        ), let pixels = mask.data else { throw ShotsMediaError("Could not measure the pose guide.") }
-        mask.translateBy(x: 0, y: CGFloat(size.height))
-        mask.scaleBy(x: 1, y: -1)
-        let black = [UInt8](repeating: 0, count: size.width * size.height)
+        let mask = try PoseMask(size: frame(0).canvas.pixelSize)
         for index in 0 ..< frameCount {
             try Task.checkCancellation()
-            var pose = frame(index)
-            pose.entities.removeAll { $0.isActor && $0.id != actorID }
-            PassDrawing.drawPose(pose, in: mask)
-            if memcmp(pixels, black, black.count) != 0 { return index }
+            if mask.shows(actorID, in: frame(index)) { return index }
         }
         return nil
+    }
+
+    /// Whether the guide draws this actor at a frame, or anyone when no actor is named.
+    func guide(_ guide: BlockingGuide, shows actorID: EntityID?, at index: Int) throws -> Bool {
+        let frame = frame(index)
+        if guide == .pose { return try PoseMask(size: frame.canvas.pixelSize).shows(actorID, in: frame) }
+        var visible = false
+        _ = try PassDrawing.image(size: frame.canvas.pixelSize) { context in
+            visible = PassDrawing.drawLayout(PoseMask.only(actorID, in: frame), in: context)
+        }
+        return visible
+    }
+}
+
+private struct PoseMask {
+    private let context: CGContext
+    private let pixels: UnsafeMutableRawPointer
+    private let black: [UInt8]
+
+    init(size: PixelSize) throws {
+        guard let context = CGContext(
+            data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: size.width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ), let pixels = context.data else { throw ShotsMediaError("Could not measure the pose guide.") }
+        context.translateBy(x: 0, y: CGFloat(size.height))
+        context.scaleBy(x: 1, y: -1)
+        self.context = context
+        self.pixels = pixels
+        black = [UInt8](repeating: 0, count: size.width * size.height)
+    }
+
+    func shows(_ actorID: EntityID?, in frame: SceneFrame) -> Bool {
+        PassDrawing.drawPose(Self.only(actorID, in: frame), in: context)
+        return memcmp(pixels, black, black.count) != 0
+    }
+
+    /// Keep the set and props for occlusion, but exclude the other performers.
+    static func only(_ actorID: EntityID?, in frame: SceneFrame) -> SceneFrame {
+        guard let actorID else { return frame }
+        var frame = frame
+        frame.entities.removeAll { $0.isActor && $0.id != actorID }
+        return frame
     }
 }
 
