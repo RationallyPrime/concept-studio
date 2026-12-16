@@ -628,7 +628,9 @@ def test_h3_image_stays_unconnected_in_model_table_and_arch_generate_strips_trai
     target.mkdir(parents=True)
     ckpt = target / "selected-checkpoint.safetensors"
     ckpt.write_bytes(b"synthetic h3 image lora")
-    (target / "source-run.json").write_text(json.dumps({"base_model": "Comfy-Org/MiniMax-H3-Image"}))
+    (target / "source-run.json").write_text(
+        json.dumps({"base_model": "Comfy-Org/MiniMax-H3-Image"})
+    )
     request = {
         "run_id": "h3-image-refused",
         "source_run_id": "source",
@@ -648,7 +650,7 @@ def test_h3_image_stays_unconnected_in_model_table_and_arch_generate_strips_trai
     with pytest.raises(ValueError, match="Generation supports"):
         generation.generate(config_path, "aitoolkit")
 
-    # Separate offline check of arch_generate: assistant_lora_path / lora_path are stripped on both arms.
+    # Offline check of arch_generate: frozen training adapters stay stripped on both arms.
     captured_models, generated_multipliers = [], []
 
     class FakeModelConfig:

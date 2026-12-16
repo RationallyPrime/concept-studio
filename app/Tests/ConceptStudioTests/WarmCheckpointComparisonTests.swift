@@ -13,9 +13,19 @@ struct WarmCheckpointComparisonTests {
         let cleanup: () -> Void
     }
 
+    private static func writeLocalCheckpoint(at relativePath: String, in folder: URL) throws {
+        let fileURL = folder.appendingPathComponent(relativePath)
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try Data("synthetic-mac-lora".utf8).write(to: fileURL)
+        let config = "{\"config\":{\"process\":[{\"model\":{},\"network\":{\"type\":\"lora\"},\"train\":{}}]}}"
+        try Data(config.utf8).write(to: folder.appendingPathComponent("native-config.json"))
+    }
+
     @MainActor
     private func makeFixture(
-        baseModel: String = GPUWorkspace.h3BaseModel,
+        baseModel: String = "black-forest-labs/FLUX.1-dev",
         trainer: String = "aitoolkit",
         volumeID: String = "pod:warm-1",
         checkpointPath: String = "_kept/run-warm_000000500.safetensors",
@@ -41,6 +51,7 @@ struct WarmCheckpointComparisonTests {
         workspace.trainingState = trainingActive ? "running" : "exited"
         workspace.hubToken = "" // No Hub account / no compulsory upload.
         workspace.agent = agent
+        await workspace.updateServiceState(agent.services())
 
         let resultState: TrainingResult.State = if trainingActive {
             .training
@@ -68,20 +79,12 @@ struct WarmCheckpointComparisonTests {
         )
 
         var podFiles: [String: Data] = ["samples/500_0.png": Data("sample".utf8)]
-        if serveOnPod {
-            podFiles[checkpointPath] = Data("synthetic-warm-lora".utf8)
-        }
+        if serveOnPod { podFiles[checkpointPath] = Data("synthetic-warm-lora".utf8) }
         await agent.serve(podFiles)
 
         if saveLocally {
             let folder = try workspace.resultsFolder(for: "run-warm")
-            let fileURL = folder.appendingPathComponent(checkpointPath)
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
-            )
-            try Data("synthetic-mac-lora".utf8).write(to: fileURL)
-            try Data("{\"config\":{\"process\":[{\"model\":{},\"network\":{\"type\":\"lora\"},\"train\":{}}]}}".utf8)
-                .write(to: folder.appendingPathComponent("native-config.json"))
+            try Self.writeLocalCheckpoint(at: checkpointPath, in: folder)
             run.localFolder = folder.path
         }
 
