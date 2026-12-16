@@ -68,6 +68,8 @@ A [four-step synthetic run](app/docs/APP-STATUS.md#training-and-filmmaking-on-ma
 
 **Two possible sequels** · Test a performance LoRA for fastening a jacket, turning and checking a cuff. Test a textile LoRA separately against fine corduroy and windowpane checks in motion. Keep a plain fitting beside the fashion film so we can catch a flattering lie.
 
+**F58 · Pass the prop.** Under Training → Pair photographs → Prop action, choose a character, an item and a separate result. Write their action using the two numbered subjects. Two offline examples survived reopening and reached the training fixture with the right bytes, captions, order and pruned Ref2VA recipe. X09 still needs a consented pilot and blind checks on unseen people and props.
+
 **Beyond the fitting room** · Try the same lesson with an actor, a costume and a room. Can the actor enter a new location without acquiring its previous occupant's hair?
 
 ### 03 · I Liked Take Four

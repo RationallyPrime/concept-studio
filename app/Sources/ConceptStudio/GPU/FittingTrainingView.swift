@@ -6,12 +6,12 @@ import UniformTypeIdentifiers
 struct FittingTrainingView: View {
     let session: StudioSession
     let workspace: GPUWorkspace
-    @State private var editing = false
+    @State private var editing: ReferenceAssetRole?
     @State private var set: FittingDataset?
     @State private var problem: String?
 
     var body: some View {
-        StudioSection(title: "Train an outfit change", subtitle: "H3 Ref2VA · paired photographs") {
+        StudioSection(title: "Train an outfit change or prop action", subtitle: "H3 Ref2VA · paired photographs") {
             if let digest = workspace.fittingDigest {
                 Text("Only these pictures and their saved captions go to the training GPU. "
                     + "The set stays in this project even when you use a different dataset.")
@@ -21,7 +21,7 @@ struct FittingTrainingView: View {
                         let row = set.rows[index]
                         HStack(alignment: .top) {
                             FittingPhoto(title: "Person · Picture 1", url: row.person)
-                            FittingPhoto(title: "Outfit · Picture 2", url: row.outfit)
+                            FittingPhoto(title: row.role.displayName + " · Picture 2", url: row.reference)
                             FittingPhoto(title: "Result · Target", url: row.target)
                         }
                         Text(row.caption).font(.callout).textSelection(.enabled)
@@ -34,20 +34,23 @@ struct FittingTrainingView: View {
                     session.useCurrentTrainingDataset()
                 }
             } else {
-                Text("Show H3 one person, an outfit on another wearer, and the first person wearing it. "
+                Text("Pair a person with an outfit or a prop and a separate result. "
                     + "Each result teaches the same transformation.")
                     .fixedSize(horizontal: false, vertical: true)
             }
             if workspace.isH3Training {
-                Button(workspace.fittingDigest == nil ? "Pair photographs…" : "New fitting set…") { editing = true }
-                    .disabled(workspace.nativeRecipe != nil || workspace.initialCheckpoint != nil)
+                Menu("Pair photographs…") {
+                    Button("Outfit change") { editing = .outfit }
+                    Button("Prop action") { editing = .item }
+                }
+                .disabled(workspace.nativeRecipe != nil || workspace.initialCheckpoint != nil)
                 if workspace.nativeRecipe != nil || workspace.initialCheckpoint != nil {
-                    Text("Choose the standard H3 recipe to train a fitting.").foregroundStyle(.secondary)
+                    Text("Choose the standard H3 recipe for paired training.").foregroundStyle(.secondary)
                 }
             }
         }
         .disabled(workspace.isBusy || workspace.isTraining || session.busy || session.editing)
-        .sheet(isPresented: $editing) { FittingEditor(session: session, workspace: workspace) }
+        .sheet(item: $editing) { role in FittingEditor(session: session, workspace: workspace, role: role) }
         .task(id: workspace.fittingDigest) {
             problem = nil
             set = nil
@@ -82,6 +85,7 @@ private struct FittingPhoto: View {
 private struct FittingEditor: View {
     let session: StudioSession
     let workspace: GPUWorkspace
+    let role: ReferenceAssetRole
     @Environment(\.dismiss) private var dismiss
     @State private var examples = [FittingExample()]
     @State private var problem: String?
@@ -89,14 +93,19 @@ private struct FittingEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Pair the fitting photographs").font(.title2.bold())
-            Text("Use neutral clothing for the person and a different wearer for the outfit. "
-                + "Check that the result shows the first person wearing that exact outfit.")
+            Text(role == .item ? "Pair a person and a prop" : "Pair the fitting photographs").font(.title2.bold())
+            if role == .item {
+                Text("Choose a separate result for each pair. Describe what the person (<Subject 1>) "
+                    + "does with the prop (<Subject 2>). Use both tags in your action.")
+            } else {
+                Text("Use neutral clothing for the person and a different wearer for the outfit. "
+                    + "Check that the result shows the first person wearing that exact outfit.")
+            }
             ScrollView {
                 ForEach($examples) { $example in
                     HStack(alignment: .top, spacing: 12) {
                         control("Person · Picture 1", role: .character, selection: $example.person)
-                        control("Outfit · Picture 2", role: .outfit, selection: $example.outfit)
+                        control(role.displayName + " · Picture 2", role: role, selection: $example.reference)
                         VStack {
                             FittingPhoto(title: "Result · Target", url: example.target)
                             Button("Choose result…") {
@@ -105,7 +114,10 @@ private struct FittingEditor: View {
                         }
                     }
                     HStack {
-                        TextField("Optional action or setting in the result", text: $example.detail)
+                        TextField(
+                            role == .item ? "Action in the result" : "Optional action or setting in the result",
+                            text: $example.detail
+                        )
                         if examples.count > 1 {
                             Button("Remove pair") { examples.removeAll { $0.id == example.id } }
                         }
@@ -163,13 +175,13 @@ private struct FittingEditor: View {
 
     private func save() {
         guard let folder = workspace.projectFolder else { return }
-        let inputs = examples, triggers = workspace.triggerList
+        let inputs = examples, triggers = workspace.triggerList, selected = role
         saving = true
         Task {
             defer { saving = false }
             do {
                 let result = try await Task.detached {
-                    try FittingDataset.save(inputs, in: folder, triggers: triggers)
+                    try FittingDataset.save(inputs, in: folder, triggers: triggers, role: selected)
                 }.value
                 guard folder == workspace.projectFolder else { throw CancellationError() }
                 try workspace.chooseFitting(result)
