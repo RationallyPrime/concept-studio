@@ -1,0 +1,171 @@
+import ConceptCore
+import PrevisCore
+import SwiftUI
+
+/// What an edit keeps, changes or cannot promise. Every line describes what the operation itself does. The model's
+/// reading of a note can never add a promise here.
+struct RevisionScope: Equatable {
+    /// The things a director can ask to keep. The raw values are the words the note model answers with.
+    enum Part: String, Decodable, CaseIterable {
+        case picture, performance, sound, length
+    }
+
+    enum Verdict: String {
+        case kept = "Kept"
+        case changed = "Changes"
+        case uncertain = "Check"
+    }
+
+    struct Row: Equatable {
+        let part: Part
+        let verdict: Verdict
+        let detail: String
+    }
+
+    let rows: [Row]
+
+    /// Things the director asked to keep that this edit does not.
+    func conflicts(with keep: Set<Part>) -> [Part] {
+        rows.filter { keep.contains($0.part) && $0.verdict != .kept }.map(\.part)
+    }
+
+    static func repair(_ operation: TakeRepair.Operation, frames: Range<Int>, media: TakeMedia) -> Self {
+        let marks = "\(frames.lowerBound)–\(frames.upperBound - 1)"
+        let all = frames == 0 ..< media.frameCount
+        let others = all ? "" : " Every other frame is copied from this take."
+        let sound = Row(
+            part: .sound, verdict: .kept,
+            detail: media.audioTracks == 0 ? "This take has no sound." : "The take’s soundtrack is copied."
+        )
+        let length = Row(part: .length, verdict: .kept, detail: "Still \(media.frameCount) frames.")
+        return switch operation {
+        case .region: .init(rows: [
+                .init(
+                    part: .picture, verdict: .kept,
+                    detail: "Everything outside the box. The box is redrawn in frames \(marks)." + others
+                ),
+                .init(
+                    part: .performance, verdict: .uncertain,
+                    detail: "Movement inside the box is generated again. The box stays still, so look for anything "
+                        + "that leaves it."
+                ),
+                sound, length,
+            ])
+        case .span: .init(rows: [
+                .init(
+                    part: .picture, verdict: .changed, detail: "The whole frame is redrawn in frames \(marks)." + others
+                ),
+                .init(part: .performance, verdict: .changed, detail: "Acting and camera are generated again there."),
+                sound, length,
+            ])
+        case .dialogue: .init(rows: [
+                .init(part: .picture, verdict: .kept, detail: "Every frame is copied."),
+                .init(
+                    part: .performance, verdict: .uncertain,
+                    detail: "Lips keep their old movement, so they may not match the new line."
+                ),
+                .init(
+                    part: .sound, verdict: .changed,
+                    detail: "The recording replaces the whole mix in frames \(marks), music and effects included."
+                ),
+                length,
+            ])
+        }
+    }
+
+    static let pause = Self(rows: [
+        .init(part: .picture, verdict: .kept, detail: "Nothing is generated. The cut shows more of the same takes."),
+        .init(
+            part: .performance, verdict: .uncertain,
+            detail: "The restored frames were trimmed before. Watch what happens in them."
+        ),
+        .init(
+            part: .sound, verdict: .uncertain,
+            detail: "The restored frames bring their own sound. Listen for extra speech."
+        ),
+        .init(
+            part: .length, verdict: .changed, detail: "The scene runs half a second longer. Everything after it moves."
+        ),
+    ])
+}
+
+struct RevisionScopeView: View {
+    let scope: RevisionScope
+    var keep: Set<RevisionScope.Part> = []
+
+    var body: some View {
+        let conflicts = scope.conflicts(with: keep)
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(scope.rows, id: \.part) { row in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: row.verdict.symbol).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(row.part.rawValue.capitalized) · \(row.verdict.rawValue)").bold()
+                        Text(row.detail)
+                        if conflicts.contains(row.part) {
+                            Text("You asked to keep this.").bold().foregroundStyle(InstantPrint.attentionText)
+                        }
+                    }.fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }.font(.caption)
+    }
+}
+
+private extension RevisionScope.Verdict {
+    var symbol: String {
+        switch self {
+        case .kept: "checkmark.circle"
+        case .changed: "arrow.triangle.2.circlepath"
+        case .uncertain: "questionmark.circle"
+        }
+    }
+}
+
+/// The repair box on top of a source frame.
+struct RepairRegionOutline: View {
+    let region: RepairRegion
+
+    var body: some View {
+        GeometryReader { view in
+            let rect = region.rect(in: view.size)
+            Rectangle().strokeBorder(InstantPrint.developer, lineWidth: 2)
+                .frame(width: rect.width, height: rect.height).offset(x: rect.minX, y: rect.minY)
+        }
+        .allowsHitTesting(false)
+        .accessibilityElement()
+        .accessibilityLabel("Repair area \(region.width) by \(region.height) pixels")
+    }
+}
+
+extension TakeRepair {
+    /// What the price rests on before anything is queued.
+    static func priceBasis(
+        attempts: [TakeRecord], parent: TakeRecord, operation: Operation, frames: Range<Int>,
+        quote: ProductionOperationQuote?
+    ) -> String {
+        guard let quote else { return "Review a single serverless repair or approve a render pod in Compute." }
+        guard let estimate = estimate(
+            attempts: attempts, parent: parent, operation: operation, frames: frames, quote: quote
+        ) else { return quote.description }
+        return estimate.description(for: "this span", sample: estimate.samples == 1 ? "repair" : "repairs")
+            + "\nGPU spending ceiling \(StudioMoney.format(quote.budget)), including spend so far."
+    }
+
+    /// Why this take cannot have a region repair at these marks, checked by the repair itself.
+    @MainActor static func regionIssue(_ take: TakeRecord, frames: Range<Int>) -> String? {
+        guard take.request.renderModel != .ltx25 else {
+            return "Hand and coat repairs require an H3 take. The local pause preview works with LTX-2.5."
+        }
+        guard let output = take.completedMovie, let media = output.media else {
+            return "Choose a delivered take to repair."
+        }
+        let picture = RepairRegion(
+            sourceWidth: media.width, sourceHeight: media.height, x: 0, y: 0, width: media.width, height: media.height
+        )
+        do {
+            _ = try TakeRepair(operation: .region, frames: frames, output: output, change: "Check", region: picture)
+            return nil
+        } catch { return StudioSession.describe(error) }
+    }
+}

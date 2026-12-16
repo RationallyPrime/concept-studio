@@ -148,10 +148,10 @@ struct DirectorNoteTests {
         let f = try await fixture(root)
         let note = try await f.note()
         let model = NoteClient()
-        let result = try await note.propose("Hand, coat, wait.", frames: 6 ..< 8, using: .init(client: model))
+        let result = try await note.propose("Hand, coat, wait.", frames: 6 ..< 8, using: .init(client: model)).actions
         #expect(result.map(\.kind) == [.hand, .coat, .pause])
         let queued = Set([result[0].id])
-        let revised = try await note.propose("Hand again.", frames: 8 ..< 9, using: .init(client: NoteClient()))
+        let revised = try await note.propose("Hand again.", frames: 8 ..< 9, using: .init(client: NoteClient())).actions
         #expect(!queued.contains(revised[0].id))
         let messages = await model.input
         #expect(messages.count(where: { if case .image = $0 { true } else { false } }) == 2)
@@ -198,7 +198,7 @@ struct DirectorNoteTests {
             #expect(note.previousIssue?.contains("select another scene") == true)
             #expect(note.pause != nil)
             let model = NoteClient()
-            let actions = try await note.propose("Hand", frames: 6 ..< 8, using: .init(client: model))
+            let actions = try await note.propose("Hand", frames: 6 ..< 8, using: .init(client: model)).actions
             #expect(actions.first?.kind == .hand)
             let input = await model.input
             #expect(input.count(where: { if case .image = $0 { true } else { false } }) == 1)
@@ -237,11 +237,116 @@ struct DirectorNoteTests {
         #expect(session.compute.jobs.records.isEmpty)
         #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.scene.shots[1].id).count == 1)
     }
+
+    /// The note asks for three edits, one thing the app cannot do, and to keep the sound and the running time.
+    @Test func theSheetShowsWhatEachEditKeepsAndWhatItCannotDo() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root)
+        let session = makeTestSession()
+        session.production = f.project
+        let model = NoteClient(tail: #""keep":["sound","length"],"unsupported":["Make it rain"]"#)
+        let sheet = DirectorNoteSheet(
+            session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
+            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: model) }, changed: { _ in }
+        )
+        let controls = ShotControls(content: sheet)
+        defer { controls.close() }
+        try await controls.write("Keep the sound and the length.", in: "Director’s instructions")
+        try await controls.press("Propose changes")
+        try await controls.requireText("• Make it rain")
+        try await controls.requireText("You asked to keep this.")
+        try await controls.requireText("The take’s soundtrack is copied.")
+        #expect(RevisionScope.pause.conflicts(with: [.sound, .length]) == [.sound, .length])
+        #expect(session.compute.jobs.records.isEmpty)
+        #expect(try f.project.edit(for: f.scene.id) == f.edit)
+    }
+
+    /// Each promise has to match the request that would really be frozen.
+    @Test func repairPromisesMatchTheFrozenRequest() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root)
+        let take = try await f.note().current.take
+        let media = try #require(take.completedMovie?.media)
+        let region = RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 8, y: 2, width: 12, height: 4)
+        for (operation, broken) in [
+            (TakeRepair.Operation.region, [RevisionScope.Part.performance]), (.span, [.picture, .performance]),
+        ] {
+            let scope = RevisionScope.repair(operation, frames: 6 ..< 8, media: media)
+            #expect(scope.conflicts(with: Set(RevisionScope.Part.allCases)) == broken)
+            let child = try await f.project.freezeRepair(
+                parentID: take.id, sceneID: f.scene.id, shotID: take.shotID, operation: operation,
+                frames: 6 ..< 8, change: "Hand", region: operation == .region ? region : nil
+            )
+            let graph = H3CockpitGraph.Draft(child.request.graph)
+            // The marked frames alone, with no ramp into their neighbours.
+            #expect(graph.input("20", "frame_start") == .int(6) && graph.input("20", "frame_end") == .int(7))
+            #expect(graph.input("20", "ramp_frames") == .int(0))
+            #expect((graph.input("20", "mask") != nil) == (operation == .region))
+            // The save node takes its soundtrack from the parent movie.
+            #expect(graph.input("71", "source") == .array([.string("10"), .int(1)]))
+            #expect(child.request.expectedFrameCount == media.frameCount)
+        }
+        #expect(RevisionScope.repair(.dialogue, frames: 6 ..< 8, media: media)
+            .conflicts(with: [.picture, .performance, .sound, .length]) == [.performance, .sound])
+        #expect(TakeRepair.regionIssue(take, frames: 6 ..< 8) == nil)
+        #expect(TakeRepair.regionIssue(take, frames: 6 ..< 20)?.contains("interval") == true)
+        var ltx = take
+        ltx.request.renderModel = .ltx25
+        #expect(TakeRepair.regionIssue(ltx, frames: 6 ..< 8)?.contains("require an H3 take") == true)
+    }
+
+    @Test func aProposalStopsWhenItsTakeOrTrimChangesButSurvivesThePause() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root)
+        let note = try await f.note()
+        let pause = try #require(note.pause)
+        try note.requireCurrent(6 ..< 8, in: f.project)
+        try pause.apply(in: f.project)
+        try note.requireCurrent(6 ..< 8, in: f.project)
+        try pause.undo(in: f.project)
+
+        var trimmed = f.edit
+        trimmed.placements[1].inFrame = 7
+        try f.project.saveEdit(trimmed, replacing: f.edit, for: f.scene.id)
+        #expect(throws: StudioError.self) { try note.requireCurrent(6 ..< 8, in: f.project) }
+        try f.project.saveEdit(f.edit, replacing: trimmed, for: f.scene.id)
+
+        var project = f.project
+        let other = try await ProductionMovieFixture.deliver(
+            in: project, sceneID: f.scene.id, shotID: note.current.take.shotID, frames: 9, dialogue: true
+        )
+        try project.saveTake(other, sceneID: f.scene.id)
+        var rechosen = f.edit
+        rechosen.chosenTakeByShot[other.shotID] = other.id.uuidString
+        try project.saveEdit(rechosen, replacing: f.edit, for: f.scene.id)
+        #expect(throws: StudioError.self) { try note.requireCurrent(6 ..< 8, in: project) }
+    }
+
+    @Test func aFailedModelCallProposesNothing() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root)
+        let note = try await f.note()
+        // A promise outside the app's own list is refused, and nothing is substituted for it.
+        let model = NoteClient(tail: #""keep":["everything"],"unsupported":[]"#)
+        await #expect(throws: (any Error).self) {
+            try await note.propose("Hand", frames: 6 ..< 8, using: .init(client: model))
+        }
+        #expect(try f.project.edit(for: f.scene.id) == f.edit)
+    }
 }
 
 private actor NoteClient: ModelClient {
     nonisolated let requestedModel = "note-fixture"
     private(set) var input: [UserContent] = []
+    var tail = #""keep":[],"unsupported":[]"#
+
+    init(tail: String? = nil) {
+        if let tail { self.tail = tail }
+    }
 
     func request(
         instructions: String, messages: [ChatMessage], output: OutputRequest, settings: RequestSettings,
@@ -254,7 +359,7 @@ private actor NoteClient: ModelClient {
           {"kind":"hand","change":"Relax the left hand.","box":[500,250,750,500]},
           {"kind":"coat","change":"Match the red tweed coat.","box":[0,0,500,1000]},
           {"kind":"pause","change":"Let him hesitate.","box":[]}
-        ]}
+        ],\(tail)}
         """, servedModel: requestedModel)
     }
 }
