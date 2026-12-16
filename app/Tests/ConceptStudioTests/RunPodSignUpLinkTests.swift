@@ -68,12 +68,23 @@ struct RunPodSignUpLinkTests {
             size: CGSize(width: 960, height: 960)
         )
         defer { gpuWithoutKey.close() }
-        try await gpuWithoutKey.requireText("Sign up for RunPod")
+        try await gpuWithoutKey.requireText("Set up training…")
+        let setup = ShotControls(
+            content: FilmSetupView(
+                session: session, operation: session.gpu.trainingOperation, route: .fl2va,
+                transport: FilmAccountFixture()
+            )
+        )
+        defer { setup.close() }
+        try await setup.press("RunPod · Rent a training GPU")
+        try await setup.requireText("Sign up for RunPod")
+        try await setup.requireText("Create an API key")
 
         try secrets.save("rpa_test_key", account: "runpod")
         session.configureGPU()
         #expect(await eventually { !computeWithoutKey.containsText("Sign up for RunPod") })
-        #expect(await eventually { !gpuWithoutKey.containsText("Sign up for RunPod") })
+        #expect(await eventually { !setup.containsText("Sign up for RunPod") })
+        try await setup.requireText("Create an API key")
     }
 
     @Test func demoModeDoesNotShowMissingRunPodPrompt() async throws {

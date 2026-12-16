@@ -4,6 +4,7 @@ public struct FilmSetup: Equatable, Sendable {
     public enum Operation: Equatable, Sendable {
         case take(publish: Bool, long: Bool)
         case refPack(needsWorker: Bool)
+        case training(gated: Bool, publishedDataset: Bool)
         case prompt
         case picture
     }
@@ -31,6 +32,9 @@ public struct FilmSetup: Equatable, Sendable {
             if publish { required.append(.publishing) }
             if long { required.append(.prompt) }
             return required
+        case let .training(gated, publishedDataset):
+            if gated { return [.runPod, .publishing, .modelAccess] }
+            return publishedDataset ? [.runPod, .publishing] : [.runPod]
         case let .refPack(needsWorker): return needsWorker ? [.runPod] : []
         case .prompt: return [.prompt]
         case .picture: return [.picture]
