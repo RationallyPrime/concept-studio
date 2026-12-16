@@ -1,0 +1,906 @@
+## Start here
+
+Start with **Your first scene** to plan and rehearse a night bus shot in your own project, *My City Lights*.
+
+To try editing right away, turn to **Open the City Lights practice project** in chapter 7. Compare three framings of Nora on the rooftop and cut the scene. The supplied clips play on your Mac without an account or a paid render.
+
+## Contents
+
+**I  /  Your first scene**
+
+1. [Find your way around](#find-your-way-around)
+2. [Your first scene](#your-first-scene)
+3. [Set up the night bus shot](#set-up-the-night-bus-shot)
+4. [Rehearse in Blockout](#rehearse-in-blockout)
+5. [Connect accounts](#connect-accounts)
+6. [Render a take](#render-a-take)
+
+**II  /  Cast and direction**
+
+7. [Open the City Lights practice project](#open-the-city-lights-practice-project)
+8. [Direct the rooftop shot](#direct-the-rooftop-shot)
+9. [Build a cast you can reuse](#build-a-cast-you-can-reuse)
+10. [Match references to the shot](#match-references-to-the-shot)
+11. [Guide the opening and closing frames](#guide-the-opening-and-closing-frames)
+
+**III  /  Editing and finishing**
+
+12. [Compare takes](#compare-takes)
+13. [Cut the scene](#cut-the-scene)
+14. [Repair a detail or replace a set](#repair-a-detail-or-replace-a-set)
+15. [Finish and export](#finish-and-export)
+
+**IV  /  Advanced rendering and costs**
+
+16. [Manage cost and storage](#manage-cost-and-storage)
+17. [Direct a more demanding shot](#direct-a-more-demanding-shot)
+18. [Try the same scene with Ingredients](#try-the-same-scene-with-ingredients)
+
+**V  /  Adapter training**
+
+19. [Train an adapter](#train-an-adapter)
+20. [Caption, train and keep the result](#caption-train-and-keep-the-result)
+21. [Import and compare adapters](#import-and-compare-adapters)
+
+**VI  /  Reference**
+
+22. [Resolve common issues](#resolve-common-issues)
+23. [Shortcuts and project files](#shortcuts-and-project-files)
+24. [Glossary](#glossary)
+25. [Optional appendix for Terminal users](#optional-appendix-for-terminal-users)
+
+---
+
+**I  /  Your first scene**  ·  Chapter 01
+
+## Find your way around
+
+Use a Mac with Apple silicon running macOS 15 or later. Open the disk image and drag **ConceptStudio** into *Applications*. Launch the copy in Applications. Choose your sharing preferences and select **Continue**.
+
+![Welcome screen with recent projects on the left and the two starting points, Train an adapter and Start a scene, on the right.](Images/welcome.png)
+
+*Choose Start a scene to make a film. Recent reopens a scene or a training project.*
+
+### From production to edit
+
+A *production* is the project folder for a film. In *City Lights*, the scenes share Nora’s portraits, clothes and locations in **Cast & World**. Each *scene* has its own shots and edit.
+
+A *shot* describes the action you want to film. Each attempt to film it makes a *take*. Each use of the shot in the edit is a *placement*. Use the same shot twice and trim each appearance independently.
+
+### Help while you work
+
+Choose **Definitions** for the current screen or open Help → **ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
+
+[Contents](#contents)
+
+---
+
+**I  /  Your first scene**  ·  Chapter 02
+
+## Your first scene
+
+### Create Night market in your own project
+
+A night bus passes without stopping. Nora watches it go, checks the timetable and sets off for the market. In the first shot, the pause tells the story.
+
+1. Choose **Start a scene** on Welcome or File → **New scene**. Enter *Night market* in **Name**. This is the scene title.
+2. Under **Project**, choose **New project**. Name it *My City Lights* so you can tell your work apart from the *City Lights* practice project.
+3. Select *My City Lights* and choose **Start scene**.
+
+![Night market is the scene name. City Lights is selected, with Nora, two outfits and one skyline in its shared library.](Images/new-scene.png)
+
+*The selected production already contains Rooftop scene. The four pictures below it are available in Night market.*
+
+The screenshots use the supplied *City Lights* project. Its cast and rooftop scene are already in place. Your new project starts with an empty cast. You can make the bus shot with words alone.
+
+[Contents](#contents)
+
+---
+
+**I  /  Your first scene**  ·  Chapter 03
+
+## Set up the night bus shot
+
+### Frame the action
+
+1. Select the first shot under *Night market*. In **Setup**, enter *The wait* under **Shot name**.
+2. Under **Production** on the left, choose **16:9** in **Aspect Ratio** to leave room for the bus to cross the frame. **Resolution** shows the picture size in pixels.
+3. Set **Duration** to five seconds. That gives Nora time to watch the lights fade before she looks down. Leave the other settings as they are.
+4. Set **Style** to **Photorealistic**, as in Figure 03. Enter the description below in **Creative Direction → Shot**. Leave both frame sources set to **None** in **Staging** so the words guide the picture.
+
+> A passenger stands under a glass bus shelter at night. The camera stays across the road. Headlights sweep from left to right across the passenger’s face. The passenger watches them disappear, then looks down at the timetable. Rain taps the glass. We hear tyres on wet asphalt.
+
+![The wait in Setup. Photorealistic is selected under Style. The wide shot of the bus shelter is set to five seconds.](Images/ltx.png)
+
+*The example uses Photorealistic. Check the shape and duration on the left.*
+
+### Check the rhythm before rendering
+
+Open **Edit** for *Night market*. If the cut is empty, choose **Add shot** and select *The wait*. Play the storyboard to judge the length. Follow **Rehearse in Blockout** to give the figure a path across the frame.
+
+For a first clip from words alone, go straight to **Connect accounts** and **Render a take**. You can return to the rehearsal at any time.
+
+[Contents](#contents)
+
+---
+
+**I  /  Your first scene**  ·  Chapter 04
+
+## Rehearse in Blockout
+
+In the scene sidebar, select *The wait*. Open **Staging** and choose **Open Blockout**. You can also select a placement in **Edit** and choose **Open shot** to return to its controls.
+
+![Night market in Scene view with Nora selected at frame 82 in front of the bus shelter. The inspector offers Add mark here.](Images/blockout.png)
+
+*Select Nora in Scene view before choosing Add mark here in the inspector. Switch to Shot camera to check the framing.*
+
+### Place the passenger
+
+1. From **Library**, place a woman on the ground and name her *Nora* in the inspector. Add a bus shelter behind her. The bus at the edge of the frame and the bench help you judge distances.
+2. Select Nora at the start and click **Add mark here**. Move the playhead to frame 82. Select Nora, adjust her position for a step towards the timetable and click **Add mark here** again.
+3. Play through the marks. To cancel a drag in camera view, press Escape before releasing the mouse.
+4. Choose **Return to shot**. Play the placement in **Edit**. A storyboard follows the staged action. A selected opening picture stays still.
+
+### Try a different camera move
+
+Select the subject. Choose a **Camera move** and check the name in the inspector. **Apply camera move** replaces the shot’s camera marks. For the bus, keep the camera still so the passing light carries the motion.
+
+[Contents](#contents)
+
+---
+
+**I  /  Your first scene**  ·  Chapter 05
+
+## Connect accounts
+
+Choose **Set up your first take…** on Welcome or **Finish setup** under **Generation** on the right. Checking your accounts doesn’t start a rental. In this walkthrough, paid work begins only when you confirm **Render one take**.
+
+### Set up a serverless take
+
+1. **RunPod · Render and build RefPacks**. Serverless means RunPod provides a computer for the job and handles shutdown. Enter your **API key**, the private code that connects Studio to your RunPod account.
+2. **Hugging Face · Give the worker read access**. The worker is the computer that renders the shot. Create a *read-only token* on Hugging Face so it can download files without changing them. Enter the token and choose **Check and save**.
+3. **Hugging Face · Unlock the render model**. Open its page from setup. Sign in with the same Hugging Face account and check that you can download the files.
+4. Return to Studio and choose **Check again**. Expand any outstanding row. When all three show **Connected**, choose **Done**.
+
+![Set up filmmaking lists RunPod, worker read access and render model access under For your serverless take. Check again and Continue later appear below.](Images/accounts.png)
+
+*Expand each of the first three rows. The remaining services can be set up individually.*
+
+### Save the other connections for later
+
+**Write prompts with AI** drafts shot descriptions. You’ve already written this one.
+
+**Make and edit pictures** connects OpenAI or Gemini for still images.
+
+**Hugging Face · Publish local assets** lets you upload reference material. Check the destination first.
+
+Studio saves credentials in macOS Keychain. Collaborators connect their own accounts.
+
+[Contents](#contents)
+
+---
+
+**I  /  Your first scene**  ·  Chapter 06
+
+## Render a take
+
+### Review the cost and render
+
+1. In *The wait*, open **Setup**. Read the shot aloud once. Does the passenger look down only after the headlights pass?
+2. If Studio flags a problem, choose **Review shot issues** or **Fix 1 issue** to return to the relevant control. Check the duration and frame shape before continuing.
+3. Choose **Render on RunPod Serverless**. Check the rate and the shot details. Choose **Cancel** to leave the review without starting a job.
+4. To confirm the charge and start the job, choose **Render one take**. Follow progress in **Compute**. When the movie arrives, open **Takes**.
+
+While the worker starts, the job waits in a queue. Wait for the movie to finish downloading before closing the project. If the connection drops, use **Check job** before trying another render.
+
+### Judge the action
+
+Watch once at normal speed with sound. Does the light pass across the passenger’s face? How long before Nora looks down? If she looks away too soon, change just that action. Try *She watches the dark road for a full second. Then she lowers her eyes to the timetable.*
+
+### Keep a take or try another
+
+In **Takes**, click **Choose** under the movie you want to keep. The badge changes to **Chosen**. Open **Edit** to see it in the cut. If you already used the shot in your storyboard, the movie replaces the rehearsal.
+
+For another version, return to **Setup** on *The wait*. Change one line and leave the camera and duration alone so you can tell what made the difference. To try an idea as a separate shot, select the take and click **Use these settings**. Give the copy a new name. It stays a draft until you render it.
+
+[Contents](#contents)
+
+---
+
+**II  /  Cast and direction**  ·  Chapter 07
+
+## Open the City Lights practice project
+
+### Unpack a separate copy
+
+In Help → **ConceptStudio Help → User manual**, choose [Download City Lights](City%20Lights.zip) at the top. If you’re reading on Google Drive, download *City Lights.zip* beside the PDF instead. Double-click the ZIP in Finder to unpack it. In Studio, choose File → **Open project…**, select the *City Lights* folder and click **Open project**.
+
+![Production lists Night market with a single shot and Rooftop scene with Skyline, Arrival and Railing. Two alternatives for Arrival are waiting for review.](Images/production.png)
+
+*Review takes opens the alternatives for Arrival. Review pictures takes you to Nora’s reference photographs.*
+
+Open *Rooftop scene*. The edit already contains *Skyline*, *Arrival* and *Railing*. The three takes of *Arrival* show different framings of one photograph. You can compare and cut them without an account or a paid job.
+
+### Start with a cut or explore the setup
+
+To edit now, go to **Compare takes** in chapter 12. Chapters 8–11 explore the direction and references. Changes belong to this editable copy. Unpack the ZIP into another folder for a fresh start. Your own *My City Lights* project stays separate.
+
+[Contents](#contents)
+
+---
+
+**II  /  Cast and direction**  ·  Chapter 08
+
+## Direct the rooftop shot
+
+### Describe the turn
+
+In *City Lights*, select *Arrival* and open **Setup**. Under **Production**, check the **16:9** frame. Read the direction in **Shot**. *NORA7 wears a black leather jacket on the rooftop. She pauses by the railing and looks back at the camera. The low sun catches the city skyline.*
+
+![Arrival in Setup. The shot describes Nora in a black leather jacket. Soundscape and Music are below the action.](Images/setup.png)
+
+*The reminders on the right lead back to the jacket and rooftop references in Cast & World.*
+
+At 24 frames per second, the 124 frames of *Arrival* play for about 5.17 seconds. The first frame starts at zero, so the last one starts at 123 ÷ 24, or 5.125 seconds. That is the time shown in **Duration** for this shot.
+
+### Write the prompt yourself or ask for a draft
+
+Try changing the last sentence in **Shot**. The existing takes stay as they are. For an assisted draft in your own production, connect a writing service and choose **Write H3 prompt** in the Blockout shot inspector.
+
+For short H3 shots, check **Rewrite short shot prompts** in Settings. When it’s on, the Prompt model can rewrite the text at render time. Check **Submitted prompts** on the take to see the final wording.
+
+[Contents](#contents)
+
+---
+
+**II  /  Cast and direction**  ·  Chapter 09
+
+## Build a cast you can reuse
+
+### Find Nora in Cast & World
+
+1. In *City Lights*, open **Cast & World** and select **NORA7** under **People**. To create your own character, choose **Add…**, enter a name, set **Role** to **Character (human)** and choose **Save**.
+2. Look at Nora’s pictures. For your own character, use **Add pictures** to include a clear front view, a three-quarter view and a full-length picture for walking shots.
+
+![Cast & World shows NORA7 selected alongside four portraits and a request for a front view. The outfits and locations are separate entries.](Images/cast.png)
+
+*Use Add pictures to supply the missing front view before you build Nora’s RefPack.*
+
+### Separate identity from wardrobe
+
+Find *Leather jacket* and *Burgundy turtleneck* under **Outfits**. Separating clothes from the person lets you dress the same character for different scenes. The skyline is under **Places**. When adding your own place, choose **Location** and use a view without actors.
+
+To isolate a person from a background, open the picture menu and choose **Crop picture…** or **Cut onto white**. Compare against the original before approving the result.
+
+[Contents](#contents)
+
+---
+
+**II  /  Cast and direction**  ·  Chapter 10
+
+## Match references to the shot
+
+### Select the references for Arrival
+
+Open *Arrival → Cast & References*. Select *NORA7* and check **Wears**, then select *Leather jacket* to inspect its **Method**. Use **Add from Cast & World** to bring these same assets into another shot.
+
+![Leather jacket is selected in Arrival. The right column shows its RefPack settings.](Images/shot-cast.png)
+
+*Open asset takes you to the jacket’s pictures and RefPack settings.*
+
+### Choose how H3 recognises each asset
+
+The finished practice clips are ready to review. For a new render in your own project, choose **RefPack** to use pictures or clips with a description. Choose **Open asset**, inspect the pictures and **RefPack text**, then **Build RefPack**. Check the cost before starting.
+
+If you’ve trained an adapter yourself, choose **Adapter** and select its checkpoint. Check the trigger and strength. A portrait RefPack is another way to guide a new shot with your character pictures.
+
+**Remove from shot** keeps the library asset. After removing an outfit in Blockout, assign its wearer again when you bring it back.
+
+[Contents](#contents)
+
+---
+
+**II  /  Cast and direction**  ·  Chapter 11
+
+## Guide the opening and closing frames
+
+### Choose a starting picture
+
+In *Arrival → Staging*, select **First frame** to inspect the wide picture of Nora. **Last frame** is empty, leaving the end of the shot open. In your own project, choose **A picture** for a specific opening or **Last frame of the previous shot** for continuity.
+
+![The first frame of Arrival shows Nora on the roof. Last frame is empty. Follow the blocking is off.](Images/staging.png)
+
+*The first frame sets the composition. Leave the last frame empty to let the action find its own ending.*
+
+### Carry movement into the take
+
+For this portrait, leave **Follow the blocking** off. To try a guided move, use **Open Blockout** to place Nora, return to **Staging** and turn on **Follow the blocking**. Preview **Pose** to check the gesture or **Layout boxes** to check position and scale.
+
+To continue with the practice project, go straight to **Takes**. To make a new clip in your own project, return to **Setup**, choose **Render on RunPod Serverless** and check the cost and any proposed uploads before choosing **Render one take**.
+
+[Contents](#contents)
+
+---
+
+**III  /  Editing and finishing**  ·  Chapter 12
+
+## Compare takes
+
+### Compare three framings of Arrival
+
+In the unpacked *City Lights* project, open *Rooftop scene → Arrival* → **Takes**. All three clips use the same photograph. Look at how much of the skyline remains visible as the frame closes in on Nora.
+
+![The Takes list for Arrival. Take 3 is selected in the viewer. Take 1 has the orange Chosen label. Choose and Compare in Take review sit beneath the viewer.](Images/takes.png)
+
+*You’re looking at Take 3. The edit still plays Take 1.*
+
+### Choose the framing that tells the story
+
+1. Click *Take 3*, then **Compare in Take review**. Put Take 1 on A and Take 3 on B. Choose **Side by side**.
+2. Look at the space around Nora. In the wider view, where does your eye go first? In the close-up, what tells you she’s outdoors?
+3. Use **Flip** to alternate between the views. Choose the wider shot if the audience still needs to see the location. After *Skyline*, you can cut straight to her expression.
+4. Return to **Takes**. Select a take and click **Choose**. Check the **Chosen** label. Use **Open in scene** to see it in the cut, or **Add to scene** to place it for the first time.
+
+If replacing the take would shorten any trims, Studio shows the affected placements. Read the changed frame ranges before selecting **Accept trims and choose**. A change of frame rate alone preserves the time of a cut.
+
+### Read the comparison
+
+![Take 1 on the left shows Nora and the skyline. Take 3 on the right is a closer view of the same photograph. A check below Take 1 marks it as chosen.](Images/comparison.png)
+
+*The check beneath Take 1 marks the version in the cut. The orange border on Take 3 shows which view is active.*
+
+Press `Space` to play or pause. Step through the shared timeline with the arrow keys. At 24 fps, 12 frames last half a second. With your own moving footage, use **Cues** to compare the timing of the take with a rehearsal and **Listen** to choose the soundtrack.
+
+### Save part of a take
+
+To keep the close-up, select Take 3 in **Take review**. Choose **Save a part…**, select the current frame, name it *Rooftop close-up* and save. Find the picture in **Cast & World** in the practice project.
+
+For a take with sound, mark the beginning and end of a passage with `I` and `O`. Save the sound or the silent movement separately. The original take stays intact.
+
+[Contents](#contents)
+
+---
+
+**III  /  Editing and finishing**  ·  Chapter 13
+
+## Cut the scene
+
+### Cut from Arrival to Railing
+
+In *Rooftop scene*, open **Edit** and play the three shots in order. Watch for the moment you want to cut from Nora to the railing.
+
+![The edit contains Skyline, Arrival and Railing. The third placement is selected and the viewer shows two rails against the distant buildings.](Images/edit.png)
+
+*The three untrimmed shots run for 15 seconds and 12 frames. Railing is the last shot.*
+
+Before trimming, the three shots total 372 frames. At 24 fps, *0:15.12* means 15 seconds and 12 frames, or 15½ seconds. Select *Arrival* and trim its end. Play the cut again. Does the skyline still have time to register?
+
+### Split a take without changing the next shot
+
+1. Pause inside the first take, away from either edge. Choose **Split** or press Command-B. The two pieces should run together without a jump.
+2. While the pieces touch, select the dividing cut. Adjust its frame and choose **Move cut**. The second shot should still start at the same time.
+3. Trim each piece to change its length. **Reset trim to full length** restores a placement. Under **Trim and placement options**, **Repeat** adds a placement and **Remove** takes it out of the cut. The source clip stays in the project.
+
+### Give a note at the cut
+
+For your own footage, pause on a frame and open **Director’s note**. Describe the change and select **Propose changes**. If you request a repair and a pause, review the repair first.
+
+### Try an alternative safely
+
+Press Command-Z or choose **Undo**. **Redo** restores the change. The undo history lasts while the production is open.
+
+For a finished movie, choose a delivered take for every placement.
+
+[Contents](#contents)
+
+---
+
+**III  /  Editing and finishing**  ·  Chapter 14
+
+## Repair a detail or replace a set
+
+### Repair one area in H3
+
+Use a delivered 24 fps **MiniMax H3** take of *Arrival*. A repair creates another take, so you can compare the revised picture with the original before changing your edit.
+
+1. Open **Compare in Take review**. Select the take you want to change. Mark the first and last affected frames with `I` and `O`.
+2. Choose **Only the marked region → Repair region**. Draw around the area. Try *Keep the black leather lapel flat*. Feathering softens the boundary inside the rectangle.
+3. For a fixed rectangle, choose **Review serverless…**, check the cost and select **Send and run**. On an active managed H3 pod, use **Queue repair**. Watch the new take at normal speed and compare it with the original.
+
+### Follow a moving edge
+
+1. Choose **Track a mask**. Draw around the area on a clear frame. Use **Protect an area** where fingers or another person cross it.
+2. Follow the area through the marked range. Visit every lost frame, redraw the outline and inspect the frames on either side. Mark the area out of view when it leaves the frame.
+3. If you import prepared pictures, supply one per frame and check whether white represents the part to keep or the part to change. Preview, then **Approve mask**.
+
+### Replace the background on your Mac
+
+For a delivered 24 fps take, approve a mask from the first frame to the last. Choose **New set…**, then **Choose a set**. Use a picture or a 24 fps movie with the same shape and at least as many frames as the take. Check which side of the mask to keep. Inspect hair, feet and moving edges at **Actual size**. The new background must already suit the lighting and shadows.
+
+**Make take** creates a separate ProRes take with the original sound. Use standard dynamic range (SDR) footage in a standard colour space for this local operation. Compare both takes in motion before choosing one.
+
+[Contents](#contents)
+
+---
+
+**III  /  Editing and finishing**  ·  Chapter 15
+
+## Finish and export
+
+### Choose a delivery format
+
+Open **Edit** and play the cut from the beginning. Check the first and last frame of each placement. Listen across every join. Under **Export**, choose a delivery format.
+
+- **One movie** gives you a single file. Pick H.264 for an easy-to-share review copy or ProRes for further finishing. Check **Canvas** before exporting.
+- **Each shot as its own finished clip** gives you separate files if another editor wants to work shot by shot.
+- **Edit list for Final Cut or Resolve** gives you a timeline and media to take into another editor. Keep the folder together. If you deliberately leave a shot unfinished, use the named, timed gap option when offered.
+
+### Finish only what needs it
+
+**Upscale 2×** makes a larger picture. **Smooth motion to 48 fps** creates intermediate frames inside shots. Choose one GPU finish for the trimmed shots and queue it from the placement options. Check the price in **Compute**.
+
+For a review copy, try **Loudness to −16 LUFS**. LUFS measures perceived loudness across the scene. Compare the before and after readings and listen to quiet dialogue. Loudness adjustment runs on your Mac.
+
+### Write and check the files
+
+Choose **Export scene**. If Studio lists missing media, restore those movies or choose replacement takes. Open **Model & media provenance** and choose **Save receipt…** if you need a separate record of the sources and processing.
+
+Click **Choose folder…** and wait for the export to finish. Open the result in Finder. Play the whole file, including the tail of the sound. Keep the production folder for revisions. It holds your shot settings and earlier takes.
+
+[Contents](#contents)
+
+---
+
+**IV  /  Advanced rendering and costs**  ·  Chapter 16
+
+## Manage cost and storage
+
+### Pay for one job or rent a machine?
+
+**Serverless** suits an occasional take. Submit through the shot’s serverless review. RunPod starts workers when needed and scales them down after idle time. RunPod handles shutdown for you. A request to stop one job still needs confirmation.
+
+A **pod** is a rented cloud computer. Use it for a series of takes or a tool that requires a running machine. In **Compute**, open the render GPU controls, choose a profile and refresh the offers. Check the hourly price, spending limit and idle interval before selecting **Rent GPU**. Startup and downloads use rental time.
+
+**LTX-2.5 only** loads the five standard LTX files. It requires access to the approved template and the model files. The normal download is roughly 40 GB. **H3 + LTX-2.5** prepares both families. Allow extra startup time and room for the files.
+
+![In this example, a training job is running and the first take of Arrival is complete. The rental estimate is $2.14 against a $5.00 limit.](Images/compute.png)
+
+*In this simulation, the running rental is estimated at $2.14. This month shows $0.18 for Take 1 of Arrival.*
+
+### Before stopping a rental
+
+1. Check **Compute** for running work and pending downloads. For a render, open the take on your Mac and confirm the movie plays. Save any work you produced outside Studio separately.
+2. New render rentals use temporary disk space. Stopping erases anything left only on that machine. For older rentals or training jobs, read the storage description on the actual rental. Retained storage may continue to cost money after a stop.
+3. Choose **Stop pod…** in the rental controls and confirm. Check that the provider shows the machine as stopped. In **Compute**, **Stop pod now** and **Stop everything** also cancel waiting work. Review the full list before confirming.
+
+**Production costs…** tracks spending by shot, including failed attempts. The rental limit applies to the current machine. Check the provider’s bill for the final amount, including startup and idle time.
+
+[Contents](#contents)
+
+---
+
+**IV  /  Advanced rendering and costs**  ·  Chapter 17
+
+## Direct a more demanding shot
+
+### Time a long H3 performance
+
+Turn on **Advanced**. The frame controls move to **Generation** on the right, alongside **Megapixels** and **Speed**. **New shots** on the left sets the project default. **Render model** on the right changes the selected shot. For a long H3 take, check where the sections overlap. Look at Nora’s jacket, stride and sound on either side of the join.
+
+Set a beat where you want the action to change. The writing model uses your timing as direction. Check the delivered frame before relying on an exact cue. To place a picture, movement or sound at a specific frame, use a single-section shot on a managed H3 pod.
+
+To check the wardrobe before a long H3 shot, choose **Make a 5s screen test draft** in **Setup**. Review the shorter shot’s cast and clothing. Under **Speed**, match the preset to the H3 model you selected before comparing takes.
+
+### Keep a source for refinement
+
+In the serverless H3 review, select **Keep the latent for later refinement** to download the working data with the movie. Preserve both files together. In **Takes**, select the completed original, then **Review H3 latent refinement**. Check the new size and the rate before submitting this separate job.
+
+### Enlarge a selected LTX draft
+
+Use a managed LTX pod with the Pixel Spatial Upscaler 2× adapter and LTX video nodes. Make a new shot and turn on **Advanced**. In **Setup**, set **Render model** to **LTX-2.5** and choose **Draft**. Use text alone or add a first picture. Set **Last frame** to **None**.
+
+Click **Render** to make one pass on the pod. In **Takes**, choose the completed 24 fps draft and select **Pixel 2×**. Check the model files, size and cost. **Enlarge 1 take** doubles both dimensions and keeps the sound. Keep the original draft for comparison.
+
+[Contents](#contents)
+
+---
+
+**IV  /  Advanced rendering and costs**  ·  Chapter 18
+
+## Try the same scene with Ingredients
+
+### Make a separate LTX test
+
+Choose **New shot** and name it *Rooftop test*. Turn on **Advanced**. Under **Generation** on the right of **Setup**, set **Render model** to **LTX-2.5**. This changes only the test. Leave **New shots** as it is to keep the project default. Set the duration to at least five seconds, turn **Draft** off and set both frame sources to **None**. Leave out timed guides so the sheet determines the composition. Add Nora, the jacket and the roof in **Cast & References** and choose **Text only** for each.
+
+### Build the sheet
+
+In **Cast & References**, select **Assemble reference sheet**. Add pictures of Nora, the jacket and the roof. Reorder and crop the panels. Give the face enough room to read. Check who wears the jacket, select the draft preview and choose **Approve sheet**. Approve an updated sheet after changing its canvas or sources.
+
+### Choose the render route
+
+For a standard clip guided by text or key pictures, choose **Render on RunPod Serverless**. For a shot guided by the approved sheet, turn on **Advanced** and open **Setup → Render with Ingredients**.
+
+1. Under **What the sheet shows**, describe each panel by position. In **What happens in the shot**, describe the performance. For example, *Nora crosses to the railing and looks down at the street.*
+2. Connect a managed LTX pod in **Compute**. Match **Model files** to its BF16 or INT8 files. Ingredients also needs its own adapter and LTX video nodes. Check the list on the pod, then click **Check again**.
+3. Review the price and select **Render 1 take**. Compare the result with *Arrival*. Check whether the framing, jacket and skyline match your intentions.
+
+[Contents](#contents)
+
+---
+
+**V  /  Adapter training**  ·  Chapter 19
+
+## Train an adapter
+
+An **adapter**, often called a LoRA, teaches a model a recurring subject or behaviour from examples. For one shot, start with pictures or a RefPack. Training makes more sense when you need Nora to look recognisable in many places, poses and costumes.
+
+### Build the examples
+
+1. Choose File → **Try the demo** to inspect Nora’s 24 photographs. For your own project, choose **Train an adapter** on Welcome or File → **New adapter** and save it in a separate folder.
+2. In **Images**, compare the subjects, angles and settings. For your own material, use **Choose images or clips…** or **Import folder**. Vary the clothes and setting so the model can distinguish the person from the outfit.
+
+![Images shows 24 included, none excluded and one warning. The Include in training box on eyes-closed.jpg is still ticked.](Images/images.png)
+
+*All 24 pictures are included. The warning on eyes-closed.jpg asks you to check face visibility. Keep the picture if the face is clear and you want that expression.*
+
+3. Inspect duplicates, blur and unwanted text. Select a picture and use **Include in training** to decide whether to keep it in this batch. Check the selected frame range on video clips.
+4. In **Concepts**, define the recurring subject and its trigger word. You’ll use the trigger, *NORA7*, to call up Nora in a shot.
+
+### Crop for the feature you want to teach
+
+For a portrait, keep the hairline and chin. Include the back of Nora’s head if you plan to follow her up the stairs. Keep full-length views for the walk across the roof. In **Images**, open the picture menu and choose **Edit photo, crop, and colour**. Select **Suggest person crop**, then drag the edges to adjust the framing.
+
+![Three-quarter portrait in the photo editor. A crop box surrounds the face and upper body. Whole image and Suggest person crop are available beside the preview.](Images/crop.png)
+
+*Check the outline before choosing Apply photo edits. Whole image restores the full framing.*
+
+For **Training → Pair photographs… → Prop action**, give the trainer a person, the object and a separate picture showing the intended result. Describe the action. Reserve examples you have kept out of training for judging the result.
+
+### Check who appears
+
+In **Mapping**, confirm which subjects appear in each sample. **Not sure** sets a doubtful sample aside. Check group portraits individually, particularly when faces overlap. Style-only and movement-only projects can skip this step because the concept applies throughout.
+
+Face matching can run on the Mac. A request to a hosted captioning or review model sends the selected material to that service. Check your provider and image permissions before starting a batch.
+
+[Contents](#contents)
+
+---
+
+**V  /  Adapter training**  ·  Chapter 20
+
+## Caption, train and keep the result
+
+### Review a small batch first
+
+Choose File → **Try the demo**. Open **Captioning**, read **How captions are written** and choose **Start captioning**. Then open **Review** to work through the 24 examples.
+
+![Captioning in the demo project, with Start captioning on the left and How captions are written on the right.](Images/captions.png)
+
+*The demo lets you practise the captioning and review steps with a set of 24 pictures.*
+
+### Write captions for your own project
+
+Open your training project from **Recent**. In **Captioning**, select the provider and model. Check the instructions for the description, then choose **Start captioning**. An optional reviewer can make a second provider request for each sample.
+
+Describe what changes from picture to picture. If the trigger means Nora, a caption could read *NORA7 in a burgundy turtleneck, standing by a window with bookshelves behind her*. That tells the model that the clothes and room can change.
+
+### Review captions beside their pictures
+
+In **Review**, check each caption, edit the wording and click **Save caption**. Choose **Mark final** to protect it from later model runs. **Not final** shows the remaining captions.
+
+![The review shows 19 final captions and three excluded pictures in a set of 24. A portrait of Nora in a burgundy turtleneck is open.](Images/review.png)
+
+*Three of 24 pictures are excluded. Of the 21 left in training, 19 have final captions.*
+
+### Run the training job
+
+1. In **Publish**, check the destination and visibility if you are sharing a dataset. For a local dataset, follow the training setup checks for your chosen route.
+2. In **GPU pods**, refresh availability and prices. Check access to the base model and dataset, the storage choice and your spending limit. Confirm the rental when ready.
+3. In **Training**, check the recipe, dataset and model. Select **Start training**. In **Monitor**, watch progress and compare sample images when the recipe provides them.
+4. A **checkpoint** is a saved stage of training. Protect a promising one before older checkpoints are removed. Compare it with the unmodified model using the same prompt and seed.
+
+### Bring the result home
+
+Choose **Save trained model to this Mac** or publish to your intended Hub repository. Check the saved files before stopping. Saving a copy lets you start on a different machine next time.
+
+Find the result in **Adapter library**. In **Cast & World**, link an adapter trained for the shot’s model. Check the checkpoint, trigger and strength. For a blind comparison, use matching scenes with the adapter switched off and on. Score the pictures before revealing which is which.
+
+[Contents](#contents)
+
+---
+
+**V  /  Adapter training**  ·  Chapter 21
+
+## Import and compare adapters
+
+### Use an LTX identity in another shot
+
+An identity adapter can carry Nora’s appearance across scenes. A useful test is to change her clothes, the light and the camera angle. Check whether you still recognise her without relying on the burgundy turtleneck.
+
+1. In **Cast & World**, choose **Import from Hugging Face**. Paste the repository or file link and select **Find files**.
+2. Set **Import as** to **Adapter**. Pick the file, select **Inspect file** and choose *NORA7* under **Asset**.
+3. Check **Trained for** against the training record. Use an LTX-2.5 identity adapter for this test. Enter its **Trigger phrase (optional)** and choose **Import**.
+4. Make a fresh shot and turn on **Advanced**. In **Setup**, set **Render model** to **LTX-2.5**. Under **Cast & References**, add Nora, set **Method** to **Adapter** and select the imported model. Use the trigger in the shot text. For the standard serverless test, use one identity adapter and choose **Render on RunPod Serverless**.
+
+### Compare identity clips without seeing their labels
+
+For a completed LTX-2.5 training run, open **Monitor → Generated results**. Select the run and choose **Held-out LTX identity review**. Held-out pictures are examples you reserved for judging and kept out of training.
+
+1. Add the reserved portraits. Supply two descriptions of the same shot, one with the trigger and one without. Choose matching seeds and a clip length.
+2. Choose **Freeze matched comparison plan**. Make the listed clips with the adapter off, with it on and with the trigger omitted. Use **Attach clip…** to bring the results into the review.
+3. For each group, pick the closest likeness, **Tie** or **None**. Add notes, then choose **Save human verdict** and **Reveal treatments**. If Nora appears even without the trigger, try a scene with a different person before relying on the adapter for a group shot.
+
+### Test an outfit or prop
+
+In **Training**, choose **Blind exam on unseen pairs…** for a saved fitting checkpoint. Add the person and item pictures, the pose and the prompt. Keep a photograph of the real result for judging only.
+
+Choose **Freeze blind exam plan** and **Review & quote Ref2VA pair**. Check the price for both takes before rendering. Score the two versions in motion. Look for slipping seams, changing buttons and hands passing through fabric. Record your preference for each pair, then choose **Reveal and tally**.
+
+[Contents](#contents)
+
+---
+
+**VI  /  Reference**  ·  Chapter 22
+
+## Resolve common issues
+
+### Enable Render for a shot
+
+Open the shot’s issues and check the model, words, timing and pictures. For LTX, clear a lone last frame or add the first one. Turn off **Draft** for a standard serverless clip. If you changed the camera after writing, review the new staging and the prompt separately.
+
+### Recover a job after a lost connection
+
+Open **Compute** and select the job. Choose **Check job**. If the job has started, let it finish or request a stop. For an unconfirmed submission, match the time and identifier against the provider’s job list before trying again. A second submission can incur another charge.
+
+If a result is waiting, use **Collect** when offered. Keep the original production folder accessible. When Studio collects a take separately after a scene error, preserve that copy while restoring the scene.
+
+### Restore a reference picture
+
+Use **Locate folder…** if a project moved. For missing RefPack sources, open the asset and choose **Restore source media**. Supply the originals. After changing pictures, inspect any approved sheet that uses them and renew the approval.
+
+### Confirm a cloud machine has stopped
+
+Check **Compute**, then the RunPod dashboard. Match the machine by its ID. A stop request can take time. Verify the stopped state. Retained storage is a separate decision. Check saved copies before removing a disk.
+
+### Get help with a specific job
+
+Note the screen, the action you took and the result. Include the model, the route, the approximate time and the job identifier. Crop unrelated projects and account details from any screenshot.
+
+[Contents](#contents)
+
+---
+
+**VI  /  Reference**  ·  Chapter 23
+
+## Shortcuts and project files
+
+### Keyboard reference
+
+- `Command-N` opens New scene. `Command-O` opens a project folder. `Command-S` saves the project or the caption you are editing.
+- `Command-Option-1` opens Production. `Command-Option-2` opens Cast & World. With a scene selected, `Command-Option-3` opens Scene Shots and `Command-Option-4` opens Scene Edit.
+- `Command-[` goes back. `Command-]` goes forward. `Command-?` opens ConceptStudio Help.
+- In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, and `I` and `O` to mark the range.
+- In **Edit**, `J` plays backwards, `K` pauses and `L` plays forwards. Repeat `J` or `L` to increase speed up to 4×. If the clip cannot play in reverse, `J` steps back one frame. `Command-B` splits and `Command-Z` undoes the edit.
+- `Command-Shift-W` closes the project. Check unfinished work first.
+
+### Move a project
+
+Save, close the project and copy the whole folder. Open the copy and play a chosen take before removing the old folder. Copy separately linked media and adapter files too. Account credentials stay on the original Mac.
+
+[Contents](#contents)
+
+---
+
+**VI  /  Reference**  ·  Chapter 24
+
+## Glossary
+
+Choose **Definitions** on any screen for terms used there. For more detail, open Help → **ConceptStudio Help → Glossary**.
+
+### Access token – Concept
+
+**Access token**  A private code that gives Studio or a worker permission to use files on a service. A read-only token permits downloads.
+
+**Adapter**  A small model you load alongside a base model to bring a particular face, outfit, style or action into a shot.
+
+**Aim lock**  A camera setting that keeps the selected subject in the frame as it moves.
+
+**API key**  A private code that lets Studio use a service through your account. The service bills that account for paid work.
+
+**Aspect ratio**  The shape of the frame, expressed as width to height. A 16:9 frame is wider than it is tall.
+
+**Base model**  The model an adapter was trained to work with. Check the model name and version when you import an adapter.
+
+**BF16**  A way of storing model numbers with 16 bits each. Choose it when it matches the files on your render pod.
+
+**Blocking**  The positions and movements you plan for the cast and camera before filming.
+
+**Blockout**  The rehearsal space where you place actors and props, set the camera and plan movement before rendering.
+
+**Canvas**  The width and height of the picture in pixels. For export, it sets the frame that every shot must fit.
+
+**Caption**  A description stored with a training picture or clip. It tells the model what changes between examples.
+
+**Caption skill**  The instructions that tell the captioning model which details to describe and how to format the text.
+
+**Checkpoint**  A saved stage of training. Compare two checkpoints to see when a subject became recognisable and whether it stayed flexible.
+
+**Clip**  One continuous stretch of picture or sound. In H3, Clip is the standard recipe for rendering a take.
+
+**Cloud GPU**  A graphics processor in a remote computer that does the rendering or training and charges for the time you use.
+
+**Concept**  What an adapter should learn from the examples, such as Nora’s appearance or the cut of her jacket.
+
+### Crop – Hold
+
+**Crop**  The area of a picture you keep. A tight crop can make a face easier to see while leaving the clothes out of view.
+
+**Dataset**  The pictures, clips and captions you collect to teach a model a subject or action.
+
+**Dataset revision**  One saved version of a dataset. Use the same revision to compare two training runs fairly.
+
+**Denoising**  The gradual process of turning visual noise into an image or video under the direction of the prompt and references.
+
+**Distilled model**  A model trained to reproduce another model’s results in fewer steps. Look for this label in the LTX shot settings.
+
+**Draft**  A version you can revise. In LTX Setup, Draft makes a first pass you can review before enlarging a chosen take.
+
+**Export**  A copy of the finished work for viewing or for another editor. Keep the project folder to revise the original.
+
+**Frame**  One picture in a movie. At 24 frames per second, moving the playhead by 12 frames changes the time by half a second.
+
+**Frame grid**  The frame counts a particular model accepts. Studio fits a requested duration to one of those counts.
+
+**Frame interpolation**  Making new pictures between existing frames to smooth movement. In Edit, this is the basis of Smooth motion to 48 fps.
+
+**Frame rate**  The number of pictures shown each second, abbreviated to fps. It sets the length of a single frame.
+
+**Gait**  The movement or pose an actor uses at a mark, such as walking, running or sitting.
+
+**GPU**  A chip that does much of the calculation behind a render. Your Mac can play and edit takes created on a cloud GPU.
+
+**Guide frame**  A picture taken at a particular moment in a rehearsal to guide the composition of the rendered shot.
+
+**H3**  The default video model in a new production. It can use separate references for a person, clothing and a place.
+
+**Hold**  The time a person or camera stays at a mark before moving on.
+
+### Hub – Metadata
+
+**Hub**  Hugging Face’s online library of models and datasets. Studio can download assets from a repository or publish files to one.
+
+**Identity**  The features that make a person recognisable when the camera angle, clothing or lighting changes.
+
+**Image to video**  A way to create a shot from a starting picture. The first frame establishes the composition.
+
+**Ingredients**  An LTX render that uses an approved reference sheet to bring several subjects and objects into one frame.
+
+**Inpainting**  Changing the area inside a mask while using the surrounding picture as a guide.
+
+**INT8**  A compact 8-bit format for model files. Match this choice to the copy installed on the pod.
+
+**Keychain**  The macOS store for passwords, keys and other account details. Each collaborator connects their own accounts.
+
+**Latent**  An encoded version of the picture or clip that the model can keep working on. Save it with an H3 take for later refinement.
+
+**Look-through**  The view from the shot camera in Blockout. Check it to see what falls inside the final frame.
+
+**LoRA**  A kind of adapter. Its strength controls how much the learned subject or behaviour influences the shot.
+
+**LTX-2.5**  The video model used in the Ingredients exercise. You can start from words alone or supply a first picture.
+
+**LUFS**  A measure of perceived loudness. Use it to compare the level of your finished film with another mix.
+
+**Managed pod**  A rented GPU computer that Studio starts and monitors for you. Check its running jobs and stop it in Compute.
+
+**Mark**  An instruction at a particular time that sets the position, pose or direction of an actor or camera.
+
+**Mask**  A map of the part of the picture you want to keep or change. A moving mask follows the subject from frame to frame.
+
+**Megapixel**  One million pixels. Studio uses the megapixel setting and aspect ratio together to choose a render size.
+
+**Metadata**  Information kept with a file, such as the model, prompt and settings used to make it.
+
+### Model weights – Seed
+
+**Model weights**  The files that contain a model’s learned behaviour. A cloud worker needs access to these files before it can render.
+
+**Negative prompt**  A description of something you want the model to avoid, such as a second person in an otherwise empty street.
+
+**Overfitting**  When an adapter copies too much from its examples. Nora turning up in the same room despite a new location is one sign.
+
+**Placement**  One use of a shot in the edit. Repeating a shot creates another placement with its own trim.
+
+**Pod**  A rented computer with a GPU. Rental time includes preparation and idle time, even between jobs.
+
+**Production**  The project folder for one film. It holds scenes, shots, takes and edits, plus the cast and locations the scenes share.
+
+**Prompt**  The directions sent to a model. For video, include the action, framing and the sound you want to hear.
+
+**Provider**  The service that runs a model or supplies computing time through your account.
+
+**Ref2VA**  The H3 mode that uses reference images to guide a video and its sound. Use it to keep a character or outfit recognisable across shots.
+
+**Reference sheet**  One picture assembled from several views of characters, outfits and places. Approve it for a shot before using Ingredients.
+
+**RefPack**  A prepared set of pictures or clips and a description that H3 can use as a reference for a person, outfit, object or location.
+
+**Rendering**  Turning a shot plan into a playable take. Each new render creates a separate result.
+
+**Resolution**  The actual dimensions of a picture in pixels. Two frames can have the same shape and different resolutions.
+
+**Scene**  A group of shots with a shared edit. Scenes in the same production can use the same cast and locations.
+
+**SDR**  Standard dynamic range. This is the picture format used for the local New set operation.
+
+**Seed**  A number that sets the starting noise. Keep it fixed when comparing two versions of a shot on the same model.
+
+### Serverless – Worker
+
+**Serverless**  A way to submit a job without managing a rental. The provider starts workers as needed and handles shutdown.
+
+**Shot**  One planned view of the action. A shot can have several takes, each with a different result.
+
+**Subject mapping**  Identifying which people or objects appear in each training example. In a group photo, check every assignment.
+
+**Take**  One version of a shot. Choose a take to use it in the edit, or keep several for comparison.
+
+**Temporal consistency**  How well details hold together from frame to frame. Watch Nora’s hairline and jacket seams as she turns.
+
+**TensorBoard**  The charts in Monitor that show how training is progressing. Use the charts alongside sample pictures.
+
+**Text to video**  A shot directed by words alone. Set both frame sources to None in Staging to start without guide pictures.
+
+**Token**  In a model, a small unit of input, such as part of a word or a patch of a picture. For account permissions, see Access token.
+
+**Training**  Teaching a model from examples. In Studio, the result is usually an adapter that you can reuse in other shots.
+
+**Trigger word**  The name or phrase associated with a trained subject. Use it in a prompt when calling up that subject.
+
+**Trim**  A change to where a placement starts or ends. The original take stays intact.
+
+**Upscaling**  Increasing the width and height of a picture. A 2× upscale doubles each dimension.
+
+**Validation**  Checking results against examples kept out of training to see how well the model handles new material.
+
+**VRAM**  The memory on a graphics card. The model, frame size and length of the shot all affect how much is needed.
+
+**Whole-person identity**  A training goal that keeps the face and build recognisable while allowing changes to clothing, pose and setting.
+
+**Worker**  The computer that picks up a job and runs it. For a serverless take, the worker loads the model and prepares the movie.
+
+[Contents](#contents)
+
+---
+
+**VI  /  Reference**  ·  Chapter 25
+
+## Optional appendix for Terminal users
+
+### Inspect a saved cut
+
+Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Close the project before running these commands. Replace the example path with your production folder.
+
+```
+APP="/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio"
+P="$HOME/Movies/City Lights"
+"$APP" production inspect "$P"
+```
+
+### Export a scene
+
+Replace **SCENE_ID** with the identifier for the scene you want. Choose an existing output folder. The following command writes an H.264 movie to your Movies folder.
+
+```
+"$APP" production export "$P" --scene "SCENE_ID" \
+  --out "$HOME/Movies" --codec h264
+```
+
+Inspection lists the saved shots, takes and placements. Frame counting begins at zero and the out frame is excluded. The export uses the saved cut without starting a render job.
+
+### Check a captioning job
+
+For captioning commands, run `"$APP" caption --help` in the same window. Use **validate** to check a job file and **show-prompt** to inspect one sample before running a batch.
+
+[Contents](#contents)

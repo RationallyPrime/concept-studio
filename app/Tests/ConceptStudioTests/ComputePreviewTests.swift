@@ -3,6 +3,8 @@ import AppKit
 import Testing
 
 extension PreviewRenderTests {
+    static let arrivalExampleCost = 0.18
+
     @Test func renderCompute() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
@@ -28,7 +30,10 @@ extension PreviewRenderTests {
         training.remoteID = "preview-run"
         training.startedAt = gpu.saved?.started
         training.cost = gpu.elapsedCost
-        let render = ComputeJob(kind: .render, origin: URL(fileURLWithPath: "/tmp/Arrival"), state: .waiting)
+        var render = ComputeJob(kind: .render, origin: URL(fileURLWithPath: "/tmp/Arrival"), state: .done)
+        render.startedAt = Date().addingTimeInterval(-4200)
+        render.finishedAt = Date().addingTimeInterval(-3960)
+        render.cost = Self.arrivalExampleCost
         session.compute.jobs.restore([training, render])
         let output = URL(
             fileURLWithPath: ProcessInfo.processInfo.environment["CONCEPTSTUDIO_PREVIEW_OUTPUT"]
@@ -77,6 +82,7 @@ extension PreviewRenderTests {
 
     private static func previewGPU(_ session: StudioSession) -> GPUWorkspace {
         let gpu = makeWorkspace(GPUTransport(), session.preferences)
+        gpu.provider = RunPodProvider(key: "preview-fixture-only", transport: GPUTransport())
         session.gpu = gpu
         session.gpuKeysLoadedFor = gpu
         let offer = GPUOffer(gpuID: "RTX PRO 6000", name: "RTX PRO 6000", memory: 96, price: 2.69, maxCount: 1)

@@ -307,6 +307,10 @@ Let the vision assistant point to the first improvement and the first regression
 
 ## The projection booth
 
+**Photo review.** [Text detection](app/Sources/ConceptStudio/VisionInspector.swift) confirms fast results with accurate recognition before warning about lettering. The manual shows the complete 24-photo collection.
+
+**Where’s the manual?** In release builds, Help → ConceptStudio Help → User manual opens the illustrated guide offline. Download City Lights from the guide for two scenes and five practice clips. The three Arrival framings use a single photograph. Replace them with distinct performances when approved footage is available. The [release build](scripts/build-manual.sh) checks the walkthrough’s control names, opens City Lights, captures 18 native figures, and runs Pandoc before signing. Review [changed figures](app/docs/RUNNING.md#illustrated-help-in-release-builds) before publication. A local comparison picked up the new Setup screens, Blockout and the Compute clock. The first published bundle with the guide establishes the baseline.
+
 **The first five seconds.** [Setup](app/Sources/ConceptStudio/Production/ShotSetupStep.swift) starts with the shot name, framing, timing and direction. Finish setup opens the existing account checklist. Turn on Advanced for model selection, run fields, megapixels, speed and recipe details. Saved settings survive a toggle. Verified the first shot and a rooftop shot in native previews, plus 62 focused tests. Try the handoff from rehearsal to a paid take with a new filmmaker.
 
 **One ticket, please** · Keep the bring-your-own-account path. For the proposed managed service, let a newcomer see a price, pay and make a first film without acquiring provider credentials. Show the charge, unsuccessful attempts and recovery. Prove isolation between customers, model access, billing reconciliation and delivery before offering the service. Explain any referral benefit separately from the user's direct provider bill.

@@ -19,7 +19,7 @@ struct ImageAnalysis: Codable, Equatable {
 /// on every pass, because they depend on the whole set.
 struct CachedImageAnalysis: Codable, Equatable {
     /// Bump when the per-file checks change so older entries are recomputed.
-    static let version = 1
+    static let version = 2
     var version = Self.version
     var analysis: ImageAnalysis
     /// The archived `VNFeaturePrintObservation`, nil when Vision produced none.
@@ -169,11 +169,16 @@ actor VisionInspector {
         if faces.results?.contains(where: { ($0.faceCaptureQuality ?? 1) < 0.3 }) == true {
             analysis.warnings.append("A face is hard to see. Check focus, angle and lighting before using it.")
         }
-        if !(text.results ?? []).isEmpty {
-            analysis.warnings
-                .append(
+        if text.results?.isEmpty == false {
+            // Fast OCR can turn brickwork and fabric into stray characters. Confirm before warning.
+            let confirmation = VNRecognizeTextRequest()
+            confirmation.recognitionLevel = .accurate
+            try VNImageRequestHandler(cgImage: image).perform([confirmation])
+            if confirmation.results?.isEmpty == false {
+                analysis.warnings.append(
                     "Possible text detected. Captions should describe signs and logos without copying the words."
                 )
+            }
         }
         let print = try feature.results?.first.map {
             try NSKeyedArchiver.archivedData(withRootObject: $0, requiringSecureCoding: true)
