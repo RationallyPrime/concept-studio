@@ -6,6 +6,8 @@ import Synchronization
 /// Wraps `CockpitRentalWire` to also acknowledge `PUT /watchdog` job budget approvals during
 /// managed H3 fitting-exam render tests.
 actor FittingExamRentalWire: HTTPTransport {
+    // The simulated rental and its watchdog share an instant, independent of time in the test runner.
+    let now = Date()
     let inner = CockpitRentalWire()
     private(set) var watchdogApprovals: [JSONObject] = []
     private var policy: CockpitPodProtection?
@@ -31,7 +33,7 @@ actor FittingExamRentalWire: HTTPTransport {
             let rate = policy?.hourlyRateUSD ?? 1.5
             let idle = policy?.idleMinutes ?? 15
             let spent = policy?.minimumSpentUSD ?? 0
-            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+            let nowMs = Int(now.timeIntervalSince1970 * 1000)
             let reply: JSONObject = [
                 "pod_id": .string(podID),
                 "starts_at_ms": .int(startsAt),
