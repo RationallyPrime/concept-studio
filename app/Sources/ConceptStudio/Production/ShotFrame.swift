@@ -45,7 +45,7 @@ struct ShotFrame {
 
     init(shot: Shot, plan: ShotPlan) {
         canvas = shot.canvas
-        needsHalfSize = shot.model == .ltx25 && plan.source(for: .last) == .none
+        needsHalfSize = shot.model == .ltx25 && plan.source(for: .last) == .none && plan.ltxDraftOnly != true
         let saved = plan.controls[ShotPlan.megapixels.fieldID]?.doubleValue ?? 0.5
         if let choice = plan.namedAspect, Self.validMegapixels.contains(saved),
            Self.documentCanvas(for: choice, megapixels: saved) == shot.canvas {
@@ -93,6 +93,7 @@ struct ShotFrame {
         } else {
             shot.canvas = sent
             plan.namedAspect = nil
+            plan.ltxDraftOnly = request.ltxSingleStageDraft == true ? true : nil
             let pixels = Double(sent.width * sent.height) / 1_000_000
             plan.controls[ShotPlan.megapixels.fieldID] = .double(min(pixels, validMegapixels.upperBound))
         }

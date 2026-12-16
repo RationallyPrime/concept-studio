@@ -16,6 +16,7 @@ struct TakeRequest: Codable {
     let expectedFrameCount: Int
     var graph: JSONObject
     var renderModel: ShotRenderModel?
+    var ltxSingleStageDraft: Bool?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts]
     var routes: [ShotRoute] = []
     var guideFrames: [Int] = []

@@ -113,6 +113,8 @@ struct ShotPlan: Codable, Equatable {
     var firstFrameSource: ShotFrameSource?
     var lastFrameSource: ShotFrameSource?
     var timedGuide: ShotAnchor?
+    /// When true on an LTX-2.5 shot without a last key, render one single-stage draft without latent 2× refine.
+    var ltxDraftOnly: Bool?
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
 
     /// Keep or drop the route an assignment edit left open, as the shot's asset list decides.

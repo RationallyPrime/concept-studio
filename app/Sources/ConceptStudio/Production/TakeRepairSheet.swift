@@ -15,6 +15,8 @@ struct TakeRepairSheet: View {
     let openCompute: () -> Void
     /// Confirms the source is still the one the caller proposed this repair for.
     var checkSource: () throws -> Void = {}
+    /// A pause from the same note, kept with the repair until it is delivered.
+    var next: String?
     @Environment(\.dismiss) private var dismiss
     @State var change = ""
     @State var region: RepairRegion?
@@ -133,7 +135,7 @@ struct TakeRepairSheet: View {
         return try await project.freezeRepair(
             parentID: parent.id, sceneID: sceneID, shotID: parent.shotID,
             operation: operation, frames: frames, change: change,
-            region: operation == .region ? region : nil, recording: recording
+            region: operation == .region ? region : nil, recording: recording, next: next
         )
     }
 
