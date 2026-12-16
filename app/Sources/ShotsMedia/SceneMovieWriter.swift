@@ -17,7 +17,10 @@ extension SceneMovie {
     private static func encode(
         _ cut: SceneCut, codec: SceneCodec, gainDB: Double, to url: URL, didWriteFrame: (@Sendable (CMTime) -> Void)?
     ) async throws {
-        let timeline = try await timeline(cut)
+        let soundFolder = FileManager.default.temporaryDirectory.appendingPathComponent("sound-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: soundFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: soundFolder) }
+        let timeline = try await timeline(cut, soundFolder: soundFolder)
         let reader = try AVAssetReader(asset: timeline.asset)
         let writer = try AVAssetWriter(url: url, fileType: codec == .proRes ? .mov : .mp4)
         let video = try await timeline.asset.loadTracks(withMediaType: .video)

@@ -21,8 +21,11 @@ public enum SceneMovie {
         return item
     }
 
-    static func timeline(_ cut: SceneCut) async throws -> Timeline {
+    /// `soundFolder` holds converted copies of sound that is not at the export rate. It has to outlive the timeline.
+    static func timeline(_ cut: SceneCut, soundFolder: URL? = nil) async throws -> Timeline {
         let timeline = Timeline()
+        var prepared: [URL: [SceneSound.Source]] = [:]
+        defer { withExtendedLifetime(prepared) {} }
         let video = try track(.video, in: timeline.asset)
         var audioTracks: [AVMutableCompositionTrack] = []
         var instructions: [AVMutableVideoCompositionInstruction] = []
@@ -52,6 +55,14 @@ public enum SceneMovie {
             try await layer.setTransform(fit(source, into: cut.size), at: placement.offset)
             instruction.layerInstructions = [layer]
             for (index, audio) in try await asset.loadTracks(withMediaType: .audio).enumerated() {
+                var sound: SceneSound.Source?
+                if let soundFolder {
+                    if prepared[url]?.indices.contains(index) != true {
+                        try await prepared[url, default: []]
+                            .append(SceneSound.prepare(audio, of: asset, in: soundFolder))
+                    }
+                    sound = prepared[url]?[index]
+                }
                 let span = try await audio.load(.timeRange).intersection(placement.range)
                 guard span.isValid, !span.isEmpty else { continue }
                 while audioTracks.count <= index {
@@ -64,7 +75,8 @@ public enum SceneMovie {
                 let end = span.end == placement.range.end ? target.end :
                     CMTimeMapTimeFromRangeToRange(span.end, fromRange: placement.range, toRange: target)
                 let length = end - start
-                try audioTracks[index].insertTimeRange(span, of: audio, at: start)
+                let source = sound?.movedFrom.map { CMTimeRange(start: span.start - $0, duration: span.duration) }
+                try audioTracks[index].insertTimeRange(source ?? span, of: sound?.track ?? audio, at: start)
                 if length != span.duration {
                     audioTracks[index].scaleTimeRange(
                         CMTimeRange(start: start, duration: span.duration),
