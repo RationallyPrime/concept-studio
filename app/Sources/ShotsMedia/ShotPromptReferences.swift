@@ -166,6 +166,10 @@ enum ReferencePromptTemplate {
         Never invent visual details from an asset name or repeat the definitions in the action. \
         For `character` roles preserve face/hair/body; for `subject` roles (creatures/non-human) preserve \
         defining visual features without assuming human traits; for `item` roles preserve object shape and materials. \
+        Each clip in `videos` has the `use` the director chose, which is its task type. Begin `summary` with those \
+        types in brackets, cite the clip's own label, and describe it by that use: edit it, continue from its final \
+        frame, or follow only its movement, camera and rhythm. Its `soundReference` labels are references. Never ask \
+        for `audio reuse`. \
         Preserve dialogue and sound in `overall_soundscape` and soundtrack in `non_diegetic_music` (or `N/A`).
         """
         let run = try await stage.run(

@@ -178,8 +178,10 @@ struct ShotReveal {
             take.runNumber = draft.runNumber(after: history + results)
             // Keep both performances on the exact same words, including windowed prompt rewrites.
             if take.request.promptRewriteFailed == false {
-                let prompts = take.request.beats.map(\.text)
-                writer = { _ in prompts }
+                let written = ShotPromptWriter.Written(
+                    prompts: take.request.beats.map(\.text), sections: take.request.referenceSections
+                )
+                writer = { _ in written }
             } else { writer = nil }
             results.append(take)
         }

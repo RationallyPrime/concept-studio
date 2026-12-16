@@ -124,13 +124,16 @@ extension GPUWorkspace {
         }
         let client = RunPodServerless(key: runpod.key, transport: runpod.transport)
         let key = refPackEndpointKey
-        if let warning = compute?.unconfirmedBuildStop {
-            guard let confirm = compute?.confirmRefPackStop, await confirm(warning), !Task.isCancelled,
-                  compute?.unconfirmedBuildStop == warning else { throw CancellationError() }
-            compute?.unconfirmedBuildStop = nil
+        guard let compute, !compute.buildingServerless else {
+            throw StudioError.message("Open Compute to check the previous build.")
         }
-        compute?.buildingServerless = true
-        defer { compute?.buildingServerless = false }
+        if let row = compute.interruptedBuild {
+            guard let confirm = compute.confirmRefPackStop, await confirm(row.detail), !Task.isCancelled
+            else { throw CancellationError() }
+            try compute.acknowledgeBuild(row)
+        }
+        compute.buildingServerless = true
+        defer { compute.buildingServerless = false }
         progress(saved == nil ? "Creating the build endpoint on your Runpod account…" : "Checking the build endpoint…")
         let endpoint = try await client.ensureEndpoint(saved, image: image)
         try Task.checkCancellation()
@@ -143,19 +146,23 @@ extension GPUWorkspace {
         build.remoteID = nil
         build.externalEndpoint = endpoint.queueURL
         build.startedAt = Date()
+        try compute.jobs.beginReferenceBuild(&build)
         let job: String
         do {
             job = try await Task { try await client.submit(input, to: endpoint) }.value
         } catch let refusal as RunPodServerless.SubmissionRejected {
             throw refusal
         } catch {
-            let warning = "No RefPack job ID. The job may still be running. Check RunPod before retrying."
-            compute?.unconfirmedBuildStop = warning
-            throw StudioError.message(warning)
+            build.state = .unknown
+            throw StudioError.message(build.detail)
         }
         build.remoteID = job
         var items: [JSONValue] = []
         do {
+            try compute.jobs.update(
+                build.id, state: .submitted, remoteID: job,
+                detail: "Check RefPack job \(job) in the original account. An interrupted stream cannot resume."
+            )
             try await Self.awaitServerlessBuild(job, on: endpoint, client: client, items: &items, progress: progress)
         } catch {
             let cancelled = Task.isCancelled
@@ -169,8 +176,17 @@ extension GPUWorkspace {
             build.cost = await Task { await Self.buildCost(items, status: status, client: client) }.value
             if status?.isTerminal != true {
                 let warning = "RunPod did not confirm the RefPack stop. Check job \(job) in the original account."
-                compute?.unconfirmedBuildStop = warning
+                build.state = .unknown
+                try compute.jobs.update(
+                    build.id,
+                    state: .unknown,
+                    remoteID: job,
+                    detail: warning,
+                    executionCost: build.cost
+                )
                 if !cancelled { throw StudioError.message(warning) }
+            } else {
+                try compute.jobs.finishReferenceBuild(build, state: .failed, detail: error.localizedDescription)
             }
             if !cancelled,
                let reason = status?.error { throw StudioError.message("The serverless build failed: \(reason)") }
