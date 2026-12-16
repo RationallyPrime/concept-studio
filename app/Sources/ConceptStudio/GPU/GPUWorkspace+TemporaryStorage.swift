@@ -37,6 +37,11 @@ extension RunArtifacts {
         }
     }
 
+    /// Checkpoints the person chose to keep.
+    static func keptChecksums(_ files: [RunFile]) -> Set<String> {
+        Set(files.filter { $0.path.hasPrefix("_kept/") }.map(\.sha256))
+    }
+
     /// Every checkpoint once, newest first. A kept checkpoint repeats the bytes of the one it protects.
     static func checkpoints(_ files: [RunFile]) -> [RunFile] {
         var remaining = usable(files).filter { $0.path.hasSuffix(".safetensors") }
@@ -119,42 +124,45 @@ extension GPUWorkspace {
         let files = try await agent.runFiles(runID: result.runID)
         let checkpoints = RunArtifacts.checkpoints(files)
         guard let newest = checkpoints.first else { return }
-        let published = await publishedChecksums(for: result, newest: newest)
+        let published = await publishedChecksums(for: result, listed: checkpoints)
         try requireCurrentAgentStart(revision)
         if let best = checkpoints.first(where: { published.contains($0.sha256) }) {
             recordDelivery(.init(file: best), runID: result.runID)
         }
         let missing = checkpoints.filter { !published.contains($0.sha256) }
-        guard missing.contains(newest) || result.destination != .hub else {
-            undeliveredCheckpoint = nil
-            return
-        }
         if result.destination == .hub {
-            undeliveredCheckpoint = newest
+            let kept = RunArtifacts.keptChecksums(files)
+            undeliveredCheckpoint = missing.first {
+                ($0 == newest || kept.contains($0.sha256)) && !deliveredCheckpoints.values.contains($0.sha256)
+            }
+            guard !missing.isEmpty else { return }
             let uploading = try await agent.hasPendingCheckpoints(runID: result.runID) == true
             try requireCurrentAgentStart(revision)
             // The pod is publishing these. Whatever it is not publishing is copied here instead.
             if uploading { return }
         }
-        try await copyToMac(missing, of: result, listed: files, agent: agent, revision: revision)
+        try await copyToMac(
+            missing, of: result, listed: files, newestIsSafe: !missing.contains(newest),
+            agent: agent, revision: revision
+        )
     }
 
     /// The checksums the run's Hub repository holds. The pod saying it has nothing left to upload is not
     /// proof: it says the same about a checkpoint it could not stage.
-    private func publishedChecksums(for result: TrainingResult, newest: RunFile) async -> Set<String> {
+    private func publishedChecksums(for result: TrainingResult, listed: [RunFile]) async -> Set<String> {
         guard result.destination == .hub, let repo = try? RepoID(result.outputRepo) else { return [] }
-        if let known = result.deliveredCheckpoint, known.folder == nil, known.file.sha256 == newest.sha256 {
-            return [newest.sha256]
-        }
+        guard !listed.allSatisfy({ publishedCheckpoints.contains($0.sha256) }) else { return publishedCheckpoints }
         let hub = HubClient(tokenProvider: { [weak self] in try await self?.freshHubToken() }, transport: transport)
-        let files = try? await hub.listFiles(repo: repo, revision: "main", kind: .model)
-        return Set((files ?? []).filter(\.isLFS).map(\.oid))
+        if let files = try? await hub.listFiles(repo: repo, revision: "main", kind: .model) {
+            publishedCheckpoints.formUnion(files.filter(\.isLFS).map(\.oid))
+        }
+        return publishedCheckpoints
     }
 
     /// Copies checkpoints newest first. The newest finished one has to arrive, and so does any the person
     /// kept; the trainer prunes the other older ones while this runs.
     private func copyToMac(
-        _ checkpoints: [RunFile], of result: TrainingResult, listed files: [RunFile],
+        _ checkpoints: [RunFile], of result: TrainingResult, listed files: [RunFile], newestIsSafe: Bool,
         agent: any PodAgent, revision: Int
     ) async throws {
         let origin = try computeJobs?.origin(ofTrainingRun: result.runID)
@@ -165,8 +173,8 @@ extension GPUWorkspace {
             throw StudioError.message("Open this training run's original project to save its checkpoints.")
         }
         let folder = try resultsFolder(for: result.runID, origin: origin ?? projectFolder)
-        let kept = Set(files.filter { $0.path.hasPrefix("_kept/") }.map(\.sha256))
-        var copied = false, newestArrived = false
+        let kept = RunArtifacts.keptChecksums(files)
+        var copied = false, newestArrived = newestIsSafe
         for file in checkpoints {
             if deliveredCheckpoints[folder.path + "/" + file.path] == file.sha256 {
                 newestArrived = true
@@ -220,7 +228,12 @@ extension GPUWorkspace {
     }
 
     private func recordDelivery(_ checkpoint: DeliveredCheckpoint, runID: String) {
-        guard var current = result, current.runID == runID, current.deliveredCheckpoint != checkpoint else { return }
+        guard var current = result, current.runID == runID else { return }
+        if let known = current.deliveredCheckpoint?.file {
+            // An older checkpoint reaching the Hub must not replace a newer one already on this Mac.
+            guard known.sha256 != checkpoint.file.sha256,
+                  RunArtifacts.newest([known, checkpoint.file])?.sha256 == checkpoint.file.sha256 else { return }
+        }
         current.deliveredCheckpoint = checkpoint
         result = current
         updateResult(current.state)

@@ -265,6 +265,48 @@ struct TemporaryRentalStorageTests {
         #expect(workspace.result?.state == .saved(folder: rental.folder.path))
     }
 
+    @Test func aKeptCheckpointThePodNeverUploadedIsNotLostBehindANewerPublishedOne() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let rental = try await train(preferences, hub: true)
+        defer { try? FileManager.default.removeItem(at: rental.project) }
+        let workspace = rental.workspace
+        let weights = Self.checkpoint(300)
+        let kept = Self.listed("_kept/lora_000000300.safetensors", weights, minute: 1)
+        let newest = Self.listed("lora_000000600.safetensors", Self.checkpoint(600), minute: 2)
+        await rental.transport.files([kept, newest], hasPendingCheckpoints: false)
+        await rental.transport.publish([newest])
+        await workspace.stopEverything()
+        #expect(workspace.hasRunningPod)
+        #expect(workspace.outputsLostByStopping == ["the checkpoint step 300"])
+
+        await rental.downloader.serve(["lora_000000300.safetensors": weights])
+        await workspace.stopEverything()
+        #expect(!workspace.hasRunningPod)
+        #expect(rental.saved("_kept/lora_000000300.safetensors") == weights)
+        #expect(workspace.result?.state == .pushed(repo: "me/lora"))
+    }
+
+    @Test func anOlderUploadDoesNotReplaceANewerCheckpointOnTheMac() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let rental = try await train(preferences, hub: true)
+        defer { try? FileManager.default.removeItem(at: rental.project) }
+        let workspace = rental.workspace
+        let weights = Self.checkpoint(600)
+        let older = Self.listed("lora_000000300.safetensors", Self.checkpoint(300), minute: 1)
+        await rental.transport.files(
+            [older, Self.listed("lora_000000600.safetensors", weights, minute: 2)], hasPendingCheckpoints: false
+        )
+        await rental.transport.publish([older])
+        await rental.downloader.serve(["lora_000000600.safetensors": weights])
+        try await workspace.deliverCheckpoints()
+        try await workspace.deliverCheckpoints()
+        #expect(workspace.result?.deliveredCheckpoint?.file.path == "lora_000000600.safetensors")
+        await workspace.stopEverything()
+        #expect(workspace.result?.state == .saved(folder: rental.folder.path))
+    }
+
     @Test func aHalfWrittenCheckpointDoesNotHideThatTheOneBeforeItWasNotSaved() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }

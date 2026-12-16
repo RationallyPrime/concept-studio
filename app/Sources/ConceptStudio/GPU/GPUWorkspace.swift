@@ -292,7 +292,9 @@ final class GPUWorkspace {
     @ObservationIgnored var checkpointCheckInterval: TimeInterval = 30
     /// Checksums of the checkpoints verified on this Mac since launch, by local path.
     @ObservationIgnored var deliveredCheckpoints: [String: String] = [:]
-    /// The newest checkpoint on a temporary cloud GPU that is nowhere else yet.
+    /// Checksums seen in the run's Hub repository since launch.
+    @ObservationIgnored var publishedCheckpoints: Set<String> = []
+    /// A checkpoint that has to leave the temporary cloud GPU and is nowhere else yet.
     var undeliveredCheckpoint: RunFile?
     var checkpointDeliveryFailure: String?
     var erasedStorageNote: String?
