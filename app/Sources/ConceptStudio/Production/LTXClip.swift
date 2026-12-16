@@ -148,7 +148,8 @@ extension ProductionProject {
             let trigger: String?
             if route.method == .adapter {
                 if let importedID = route.importedAdapterID {
-                    let raw = asset.hubAdapters.first(where: { $0.id == importedID })?.trigger
+                    let raw = asset.hubAdapters
+                        .first(where: { $0.id == importedID && $0.isCompatible(with: .ltx25) })?.trigger
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     trigger = raw.isEmpty ? nil : raw
                 } else if let adapterID = asset.adapterID {

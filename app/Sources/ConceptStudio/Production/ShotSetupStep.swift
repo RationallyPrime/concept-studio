@@ -30,7 +30,8 @@ struct ShotSetupStep: View {
     private var importedTriggers: [String] {
         plan.routes.compactMap { route in
             guard route.method == .adapter, let id = route.importedAdapterID else { return nil }
-            return project.assets.first { $0.slug == route.slug }?.hubAdapters.first { $0.id == id }?.trigger
+            return project.assets.first { $0.slug == route.slug }?.hubAdapters
+                .first { $0.id == id && $0.isCompatible(with: shot.model) }?.trigger
         }.filter { !$0.isEmpty }
     }
 
