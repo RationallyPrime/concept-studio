@@ -1,10 +1,12 @@
+import CryptoKit
+import Foundation
 import PrevisCore
 import ShotsMedia
 import SwiftUI
 
-/// What each window of a long take will see, before anything is paid for. The frames, guides and largest token count
-/// are
-/// known from the plan. The labels come from the beat prompts, which are written when a take is made, so they are shown
+/// What each window of a long take will see, before anything is paid for. The frames, guides and largest token
+/// count are known from the plan. The labels come from the beat prompts, which are written when a take is made, so they
+/// are shown
 /// only from a take that was made from this same plan.
 struct LongTakeCoverage: Equatable {
     struct Window: Equatable, Identifiable {
@@ -55,7 +57,8 @@ struct LongTakeCoverage: Equatable {
             prompts: Array(repeating: "", count: timing.beatFrames.count), timing: timing,
             canvas: ShotFrame(shot: shot, plan: plan).resolution(), stagger: stagger
         )
-        let source = takes.last { $0.wasMade(from: plan, shot: shot, scene: scene) }
+        let cast = try project.castDigest(scene: scene, plan: plan, references: references)
+        let source = takes.last { $0.wasMade(from: plan, shot: shot, scene: scene, cast: cast) }
         let written = source?.request.refPackWindows
         let layouts = ShotPlan.windowStarts(timing, stagger: stagger)
         let neighbors = ShotPlan.overlappingWindows(timing, stagger: stagger)
@@ -92,8 +95,9 @@ struct LongTakeCoverage: Equatable {
 }
 
 extension TakeRecord {
-    /// Whether the take came from this very shot, staging and plan. Its name, number and seed do not change a window.
-    func wasMade(from plan: ShotPlan, shot: Shot, scene: PrevisScene) -> Bool {
+    /// Whether the take came from this very shot, staging, plan and cast. Its name, number and seed do not change a
+    /// window.
+    func wasMade(from plan: ShotPlan, shot: Shot, scene: PrevisScene, cast: String) -> Bool {
         func comparable(_ plan: ShotPlan) -> ShotPlan {
             var plan = plan
             plan.runName = nil
@@ -108,9 +112,28 @@ extension TakeRecord {
             shot.results = []
             return shot
         }
-        guard canReuseSettings, let setup else { return false }
+        guard canReuseSettings, let setup, setup.cast == cast else { return false }
         return comparable(setup.shot) == comparable(shot) && setup.blocking == scene.pinnedBlocking(for: shot.id)
             && comparable(setup.plan) == comparable(plan.resolvingBlocking(for: shot, in: scene))
+    }
+}
+
+extension ProductionProject {
+    /// What the written beats depend on outside the plan: who each scene actor is bound to, the labels and
+    /// descriptions, and the exact RefPack files. A route that uses the latest build changes when a newer one lands.
+    func castDigest(scene: PrevisScene, plan: ShotPlan, references: ShotReferenceMap?) throws -> String {
+        struct Cast: Encodable {
+            let entities: [PrevisEntity]
+            let references: ShotReferenceMap?
+            let files: [String]
+        }
+        let files = try resolvedRefPackSelection(for: plan.routes).records.flatMap { record in
+            [.refpackVisual, .refpackAudio].compactMap { record.artifact(for: $0)?.sha256.lowercased() }
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = try encoder.encode(Cast(entities: scene.entities, references: references, files: files))
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -120,6 +143,8 @@ struct LongTakeCoverageView: View {
     let shot: Shot
     let plan: ShotPlan
     let takes: [TakeRecord]
+    /// Finished RefPack builds. A new one can replace the latest pack while this is open.
+    var builds: [UUID] = []
     @State var expanded = false
     @State private var result: Result<LongTakeCoverage?, any Error>?
 
@@ -128,13 +153,18 @@ struct LongTakeCoverageView: View {
         let shot: Shot
         let plan: ShotPlan
         let takes: [UUID]
+        let assets: [ProductionAsset]
+        let builds: [UUID]
     }
 
     var body: some View {
         if shot.model == .h3, plan.recipe(for: shot) == .longTake {
             DisclosureGroup("What each window sees", isExpanded: $expanded) {
                 content.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-                    .task(id: Key(scene: scene, shot: shot, plan: plan, takes: takes.map(\.id))) {
+                    .task(id: Key(
+                        scene: scene, shot: shot, plan: plan, takes: takes.map(\.id),
+                        assets: project.assets, builds: builds
+                    )) {
                         result = Result {
                             try LongTakeCoverage.of(shot, in: scene, plan: plan, takes: takes, project: project)
                         }

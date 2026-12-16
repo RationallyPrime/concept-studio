@@ -64,7 +64,11 @@ struct ShotSetupStep: View {
                 advancedGeneration.disabled(store.isReadOnly)
             }
             Text(priceBasis).font(.callout).foregroundStyle(.secondary)
-            LongTakeCoverageView(project: project, scene: scene, shot: shot, plan: plan, takes: takes)
+            LongTakeCoverageView(
+                project: project, scene: scene, shot: shot, plan: plan, takes: takes,
+                builds: session.compute.jobs.records.filter { $0.kind == .referenceBuild && $0.state == .done }
+                    .map(\.id)
+            )
         }
         .textFieldStyle(.roundedBorder)
         .task(id: selectedAdapters.compactMap(\.adapterID)) {
@@ -340,31 +344,6 @@ struct ShotSetupStep: View {
         .accessibilityValue(current)
     }
 
-    private var priceBasis: String {
-        let rental = session.compute.rental
-        if let lease = rental.renderLease {
-            let cap = rental.receipt?.protection.flatMap { policy in
-                rental.receipt?.id == lease.id ? rental.effectiveSpendingLimit(for: lease.id, policy: policy) : nil
-            } ?? lease.cap
-            let estimate = ShotRenderEstimate.current(
-                takes: takes,
-                plan: plan,
-                shot: shot,
-                scene: scene,
-                project: project,
-                rental: rental
-            )
-            let work = "1 take on the running pod"
-            let timing = estimate.map { $0.description(for: work, sample: $0.samples == 1 ? "take" : "takes") }
-                ?? "Render duration not measured."
-            return timing + " "
-                + "\(StudioMoney.perHour(lease.rate)) · approved ceiling \(StudioMoney.format(cap))."
-        }
-        let rates = rental.receipt?.stopped == true ? [rental.resumeOffer?.price].compactMap(\.self)
-            : rental.inventory?.offers.map(\.price) ?? []
-        return ShotRenderEstimate.coldBasis(rates: rates, requestedCap: rental.spendingLimit)
-    }
-
     private func aspectPicker(_ frame: ShotFrame) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
@@ -429,6 +408,31 @@ struct ShotSetupStep: View {
 }
 
 private extension ShotSetupStep {
+    var priceBasis: String {
+        let rental = session.compute.rental
+        if let lease = rental.renderLease {
+            let cap = rental.receipt?.protection.flatMap { policy in
+                rental.receipt?.id == lease.id ? rental.effectiveSpendingLimit(for: lease.id, policy: policy) : nil
+            } ?? lease.cap
+            let estimate = ShotRenderEstimate.current(
+                takes: takes,
+                plan: plan,
+                shot: shot,
+                scene: scene,
+                project: project,
+                rental: rental
+            )
+            let work = "1 take on the running pod"
+            let timing = estimate.map { $0.description(for: work, sample: $0.samples == 1 ? "take" : "takes") }
+                ?? "Render duration not measured."
+            return timing + " "
+                + "\(StudioMoney.perHour(lease.rate)) · approved ceiling \(StudioMoney.format(cap))."
+        }
+        let rates = rental.receipt?.stopped == true ? [rental.resumeOffer?.price].compactMap(\.self)
+            : rental.inventory?.offers.map(\.price) ?? []
+        return ShotRenderEstimate.coldBasis(rates: rates, requestedCap: rental.spendingLimit)
+    }
+
     var productionPicker: some View {
         Picker("New shots", selection: Binding(
             get: { project.defaultRenderModel },

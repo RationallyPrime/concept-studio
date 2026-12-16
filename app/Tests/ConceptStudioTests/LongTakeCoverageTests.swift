@@ -74,6 +74,54 @@ struct LongTakeCoverageTests {
         #expect(try coverage([take]).writtenBy == nil)
     }
 
+    /// The plan can stay the same while the people behind it change.
+    @MainActor @Test func aDifferentCastOrPackIsNotTheSameTake() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var (project, scene, plan) = try hall(at: root)
+        // Ava's route follows her latest build.
+        plan.routes[0].buildID = nil
+        scene.entities = ["one", "two"].map {
+            PrevisEntity(
+                id: EntityID($0), assetID: "person.man", name: $0,
+                placement: Placement(position: .init(0, 0, 0), heading: 0, scale: 1)
+            )
+        }
+        scene.entities[0].referenceAssetSlug = plan.routes[0].slug
+        let written = prompts
+        let take = try await project.freezeTake(
+            scene: scene, shot: scene.shots[0], plan: plan, catalog: .bundled(),
+            writePrompts: { _ in written }, adapterFolder: { _ in throw CancellationError() }
+        )
+        func isCurrent(_ scene: PrevisScene, _ project: ProductionProject) throws -> Bool {
+            try LongTakeCoverage.of(
+                scene.shots[0], in: scene, plan: plan, takes: [take], project: project
+            )?.writtenBy == take.id
+        }
+        #expect(try isCurrent(scene, project))
+
+        var swapped = scene
+        swapped.entities[0].referenceAssetSlug = nil
+        swapped.entities[1].referenceAssetSlug = plan.routes[0].slug
+        #expect(try !isCurrent(swapped, project))
+
+        var described = project
+        var ava = try #require(described.assets.first { $0.slug == plan.routes[0].slug })
+        ava.description = "Short red hair."
+        try described.storeAsset(ava)
+        #expect(try !isCurrent(scene, described))
+        ava.description = ""
+        try described.storeAsset(ava)
+        #expect(try isCurrent(scene, described))
+
+        _ = try writeTestRefPackBuild(
+            in: root, slug: ava.slug, name: ava.name, role: .character,
+            buildID: "v2", includeAudio: false, seedByte: 9, latentEdge: 32
+        )
+        #expect(try project.refPackBuilds(slug: ava.slug).count == 2)
+        #expect(try !isCurrent(scene, project))
+    }
+
     @MainActor @Test func showsWhereKeysAndTheGuideReach() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
