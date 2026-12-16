@@ -25,6 +25,9 @@ enum LTXClip {
         let first = inputs.contains { $0.role == H3CockpitGraph.Branch.startFrame.rawValue }
         let last = inputs.contains { $0.role == H3CockpitGraph.Branch.endFrame.rawValue }
         guard !last || first else { throw StudioError.message(lastNeedsFirst) }
+        guard !(singleStage && last) else {
+            throw StudioError.message("Single-stage LTX draft mode cannot be combined with a last frame.")
+        }
         let divisor = (last || singleStage) ? 1 : 2
         guard ShotRenderModel.ltx25.isValid(frames), frames <= ShotRenderModel.ltx25.maxFrames,
               [canvas.width, canvas.height].allSatisfy({ $0 > 0 && $0.isMultiple(of: 32 * divisor) }) else {
@@ -105,7 +108,10 @@ extension ShotPlan {
         guard problems.isEmpty else {
             throw StudioError.message(problems.joined(separator: "\n"))
         }
-        let singleStage = ltxDraftOnly == true && source(for: .last) == .none
+        let singleStage = ltxDraftOnly == true
+        guard !(singleStage && source(for: .last) != .none) else {
+            throw StudioError.message("Single-stage LTX draft mode cannot be combined with a last frame.")
+        }
         let graph = try LTXClip.graph(
             id: id, prompt: reviewed, seed: seed, frames: shot.frameCount,
             canvas: ShotFrame(shot: shot, plan: self).resolution(), inputs: inputs, draft: singleStage

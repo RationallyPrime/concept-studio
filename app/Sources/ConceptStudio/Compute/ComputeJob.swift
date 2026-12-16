@@ -205,6 +205,9 @@ final class ComputeJobList {
         try project.checkPendingCockpitTake()
         for take in takes {
             try H3CockpitGraph.checkStockSampling(in: take.request.graph)
+            if take.pixelPromotion != nil || take.request.ltxSingleStageDraft == true {
+                try LTXPixelPromotion.requireScreenedEvidence()
+            }
         }
         if takes.contains(where: { $0.origin == "replay" }) {
             throw StudioError.message(

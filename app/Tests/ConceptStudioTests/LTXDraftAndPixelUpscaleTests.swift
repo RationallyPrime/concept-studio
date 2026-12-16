@@ -76,6 +76,54 @@ extension LTXClipTests {
         #expect(restoredShot.canvas == canvas && restoredPlan.ltxDraftOnly == true)
     }
 
+    @Test func draftModeRefusesLastKeyAndRequiresMatchingSingleStageGraph() throws {
+        let canvas = ShotCanvas(width: 512, height: 288)
+        let pairedInputs = [
+            TakeInput(
+                role: H3CockpitGraph.Branch.startFrame.rawValue, slot: "startFrame",
+                socket: .init(node: "88", input: "image"), digest: "f1", retainedPath: "first.png"
+            ),
+            TakeInput(
+                role: H3CockpitGraph.Branch.endFrame.rawValue, slot: "endFrame",
+                socket: .init(node: "90", input: "image"), digest: "f2", retainedPath: "last.png"
+            ),
+        ]
+        #expect(throws: StudioError.self) {
+            _ = try LTXClip.graph(
+                id: UUID(), prompt: "Paired draft", seed: 42, frames: 121,
+                canvas: canvas, inputs: pairedInputs, draft: true
+            )
+        }
+        let root = temporaryTestDirectory("f26-draft-guards")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        try project.saveDefaultRenderModel(.ltx25)
+        let scene = try project.createScene(named: "Paired Guard")
+        var shot = try #require(scene.shots.first)
+        shot.canvas = canvas; shot.frameCount = 121; shot.setRenderModel(.ltx25)
+        var pairedPlan = ShotPlan(writtenShot: "A blue mug slides across the table.")
+        pairedPlan.ltxDraftOnly = true
+        pairedPlan.setSource(.picture("first.png"), for: .first)
+        pairedPlan.setSource(.picture("last.png"), for: .last)
+        #expect(throws: StudioError.self) {
+            _ = try pairedPlan.ltxRequest(for: shot, id: UUID(), seed: 42, inputs: pairedInputs)
+        }
+
+        // Empty/unrelated graph or two-stage graph with ltxSingleStageDraft=true must NOT count as a draft.
+        let emptyReq = TakeRequest(recipeID: .clip, seed: 1, expectedFrameCount: 121, graph: [:], renderModel: .ltx25)
+        #expect(!TakeRecord(takeID: UUID(), shotID: shot.id, sceneRevision: 1, request: emptyReq, inputs: [])
+            .isLTXSingleStageDraft)
+        let twoStageGraph = try LTXClip.graph(
+            id: UUID(), prompt: "Two-stage", seed: 42, frames: 121, canvas: .init(width: 1024, height: 576), inputs: []
+        )
+        var mismatchedReq = TakeRequest(
+            recipeID: .clip, seed: 42, expectedFrameCount: 121, graph: twoStageGraph, renderModel: .ltx25
+        )
+        mismatchedReq.ltxSingleStageDraft = true
+        #expect(!TakeRecord(takeID: UUID(), shotID: shot.id, sceneRevision: 1, request: mismatchedReq, inputs: [])
+            .isLTXSingleStageDraft)
+    }
+
     @Test func pixelUpscaleGraphDoublesCanvasOncePinsAdapterReusesAudioAndRejectsUnsupportedCanvas() throws {
         let nodes = try LTXPixelUpscale.graph(
             id: UUID(),
@@ -165,27 +213,38 @@ extension SceneFinishingTests {
         #expect(child.cost.quoteBasis?.contains(StudioMoney.format(quote.budget)) == true)
 
         let bound = try #require(child.inputs.first)
-        #expect(child.inputs.count == 1 && bound.role == "source" && bound.sourceID == draftB.id.uuidString)
-        #expect(bound.socket == .init(node: "source", input: "file"))
-        #expect(bound.digest == draftB.completedMovie?.digest)
-        #expect(bound.digest != draftA.completedMovie?.digest)
+        #expect(child.inputs.count == 1 && bound.role == "source" && bound.sourceID == draftB.id.uuidString
+            && bound.socket == .init(node: "source", input: "file")
+            && bound.digest == draftB.completedMovie?.digest && bound.digest != draftA.completedMovie?.digest)
 
         let promo = try #require(child.pixelPromotion)
-        #expect(promo.sourceTakeID == draftB.id && promo.sourceDigest == draftB.completedMovie?.digest)
-        #expect(promo.sourceWidth == 512 && promo.sourceHeight == 960)
-        #expect(promo.targetWidth == 1024 && promo.targetHeight == 1920)
-        #expect(promo.referenceDownscaleFactor == 2.0 && promo.frameCount == 121 && promo.fps == 24)
-        #expect(promo.audioTracks == 1 && promo.reusesOriginalAudio)
-        #expect(promo.adapterRepo == LTXPixelPromotion.adapterRepo && promo.adapterFile == LTXPixelPromotion
-            .adapterFile)
+        #expect(promo.sourceTakeID == draftB.id && promo.sourceDigest == draftB.completedMovie?.digest
+            && promo.sourceWidth == 512 && promo.sourceHeight == 960
+            && promo.targetWidth == 1024 && promo.targetHeight == 1920
+            && promo.referenceDownscaleFactor == 2.0 && promo.frameCount == 121 && promo.fps == 24
+            && promo.audioTracks == 1 && promo.reusesOriginalAudio
+            && promo.adapterRepo == LTXPixelPromotion.adapterRepo
+            && promo.adapterFile == LTXPixelPromotion.adapterFile)
 
         let graph = H3CockpitGraph.Draft(child.request.graph)
-        #expect(graph.input("video", "width") == .int(1024) && graph.input("video", "height") == .int(1920))
-        #expect(graph.input("baseReference", "latent_downscale_factor") == .double(2.0))
-        #expect(graph.input("movie", "audio") == .array([.string("sourceFrames"), .int(1)]))
+        #expect(graph.input("video", "width") == .int(1024) && graph.input("video", "height") == .int(1920)
+            && graph.input("baseReference", "latent_downscale_factor") == .double(2.0)
+            && graph.input("movie", "audio") == .array([.string("sourceFrames"), .int(1)]))
         #expect(throws: StudioError.self) { _ = try child.serverlessVariant }
 
+        // Unscreened drafts and Pixel 2× children cannot enter enqueueTakes.
+        await MainActor.run {
+            let queue = ComputeJobList()
+            for gated in [draftB, child] {
+                #expect(throws: StudioError.self) {
+                    try queue.enqueueTakes([gated], sceneID: scene.id, in: project, budget: 5)
+                }
+            }
+            #expect(queue.records.isEmpty)
+        }
+
         // Saving stores a distinct child without altering the drafts or chosen take.
+        child.execution.state = .done
         child.cost.gpuCost = 0.14
         _ = try project.publishNewTake(child, sceneID: scene.id)
         #expect(try project.takes(sceneID: scene.id, shotID: shot.id).count == 3)
@@ -193,24 +252,21 @@ extension SceneFinishingTests {
 
         // Delivery validation accepts exact doubled size + preserved time + original audio, and rejects drift.
         let times = (0 ..< 121).map { Double($0) / 24.0 }
-        let validMedia = TakeMedia(
-            startSeconds: 0, frameCount: 121, frameRateNumerator: 24, frameRateDenominator: 1,
-            durationSeconds: 121.0 / 24.0, presentationTimes: times, width: 1024, height: 1920, audioTracks: 1
-        )
-        #expect(child.accepts(validMedia))
-        #expect(!child.accepts(TakeMedia(
-            startSeconds: 0, frameCount: 121, frameRateNumerator: 24, frameRateDenominator: 1,
-            durationSeconds: 121.0 / 24.0, presentationTimes: times, width: 512, height: 960, audioTracks: 1
-        )))
-        #expect(!child.accepts(TakeMedia(
-            startSeconds: 0, frameCount: 121, frameRateNumerator: 24, frameRateDenominator: 1,
-            durationSeconds: 121.0 / 24.0, presentationTimes: times, width: 1024, height: 1920, audioTracks: 0
-        )))
+        func media(width: Int, height: Int, audio: Int) -> TakeMedia {
+            TakeMedia(
+                startSeconds: 0, frameCount: 121, frameRateNumerator: 24, frameRateDenominator: 1,
+                durationSeconds: 121.0 / 24.0, presentationTimes: times, width: width, height: height,
+                audioTracks: audio
+            )
+        }
+        #expect(child.accepts(media(width: 1024, height: 1920, audio: 1)))
+        #expect(!child.accepts(media(width: 512, height: 960, audio: 1)))
+        #expect(!child.accepts(media(width: 1024, height: 1920, audio: 0)))
 
-        // L17 cost summary totals all drafts (rejected + chosen) plus the promoted child.
-        let ladder = LTXPixelPromotion.ladderCost(drafts: [draftA, draftB], promoted: child)
-        #expect(ladder.draftCount == 2 && ladder.unmeasuredCount == 0)
-        #expect(abs(ladder.draftSpendUSD - 0.13) < 1e-9 && abs(ladder.totalSpendUSD - 0.27) < 1e-9)
+        // Landed F47 ProductionSpend totals all drafts (rejected + chosen) plus the promoted child cleanly.
+        let spend = ProductionSpend(project, jobs: [])
+        #expect(spend.lines.count == 3 && spend.lines.contains { $0.operation == promo.title })
+        #expect(abs((spend.known ?? 0) - 0.27) < 1e-9 && abs((spend.perChoice ?? 0) - 0.27) < 1e-9)
     }
 
     @Test func missingSourceUnsupportedCanvasUnchosenOrTwoStageTakeRefusesPromotionWithoutNewGeneration() async throws {

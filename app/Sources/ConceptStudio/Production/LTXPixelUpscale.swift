@@ -11,35 +11,14 @@ struct LTXPixelPromotion: Codable, Equatable {
     // Set to the reviewed render worker digest only after L17 cost-per-accepted-take and visual screening pass.
     static let screenedWorkerImage: String? = nil
     static let needsL17Evidence =
-        "Pixel 2× promotion stays gated until L17 cost-per-accepted-take and visual screening evidence approves it."
+        "Single-stage LTX drafts and Pixel 2× promotion stay gated until L17 cost-per-accepted-take "
+            + "and visual screening evidence approves them."
     static let adapterRepo = "Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler"
-
-    static func requireScreenedEvidence() throws {
-        guard screenedWorkerImage != nil else {
-            throw StudioError.message(needsL17Evidence)
-        }
-    }
-
     static let adapterRevision = "0d85601add8298d431507144d370c9aa00ac7863"
     static let adapterFile = "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
     static let scale = 2
     static let referenceDownscaleFactor = 2.0
     static let maxTargetSide = 6208
-    static let requiredNodes: Set<String> = [
-        "LTXICLoRALoaderModelOnly",
-        "LTXAddVideoICLoRAGuide",
-        "LTXVCropGuides",
-        "LoadVideo",
-        "GetVideoComponents",
-    ]
-
-    struct LadderCostSummary: Equatable {
-        let draftCount: Int
-        let draftSpendUSD: Double
-        let promotedSpendUSD: Double
-        let totalSpendUSD: Double
-        let unmeasuredCount: Int
-    }
 
     let sourceTakeID: UUID
     let sourceDigest: String
@@ -62,6 +41,12 @@ struct LTXPixelPromotion: Codable, Equatable {
 
     var targetCanvas: ShotCanvas {
         ShotCanvas(width: targetWidth, height: targetHeight)
+    }
+
+    static func requireScreenedEvidence() throws {
+        guard screenedWorkerImage != nil else {
+            throw StudioError.message(needsL17Evidence)
+        }
     }
 
     func accepts(_ media: TakeMedia) -> Bool {
@@ -93,48 +78,11 @@ struct LTXPixelPromotion: Codable, Equatable {
         }
         return ShotRenderEstimate.measured(intervals: intervals, rate: quote.hourlyRate)
     }
-
-    /// Totals GPU spend across every draft take (accepted and rejected) plus the promoted result for L17.
-    static func ladderCost(drafts: [TakeRecord], promoted: TakeRecord?) -> LadderCostSummary {
-        var draftSpend = 0.0
-        var unmeasured = 0
-        for draft in drafts {
-            if let usd = draft.cost.gpuCost, usd.isFinite, usd >= 0 {
-                draftSpend += usd
-            } else {
-                unmeasured += 1
-            }
-        }
-        var promotedSpend = 0.0
-        if let promoted {
-            if let usd = promoted.cost.gpuCost, usd.isFinite, usd >= 0 {
-                promotedSpend = usd
-            } else {
-                unmeasured += 1
-            }
-        }
-        return LadderCostSummary(
-            draftCount: drafts.count,
-            draftSpendUSD: draftSpend,
-            promotedSpendUSD: promotedSpend,
-            totalSpendUSD: draftSpend + promotedSpend,
-            unmeasuredCount: unmeasured
-        )
-    }
 }
 
 /// Native ComfyUI LTX-2.5 single-stage Pixel Spatial Upscaler 2× workflow builder.
+/// Reuses `LTXClip.template()` for the shared LTX backbone and wires only the IC-LoRA guide nodes.
 enum LTXPixelUpscale {
-    static func template() throws -> JSONObject {
-        guard let file = Bundle.module.url(
-                  forResource: "ltx-pixel-upscale", withExtension: "json", subdirectory: "Cockpit"
-              ),
-              let nodes = try JSONValue(parsing: Data(contentsOf: file)).objectValue else {
-            throw StudioError.message("The LTX-2.5 Pixel Spatial Upscaler workflow is missing from the app bundle.")
-        }
-        return nodes
-    }
-
     static func validateSourceCanvas(_ sourceSize: ShotCanvas) throws -> ShotCanvas {
         guard sourceSize.width > 0, sourceSize.height > 0,
               sourceSize.width.isMultiple(of: 32), sourceSize.height.isMultiple(of: 32) else {
@@ -171,24 +119,83 @@ enum LTXPixelUpscale {
             throw StudioError.message("Pixel 2× promotion requires a valid LTX-2.5 frame count.")
         }
         let target = try validateSourceCanvas(sourceSize)
-        var draft = try H3CockpitGraph.Draft(template())
-        draft.set("source", "file", .string(sourceFilename))
+        var draft = try H3CockpitGraph.Draft(LTXClip.template())
         draft.set("video", "width", .int(target.width))
         draft.set("video", "height", .int(target.height))
         draft.set("video", "length", .int(frames))
         draft.set("audio", "frames_number", .int(frames))
         draft.set("prompt", "text", .string(prompt))
         draft.set("noise", "noise_seed", .int(seed))
-        draft.set("ic", "lora_name", .string(LTXPixelPromotion.adapterFile))
-        draft.set("ic", "strength_model", .double(1.0))
-        draft.set("baseReference", "latent_downscale_factor", .double(LTXPixelPromotion.referenceDownscaleFactor))
         draft.set("71", "filename_prefix", .string("ConceptStudio/" + id.uuidString))
+        attachPixelUpscalerNodes(to: &draft, sourceFilename: sourceFilename, reusesOriginalAudio: reusesOriginalAudio)
+        return try draft.reachable(from: ["71"])
+    }
+
+    private static func attachPixelUpscalerNodes(
+        to draft: inout H3CockpitGraph.Draft,
+        sourceFilename: String,
+        reusesOriginalAudio: Bool
+    ) {
+        draft.nodes["ic"] = .object([
+            "class_type": .string("LTXICLoRALoaderModelOnly"),
+            "inputs": .object([
+                "model": .array([.string("model"), .int(0)]),
+                "lora_name": .string(LTXPixelPromotion.adapterFile),
+                "strength_model": .double(1.0),
+            ]),
+        ])
+        draft.nodes["source"] = .object([
+            "class_type": .string("LoadVideo"),
+            "inputs": .object(["file": .string(sourceFilename)]),
+        ])
+        draft.nodes["sourceFrames"] = .object([
+            "class_type": .string("GetVideoComponents"),
+            "inputs": .object(["video": .array([.string("source"), .int(0)])]),
+        ])
+        draft.nodes["baseReference"] = .object([
+            "class_type": .string("LTXAddVideoICLoRAGuide"),
+            "inputs": .object([
+                "positive": .array([.string("conditioning"), .int(0)]),
+                "negative": .array([.string("conditioning"), .int(1)]),
+                "latent": .array([.string("video"), .int(0)]),
+                "vae": .array([.string("videoVAE"), .int(0)]),
+                "image": .array([.string("sourceFrames"), .int(0)]),
+                "frame_idx": .int(0),
+                "strength": .double(1.0),
+                "latent_downscale_factor": .double(LTXPixelPromotion.referenceDownscaleFactor),
+                "crop": .string("disabled"),
+                "use_tiled_encode": .bool(false),
+                "tile_size": .int(256),
+                "tile_overlap": .int(64),
+                "use_streaming": .bool(false),
+                "tile_frames": .int(97),
+            ]),
+        ])
+        draft.nodes["baseCFG"] = .object([
+            "class_type": .string("CFGGuider"),
+            "inputs": .object([
+                "model": .array([.string("ic"), .int(0)]),
+                "positive": .array([.string("baseReference"), .int(0)]),
+                "negative": .array([.string("baseReference"), .int(1)]),
+                "cfg": .double(1.0),
+            ]),
+        ])
+        draft.nodes["baseTrim"] = .object([
+            "class_type": .string("LTXVCropGuides"),
+            "inputs": .object([
+                "positive": .array([.string("baseReference"), .int(0)]),
+                "negative": .array([.string("baseReference"), .int(1)]),
+                "latent": .array([.string("split"), .int(0)]),
+            ]),
+        ])
+        draft.connect("av", "video_latent", from: "baseReference", output: 2)
+        draft.connect("sample", "guider", from: "baseCFG")
+        draft.connect("decodeVideo", "samples", from: "baseTrim", output: 2)
         if reusesOriginalAudio {
             draft.connect("movie", "audio", from: "sourceFrames", output: 1)
         } else {
             draft.set("movie", "audio", nil)
         }
-        return try draft.reachable(from: ["71"])
     }
 }
 
@@ -197,13 +204,23 @@ extension TakeRecord {
         origin == "pixel_upscale" || pixelPromotion != nil
     }
 
+    /// Requires both explicit single-stage draft intent and a matching reachable single-stage draft graph.
     var isLTXSingleStageDraft: Bool {
-        guard request.renderModel == .ltx25, !isLTXPixelPromotion else { return false }
-        if request.ltxSingleStageDraft == true { return true }
-        return request.graph["upscale"] == nil
-            && request.graph["refine"] == nil
-            && request.graph["ic"] == nil
-            && request.graph["lastGuide"] == nil
+        guard request.renderModel == .ltx25,
+              request.ltxSingleStageDraft == true,
+              !isLTXPixelPromotion else { return false }
+        let nodes = request.graph
+        guard nodes["71"]?.objectValue?["class_type"] == .string("SaveVideo"),
+              nodes["sample"]?.objectValue?["class_type"] == .string("SamplerCustomAdvanced"),
+              nodes["split"]?.objectValue?["class_type"] == .string("LTXVSeparateAVLatent"),
+              nodes["decodeVideo"]?.objectValue?["class_type"] == .string("VAEDecodeTiled"),
+              nodes["upscale"] == nil, nodes["refine"] == nil,
+              nodes["ic"] == nil, nodes["lastGuide"] == nil else { return false }
+        let draft = H3CockpitGraph.Draft(nodes)
+        let samplers = nodes.pairs.filter { $0.1.objectValue?["class_type"] == .string("SamplerCustomAdvanced") }
+        return samplers.count == 1
+            && draft.input("decodeVideo", "samples") == .array([.string("split"), .int(0)])
+            && draft.input("decodeAudio", "samples") == .array([.string("split"), .int(1)])
     }
 
     /// True only for a completed single-stage LTX draft eligible for one-time Pixel 2× promotion.
@@ -234,7 +251,7 @@ extension ProductionProject {
         }
         guard parent.isLTXSingleStageDraft else {
             throw StudioError.message(
-                "This LTX-2.5 take already ran two stages or is not a single-stage draft eligible for Pixel 2×."
+                "This LTX-2.5 take is not a single-stage draft eligible for Pixel 2× promotion."
             )
         }
         guard let movie = parent.completedMovie, let media = movie.media,
@@ -249,7 +266,6 @@ extension ProductionProject {
         let movieURL = try await verifyPromotableSourceMovie(
             movie, media: media, sceneID: sceneID, shotID: shotID, takeID: takeID
         )
-
         let retained = try retainTakeInput(
             movieURL, role: "source", slot: "Decoded draft movie", sourceID: parent.id.uuidString,
             socket: .init(node: "source", input: "file")
@@ -340,27 +356,5 @@ extension ProductionProject {
             throw StudioError.message("The decoded draft movie’s frame count no longer matches its receipt.")
         }
         return movieURL
-    }
-}
-
-extension StudioSession {
-    func queueLTXPixelPromotion(
-        sceneID: String,
-        shotID: String,
-        takeID: UUID,
-        in project: ProductionProject,
-        quote: ProductionOperationQuote,
-        transport: URLSession = .shared
-    ) async throws {
-        try LTXPixelPromotion.requireScreenedEvidence()
-        try project.requireWritableScene(sceneID)
-        let prior = (try? project.takes(sceneID: sceneID, shotID: shotID)) ?? []
-        let child = try await project.freezeLTXPixelPromotion(
-            sceneID: sceneID, shotID: shotID, takeID: takeID, quote: quote, attempts: prior
-        )
-        try await queueOperations([child], sceneID: sceneID, in: project, quote: quote, transport: transport) {
-            try project.requireWritableScene(sceneID)
-            try project.requireChosenTake(takeID, shotID: shotID, sceneID: sceneID)
-        }
     }
 }

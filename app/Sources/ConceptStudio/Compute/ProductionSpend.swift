@@ -95,6 +95,8 @@ struct ProductionSpend {
             finish.title
         } else if let repair = take.repair {
             repair.title
+        } else if let promotion = take.pixelPromotion {
+            promotion.title
         } else if take.isRefinement {
             take.displayRecipe
         } else {
