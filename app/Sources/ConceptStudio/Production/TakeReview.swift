@@ -70,7 +70,7 @@ struct TakeReview: View {
                 }
                 .fixedSize(horizontal: false, vertical: clock.displayedReels.count == 2)
                 TakeReviewTransport(
-                    clock: clock, cues: cues, title: title, comparesRehearsal: bID == Self.rehearsalID
+                    clock: clock, cues: cues, title: title, comparesRehearsal: bID == Self.rehearsalID, sent: made
                 )
                 TakeReviewMarks(clock: clock, cues: cues)
                 Divider()
@@ -242,7 +242,7 @@ struct TakeReview: View {
     }
 
     private var sentGuide: Bool {
-        source?.inputs.contains { $0.slot == H3CockpitGraph.Branch.controlVideo.rawValue } == true
+        source?.sentGuide != nil
     }
 
     /// The take behind A that was rendered from the blocking.
@@ -254,10 +254,13 @@ struct TakeReview: View {
 
     private var cues: [TakeCue] {
         if bID == Self.rehearsalID, let rehearsal { return rehearsal.cues }
-        return current.map {
-            let made = ProductionProject.rehearsedTake(for: $0, among: refreshedTakes ?? takes)
-            return ProductionProject.submittedCues(for: made, scene: scene, shot: shot)
-        } ?? []
+        return made.map { ProductionProject.submittedCues(for: $0, scene: scene, shot: shot) } ?? []
+    }
+
+    /// The take whose inputs the cues describe. Cues from blocking edited since then were never sent.
+    private var made: TakeRecord? {
+        if bID == Self.rehearsalID, rehearsal?.source == .rebuilt(editedSince: true) { return nil }
+        return current.map { ProductionProject.rehearsedTake(for: $0, among: refreshedTakes ?? takes) }
     }
 
     private var current: TakeRecord? {
