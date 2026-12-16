@@ -2,11 +2,20 @@ import AVKit
 import ShotsMedia
 import SwiftUI
 
+extension SceneCut {
+    /// The placement on screen. The end of the scene still shows the last one.
+    func placement(at time: CMTime) -> Placement? {
+        placements.first { time >= $0.offset && time < $0.offset + $0.duration } ??
+            (time == duration ? placements.last : nil)
+    }
+}
+
 struct SceneCutViewer: View {
     let cut: SceneCut?
     let player: AVPlayer
     let takeNumbers: [UUID: Int]
     var boards: [UUID: SceneBoard] = [:]
+    var playback: SceneBoardPlayback?
     @Binding var time: CMTime
     @Binding var playing: Bool
     @State private var observer: Any?
@@ -21,7 +30,9 @@ struct SceneCutViewer: View {
                     if let item = current, let issue = item.issue {
                         if let board = boards[item.id] {
                             Color.black
-                            Image(decorative: board.image, scale: 1).resizable().scaledToFit().pictureMark(board.file)
+                            let moving = playback?.shown.flatMap { $0.frame.placement == item.id ? $0.image : nil }
+                            Image(decorative: moving ?? board.image, scale: 1).resizable().scaledToFit()
+                                .pictureMark(board.file)
                             Label("Storyboard · " + issue, systemImage: "rectangle.dashed")
                                 .font(.caption).lineLimit(2).padding(.horizontal, 8).padding(.vertical, 5)
                                 .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
@@ -91,9 +102,7 @@ struct SceneCutViewer: View {
     }
 
     private var current: SceneCut.Placement? {
-        guard let cut else { return nil }
-        return cut.placements.first { time >= $0.offset && time < $0.offset + $0.duration } ??
-            (time == cut.duration ? cut.placements.last : nil)
+        cut?.placement(at: time)
     }
 
     private var caption: String {

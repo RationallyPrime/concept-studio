@@ -83,6 +83,76 @@ struct SceneBoardsTests {
         #expect(boards[cut.placements[2].id]?.file == nil)
     }
 
+    /// The board moves with the cut: the shot's own frame at the playhead, the newest one asked for, and none once the
+    /// cut has moved on.
+    @Test(.enabled(if: ShotFrameRenderer.isAvailable))
+    func aBoardFollowsThePlayheadAndAChosenPictureStays() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let catalog = try ContentCatalog.bundled()
+        var scene = try project.createScene(named: "Hall")
+        var turned = scene.shots[0].camera.marks[0]
+        turned.id = "turned"
+        turned.time = 2
+        turned.pan += 60
+        scene.shots[0].camera.marks.append(turned)
+        let shot = scene.shots[0]
+        var edit = SceneEdit()
+        edit.append(shotID: shot.id)
+        edit.append(shotID: shot.id)
+        edit.placements[0].outFrameExclusive = 20
+        edit.placements[1].inFrame = 10
+        edit.placements[1].outFrameExclusive = 50
+        let cut = try await project.resolveCut(scene: scene, edit: edit)
+        let first = cut.placements[0], second = cut.placements[1]
+
+        var expected: [Int: CGImage] = [:]
+        await StoryboardFrames.drawKeys(
+            scene, shot: shot, frames: [0, 10, 35], catalog: catalog, plateFolder: nil
+        ) { expected[$0] = $1 }
+        let start = try #require(expected[0]), later = try #require(expected[10])
+        var boards = [
+            first.id: SceneBoard(image: start, file: nil), second.id: SceneBoard(image: later, file: nil),
+        ]
+        func wanted(_ frame: Int) -> SceneBoardPlayback.Frame? {
+            SceneBoards.moving(
+                at: TakeReviewTiming.shotTime(frame), cut: cut, edit: edit, boards: boards, sceneRevision: 1
+            )
+        }
+        #expect(wanted(0) == nil && wanted(20) == nil)
+        #expect(wanted(19)?.index == 19 && wanted(19)?.placement == first.id)
+        #expect(wanted(21)?.index == 11 && wanted(45)?.index == 35 && wanted(45)?.placement == second.id)
+
+        let playback = SceneBoardPlayback()
+        var made = 0
+        func play(_ frame: Int?) {
+            playback.show(frame.flatMap(wanted)) { _ in
+                made += 1
+                return (try? ShotFrameRenderer()).flatMap {
+                    StoryboardFrames.Drawer(scene, shot: shot, catalog: catalog, plates: nil, renderer: $0)
+                }
+            }
+        }
+        for frame in 21 ... 45 {
+            play(frame)
+        }
+        await playback.settle()
+        #expect(playback.shown?.frame == wanted(45) && made == 1)
+        #expect(try pixels(#require(playback.shown).image) == pixels(#require(expected[35])))
+        #expect(try pixels(later) != pixels(#require(expected[35])))
+
+        // A frame still being drawn when the cut moves on is never shown.
+        play(44)
+        await Task.yield()
+        play(nil)
+        await playback.settle()
+        #expect(playback.shown == nil)
+
+        boards[second.id] = SceneBoard(image: later, file: root.appendingPathComponent("opening.png"))
+        #expect(wanted(45) == nil)
+    }
+
     @Test func openingAPlacementGoesToItsStagingAtTheFrameOnScreenOrToItsTakes() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
