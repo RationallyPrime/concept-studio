@@ -1,9 +1,20 @@
 # ConceptStudio app status
 
-**13 December 2026** · At `8b05ab70` the [source version](../Sources/ConceptStudio/Resources/Version.txt)
+**16 December 2026** · At [the Shot Setup integration](https://github.com/RationallyPrime/concept-studio/pull/304) the [source version](../Sources/ConceptStudio/Resources/Version.txt)
 is **0.9**. The [published installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v0.7.0)
 is **0.7.0**. The December checks below used source builds, app components or cloud workers.
 A clean installation of 0.9 still needs verification.
+
+The installed private build checked on 16 December was **0.9 (202612151318)**. Its bundled
+third-party notices matched the repository file byte for byte. Help links to the document,
+which covers Sparkle, Yams and ONNX Runtime. The SFace model downloads separately.
+Opening the notices on a clean Mac and testing the signed upgrade are still owed.
+
+For the next check, reopen the kitchen shot, switch H3 → LTX → H3, and verify the camera,
+text, trim and model-specific requirements. Compare the chosen take with the rehearsal on
+one clock. Choose **Use these settings** to make an editable draft and save a short movement
+from the take into Cast & World. These paths have fixture coverage. The LTX-only rental
+and serverless queue still require verified worker images before anyone can pay to use them.
 
 The shared model table lists **26 models and 27 model/trainer
 pairings**, including **seven verified recipes**. Krea 2 offers musubi-tuner and an unverified AI
