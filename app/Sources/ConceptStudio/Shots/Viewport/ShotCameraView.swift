@@ -463,6 +463,8 @@ struct ShotCameraView: View {
 /// Pointer editing in the look-through view: a click selects the stand-in under it, and a drag slides the selected
 /// one along the floor it stands on, seen through the shot camera. With a plate behind, that is blocking directly
 /// on the plate. The drag previews through `store.preview` and commits once on release, as one undo step.
+/// Escape, or a change to what is being dragged, ends it. The button may still be down, so the rest of the gesture
+/// is ignored until the next press.
 @MainActor
 struct ShotCameraFloorDrag {
     private struct Active {
@@ -473,6 +475,15 @@ struct ShotCameraFloorDrag {
         let canvas: PixelSize
         let planeY: Double
         let start: Vec3
+        let selection: ShotsSelection
+        let document: ShotsDocument
+        var previewed = false
+
+        /// The shared preview is cleared by every cancel, so a missing one means that this drag was cancelled.
+        @MainActor func isCurrent(in store: ShotsStore) -> Bool {
+            !store.isReadOnly && store.currentSceneID == scene.id && store.currentShotID == shot.id
+                && store.selection == selection && store.document == document && previewed != store.preview.isEmpty
+        }
     }
 
     private var active: Active?
@@ -489,6 +500,7 @@ struct ShotCameraFloorDrag {
             guard let pressed, !store.isReadOnly else { return }
             if !moved, hypot(point.x - pressed.x, point.y - pressed.y) < 0.008 { return }
             moved = true
+            if let active, !active.isCurrent(in: store) { return cancel(in: store) }
             if active == nil { active = Self.begin(at: pressed, in: store) }
             guard let active, let hit = Self.floorHit(
                 point,
@@ -501,12 +513,14 @@ struct ShotCameraFloorDrag {
             store.preview = ShotsEntityMove.commands(
                 for: [active.entityID], by: delta, in: active.scene, currentShot: active.shot
             )
+            self.active?.previewed = !store.preview.isEmpty
         case .up:
             defer {
                 active = nil
                 pressed = nil
             }
-            if moved, active != nil {
+            if let active {
+                guard active.isCurrent(in: store) else { return cancel(in: store) }
                 let commands = store.preview
                 store.preview = []
                 if !commands.isEmpty { store.run(commands) }
@@ -514,6 +528,12 @@ struct ShotCameraFloorDrag {
                 Self.select(at: pressed, in: store)
             }
         }
+    }
+
+    private mutating func cancel(in store: ShotsStore) {
+        active = nil
+        pressed = nil
+        store.preview = []
     }
 
     /// The actor whose visible part is under the point becomes the selection; a click on nothing clears it.
@@ -547,7 +567,8 @@ struct ShotCameraFloorDrag {
         else { return nil }
         return Active(
             entityID: id, scene: scene, shot: shot, camera: frame.camera, canvas: frame.canvas.pixelSize,
-            planeY: posed.position.y, start: start
+            planeY: posed.position.y, start: start,
+            selection: store.selection, document: store.document
         )
     }
 
