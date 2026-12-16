@@ -82,3 +82,58 @@ def test_every_shipped_preset_drives_generation_and_refinement(monkeypatch):
                 fields[field] if refine == "same as generation" else refine
             )
         assert result["refine_denoise"] == fields["refine_denoise"]
+
+
+def test_speed_preset_omits_pika_lora_on_clean_refinement_while_preserving_shift(monkeypatch):
+    cockpit = load_cockpit()
+    graph = PACK.parents[3] / "app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json"
+    monkeypatch.setattr(cockpit, "GRAPH_PATH", graph)
+    pika = cockpit.fixed_graph()["choices"]["49"]["preset"]["Pika Flex 6-step"]
+    model = object()
+    lora_model = object()
+    shifted_pika = object()
+    shifted_clean = object()
+
+    cockpit.nodes.LoraLoaderModelOnly.reset_mock()
+    cockpit.nodes.LoraLoaderModelOnly.return_value.load_lora_model_only.return_value = (lora_model,)
+    cockpit.MiniMaxH3SigmaShift.execute.reset_mock()
+    cockpit.MiniMaxH3SigmaShift.execute.return_value = (shifted_pika,)
+
+    # Generation with Pika loads the speed LoRA and applies sigma shift.
+    cockpit.MMH3SpeedPreset.execute(model, {}, {"preset": "Pika Flex 6-step", **pika})
+    cockpit.nodes.LoraLoaderModelOnly.return_value.load_lora_model_only.assert_called_once_with(
+        model, pika["lora"], pika["strength"]
+    )
+    cockpit.MiniMaxH3SigmaShift.execute.assert_called_once_with(
+        lora_model, pika["shift_video"], pika["shift_audio"]
+    )
+    gen_model, gen_options = cockpit.io.NodeOutput.call_args.args
+    assert gen_model is shifted_pika
+    assert gen_options["generation_steps"] == 6
+
+    # F43 unaccelerated refinement switches to Custom with lora="None", drops sigmas, and uses 8 euler/simple @ 0.25.
+    cockpit.nodes.LoraLoaderModelOnly.reset_mock()
+    cockpit.MiniMaxH3SigmaShift.execute.reset_mock()
+    cockpit.MiniMaxH3SigmaShift.execute.return_value = (shifted_clean,)
+    clean = {
+        **pika,
+        "preset": "Custom",
+        "lora": "None",
+        "sigmas": "",
+        "refine_steps": 8,
+        "refine_sampler": "euler",
+        "refine_scheduler": "simple",
+        "refine_denoise": 0.25,
+    }
+    cockpit.MMH3SpeedPreset.execute(model, {}, clean)
+    cockpit.nodes.LoraLoaderModelOnly.return_value.load_lora_model_only.assert_not_called()
+    cockpit.MiniMaxH3SigmaShift.execute.assert_called_once_with(
+        model, pika["shift_video"], pika["shift_audio"]
+    )
+    clean_model, clean_options = cockpit.io.NodeOutput.call_args.args
+    assert clean_model is shifted_clean
+    assert clean_options["generation_sigmas"] is None
+    assert clean_options["refine_steps"] == 8
+    assert clean_options["refine_sampler"] == "euler"
+    assert clean_options["refine_scheduler"] == "simple"
+    assert clean_options["refine_denoise"] == 0.25

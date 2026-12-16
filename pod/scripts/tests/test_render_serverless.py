@@ -769,3 +769,292 @@ def test_only_a_requested_partial_refine_can_discard_pika(graph, tmp_path):
         worker.restore_latent(tmp_path, draft, digest(b"changed"), without_speed=True)
     worker.restore_latent(tmp_path, draft, parent, without_speed=True)
     assert graph["49"]["inputs"]["preset.lora"] == speed["lora"]
+
+
+def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+    import zlib
+
+    crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+    return len(data).to_bytes(4, "big") + chunk_type + data + crc.to_bytes(4, "big")
+
+
+def _png_frame_stream(width: int, height: int, fill: int = 0) -> bytes:
+    import zlib
+
+    row = b"\x00" + bytes([fill]) * (width * 3)
+    return zlib.compress(row * height)
+
+
+def _fctl_payload(seq: int, width: int, height: int) -> bytes:
+    return (
+        seq.to_bytes(4, "big")
+        + width.to_bytes(4, "big")
+        + height.to_bytes(4, "big")
+        + (0).to_bytes(8, "big")
+        + (1).to_bytes(2, "big")
+        + (24).to_bytes(2, "big")
+        + bytes([0, 0])
+    )
+
+
+def _make_mask_png(
+    width: int = 32,
+    height: int = 32,
+    frames: int = 1,
+    *,
+    fctl_override: int | None = None,
+    include_fdat: bool = True,
+    split_fdat: bool = False,
+    separate_default_image: bool = False,
+    frame_payload_override: bytes | None = None,
+    seq_gap_at: int | None = None,
+) -> bytes:
+    ihdr = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes([8, 2, 0, 0, 0])
+    chunks = [_png_chunk(b"IHDR", ihdr)]
+    if frames == 1 and fctl_override is None and not separate_default_image:
+        payload = (
+            _png_frame_stream(width, height, 255)
+            if frame_payload_override is None
+            else frame_payload_override
+        )
+        chunks.append(_png_chunk(b"IDAT", payload))
+        chunks.append(_png_chunk(b"IEND", b""))
+        return b"\x89PNG\r\n\x1a\n" + b"".join(chunks)
+
+    chunks.append(_png_chunk(b"acTL", frames.to_bytes(4, "big") + (0).to_bytes(4, "big")))
+    seq = 0
+    fctl_n = frames if fctl_override is None else fctl_override
+    if separate_default_image:
+        chunks.append(_png_chunk(b"IDAT", _png_frame_stream(width, height, 0)))
+    for index in range(fctl_n):
+        if seq_gap_at is not None and seq == seq_gap_at:
+            seq += 1
+        chunks.append(_png_chunk(b"fcTL", _fctl_payload(seq, width, height)))
+        seq += 1
+        payload = (
+            _png_frame_stream(width, height, (index * 17) % 256)
+            if frame_payload_override is None
+            else frame_payload_override
+        )
+        if index == 0 and not separate_default_image:
+            chunks.append(_png_chunk(b"IDAT", payload))
+        elif include_fdat:
+            if split_fdat and len(payload) > 4:
+                mid = len(payload) // 2
+                chunks.append(_png_chunk(b"fdAT", seq.to_bytes(4, "big") + payload[:mid]))
+                seq += 1
+                chunks.append(_png_chunk(b"fdAT", seq.to_bytes(4, "big") + payload[mid:]))
+                seq += 1
+            else:
+                chunks.append(_png_chunk(b"fdAT", seq.to_bytes(4, "big") + payload))
+                seq += 1
+    chunks.append(_png_chunk(b"IEND", b""))
+    return b"\x89PNG\r\n\x1a\n" + b"".join(chunks)
+
+
+def test_f39_moving_mask_repair_validates_apng_frames_and_rejects_static_fallback(
+    graph, monkeypatch, tmp_path
+):
+    checkpoint = graph["41"]["inputs"]["unet_name"]
+    cache(checkpoint, REF)
+    parent = b"source-take-mov"
+    movie = digest(parent) + ".mov"
+    apng = _make_mask_png(32, 32, frames=12)
+    mask_name = digest(apng) + ".png"
+    mask_sha256 = "e" * 64
+    prompt = repair(movie, mask_name)
+    prompt["20"]["inputs"].update(frame_start=95, frame_end=106, mask_sha256=mask_sha256)
+    assets = {
+        movie: dict(sha256=digest(parent), data=base64.b64encode(parent).decode()),
+        mask_name: dict(sha256=digest(apng), data=base64.b64encode(apng).decode()),
+    }
+
+    def comfy(root, **kwargs):
+        assert (root / "input" / mask_name).read_bytes() == apng
+        folder = root / "output/production"
+        folder.mkdir(parents=True)
+        (folder / "moving.mov").write_bytes(b"repaired-moving")
+        return nullcontext(SimpleNamespace(poll=lambda: None))
+
+    def api(route, body=None):
+        if route == "/prompt":
+            assert body == {"prompt": prompt}
+            return {"prompt_id": "moving"}
+        item = dict(filename="moving.mov", subfolder="production", type="output")
+        return {
+            "moving": {"status": {"status_str": "success"}, "outputs": {"71": {"files": [item]}}}
+        }
+
+    monkeypatch.setattr(worker, "comfy", comfy)
+    monkeypatch.setattr(worker, "api", api)
+    events = list(worker.handler({"input": dict(graph=prompt, assets=assets)}))
+    assert events[-2]["files"] == [
+        dict(path="moving.mov", size=len(b"repaired-moving"), sha256=digest(b"repaired-moving"))
+    ]
+
+    # Single-frame moving mask and multi-chunk fdAT APNG stage cleanly.
+    for label, good_bytes, end_frame in [
+        ("single", _make_mask_png(32, 32, frames=1), 95),
+        ("split-fdat", _make_mask_png(32, 32, frames=12, split_fdat=True), 106),
+    ]:
+        ok_prompt = deepcopy(prompt)
+        ok_prompt["20"]["inputs"].update(frame_start=95, frame_end=end_frame)
+        ok_mask = digest(good_bytes) + ".png"
+        ok_prompt["11"]["inputs"]["image"] = ok_mask
+        ok_root = tmp_path / f"moving-mask-{label}"
+        ok_root.mkdir()
+        worker.stage_inputs(
+            ok_prompt,
+            {
+                movie: assets[movie],
+                ok_mask: dict(
+                    sha256=digest(good_bytes), data=base64.b64encode(good_bytes).decode()
+                ),
+            },
+            ok_root,
+        )
+
+    # Damaged/static/incomplete moving masks fail before Comfy starts.
+    corrupt_crc = bytearray(apng)
+    corrupt_crc[-1] ^= 0xFF
+    import zlib
+
+    short_stream = zlib.compress(b"\x00" * 16)
+    monkeypatch.setattr(worker, "render", lambda *a, **k: pytest.fail("started Comfy on bad mask"))
+    bad_cases = [
+        ("static_fallback", _make_mask_png(32, 32, frames=1)),
+        ("wrong_frame_count", _make_mask_png(32, 32, frames=11)),
+        ("truncated_fctl", _make_mask_png(32, 32, frames=12, fctl_override=5)),
+        ("missing_fdat_payloads", _make_mask_png(32, 32, frames=12, include_fdat=False)),
+        ("empty_fdat_payload", _make_mask_png(32, 32, frames=12, frame_payload_override=b"")),
+        ("corrupt_zlib_payload", _make_mask_png(32, 32, frames=12, frame_payload_override=b"\x00")),
+        (
+            "truncated_scanlines",
+            _make_mask_png(32, 32, frames=12, frame_payload_override=short_stream),
+        ),
+        ("out_of_order_seq", _make_mask_png(32, 32, frames=12, seq_gap_at=3)),
+        ("separate_default_image", _make_mask_png(32, 32, frames=12, separate_default_image=True)),
+        ("bad_dimensions", _make_mask_png(30, 32, frames=12)),
+        ("corrupt_crc", bytes(corrupt_crc)),
+        ("not_png", b"not-a-png-at-all"),
+    ]
+    for label, bad_bytes in bad_cases:
+        bad_mask = digest(bad_bytes) + ".png"
+        bad_prompt = deepcopy(prompt)
+        bad_prompt["11"]["inputs"]["image"] = bad_mask
+        bad_assets = {
+            movie: assets[movie],
+            bad_mask: dict(sha256=digest(bad_bytes), data=base64.b64encode(bad_bytes).decode()),
+        }
+        with pytest.raises(ValueError) as exc_info:
+            list(worker.handler({"input": dict(graph=bad_prompt, assets=bad_assets)}))
+        assert str(exc_info.value), label
+
+    bad_digest_prompt = deepcopy(prompt)
+    bad_digest_prompt["20"]["inputs"]["mask_sha256"] = "not-sha256"
+    with pytest.raises(ValueError, match="moving mask digest"):
+        worker.check_graph(bad_digest_prompt, json.loads(GRAPH.read_text()))
+
+    span_prompt = repair(movie)
+    span_prompt["20"]["inputs"]["mask_sha256"] = mask_sha256
+    with pytest.raises(ValueError):
+        worker.check_graph(span_prompt, json.loads(GRAPH.read_text()))
+
+
+@pytest.mark.parametrize("recipe", ["Pika Flex 6-step", "Turbo 4-step", "Turbo 8-step"])
+def test_f43_handler_runs_speed_free_refinement_and_refuses_unaccelerated_source(
+    graph, monkeypatch, tmp_path, recipe
+):
+    template = json.loads(GRAPH.read_text())
+    speed = template["choices"]["49"]["preset"][recipe]
+    graph["49"]["inputs"].update({f"preset.{k}": v for k, v in speed.items()}, preset=recipe)
+    graph["41"]["inputs"]["unet_name"] = REF
+    cast = f"conceptstudio/{digest(b'cast')}.safetensors"
+    graph["155"]["inputs"]["loras"]["__value__"] = [dict(name=cast, active=True, strength=0.75)]
+    cache(REF)
+
+    movie = saved_guide_take(tmp_path)
+    saved = worker.retain_latent(movie, graph)
+    latent_bytes = saved.read_bytes()
+    latent_name = digest(latent_bytes) + ".h3latent"
+    draft = refinement(graph, latent_name)
+    draft["49"]["inputs"].update(
+        {
+            "preset": "Custom",
+            "preset.lora": "None",
+            "preset.sigmas": "",
+            "preset.refine_steps": 8,
+            "preset.refine_denoise": 0.25,
+            "preset.refine_sampler": "euler",
+            "preset.refine_scheduler": "simple",
+        }
+    )
+    assets = {
+        cast: dict(sha256=digest(b"cast"), data=base64.b64encode(b"cast").decode()),
+        latent_name: dict(
+            sha256=digest(latent_bytes), data=base64.b64encode(latent_bytes).decode()
+        ),
+    }
+
+    def enhance(root, *, refinement):
+        assert refinement is True
+        assert (root / "models/loras" / cast).read_bytes() == b"cast"
+        folder = root / "output/MMH3_sequences" / latent_name
+        assert (folder / "shot_0001.safetensors").is_file()
+        (folder / "clean.mp4").write_bytes(b"clean-refined")
+        return nullcontext(SimpleNamespace(poll=lambda: None))
+
+    def api(route, body=None):
+        if route == "/prompt":
+            assert body == {"prompt": draft}
+            return {"prompt_id": "clean"}
+        item = dict(filename="clean.mp4", subfolder="MMH3_sequences/" + latent_name, type="output")
+        return {
+            "clean": {"status": {"status_str": "success"}, "outputs": {"81": {"images": [item]}}}
+        }
+
+    monkeypatch.setattr(worker, "comfy", enhance)
+    monkeypatch.setattr(worker, "api", api)
+    payload = dict(
+        graph=draft,
+        assets=assets,
+        parent_sha256=digest(b"parent"),
+        refine_without_speed=True,
+    )
+    events = list(worker.handler({"input": payload}))
+    assert events[-2]["files"] == [
+        dict(path="clean.mp4", size=len(b"clean-refined"), sha256=digest(b"clean-refined"))
+    ]
+
+    # Full 30-step parent has no speed adapter and must fail before Comfy starts.
+    full_graph = deepcopy(graph)
+    full = template["choices"]["49"]["preset"]["Full 30-step"]
+    full_graph["49"]["inputs"] = {
+        "model": graph["49"]["inputs"]["model"],
+        "options": graph["49"]["inputs"]["options"],
+        "preset": "Full 30-step",
+        **{f"preset.{k}": v for k, v in full.items()},
+    }
+    full_movie = saved_guide_take(tmp_path / "full")
+    full_saved = worker.retain_latent(full_movie, full_graph)
+    full_bytes = full_saved.read_bytes()
+    full_name = digest(full_bytes) + ".h3latent"
+    full_draft = refinement(full_graph, full_name)
+    full_assets = {
+        cast: assets[cast],
+        full_name: dict(sha256=digest(full_bytes), data=base64.b64encode(full_bytes).decode()),
+    }
+    monkeypatch.setattr(worker, "render", lambda *a, **k: pytest.fail("started Comfy"))
+    with pytest.raises(ValueError, match="no active speed adapter"):
+        list(
+            worker.handler(
+                {
+                    "input": dict(
+                        graph=full_draft,
+                        assets=full_assets,
+                        parent_sha256=digest(b"parent"),
+                        refine_without_speed=True,
+                    )
+                }
+            )
+        )
