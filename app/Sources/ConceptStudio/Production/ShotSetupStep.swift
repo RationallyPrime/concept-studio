@@ -41,6 +41,14 @@ struct ShotSetupStep: View {
             ShotColumnHeading("Production", help: ShotStepHelp.production)
             productionPicker
             runFields.disabled(store.isReadOnly)
+            if plan.recipe(for: shot) == .longTake {
+                Button("Make a \(Int(TakeDraft.testSeconds))s screen test draft") {
+                    session.makeScreenTest(for: shot.id, plan: plan)
+                }.disabled(store.isReadOnly)
+                Text("Adds a separate shot with this cast, wardrobe, location and text. Leaves out dialogue tracks, "
+                    + "guides, the previous shot and closing frame. Review before rendering.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Text("Shot name").font(.callout.weight(.semibold))
             TextField("Shot name", text: $proposedName)
                 .disabled(store.isReadOnly)

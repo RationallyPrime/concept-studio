@@ -103,7 +103,7 @@ struct ShotRefPackWindowTests {
             writePrompts: { input in
                 attempts.append(input.beatFrames.count)
                 #expect(input.message.contains("Bea: <Subject 2>"))
-                return prompts
+                return .init(prompts: prompts)
             },
             adapterFolder: { _ in throw CancellationError() }
         )

@@ -129,6 +129,11 @@ struct TakeSettingsDetails: View {
             if take.execution.renderEndpoint != nil {
                 row("RunPod delay", seconds(take.cost.serverlessDelayMS))
                 row("RunPod execution", seconds(take.cost.serverlessExecutionMS))
+                if let timing = take.execution.workerTiming {
+                    row("Worker · preparing inputs and weights", "\(timing.stage.formatted()) s")
+                    row("Worker · render including ComfyUI startup", "\(timing.render.formatted()) s")
+                    row("Worker · streaming the result", "\(timing.stream.formatted()) s")
+                }
                 if let start = take.execution.submittedAt, let end = take.execution.deliveredAt, end >= start {
                     row("Submission to delivery on this Mac", "\(end.timeIntervalSince(start).formatted()) s")
                 }

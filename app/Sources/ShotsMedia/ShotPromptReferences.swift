@@ -155,10 +155,12 @@ enum ReferencePromptTemplate {
         The task: write a structured 6-section MiniMax H3 raw reference prompt (`subject_definitions`, `summary`, \
         `retention_analysis`, `detailed_description`, `overall_soundscape`, `non_diegetic_music`) from the shot's \
         structured JSON facts (`cameraLegs` with `fromFrame`/`toFrame` spans and `focalLength` start/end mm, \
-        `cameraSubjects`, `sensor`, `cameraRig`, `shake`, `subjects` with `marks`/gaits/appearance, \
-        `props`, `lighting`, `setting`, `sound`, `music`, and `references`).
+        `cameraCuts`, `focus`, `cameraSubjects`, `sensor`, `cameraRig`, `shake`, `subjects` with \
+        `marks`/gaits/appearance, `props`, `lighting`, `setting`, `sound`, `music`, and `references`).
         Use `fromFrame`/`toFrame` against `frameCount` to pace holds and moves naturally across the shot without \
-        writing raw frame numbers. \
+        writing raw frame numbers. Start a new `[Shot N]` at each time in `cameraCuts`, in the framing that follows \
+        it. Without `cameraCuts` the clip is one shot. `focus` gives what is sharp from each frame on. Describe a \
+        shift between two points as a focus pull. \
         Bind every native tag in `facts.references` (`<Subject n>`, `<Picture n>`, `<Video n>`, `<Audio n>`) \
         to its asset description in `subject_definitions`. Never invent tags outside `facts.references` and never \
         emit role aliases (`<Character n>`, `<Outfit n>`, `<Location n>`, `<Item n>`, `<Motion n>`, `<Style n>`). \
@@ -166,6 +168,10 @@ enum ReferencePromptTemplate {
         Never invent visual details from an asset name or repeat the definitions in the action. \
         For `character` roles preserve face/hair/body; for `subject` roles (creatures/non-human) preserve \
         defining visual features without assuming human traits; for `item` roles preserve object shape and materials. \
+        Each clip in `videos` has the `use` the director chose, which is its task type. Begin `summary` with those \
+        types in brackets, cite the clip's own label, and describe it by that use: edit it, continue from its final \
+        frame, or follow only its movement, camera and rhythm. Its `soundReference` labels are references. Never ask \
+        for `audio reuse`. \
         Preserve dialogue and sound in `overall_soundscape` and soundtrack in `non_diegetic_music` (or `N/A`).
         """
         let run = try await stage.run(

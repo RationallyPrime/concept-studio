@@ -122,6 +122,9 @@ extension TakeRecord {
             if hasTimedGuide { throw StudioError.message(ShotAnchor.podOnly) }
             if request.renderModel == .ltx25 {
                 guard !isServerlessPost else { throw StudioError.message("Use a pod to finish an LTX-2.5 take.") }
+                guard pixelPromotion == nil, request.ltxSingleStageDraft != true else {
+                    throw StudioError.message("Use a managed pod for single-stage LTX drafts and Pixel 2× promotions.")
+                }
                 return .ltx25
             }
             // The repair graph binds the bundled image-to-video transformer. Finishes need only its shared toolkit.

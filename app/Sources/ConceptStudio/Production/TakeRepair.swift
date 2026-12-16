@@ -21,6 +21,8 @@ struct TakeRepair: Codable {
     let sourceMedia: TakeMedia
     let change: String
     let region: RepairRegion?
+    /// The pause the same director’s note asked for. It waits until this repair is delivered and chosen.
+    var next: String?
 
     init(operation: Operation, frames: Range<Int>, output: TakeOutput, change: String, region: RepairRegion?) throws {
         guard let media = output.media, Self.onShotGrid(media), !frames.isEmpty, frames.lowerBound >= 0,
@@ -74,7 +76,7 @@ struct TakeRepair: Codable {
             && media.height == sourceMedia.height && media.audioTracks == sourceMedia.audioTracks
     }
 
-    private static func onShotGrid(_ media: TakeMedia) -> Bool {
+    static func onShotGrid(_ media: TakeMedia) -> Bool {
         media.startSeconds == 0 && media.width > 0 && media.height > 0 &&
             media.matchesClock(count: media.frameCount, fps: FrameGrid.fps)
     }
@@ -83,7 +85,8 @@ struct TakeRepair: Codable {
 extension ProductionProject {
     func freezeRepair(
         parentID: UUID, sceneID: String, shotID: String, operation: TakeRepair.Operation,
-        frames: Range<Int>, change: String, region: RepairRegion? = nil, recording: URL? = nil
+        frames: Range<Int>, change: String, region: RepairRegion? = nil, recording: URL? = nil,
+        next: String? = nil
     ) async throws -> TakeRecord {
         let parent = try take(sceneID: sceneID, shotID: shotID, id: parentID)
         guard parent.request.renderModel != .ltx25 else {
@@ -92,13 +95,10 @@ extension ProductionProject {
         guard let output = parent.completedMovie else {
             throw StudioError.message("Choose a delivered take to repair.")
         }
-        let repair = try TakeRepair(
-            operation: operation,
-            frames: frames,
-            output: output,
-            change: change,
-            region: region
+        var repair = try TakeRepair(
+            operation: operation, frames: frames, output: output, change: change, region: region
         )
+        repair.next = next
         let movie = try reviewMovieURL(output, sceneID: sceneID, shotID: shotID, takeID: parentID)
         guard try RunArtifacts.sha256(of: movie) == output.digest else {
             throw StudioError.message("Restore the original parent movie before repairing it.")
@@ -156,7 +156,8 @@ extension ProductionProject {
         }
         let child = try await freezeRepair(
             parentID: parent, sceneID: sceneID, shotID: failed.shotID, operation: repair.operation,
-            frames: repair.frames, change: repair.change, region: repair.region, recording: recording
+            frames: repair.frames, change: repair.change, region: repair.region, recording: recording,
+            next: repair.next
         )
         guard child.repair?.sourceDigest == repair.sourceDigest else {
             throw StudioError.message("The parent has changed since this repair was requested.")
