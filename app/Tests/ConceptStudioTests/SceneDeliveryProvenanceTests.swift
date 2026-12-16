@@ -107,74 +107,75 @@ extension SceneEditResolutionTests {
         let root = temporaryTestDirectory("f48-finishes-dialogue")
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
-        let scene = try project.createScene(named: "Finish Checks")
-        let shot = try #require(scene.shots.first)
+        var scene = try project.createScene(named: "Finish Checks")
+        let dialogueShot = try #require(scene.shots.first)
+        var finishShot = dialogueShot
+        finishShot.id = "finish-shot"; finishShot.name = "Finished Shot"
+        scene.shots.append(finishShot)
+        try ShotsDocumentFile.save(
+            .init(version: ShotsDocument.currentVersion, scenes: [scene]),
+            to: project.shotsURL(for: scene.id)
+        )
+        project = try ProductionProject.open(at: root)
 
-        let ltxParent = try await deliverProvenanceTake(
-            in: project, sceneID: scene.id, shotID: shot.id, model: .ltx25, frames: 9,
-            prompt: "LTX base clip", revisions: ["Lightricks/LTX-2.5": "ltx-pin-002"], inputs: []
+        let dialogueTake = try await deliverDialogueRepairTake(in: project, sceneID: scene.id, shotID: dialogueShot.id)
+        try await project.commitChoice(project.prepareChoice(
+            sceneID: scene.id, shotID: dialogueShot.id, takeID: dialogueTake.id
+        ))
+        let finishSource = try await deliverProvenanceTake(
+            in: project, sceneID: scene.id, shotID: finishShot.id, model: .ltx25, frames: 9,
+            prompt: "LTX finish source", revisions: ["Lightricks/LTX-2.5": "ltx-pin-002"], inputs: []
         )
-        let parentMovie = try #require(ltxParent.completedMovie)
-        let sourceInput = TakeInput(
-            role: "source", slot: "Parent movie", sourceID: ltxParent.id.uuidString,
-            digest: parentMovie.digest, retainedPath: parentMovie.relativePath
-        )
-        var dialogueTake = try await deliverProvenanceTake(
-            in: project, sceneID: scene.id, shotID: shot.id, model: .h3, frames: 9,
-            prompt: "Dialogue swap", origin: "repair", parentTakeID: ltxParent.id,
-            revisions: nil, inputs: [sourceInput]
-        )
-        dialogueTake.request.renderModel = nil
-        dialogueTake.repair = try TakeRepair(
-            operation: .dialogue, frames: 0 ..< 9, output: parentMovie, change: "Komdu inn.", region: nil
-        )
-        try project.saveTake(dialogueTake, sceneID: scene.id)
-        let choice = try await project.prepareChoice(sceneID: scene.id, shotID: shot.id, takeID: dialogueTake.id)
-        try project.commitChoice(choice)
+        try await project.commitChoice(project.prepareChoice(
+            sceneID: scene.id, shotID: finishShot.id, takeID: finishSource.id
+        ))
 
-        let placementID = UUID()
-        let baseEdit = try project.edit(for: scene.id)
-        var fullPlacement = SceneEdit.Placement(
-            placementID: placementID, shotID: shot.id, inFrame: 0, outFrameExclusive: 9
+        let dialoguePlacement = SceneEdit.Placement(placementID: UUID(), shotID: dialogueShot.id)
+        let finishPlacementID = UUID()
+        var finishPlacement = SceneEdit.Placement(
+            placementID: finishPlacementID, shotID: finishShot.id, inFrame: 1, outFrameExclusive: 5
         )
-        fullPlacement.finishOverride = .operation(.upscale)
-        try project.updatePlacements(for: scene.id, edit: baseEdit, placements: [fullPlacement])
-
+        finishPlacement.finishOverride = .operation(.interpolate)
+        try project.updatePlacements(
+            for: scene.id, edit: project.edit(for: scene.id), placements: [dialoguePlacement, finishPlacement]
+        )
         let finishedRecord = try await deliverPlacementFinish(
-            in: project, sceneID: scene.id, shotID: shot.id,
-            placementID: placementID, sourceTake: dialogueTake, trim: 0 ..< 9, settings: .upscale
+            in: project, sceneID: scene.id, shotID: finishShot.id,
+            placementID: finishPlacementID, sourceTake: finishSource, trim: 1 ..< 5, settings: .interpolate
         )
 
-        // 1. Active matching finish: applied finish digest reported; neither dialogue repair nor finish fabricates H3.
+        // 1. Active matching finish + dialogue repair: neither fabricates H3; finish digest is reported.
         let activeEdit = try project.edit(for: scene.id)
-        let activeCut = try await project.resolveCut(scene: scene, edit: activeEdit)
-        let activeReport = project.deliveryProvenance(scene: scene, edit: activeEdit, cut: activeCut)
+        let activeReport = try await project.deliveryProvenance(
+            scene: scene, edit: activeEdit, cut: project.resolveCut(scene: scene, edit: activeEdit)
+        )
         #expect(activeReport.enginesUsed.map(\.id) == [ShotRenderModel.ltx25.rawValue])
-        #expect(activeReport.placements[0].finishOperations == [SceneFinish.Settings.upscale.title])
-        #expect(activeReport.placements[0].outputDigest == finishedRecord.completedMovie?.digest)
+        #expect(activeReport.placements[0].engineName == "Audio repair")
+        #expect(activeReport.placements[1].finishOperations == [SceneFinish.Settings.interpolate.title])
+        #expect(activeReport.placements[1].outputDigest == finishedRecord.completedMovie?.digest)
 
-        // 2. Trimmed placement makes the 0..<9 finish stale: must fall back to source digest and empty finishOps.
-        var trimmed = fullPlacement
-        trimmed.inFrame = 1
-        trimmed.outFrameExclusive = 7
-        try project.updatePlacements(for: scene.id, edit: activeEdit, placements: [trimmed])
+        // 2. Trimmed placement makes the 1..<5 finish stale: falls back to source digest & empty finishOps.
+        var trimmed = finishPlacement
+        trimmed.inFrame = 2; trimmed.outFrameExclusive = 6
+        try project.updatePlacements(for: scene.id, edit: activeEdit, placements: [dialoguePlacement, trimmed])
         let staleEdit = try project.edit(for: scene.id)
-        let staleCut = try await project.resolveCut(scene: scene, edit: staleEdit)
-        let staleReport = project.deliveryProvenance(scene: scene, edit: staleEdit, cut: staleCut)
-        #expect(staleReport.placements[0].finishOperations.isEmpty)
-        #expect(staleReport.placements[0].outputDigest == dialogueTake.completedMovie?.digest)
+        let staleReport = try await project.deliveryProvenance(
+            scene: scene, edit: staleEdit, cut: project.resolveCut(scene: scene, edit: staleEdit)
+        )
+        #expect(staleReport.placements[1].finishOperations.isEmpty)
+        #expect(staleReport.placements[1].outputDigest == finishSource.completedMovie?.digest)
 
-        // 3. Explicitly disabled finish (.source bypass) on 0..<9: must NOT report the finish.
-        var disabled = fullPlacement
-        disabled.finishOverride = .source
+        // 3. Explicitly disabled finish (.source bypass) on 1..<5: must NOT report the finish.
+        var disabled = finishPlacement; disabled.finishOverride = .source
         var disabledEdit = staleEdit
-        disabledEdit.sceneFinish = .upscale
-        disabledEdit.placements = [disabled]
+        disabledEdit.sceneFinish = .interpolate
+        disabledEdit.placements = [dialoguePlacement, disabled]
         try project.saveEdit(disabledEdit, replacing: staleEdit, for: scene.id)
-        let disabledCut = try await project.resolveCut(scene: scene, edit: disabledEdit)
-        let disabledReport = project.deliveryProvenance(scene: scene, edit: disabledEdit, cut: disabledCut)
-        #expect(disabledReport.placements[0].finishOperations.isEmpty)
-        #expect(disabledReport.placements[0].outputDigest == dialogueTake.completedMovie?.digest)
+        let disabledReport = try await project.deliveryProvenance(
+            scene: scene, edit: disabledEdit, cut: project.resolveCut(scene: scene, edit: disabledEdit)
+        )
+        #expect(disabledReport.placements[1].finishOperations.isEmpty)
+        #expect(disabledReport.placements[1].outputDigest == finishSource.completedMovie?.digest)
     }
 
     @Test func refPackTracesOnlyContributingBuildExcerptsAndIgnoresLaterUnrelatedExcerpts() async throws {
@@ -206,8 +207,7 @@ extension SceneEditResolutionTests {
         var asset = project.newAsset(name: "Nora", role: .character)
         let usedRel = "assets/\(asset.slug)/used.png"
         let laterRel = "assets/\(asset.slug)/later.png"
-        let usedURL = root.appendingPathComponent(usedRel)
-        let laterURL = root.appendingPathComponent(laterRel)
+        let usedURL = root.appendingPathComponent(usedRel), laterURL = root.appendingPathComponent(laterRel)
         try FileManager.default.createDirectory(
             at: usedURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -216,20 +216,16 @@ extension SceneEditResolutionTests {
         try Data("later-excerpt-bytes".utf8).write(to: laterURL)
         let usedDigest = try RunArtifacts.sha256(of: usedURL)
         asset.pictures = try [
-            ProductionPicture(
-                original: usedRel,
-                excerpt: TakeExcerpt(
-                    kind: .still, sceneID: scene.id, shotID: ltxShot.id, takeID: contributingLTX.id,
-                    movieDigest: #require(contributingLTX.completedMovie?.digest), firstFrame: 0, lastFrame: 0
-                )
-            ),
-            ProductionPicture(
-                original: laterRel,
-                excerpt: TakeExcerpt(
-                    kind: .still, sceneID: scene.id, shotID: unrelatedShot.id, takeID: unrelatedLTX.id,
-                    movieDigest: #require(unrelatedLTX.completedMovie?.digest), firstFrame: 0, lastFrame: 0
-                )
-            ),
+            ProductionPicture(id: UUID(), name: "used.png", original: usedRel, excerpt: TakeExcerpt(
+                kind: .still, sceneID: scene.id, shotID: ltxShot.id, takeID: contributingLTX.id,
+                movieSHA256: #require(contributingLTX.completedMovie?.digest),
+                firstFrame: 0, lastFrame: 0, startSeconds: 0, endSeconds: 0
+            )),
+            ProductionPicture(id: UUID(), name: "later.png", original: laterRel, excerpt: TakeExcerpt(
+                kind: .still, sceneID: scene.id, shotID: unrelatedShot.id, takeID: unrelatedLTX.id,
+                movieSHA256: #require(unrelatedLTX.completedMovie?.digest),
+                firstFrame: 0, lastFrame: 0, startSeconds: 0, endSeconds: 0
+            )),
         ]
         try project.storeAsset(asset)
 
@@ -390,9 +386,12 @@ private extension SceneEditResolutionTests {
                 ),
             ]
         )
+        let ltxMedia = try #require(ltxMovie.media)
         ltxRegionRepair.repair = try TakeRepair(
             operation: .region, frames: 0 ..< 9, output: ltxMovie, change: "Fix hand",
-            region: RepairRegion(x: 0, y: 0, width: 32, height: 32)
+            region: RepairRegion(
+                sourceWidth: ltxMedia.width, sourceHeight: ltxMedia.height, x: 0, y: 0, width: 32, height: 32
+            )
         )
         try project.saveTake(ltxRegionRepair, sceneID: scene.id)
         let chosen = try await project.prepareChoice(sceneID: scene.id, shotID: ltxShot.id, takeID: ltxRegionRepair.id)
@@ -454,7 +453,8 @@ private extension SceneEditResolutionTests {
 
     func writeSunburstReceipt(beside url: URL) throws {
         let json = """
-        {"recipe":{"model":"sunburst","prompt":"secret","aspect":"1:1","size":"1K","quality":"medium"},
+        {"recipe":{"model":"gpt-image-2.6-sunburst","shape":"1:1","quality":"medium",
+        "resolution":"1K","transparent":false,"prompt":"secret"},
         "inputs":[],"width":512,"height":512,"seconds":1.0,"usage":{},"created":0}
         """
         let receipt = try JSONDecoder().decode(PictureReceipt.self, from: Data(json.utf8))
@@ -472,7 +472,7 @@ private extension SceneEditResolutionTests {
     ) async throws -> TakeRecord {
         let sourceOutput = try #require(sourceTake.playableOutput)
         let sourceMedia = try #require(sourceOutput.media)
-        let finish = try SceneFinish(
+        let finish = SceneFinish(
             placementID: placementID, sourceTakeID: sourceTake.id, sourceDigest: sourceOutput.digest,
             trim: trim, settings: settings, media: sourceMedia
         )
@@ -485,10 +485,9 @@ private extension SceneEditResolutionTests {
         let outputs = folder.appendingPathComponent("outputs", isDirectory: true)
         try FileManager.default.createDirectory(at: outputs, withIntermediateDirectories: true)
         let movie = outputs.appendingPathComponent("finished.mov")
-        try ProductionMovieFixture.copyNumbered(
-            first: trim.lowerBound, frames: trim.count, width: sourceMedia.width * 2,
-            height: sourceMedia.height * 2, to: movie
-        )
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Fixtures/Production/finished-1-5-48fps.mov")
+        try FileManager.default.copyItem(at: fixture, to: movie)
         let media = try await TakeMedia.measure(movie)
         let bytes = try Data(contentsOf: movie)
         let digest = try RunArtifacts.sha256(of: movie)
@@ -513,6 +512,7 @@ private extension SceneEditResolutionTests {
         origin: String = "render",
         parentTakeID: UUID? = nil,
         extraControls: JSONObject = [:],
+        dialogue: Bool = false,
         revisions: [String: String]?,
         inputs: [TakeInput]
     ) async throws -> TakeRecord {
@@ -542,7 +542,13 @@ private extension SceneEditResolutionTests {
         let outputs = folder.appendingPathComponent("outputs", isDirectory: true)
         try FileManager.default.createDirectory(at: outputs, withIntermediateDirectories: true)
         let movie = outputs.appendingPathComponent("take.mov")
-        try ProductionMovieFixture.copyNumbered(first: 0, frames: frames, to: movie)
+        if dialogue {
+            let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "Fixtures/Production/dialogue-\(frames).mov")
+            try FileManager.default.copyItem(at: source, to: movie)
+        } else {
+            try ProductionMovieFixture.copyNumbered(first: 0, frames: frames, to: movie)
+        }
         let media = try await TakeMedia.measure(movie)
         let bytes = try Data(contentsOf: movie)
         let digest = try RunArtifacts.sha256(of: movie)
@@ -555,5 +561,37 @@ private extension SceneEditResolutionTests {
         )]
         try project.saveTake(take, sceneID: sceneID)
         return take
+    }
+
+    func deliverDialogueRepairTake(
+        in project: ProductionProject, sceneID: String, shotID: String
+    ) async throws -> TakeRecord {
+        let parent = try await deliverProvenanceTake(
+            in: project, sceneID: sceneID, shotID: shotID, model: .ltx25, frames: 9,
+            prompt: "LTX dialogue clip", dialogue: true, revisions: ["Lightricks/LTX-2.5": "ltx-pin-002"], inputs: []
+        )
+        let movie = try #require(parent.completedMovie)
+        let src = TakeInput(
+            role: "source",
+            slot: "Parent",
+            sourceID: parent.id.uuidString,
+            digest: movie.digest,
+            retainedPath: movie.relativePath
+        )
+        var repair = try await deliverProvenanceTake(
+            in: project, sceneID: sceneID, shotID: shotID, model: .h3, frames: 9,
+            prompt: "Dialogue swap", origin: "repair", parentTakeID: parent.id,
+            dialogue: true, revisions: nil, inputs: [src]
+        )
+        repair.request.renderModel = nil
+        repair.repair = try TakeRepair(
+            operation: .dialogue,
+            frames: 0 ..< 9,
+            output: movie,
+            change: "Komdu inn.",
+            region: nil
+        )
+        try project.saveTake(repair, sceneID: sceneID)
+        return repair
     }
 }
