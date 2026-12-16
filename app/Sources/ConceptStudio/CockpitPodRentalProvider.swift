@@ -20,9 +20,11 @@ struct CockpitPodInventory {
     }
 
     static let templateID = "9c1fsdxfq5"
-    /// Populate only after the standalone `concept-studio-render` image is published by digest and its
-    /// RunPod template passes a cold-boot LTX-only trace showing zero H3 downloads.
-    static let acceptedLTXTemplate: ApprovedLTXTemplate? = nil
+    static let acceptedLTXTemplate: ApprovedLTXTemplate? = .init(
+        templateID: "fs1mnkurn9",
+        image: "ghcr.io/rationallyprime/concept-studio-render:20261216-18ed170419"
+            + "@sha256:ef73f04cea96d906a68852c81e26a2ba381d007899bd92992fefd51cd73d4cf1"
+    )
     static let minimumCUDA = "13.0"
     static let port = 8188
     static let compactGPU = "NVIDIA GeForce RTX 5090"
@@ -228,10 +230,9 @@ extension RunPodProvider {
             throw CockpitPodRejection(status: 404, profile: profile)
         }
         let template = try JSONDecoder().decode(CockpitPodInventory.Template.self, from: templateResponse.body)
-        guard template.ports.contains("\(CockpitPodInventory.port)/http"),
-              let storage = template.mounts?.persistent, storage.path == "/outputs", storage.size > 0 else {
+        guard template.ports.contains("\(CockpitPodInventory.port)/http") else {
             throw StudioError.message(
-                "The \(profile.podTitle) template needs a ComfyUI HTTP port and persistent /outputs storage."
+                "The \(profile.podTitle) template needs a ComfyUI HTTP port."
             )
         }
         if profile == .ltxOnly {
@@ -274,6 +275,7 @@ extension RunPodProvider {
         }
         var payload: JSONObject = [
             "name": .string(name), "templateId": .string(templateID),
+            "mounts": .object([:]),
             "cloud": .string(GPUCloud.secure.rawValue),
             "gpu": .object([
                 "id": .string(gpuID), "count": .int(1),
@@ -281,7 +283,7 @@ extension RunPodProvider {
             ]),
         ]
         let bootArgs = try protection.bootArguments(
-            for: template, accountKey: key, expectedImage: expectedImage
+            for: template, accountKey: key, expectedImage: expectedImage, temporaryOutputs: true
         )
         for (key, value) in bootArgs.pairs {
             payload[key] = value
@@ -296,12 +298,15 @@ extension RunPodProvider {
         id: String,
         protection: CockpitPodProtection,
         template: CockpitPodInventory.Template,
-        expectedImage: String? = nil
+        expectedImage: String? = nil,
+        temporaryOutputs: Bool = false
     ) async throws {
         guard id.range(of: #"^[a-zA-Z0-9]+$"#, options: .regularExpression) != nil else {
             throw StudioError.message("Check the H3 Lab pod ID before resuming.")
         }
-        let boot = try protection.bootArguments(for: template, accountKey: key, expectedImage: expectedImage)
+        let boot = try protection.bootArguments(
+            for: template, accountKey: key, expectedImage: expectedImage, temporaryOutputs: temporaryOutputs
+        )
         let result = try await response("pods/\(id)", method: "PATCH", body: boot)
         let updated = try JSONValue(parsing: result.body).objectValue
         let stopped = ["EXITED", "ERROR"]

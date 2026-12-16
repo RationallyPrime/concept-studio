@@ -581,7 +581,10 @@ def run(
     command = stop_command(pod_id)
     policy["pod_id"] = pod_id
     previous = None
-    ledger_failed = ledger == LEDGER and not has_output_mount()
+    temporary = policy.get("temporary_outputs") is True
+    if temporary and policy.get("kit_output") and heartbeat == HEARTBEAT:
+        heartbeat = Path("/workspace/runpod-slim/ComfyUI/output") / HEARTBEAT.name
+    ledger_failed = ledger == LEDGER and not temporary and not has_output_mount()
     if not ledger_failed:
         try:
             previous = load_ledger(ledger, pod_id)
@@ -616,10 +619,13 @@ def run(
     def publish(uptime):
         status = guard.snapshot(time.time(), uptime, armed=command is not None)
         try:
-            heartbeat.parent.mkdir(parents=True, exist_ok=True)
             if not ledger_failed:
+                ledger.parent.mkdir(parents=True, exist_ok=True)
                 write_status(ledger, status)
-            write_status(heartbeat, status)
+            # Let the kit install its Comfy tree before touching its output directory.
+            if not (temporary and policy.get("kit_output")) or heartbeat.parent.is_dir():
+                heartbeat.parent.mkdir(parents=True, exist_ok=True)
+                write_status(heartbeat, status)
         except (OSError, ValueError):
             guard.reason = guard.reason or "guard_error"
             raise

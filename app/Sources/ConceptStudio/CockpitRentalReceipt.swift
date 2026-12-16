@@ -63,6 +63,10 @@ extension CockpitPodRental {
         var observedSpendUSD: Double?
         var idleSince: Date?
         var outputDiskGB: Int?
+        var temporaryOutputs: Bool {
+            outputDiskGB == 0
+        }
+
         var resumeUnconfirmed: Bool?
         var stopAwaitingReadback: Bool?
         var lastProviderAt: Date?
@@ -71,7 +75,7 @@ extension CockpitPodRental {
         var expectedImage: String?
 
         var resolvedProfile: CockpitRentalProfile {
-            protection?.resolvedProfile ?? .h3Only
+            protection?.resolvedProfile ?? (expectedImage == nil ? .h3Only : .ltxOnly)
         }
 
         var resolvedTemplateID: String {
@@ -111,6 +115,9 @@ extension CockpitPodRental {
         guard let receipt else { return "" }
         let profile = receipt.resolvedProfile
         if receipt.id == nil { return "Waiting for RunPod to confirm the rental" }
+        if receipt.temporaryOutputs, receipt.stopped {
+            return pod?.status == "ERROR" ? "Pod failed · No saved disk" : "Stopped · No saved disk"
+        }
         if pod?.status == "ERROR" { return "\(profile.podTitle) failed to start · Output storage retained" }
         if receipt.stopped { return "Stopped · Output storage retained" }
         if readyURL != nil {

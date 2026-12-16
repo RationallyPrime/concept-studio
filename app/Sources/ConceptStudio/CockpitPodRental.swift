@@ -131,7 +131,7 @@ final class CockpitPodRental {
             try save(Receipt(
                 name: name, account: SavedPod.fingerprint(provider.key), gpuID: verified.gpuID,
                 approvedRate: quoted.price, protection: policy, guardInstalled: true,
-                outputDiskGB: available.template.mounts?.persistent?.size, templateID: available.templateID,
+                outputDiskGB: 0, templateID: available.templateID,
                 expectedImage: available.expectedImage
             ))
             do {
@@ -183,7 +183,8 @@ final class CockpitPodRental {
                 throw StudioError.message("Refresh the GPU offers.")
             }
             try await provider.prepareCockpitPodResume(
-                id: id, protection: policy, template: available.template, expectedImage: available.expectedImage
+                id: id, protection: policy, template: available.template, expectedImage: available.expectedImage,
+                temporaryOutputs: receipt.temporaryOutputs
             )
             var starting = receipt
             starting.protection = policy
@@ -429,7 +430,9 @@ extension CockpitPodRental {
     func save(_ updated: Receipt?, forStop: Bool = false) throws {
         do {
             try compute?.store.update { $0.render = updated }
-            if let id = updated?.id, updated?.stopped == true { try compute?.jobs.confirmStopped(podID: id) }
+            if let updated, let id = updated.id, updated.stopped {
+                try compute?.jobs.confirmStopped(podID: id, temporaryOutputs: updated.temporaryOutputs)
+            }
         } catch where forStop && compute?.store.failure != nil {
             // Keep the stop intent and verified readback in memory. The store failure blocks new starts.
         }
@@ -526,6 +529,7 @@ extension CockpitPodRental {
             }
             return
         }
+        let idleSeconds: Double?
         if receipt.guardInstalled == true {
             let heartbeat = await tracePoll(current, policy: policy, heartbeat: guardStatus(url, policy), now: now)
             if let heartbeat, heartbeat.state == "preparing", heartbeat.podID == current.id,
@@ -550,21 +554,18 @@ extension CockpitPodRental {
             lastGuardStatus = heartbeat
             receipt.lastAgentAt = Date(timeIntervalSince1970: Double(heartbeat.observedAtMilliseconds) / 1000)
             receipt.observedSpendUSD = max(receipt.observedSpendUSD ?? 0, heartbeat.spentUSD)
-            if heartbeat.activity == "idle", policy.keepsRunningWhenIdle != true,
-               let idle = heartbeat.watchdog?.idleSeconds, idle >= Double(policy.idleMinutes * 60) {
-                try await stop(current, provider: provider, reason: .idle)
-                throw StudioError.message("\(title) reached its idle limit and was stopped.")
-            }
+            idleSeconds = heartbeat.activity == "idle" ? heartbeat.watchdog?.idleSeconds : nil
         } else if let busy = await queuedWork(url) {
-            receipt.idleSince = busy ? nil : receipt.idleSince ?? now
-            if policy.keepsRunningWhenIdle != true, let idleSince = receipt.idleSince,
-               now.timeIntervalSince(idleSince) >= Double(policy.idleMinutes * 60) {
-                try await stop(current, provider: provider, reason: .idle)
-                throw StudioError.message("\(title) reached its idle limit and was stopped.")
-            }
+            receipt.idleSince = busy || !temporaryOutputsAtRisk.isEmpty ? nil : receipt.idleSince ?? now
+            idleSeconds = receipt.idleSince.map { now.timeIntervalSince($0) }
         } else {
-            // Only consecutive successful empty-queue observations establish idle time.
             receipt.idleSince = nil
+            idleSeconds = nil
+        }
+        if policy.keepsRunningWhenIdle != true, let idleSeconds, idleSeconds >= Double(policy.idleMinutes * 60),
+           temporaryOutputsAtRisk.isEmpty {
+            try await stop(current, provider: provider, reason: .idle)
+            throw StudioError.message("\(title) reached its idle limit and was stopped.")
         }
         try save(receipt)
         readyURL = url

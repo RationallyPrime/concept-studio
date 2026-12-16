@@ -83,7 +83,10 @@ struct LTXClipTests {
         #expect(take.request.renderModel == .ltx25)
         #expect(try take.serverlessVariant == .ltx25)
         #expect(try take.ltxPayload(in: root)["graph"] == .object(take.request.graph))
-        #expect(throws: StudioError.self) { try take.serverlessVariant.image() }
+        let route = try take.serverlessVariant
+        #expect(try route.image() == ServerlessRenderRoute.ltxImage)
+        #expect(try route.image() != H3VideoVariant.renderImage)
+        #expect(throws: StudioError.self) { try route.image(ltxImage: nil) }
         var extra = take
         extra.request.branches.insert(.startFrame)
         #expect(throws: StudioError.self) { try extra.ltxPayload(in: root) }

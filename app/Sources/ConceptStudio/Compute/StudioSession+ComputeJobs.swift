@@ -205,6 +205,13 @@ extension StudioSession {
                 case .cancel: return
                 }
             }
+            if !demoMode, let rental = cockpitPodRental, rental.mayBeBilling, !rental.temporaryOutputsAtRisk.isEmpty {
+                let id = rental.receipt?.id
+                let pending = Set(rental.temporaryOutputsAtRisk)
+                guard await ask(.stopWithPendingRenders(rental.stopImpact)) == .confirm,
+                      cockpitPodRental === rental, rental.receipt?.id == id,
+                      Set(rental.temporaryOutputsAtRisk).isSubset(of: pending) else { return }
+            }
             guard gpu === self.gpu else { return }
             await stopEverything(discardingPendingResult: discardingPendingResult)
         }
