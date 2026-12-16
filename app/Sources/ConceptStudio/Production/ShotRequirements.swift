@@ -50,6 +50,17 @@ extension ProductionProject {
             result.setup += ShotPromptCompiler.ltxProblems(in: plan.shotText(for: shot))
         }
         result.cast = castIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
+        if shot.model == .h3, let guide = plan.timedGuide {
+            do {
+                try ShotAnchor.check(
+                    start: guide.start, length: guide.length,
+                    motion: guide.inputs.contains { $0.socket == ShotAnchor.motion }, in: shot
+                )
+                if plan
+                    .recipe(for: shot) !=
+                    .clip { result.staging.append("A timed guide needs a single H3 clip window.") }
+            } catch { result.staging.append(error.localizedDescription) }
+        }
         if let problem = plan.keyframeIssue(for: shot) { result.staging.append(problem) }
         for endpoint in ShotFrameEndpoint.allCases {
             switch plan.source(for: endpoint) {

@@ -242,17 +242,13 @@ struct ShotPage: View {
                     session: session, project: project, store: store, shot: shot, plan: plan, remove: removeAssignment
                 )
             case .staging:
-                ShotStagingStep(
-                    session: session,
-                    project: project,
-                    edit: edit,
-                    store: store,
-                    scene: scene,
-                    shot: shot,
-                    plan: plan,
-                    advanced: session.advancedUser,
-                    editBlocking: editBlocking
-                )
+                VStack(alignment: .leading) {
+                    ShotStagingStep(
+                        session: session, project: project, edit: edit, store: store, scene: scene, shot: shot,
+                        plan: plan, advanced: session.advancedUser, editBlocking: editBlocking
+                    )
+                    ShotAnchorButton(project: project, shot: shot, plan: plan).disabled(store.isReadOnly)
+                }
             case .takes: EmptyView()
             }
         }
@@ -551,6 +547,7 @@ extension ShotPage {
 
 private extension ShotPage {
     var serverlessIssue: String? {
+        if shot.model == .h3, draft?.timedGuide != nil { return ShotAnchor.podOnly }
         guard shot.model == .ltx25 else { return nil }
         if let draft, draft.ltxKeyframeMode != .none || draft.routes.contains(where: { $0.method != .textOnly }) {
             return ServerlessRenderRoute.textOnly

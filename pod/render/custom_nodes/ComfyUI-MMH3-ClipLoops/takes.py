@@ -338,6 +338,22 @@ def reference_window_layouts(plan, seconds):
     return layouts, window_audio
 
 
+def check_anchor(frames, start, length, images, audio):
+    """The native node silently shortens off-grid images and overhanging sound."""
+    if start < 1 or length < 1 or start + length > frames:
+        raise ValueError("The approved anchor must fit inside the take.")
+    if images is None and audio is None:
+        raise ValueError("Connect the approved movement or sound.")
+    if images is not None and (
+        images.shape[0] != length or (length != 1 and length % FRAMES_PER_CYCLE != 5)
+    ):
+        raise ValueError("Use one frame or an approved 5 + 17k frame clip without truncation.")
+    if audio is not None:
+        rate = audio["sample_rate"]
+        if rate <= 0 or abs(audio["waveform"].shape[-1] - round(length * rate / FPS)) > 1:
+            raise ValueError("Use sound matching the approved anchor duration.")
+
+
 def take_condition(
     text_encoder,
     vae,
@@ -351,6 +367,9 @@ def take_condition(
     sections="",
     refpack=None,
     window_selection=None,
+    *,
+    anchor=None,
+    audio_vae=None,
 ):
     """One encoding per beat, combined into H3Forge's timeline conditioning, then each guide image anchored at its
     pixel frame. Every window sees every guide at its place in the take. With references or shared reference
@@ -427,6 +446,11 @@ def take_condition(
             )
     for frame, image in guides:
         positive = MiniMaxH3AddGuide.execute(positive, latent, frame, vae=vae, image=image)[0]
+    if anchor is not None:
+        start, _, images, audio = anchor
+        positive = MiniMaxH3AddGuide.execute(
+            positive, latent, start, vae=vae, audio_vae=audio_vae, image=images, audio=audio
+        )[0]
     if options.get("offload_text_encoder", False):
         mm.unload_model_and_clones(text_encoder.patcher)
     return positive, latent

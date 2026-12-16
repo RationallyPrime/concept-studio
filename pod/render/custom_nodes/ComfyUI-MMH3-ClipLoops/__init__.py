@@ -98,6 +98,7 @@ from .runs import (
 )
 from .takes import (
     DRAFT_FRAMES,
+    check_anchor,
     describe,
     encoded_prompt,
     forge_module,
@@ -1075,6 +1076,20 @@ class MMH3GenerateTakes:
                         )
                     },
                 ),
+                "anchor_images": ("IMAGE",),
+                "anchor_audio": ("AUDIO",),
+                "anchor_frame": (
+                    "INT",
+                    {"default": 0, "min": 0, "tooltip": "Zero-based start in this take."},
+                ),
+                "anchor_frames": (
+                    "INT",
+                    {
+                        "default": 0,
+                        "min": 0,
+                        "tooltip": "Approved span. Leave zero without a guide.",
+                    },
+                ),
             },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"},
         }
@@ -1150,6 +1165,10 @@ class MMH3GenerateTakes:
         prompt=None,
         extra_pnginfo=None,
         references=None,
+        anchor_images=None,
+        anchor_audio=None,
+        anchor_frame=0,
+        anchor_frames=0,
         **last_frames,
     ):
         notes = []
@@ -1189,6 +1208,11 @@ class MMH3GenerateTakes:
         covered = covering(manifest)
         if options.get("draft"):
             width, height = draft_canvas(width, height)
+        anchor = None
+        if anchor_images is not None or anchor_audio is not None or anchor_frames or anchor_frame:
+            if not options.get("take"):
+                raise ValueError("Use one take to anchor movement or sound.")
+            anchor = (anchor_frame, anchor_frames, anchor_images, anchor_audio)
         if options.get("take"):
             return self.generate_take(
                 run,
@@ -1216,6 +1240,7 @@ class MMH3GenerateTakes:
                 extra_pnginfo,
                 refs,
                 scene_end,
+                anchor,
             )
         if action == "reroll last":
             if not saved:
@@ -1516,6 +1541,7 @@ class MMH3GenerateTakes:
         extra_pnginfo,
         refs=None,
         scene_end=None,
+        interior=None,
     ):
         """The selected shots as the beats of one take, saved under the first beat's number."""
         specs, covered = shots["shots"], covering(manifest)
@@ -1545,6 +1571,10 @@ class MMH3GenerateTakes:
             + (1000 * number if options.get("seed_from_run") else 0)
         ) % 2**64
         plan = plan_take(frames, seconds, options["take"])
+        if interior is not None:
+            if plan["count"] > 1:
+                raise ValueError("Interior anchors need a single window.")
+            check_anchor(frames, *interior)
         layouts = window_layouts(plan) if "beat_layouts" in plan else None
         frozen = frozen_hand_overs(plan, options["take"], generation_steps(options))
         ends = seam_frames(plan)
@@ -1727,6 +1757,8 @@ class MMH3GenerateTakes:
             sections,
             refpack,
             selection,
+            anchor=interior,
+            audio_vae=audio_vae,
         )
         watch.lap("condition")
         latent = sample(windowed(take_model, plan), positive, latent, seed, options, frozen=frozen)

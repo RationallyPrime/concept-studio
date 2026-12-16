@@ -96,6 +96,65 @@ struct TakeExcerptTests {
         return Int(bytes[image.bytesPerRow * 64 + 64 * image.bitsPerPixel / 8 + 1])
     }
 
+    @Test func timedGuideFreezesAndReplaysTheApprovedPartOfTheKitchenTake() async throws {
+        defer { clean() }
+        var (project, sceneID, take) = try await take()
+        var scene = try project.createScene(named: "The same kitchen")
+        scene.shots[0].resize(frames: 209)
+        let shot = scene.shots[0]
+        let (video, movement) = try await project.extract(
+            .movement, from: take, sceneID: sceneID, frames: 4 ... 25, into: scratch
+        )
+        let (audio, sound) = try await project.extract(
+            .sound, from: take, sceneID: sceneID, frames: 4 ... 25, into: scratch
+        )
+        let picture = try project.saveExcerpt(video, movement, name: "Stir", role: .motion)
+        let noise = try project.saveExcerpt(audio, sound, name: "Spoon", role: .audio)
+        #expect(throws: StudioError.self) {
+            try project.timedGuide(shot: shot, start: 188, visual: picture.id, sound: nil)
+        }
+        #expect(throws: StudioError.self) { try ShotAnchor.check(start: 96, length: 23, motion: true, in: shot) }
+        for (visual, audible) in [(true, false), (false, true), (true, true)] {
+            var plan = ShotPlan(writtenShot: "The spoon strikes the cup.", fixedSeed: 78)
+            plan.timedGuide = try project.timedGuide(
+                shot: shot, start: 96, visual: visual ? picture.id : nil, sound: audible ? noise.id : nil
+            )
+            let frozen = try await project.freezeTake(
+                scene: scene, shot: shot, plan: plan, catalog: .bundled()
+            ) { _ in throw CancellationError() }
+            #expect(frozen.request.expectedFrameCount == 209)
+            #expect(frozen.inputs.map(\.digest) == [
+                visual ? picture.clip?.sha256 : nil,
+                audible ? noise.clip?.sha256 : nil,
+            ].compactMap { $0 })
+            let copy = try project.replay(frozen)
+            #expect(copy.inputs == frozen.inputs)
+            #expect(throws: StudioError.self) { try copy.serverlessVariant }
+            try checkAnchorSupport(copy)
+            let graph = H3CockpitGraph.Draft(copy.request.graph)
+            #expect(graph.input("71", "anchor_frame") == .int(96))
+            #expect(graph.input("71", "anchor_frames") == .int(22))
+            #expect((graph.input("71", "anchor_images") != nil) == visual)
+            #expect((graph.input("71", "anchor_audio") != nil) == audible)
+        }
+    }
+
+    private func checkAnchorSupport(_ take: TakeRecord) throws {
+        var info = JSONObject()
+        for (id, entry) in take.request.graph.pairs where id == "71" || id.hasPrefix("anchor-") {
+            let node = try #require(entry.objectValue)
+            let kind = try #require(node["class_type"]?.stringValue)
+            var fields = JSONObject()
+            for key in try #require(node["inputs"]?.objectValue).keys {
+                fields[key] = .array([.string("STRING")])
+            }
+            info[kind] = .object(["input": .object(["optional": .object(fields)])])
+        }
+        try ProductionGraphCapabilities.validate(take, info: info)
+        info["MMH3GenerateTakes"] = .object(["input": .object([:])])
+        #expect(throws: StudioError.self) { try ProductionGraphCapabilities.validate(take, info: info) }
+    }
+
     @Test func aStillMovementAndSoundKeepTheExactFramesAndReopenAsSeparateAssets() async throws {
         defer { clean() }
         var (project, sceneID, take) = try await take()
