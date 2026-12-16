@@ -51,6 +51,7 @@ struct ServerlessMovie {
         let movie: RunFile
         let latent: RunFile?
         let parts: [String: Parts]
+        let warning: String?
     }
 
     /// A crash can leave all chunks and their final manifest on disk before the empty
@@ -70,6 +71,7 @@ struct ServerlessMovie {
         var parts: [String: Parts] = [:]
         var counts: [String: Int] = [:]
         var files: [RunFile]?
+        var warning: String?
         for page in pages {
             try Task.checkCancellation()
             for (offset, item) in try read(page).enumerated() {
@@ -77,6 +79,7 @@ struct ServerlessMovie {
                 if let manifest = object["files"] {
                     guard files == nil, let listed = manifest.arrayValue, listed.count == (retainLatent ? 2 : 1)
                     else { throw StudioError.message("The worker did not list the requested take files.") }
+                    warning = object["warning"]?.stringValue
                     files = try listed.map { entry in
                         guard let row = entry.objectValue, let path = row["path"]?.stringValue,
                               !path.contains("/"), !path.contains("\\"),
@@ -107,7 +110,7 @@ struct ServerlessMovie {
               files.allSatisfy({ counts[$0.path] != nil && counts[$0.path] == parts[$0.path]?.count }) else {
             return nil
         }
-        return Contents(movie: movie, latent: latent, parts: parts)
+        return Contents(movie: movie, latent: latent, parts: parts, warning: warning)
     }
 
     /// Build each file in chunk order even when pages arrive out of order or share a chunk number.
@@ -157,7 +160,11 @@ struct ServerlessMovie {
         }
     }
 
-    func collect(_ take: TakeRecord, in project: ProductionProject, output: URL) async throws -> [TakeOutput] {
+    func collect(
+        _ take: TakeRecord,
+        in project: ProductionProject,
+        output: URL
+    ) async throws -> (outputs: [TakeOutput], warning: String?) {
         let stage = output.appendingPathComponent("." + UUID().uuidString)
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: stage) }
@@ -167,7 +174,18 @@ struct ServerlessMovie {
             try assemble(to: movie, latent: latent)
         }.value
         let media = try await TakeMedia.measure(movie)
-        guard take.accepts(media) else { throw StudioError.message("The returned movie has the wrong timing.") }
+        guard take.accepts(media) else {
+            guard take.request.renderModel == .ltx25 else {
+                throw StudioError.message("The returned movie has the wrong timing.")
+            }
+            // Verified bytes can be useful even when the movie cannot be put on the edit clock.
+            let saved = output.appendingPathComponent("unmatched-\(files.movie.sha256).mp4")
+            if !FileManager.default.fileExists(atPath: saved.path) {
+                try FileManager.default.moveItem(at: movie, to: saved)
+            }
+            let path = try ComputeJobRequest.relative(saved, within: project.directory)
+            throw StudioError.message("The LTX picture or sound did not match. Saved for inspection at \(path).")
+        }
         // Verify both files and any interrupted delivery before publishing either one.
         var items = [(files.movie, movie)]
         if let file = files.latent, let latent { items.append((file, latent)) }
@@ -191,6 +209,6 @@ struct ServerlessMovie {
         for (source, url) in pending.reversed() {
             try FileManager.default.moveItem(at: source, to: url)
         }
-        return outputs
+        return (outputs, files.warning)
     }
 }

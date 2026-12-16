@@ -141,6 +141,8 @@ struct ShotReveal {
         // The temporary marks bump the trial scene's revision. Freeze the validated original words for both.
         copy.writtenShot = plan.shotText(for: original.shot)
         copy.fixedSeed = seed
+        // The entrance is measured on the first visible pose pixel.
+        copy.blockingGuide = .pose
         copy.branches.insert(.controlVideo)
         return copy
     }

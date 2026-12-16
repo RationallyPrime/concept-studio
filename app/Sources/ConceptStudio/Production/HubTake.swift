@@ -2,6 +2,29 @@ import ConceptCore
 import Foundation
 
 extension TakeRecord {
+    /// Rebuild from the frozen facts so a different graph cannot incur a charge on the text worker.
+    func ltxTextPayload() throws -> JSONObject {
+        guard request.renderModel == .ltx25, request.recipeID == .clip, !isServerlessPost,
+              request.branches.isEmpty, inputs.isEmpty, request.routes.allSatisfy({ $0.method == .textOnly }),
+              execution.retainLatent != true, request.batchCount == 1, request.seed >= 0,
+              !request.reviewedPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let canvas = ShotFrame.resolution(for: request), max(canvas.width, canvas.height) <= 6208 else {
+            throw StudioError.message(ServerlessRenderRoute.textOnly)
+        }
+        let route = ServerlessRenderRoute.ltx25
+        guard execution.modelRevisions?[route.repo] == route.revision else {
+            throw StudioError.message("The LTX model revision changed. Prepare this shot again.")
+        }
+        let expected = try LTXClip.graph(
+            id: id, prompt: request.reviewedPrompt, seed: request.seed, frames: request.expectedFrameCount,
+            canvas: canvas, inputs: []
+        )
+        guard request.graph == expected else {
+            throw StudioError.message("The frozen LTX recipe changed. Prepare this shot again.")
+        }
+        return ["graph": .object(request.graph), "assets": .object([:])]
+    }
+
     var requiredRefPackDigests: Set<String> {
         var result = Set<String>()
         for input in inputs where input.socket != nil && input.role == "refpack" {
