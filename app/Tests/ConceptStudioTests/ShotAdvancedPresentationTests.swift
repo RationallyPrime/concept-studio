@@ -57,6 +57,7 @@ extension ShotStepNavigationTests {
             }
             if step == .setup {
                 try await controls.requireText(advanced ? "FETA" : "Saved speed")
+                #expect(controls.containsText("Attention and precision") == advanced)
                 if !advanced { #expect(!controls.containsText("FETA weight")) }
                 let saved = try project.plan(sceneID: scene.id, shot: shot)
                 #expect(saved == plan)
