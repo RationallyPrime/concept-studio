@@ -32,7 +32,8 @@ struct WarmCheckpointComparisonTests {
         publishedRepo: String? = nil,
         serveOnPod: Bool = true,
         saveLocally: Bool = false,
-        trainingActive: Bool = false
+        trainingActive: Bool = false,
+        gpuMemoryMiB: Int = 81920
     ) async throws -> FixtureEnv {
         let (preferences, suite) = try temporaryPreferences()
         let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -50,6 +51,7 @@ struct WarmCheckpointComparisonTests {
         workspace.runID = "run-warm"
         workspace.trainingState = trainingActive ? "running" : "exited"
         workspace.hubToken = "" // No Hub account / no compulsory upload.
+        await agent.setGPUMemoryMiB(gpuMemoryMiB)
         workspace.agent = agent
         await workspace.updateServiceState(agent.services())
 
@@ -147,6 +149,56 @@ struct WarmCheckpointComparisonTests {
         #expect(env.workspace.pod?.id == "warm-1")
         #expect(env.workspace.generation?.volumeID == "pod:warm-1")
         #expect(env.workspace.activeWarmComparison(for: env.row)?.runID == env.workspace.generation?.runID)
+    }
+
+    @MainActor @Test
+    func h3VideoKeptCheckpointComparesWithRealFrameCountOnWarmPod() async throws {
+        // MiniMax H3 video requires a 96 GB GPU and uses the 4n+1 / 5+17k frame law (default 39 frames @ 24 fps).
+        let env = try await makeFixture(
+            baseModel: GPUWorkspace.h3BaseModel, serveOnPod: true, saveLocally: false, gpuMemoryMiB: 98304
+        )
+        defer { env.cleanup() }
+
+        let run = try #require(env.workspace.monitoredRun)
+        #expect(run.supportsGeneration(in: env.workspace.modelTable))
+        #expect(run.generatesVideo(in: env.workspace.modelTable))
+        #expect(run.defaultGenerationFrames(in: env.workspace.modelTable) == 39)
+
+        // Reject invalid H3 frame count before dispatching to the pod.
+        await #expect(throws: Error.self) {
+            try await env.workspace.startWarmCheckpointComparison(
+                row: env.row, prompts: ["NORA7 walks into frame"], seeds: [42], videoFrames: 12
+            )
+        }
+        #expect(await env.agent.starts.isEmpty)
+
+        // Real 39-frame MiniMax H3 video comparison runs directly on the warm pod without Hub upload.
+        try await env.workspace.startWarmCheckpointComparison(
+            row: env.row, prompts: ["NORA7 walks into frame"], seeds: [42], videoFrames: 39
+        )
+        let start = try #require(await env.agent.starts.last)
+        #expect(start.service == "generate-aitoolkit")
+        #expect(start.params["source_run_id"]?.stringValue == "run-warm")
+        #expect(start.params["checkpoint"]?.stringValue == "_kept/run-warm_000000500.safetensors")
+        #expect(start.params["num_frames"]?.intValue == 39)
+        #expect(start.params["frame_rate"]?.doubleValue == 24.0)
+        #expect(start.params["inference_steps"]?.intValue == 28)
+        #expect(start.params["guidance_scale"]?.doubleValue == 1.0)
+        #expect(start.params["source"] == nil)
+        #expect(start.params["hf_token"] == nil)
+        #expect(await env.agent.uploads.isEmpty)
+
+        // Under-sized 80 GB pod is refused before starting H3 generation.
+        let smallPodEnv = try await makeFixture(
+            baseModel: GPUWorkspace.h3BaseModel, serveOnPod: true, saveLocally: false, gpuMemoryMiB: 81920
+        )
+        defer { smallPodEnv.cleanup() }
+        await #expect(throws: Error.self) {
+            try await smallPodEnv.workspace.startWarmCheckpointComparison(
+                row: smallPodEnv.row, prompts: ["NORA7 walks into frame"], seeds: [42], videoFrames: 39
+            )
+        }
+        #expect(await smallPodEnv.agent.starts.isEmpty)
     }
 
     @MainActor @Test

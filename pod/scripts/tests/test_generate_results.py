@@ -733,9 +733,7 @@ def test_h3_image_stays_unconnected_in_model_table_and_arch_generate_strips_trai
     monkeypatch.setattr(generation, "bind_h3_network", lambda *args: None)
 
     rows = generation.pairs({"prompts": ["NORA7 portrait"], "seeds": [42]}, "aitoolkit")
-    generation.arch_generate(
-        {"base_model": "Comfy-Org/MiniMax-H3-Image"}, ckpt, request, rows, out
-    )
+    generation.arch_generate({"base_model": "Comfy-Org/MiniMax-H3-Image"}, ckpt, request, rows, out)
     assert len(captured_models) == 1
     assert "assistant_lora_path" not in captured_models[0]
     assert "inference_lora_path" not in captured_models[0]

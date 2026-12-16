@@ -67,8 +67,14 @@ actor HistoryAgent: PodAgent {
         loseStartReply = true
     }
 
+    var gpuMemoryMiB = 81920
+
+    func setGPUMemoryMiB(_ mib: Int) {
+        gpuMemoryMiB = mib
+    }
+
     func gpus() -> [AgentGPU] {
-        (0 ... 1).map { .init(index: $0, name: "Synthetic 80 GB GPU", memoryTotalMiB: 81920) }
+        (0 ... 1).map { .init(index: $0, name: "Synthetic GPU", memoryTotalMiB: gpuMemoryMiB) }
     }
 
     func upload(name: String, fileName: String, from file: URL, size: Int64) throws {
