@@ -172,6 +172,41 @@ struct SceneBoardsTests {
         #expect(wanted(45) == nil)
     }
 
+    /// The scene can change again before its drawing starts, or while a frame of the old one is being drawn.
+    @Test(.enabled(if: ShotFrameRenderer.isAvailable), arguments: [false, true])
+    func aChangedSceneIsDrawnFromItsNewestVersion(started: Bool) async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let catalog = try ContentCatalog.bundled()
+        let old = try project.createScene(named: "Hall")
+        var new = old
+        new.shots[0].camera.marks[0].tilt += 20
+        var expected: [CGImage] = []
+        for scene in [old, new] {
+            await StoryboardFrames.drawKeys(
+                scene, shot: scene.shots[0], frames: [5], catalog: catalog, plateFolder: nil
+            ) { if let image = $1 { expected.append(image) } }
+        }
+        try #require(expected.count == 2 && pixels(expected[0]) != pixels(expected[1]))
+
+        let playback = SceneBoardPlayback(), placement = UUID()
+        func show(_ scene: PrevisScene, revision: Int) {
+            let shot = scene.shots[0]
+            playback.show(.init(placement: placement, shot: shot.id, sceneRevision: revision, index: 5)) { _ in
+                (try? ShotFrameRenderer()).flatMap {
+                    StoryboardFrames.Drawer(scene, shot: shot, catalog: catalog, plates: nil, renderer: $0)
+                }
+            }
+        }
+        show(old, revision: 1)
+        if started { await Task.yield() }
+        show(new, revision: 2)
+        await playback.settle()
+        #expect(playback.shown?.frame.sceneRevision == 2)
+        #expect(try pixels(#require(playback.shown).image) == pixels(expected[1]))
+    }
+
     @Test func openingAPlacementGoesToItsStagingAtTheFrameOnScreenOrToItsTakes() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

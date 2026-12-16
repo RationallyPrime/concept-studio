@@ -25,22 +25,25 @@ final class SceneBoardPlayback {
 
     private(set) var shown: (frame: Frame, image: CGImage)?
     @ObservationIgnored private var wanted: Frame?
+    /// Makes the drawer for the frame wanted now. Kept with it, so a changed scene is never drawn by an older one.
+    @ObservationIgnored private var makeDrawer: ((ShotID) -> StoryboardFrames.Drawer?)?
     @ObservationIgnored private var drawing: Task<Void, Never>?
     @ObservationIgnored private var drawer: (shot: ShotID, sceneRevision: Int, draws: StoryboardFrames.Drawer?)?
 
     /// The frame to show, or nil when a take or a still is on screen.
-    func show(_ frame: Frame?, making drawer: @escaping @MainActor (ShotID) -> StoryboardFrames.Drawer?) {
+    func show(_ frame: Frame?, making makeDrawer: @escaping @MainActor (ShotID) -> StoryboardFrames.Drawer?) {
         wanted = frame
+        self.makeDrawer = makeDrawer
         if shown?.frame.placement != frame?.placement || shown?.frame.sceneRevision != frame?.sceneRevision {
             shown = nil
         }
         guard frame != nil, drawing == nil else { return }
         drawing = Task {
             while let next = wanted, next != shown?.frame {
-                if self.drawer?.shot != next.shot || self.drawer?.sceneRevision != next.sceneRevision {
-                    self.drawer = (next.shot, next.sceneRevision, drawer(next.shot))
+                if drawer?.shot != next.shot || drawer?.sceneRevision != next.sceneRevision {
+                    drawer = (next.shot, next.sceneRevision, self.makeDrawer?(next.shot))
                 }
-                let image = await self.drawer?.draws?.image(next.index)
+                let image = await drawer?.draws?.image(next.index)
                 // The playhead can leave the shot while its frame is drawn.
                 guard wanted?.placement == next.placement, wanted?.sceneRevision == next.sceneRevision else { continue }
                 guard let image else { break }
