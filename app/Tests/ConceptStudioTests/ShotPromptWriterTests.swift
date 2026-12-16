@@ -10,24 +10,36 @@ actor ShotPromptModelStub: ModelClient {
     let prompts: [String]?
     let opening: String
     let wait: Duration
+    let isLTX: Bool
     private(set) var scene: String?
 
-    init(_ prompts: [String]?, opening: String = "Live-action, cinematic,", wait: Duration = .zero) {
+    init(
+        _ prompts: [String]?,
+        opening: String = "Live-action, cinematic,",
+        wait: Duration = .zero,
+        isLTX: Bool = false
+    ) {
         self.prompts = prompts
         self.opening = opening
         self.wait = wait
+        self.isLTX = isLTX
     }
 
     func request(
         instructions: String, messages: [ChatMessage], output: OutputRequest, settings: RequestSettings,
         onPartialText: (@Sendable (String) async -> Void)?
     ) async throws -> ModelReply {
-        #expect(instructions.contains("integrated_multimodal_description:"))
-        #expect(instructions.contains("Repeat the previous beat's closing sentence word for word"))
-        #expect(instructions.contains("Let the references establish appearance"))
-        #expect(instructions.contains("emit only the corresponding native labels"))
-        #expect(instructions.contains("Name the place by its label"))
-        #expect(output.name == "ShotPrompts")
+        if isLTX {
+            #expect(instructions == (try? LTXPromptSkill.instructions()))
+            #expect(output.name == "LTXShotPrompt")
+        } else {
+            #expect(instructions.contains("integrated_multimodal_description:"))
+            #expect(instructions.contains("Repeat the previous beat's closing sentence word for word"))
+            #expect(instructions.contains("Let the references establish appearance"))
+            #expect(instructions.contains("emit only the corresponding native labels"))
+            #expect(instructions.contains("Name the place by its label"))
+            #expect(output.name == "ShotPrompts")
+        }
         if case let .text(text) = messages.first?.content.first { scene = text }
         if wait > .zero { try await Task.sleep(for: wait) }
         guard let prompts else { throw URLError(.notConnectedToInternet) }
@@ -205,6 +217,22 @@ struct ShotPromptModelSettingsTests {
                 #expect(now.duration(to: deadline) >= .seconds(60))
                 #expect(ContinuousClock.now.duration(to: deadline) <= .seconds(60))
             })
+        }
+        var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
+        scene.shots[0].setRenderModel(.ltx25)
+        let ltxFacts = try ShotPromptCompiler.facts(
+            scene: scene, shotID: scene.shots[0].id, catalog: .bundled()
+        )
+        let ltxModel = ShotPromptModelStub(nil, wait: .seconds(120), isLTX: true)
+        await #expect(throws: ShotPromptWriter.Failure.timedOut) {
+            try await ShotPromptWriter.writeLTX(
+                ltxFacts,
+                using: { .init(client: ltxModel) },
+                waitForDeadline: { deadline in
+                    #expect(now.duration(to: deadline) >= .seconds(60))
+                    #expect(ContinuousClock.now.duration(to: deadline) <= .seconds(60))
+                }
+            )
         }
     }
 

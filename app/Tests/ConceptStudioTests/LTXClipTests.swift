@@ -71,9 +71,11 @@ struct LTXClipTests {
         #expect(opened.scenes.first { $0.name == "Before" }?.shots.first?.model == .h3)
         let shot = try #require(opened.scenes.first { $0.id == scene.id }?.shots.first)
         #expect(shot.model == .ltx25 && shot.frameCount == 121)
-        var plan = ShotPlan(writtenShot: "The cube slides across the table.")
-        plan.controls["35.soundscape"] = .string("A single knock.")
-        plan.controls["35.music"] = .string("A piano plays.")
+        let manual = "A matte blue cube slides across the pale tabletop and stops with a single knock "
+            + "as a quiet piano plays."
+        var plan = ShotPlan(writtenShot: manual)
+        plan.controls["35.soundscape"] = .string("Ignored H3 node 35 soundscape.")
+        plan.controls["35.music"] = .string("Ignored H3 node 35 music.")
         plan.routes = [opened.defaultRoute(for: asset.slug, model: shot.model)]
         let take = try await opened.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
             throw CancellationError()
@@ -81,8 +83,12 @@ struct LTXClipTests {
         #expect(take.request.renderModel == .ltx25)
         #expect(throws: StudioError.self) { try take.serverlessVariant }
         #expect(take.request.recipeID == .clip)
-        #expect(take.request.reviewedPrompt.contains("A matte blue cube. A single knock. A piano plays."))
-        #expect(take.request.controls["prompt.text"] == .string(take.request.reviewedPrompt))
+        #expect(take.request.reviewedPrompt == manual)
+        #expect(take.request.beats.map(\.text) == [manual])
+        #expect(take.request.controls["prompt.text"] == .string(manual))
+        #expect(!take.request.reviewedPrompt.contains("Photorealistic live-action"))
+        #expect(!take.request.reviewedPrompt.contains("Ignored H3 node 35"))
+        #expect(!take.request.reviewedPrompt.contains("Cube. A matte blue cube."))
         #expect(take.execution.modelRevisions?["Lightricks/LTX-2.5"]?.count == 40)
         #expect(take.inputs.isEmpty)
         let copy = try project.replay(take)
@@ -223,5 +229,328 @@ extension LTXClipTests {
                 operation: .span, frames: 0 ..< 8, change: "Hold still."
             )
         }
+    }
+
+    private struct PairedKeyTwoPersonFixture {
+        let project: ProductionProject
+        let scene: PrevisScene
+        let shot: Shot
+        let womanID: EntityID
+        let manID: EntityID
+        let spokenLine: String
+    }
+
+    private func makePairedKeyTwoPersonFixture(at root: URL) throws -> PairedKeyTwoPersonFixture {
+        var project = try ProductionProject.create(at: root)
+        try project.saveDefaultRenderModel(.ltx25)
+        let elenaImage = root.appendingPathComponent("elena-ref.png")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: elenaImage)
+        var elena = ProductionAsset(assetID: UUID(), slug: "elena", name: "Elena", role: .character)
+        elena.description = "Woman in her thirties with dark braided hair."
+        elena.pictures = [ProductionPicture(id: UUID(), name: "elena-ref", original: "elena-ref.png")]
+        var marcus = ProductionAsset(assetID: UUID(), slug: "marcus", name: "Marcus", role: .character)
+        marcus.description = "Tall man with weathered hands and a charcoal linen shirt."
+        var coat = ProductionAsset(assetID: UUID(), slug: "red-coat", name: "Red Wool Coat", role: .outfit)
+        coat.description = "Knee-length red wool coat with brass buttons."
+        try project.saveAssets([elena, marcus, coat])
+
+        let created = try project.createScene(named: "Kitchen F06")
+        let baseDoc = ShotsSamples.twoPersonWalk(small: true)
+        var scene = try #require(baseDoc.scenes.first)
+        scene.id = created.id
+        scene.name = created.name
+        let womanIndex = try #require(scene.entities.firstIndex { $0.assetID == "person.woman" })
+        let manIndex = try #require(scene.entities.firstIndex { $0.assetID == "person.man" })
+        scene.entities[womanIndex].referenceAssetSlug = "elena"
+        scene.entities[manIndex].referenceAssetSlug = "marcus"
+        let womanID = scene.entities[womanIndex].id
+        let manID = scene.entities[manIndex].id
+
+        var shot = scene.shots[0]
+        shot.setRenderModel(.ltx25)
+        shot.frameCount = 121
+        shot.notes.description = "A quiet stone kitchen at dusk beside an oak table."
+        shot.notes.sound = "Soft footsteps on flagstones and a distant wall clock."
+        shot.notes.music = "Low solitary cello."
+        let spokenLine = "Bíddu aðeins. Ég kem strax."
+        shot.dialogue = [DialogueLine(id: "d-elena", speakerID: womanID, startFrame: 24, text: spokenLine)]
+        scene.shots = [shot]
+        try ShotsDocumentFile.save(
+            ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
+            to: project.shotsURL(for: scene.id)
+        )
+        try project.reloadScenes()
+
+        var plan = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
+        plan.setSource(.blockout, for: .first)
+        plan.setSource(.blockout, for: .last)
+        plan.routes = [
+            ShotRoute(slug: "elena", method: .textOnly),
+            ShotRoute(slug: "marcus", method: .textOnly),
+            ShotRoute(slug: "red-coat", method: .textOnly),
+        ]
+        plan.assignOutfit("red-coat", to: "elena", assets: project.assets)
+        plan.controls["35.style"] = .string("Photorealistic live-action, cinematic")
+        plan.controls["35.soundscape"] = .string("Distant rain tapping the windowpanes.")
+        plan.controls["35.music"] = .string("Faint strings swell at the close.")
+        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        return PairedKeyTwoPersonFixture(
+            project: project, scene: scene, shot: shot, womanID: womanID, manID: manID, spokenLine: spokenLine
+        )
+    }
+
+    private func decodeCapturedLTXFacts(from requests: [URLRequest], expectedSkill: String) throws -> [PromptFacts] {
+        try requests.map { request in
+            let bodyData = try #require(request.httpBody)
+            let bodyText = try #require(String(data: bodyData, encoding: .utf8))
+            #expect(!bodyText.contains("input_image"))
+            #expect(!bodyText.contains("image_url"))
+            #expect(!bodyText.contains("elena-ref.png"))
+            let json = try JSONValue(parsing: bodyData)
+            #expect(json.objectValue?["instructions"]?.stringValue == expectedSkill)
+            let inputItems = try #require(json.objectValue?["input"]?.arrayValue)
+            let userTexts = inputItems.flatMap { item -> [String] in
+                (item.objectValue?["content"]?.arrayValue ?? []).compactMap { part in
+                    part.objectValue?["text"]?.stringValue
+                }
+            }
+            let combinedUser = userTexts.joined(separator: "\n")
+            let start = try #require(combinedUser.range(of: "Its facts:\n\n")?.upperBound)
+            return try JSONDecoder().decode(PromptFacts.self, from: Data(combinedUser[start...].utf8))
+        }
+    }
+
+    @Test func ltxPairedKeyTwoPersonQuotedSpeechSurvivesReviewFreezeReopenAndReplayByteForByte() async throws {
+        let root = temporaryTestDirectory("ltx-f06-e2e")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = IsolatedDefaults()
+        defer { defaults.remove() }
+        let f = try makePairedKeyTwoPersonFixture(at: root)
+
+        let recordedProse = "In warm interior lighting across a quiet stone kitchen at dusk, Elena, a woman in her "
+            + "thirties with dark braided hair wearing a knee-length red wool coat with brass buttons, slows beside an "
+            + "oak table across from Marcus, a tall man with weathered hands in a charcoal linen shirt. The camera "
+            + "pushes in gently as Elena pauses and says, \"\(f.spokenLine)\" Soft footsteps on flagstones and a "
+            + "distant wall clock blend with a low solitary cello as both settle into the closing frame."
+        let replyJSON = try String(bytes: JSONEncoder().encode(["prompt": recordedProse]), encoding: .utf8) ?? "{}"
+        let transport = LTXRecordingTransport([
+            LTXRecordingTransport.openAIReply(replyJSON),
+            LTXRecordingTransport.openAIReply(replyJSON),
+        ])
+
+        let session = makeTestSession(
+            preferences: defaults.defaults,
+            secrets: MemorySecretStore(["openai": "ltx-fixture-key"])
+        )
+        session.endpointKind = ""
+        session.modelName = ""
+        session.shotPromptProvider = "openai"
+        session.shotPromptModel = "gpt-5.2"
+        session.production = f.project
+        let store = try ShotsStore(
+            catalog: .bundled(),
+            document: ShotsDocument(version: ShotsDocument.currentVersion, scenes: [f.scene]),
+            saveURL: f.project.shotsURL(for: f.scene.id)
+        )
+        session.sceneShots = store
+
+        // 1. Inspector writes using the shared bundled skill and production LTX facts.
+        #expect(await ShotsShotInspector.writePrompt(store: store, session: session, transport: transport))
+        #expect(store.currentShot?.prompt?.text == recordedProse)
+        #expect(store.currentShot?.prompt?.sections.isEmpty == true)
+
+        // 2. Production Setup writes using the exact same bundled skill and LTX facts.
+        let catalog = try ContentCatalog.bundled()
+        var editablePlan = try f.project.plan(sceneID: f.scene.id, shot: f.shot, scene: f.scene)
+        #expect(await ShotSetupStep.writeLTXPrompt(
+            project: f.project, scene: f.scene, shot: f.shot, plan: &editablePlan,
+            catalog: catalog, session: session, transport: transport,
+            waitForDeadline: ShotPromptWriter.neverExpires,
+            persist: { try f.project.savePlan($0, sceneID: f.scene.id, shotID: f.shot.id) }
+        ))
+        #expect(editablePlan.writtenShot == recordedProse)
+
+        let requests = await transport.requests
+        #expect(requests.count == 2)
+        let decodedPayloads = try decodeCapturedLTXFacts(from: requests, expectedSkill: LTXPromptSkill.instructions())
+        #expect(decodedPayloads[0] == decodedPayloads[1])
+        let facts = decodedPayloads[0]
+        #expect(facts.renderModel == .ltx25 && facts.keys == .firstAndLast)
+        #expect(facts.pictureTimes == [0, f.shot.duration] && facts.frameCount == 121)
+        #expect(!facts.cameraLegs.isEmpty && facts.references.isEmpty)
+        #expect(facts.cast?.map(\.name) == ["Elena", "Marcus", "Red Wool Coat"])
+        #expect(facts.cast?.first(where: { $0.slug == "elena" })?.entityIDs == [f.womanID])
+        #expect(facts.cast?.first(where: { $0.slug == "marcus" })?.entityIDs == [f.manID])
+        #expect(facts.cast?.first(where: { $0.slug == "red-coat" })?.wornBy == "Elena")
+        #expect(facts.dialogue == [.init(startFrame: 24, speaker: "Elena", text: f.spokenLine)])
+        #expect(facts.style == "Photorealistic live-action, cinematic")
+        #expect(
+            facts.sound == "Soft footsteps on flagstones and a distant wall clock.\n"
+                + "Distant rain tapping the windowpanes."
+        )
+        #expect(facts.music == "Low solitary cello.\nFaint strings swell at the close.")
+
+        // 3. Reopen, freeze with paired Blockout keys, save, reopen, and replay byte-for-byte.
+        try await verifyPairedKeyFreezeReopenReplay(at: root, fixture: f, expectedPrompt: recordedProse)
+    }
+
+    private func verifyPairedKeyFreezeReopenReplay(
+        at root: URL,
+        fixture f: PairedKeyTwoPersonFixture,
+        expectedPrompt: String
+    ) async throws {
+        let reopenedBeforeFreeze = try ProductionProject.open(at: root)
+        let reopenedScene = try #require(reopenedBeforeFreeze.scenes.first { $0.id == f.scene.id })
+        let reopenedShot = try #require(reopenedScene.shots.first { $0.id == f.shot.id })
+        let reopenedPlan = try reopenedBeforeFreeze.plan(
+            sceneID: f.scene.id, shot: reopenedShot, scene: reopenedScene
+        )
+        #expect(reopenedPlan.writtenShot == expectedPrompt)
+
+        let frozen = try await reopenedBeforeFreeze.freezeTake(
+            scene: reopenedScene, shot: reopenedShot, plan: reopenedPlan, catalog: .bundled()
+        ) { _ in throw CancellationError() }
+        #expect(frozen.request.reviewedPrompt == expectedPrompt)
+        #expect(frozen.request.beats.map(\.text) == [expectedPrompt])
+        #expect(frozen.request.controls["prompt.text"] == .string(expectedPrompt))
+        #expect(frozen.inputs.contains { $0.role == "startFrame" })
+        #expect(frozen.inputs.contains { $0.role == "endFrame" })
+        #expect(ShotPromptCompiler.nativeTags(in: frozen.request.reviewedPrompt).isEmpty)
+        #expect(ShotPromptCompiler.aliasTags(in: frozen.request.reviewedPrompt).isEmpty)
+        #expect(!frozen.request.reviewedPrompt.contains("Distant rain tapping"))
+        #expect(!frozen.request.reviewedPrompt.contains("Faint strings swell"))
+        #expect(!frozen.request.reviewedPrompt.contains("Photorealistic live-action"))
+
+        try reopenedBeforeFreeze.saveTake(frozen, sceneID: f.scene.id)
+        let reopenedAfterFreeze = try ProductionProject.open(at: root)
+        let persistedTake = try #require(reopenedAfterFreeze.takes(sceneID: f.scene.id, shotID: f.shot.id).first)
+        #expect(persistedTake.request.reviewedPrompt == expectedPrompt)
+        #expect(persistedTake.request.controls["prompt.text"] == .string(expectedPrompt))
+
+        let replayed = try reopenedAfterFreeze.replay(persistedTake)
+        #expect(replayed.request.reviewedPrompt == expectedPrompt)
+        #expect(replayed.request.controls["prompt.text"] == .string(expectedPrompt))
+        #expect(replayed.request.beats.map(\.text) == [expectedPrompt])
+    }
+
+    @Test func ltxUnavailableProviderMalformedReplyAndH3TagsPreservePriorPromptAndBlockFreeze() async throws {
+        let root = temporaryTestDirectory("ltx-f06-errors")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = IsolatedDefaults()
+        defer { defaults.remove() }
+        var project = try ProductionProject.create(at: root)
+        try project.saveDefaultRenderModel(.ltx25)
+        var scene = try project.createScene(named: "Fallback")
+        let priorPrompt = "Existing director-approved LTX passage."
+        scene.shots[0].prompt = ShotPrompt(
+            sections: [],
+            text: priorPrompt,
+            sceneRevision: scene.revision,
+            writtenBy: "user"
+        )
+        try ShotsDocumentFile.save(
+            ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
+            to: project.shotsURL(for: scene.id)
+        )
+        try project.reloadScenes()
+        let shot = scene.shots[0]
+
+        let session = makeTestSession(
+            preferences: defaults.defaults,
+            secrets: MemorySecretStore(["openai": "ltx-fixture-key"])
+        )
+        session.shotPromptProvider = "openai"
+        session.shotPromptModel = "gpt-5.2"
+        session.production = project
+        let catalog = try ContentCatalog.bundled()
+        let store = ShotsStore(
+            catalog: catalog,
+            document: ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
+            saveURL: project.shotsURL(for: scene.id)
+        )
+        session.sceneShots = store
+        var inspectorError: String?
+        store.onError = { inspectorError = $0 }
+
+        var plan = ShotPlan(writtenShot: priorPrompt)
+        let offline = LTXRecordingTransport([], failure: URLError(.notConnectedToInternet))
+        #expect(await !ShotsShotInspector.writePrompt(store: store, session: session, transport: offline))
+        #expect(store.currentShot?.prompt?.text == priorPrompt)
+        #expect(inspectorError != nil)
+
+        session.errorMessage = nil
+        #expect(await !ShotSetupStep.writeLTXPrompt(
+            project: project, scene: scene, shot: shot, plan: &plan,
+            catalog: catalog, session: session, transport: offline,
+            waitForDeadline: ShotPromptWriter.neverExpires
+        ))
+        #expect(plan.writtenShot == priorPrompt)
+        #expect(session.errorMessage != nil)
+
+        // Malformed H3-tagged reply leaves both Inspector and Production prompts untouched.
+        let badJSON = #"{"prompt":"[Shot 1] <Subject 1> crosses the hall."}"#
+        let malformed = LTXRecordingTransport([
+            LTXRecordingTransport.openAIReply(badJSON),
+            LTXRecordingTransport.openAIReply(badJSON),
+            LTXRecordingTransport.openAIReply(badJSON),
+            LTXRecordingTransport.openAIReply(badJSON),
+        ])
+        #expect(await !ShotsShotInspector.writePrompt(store: store, session: session, transport: malformed))
+        #expect(store.currentShot?.prompt?.text == priorPrompt)
+
+        session.errorMessage = nil
+        #expect(await !ShotSetupStep.writeLTXPrompt(
+            project: project, scene: scene, shot: shot, plan: &plan,
+            catalog: catalog, session: session, transport: malformed,
+            waitForDeadline: ShotPromptWriter.neverExpires
+        ))
+        #expect(plan.writtenShot == priorPrompt)
+        #expect(session.errorMessage != nil)
+
+        // Freezing an H3-formatted prompt on an LTX shot fails before graph construction.
+        for bad in [
+            "<Subject 1> crosses the room.",
+            "[Shot 1] A woman turns toward the door.",
+            "integrated_multimodal_description: A woman turns toward the door.",
+            "Elena says: <d>[English] Wait here.</d>",
+        ] {
+            let badPlan = ShotPlan(writtenShot: bad)
+            #expect(throws: StudioError.self) {
+                _ = try badPlan.ltxRequest(for: shot, id: UUID(), seed: 7, inputs: [])
+            }
+        }
+    }
+}
+
+private actor LTXRecordingTransport: HTTPStreamingTransport {
+    private(set) var requests: [URLRequest] = []
+    private var replies: [HTTPResponse]
+    private let failure: (any Error)?
+
+    init(_ replies: [HTTPResponse], failure: (any Error)? = nil) {
+        self.replies = replies
+        self.failure = failure
+    }
+
+    static func openAIReply(_ text: String) -> HTTPResponse {
+        let escaped = JSONValue.string(text).pythonDumps()
+        let body = #"{"status":"completed","output":[{"type":"message","role":"assistant","status":"completed","#
+            + #""content":[{"type":"output_text","text":\#(escaped)}]}]}"#
+        return HTTPResponse(status: 200, body: Data(body.utf8))
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        requests.append(request)
+        if let failure { throw failure }
+        guard !replies.isEmpty else { throw URLError(.badServerResponse) }
+        return replies.removeFirst()
+    }
+
+    func stream(_ request: URLRequest) async throws -> HTTPStreamResponse {
+        let reply = try await send(request)
+        return HTTPStreamResponse(status: reply.status, body: AsyncThrowingStream {
+            $0.yield(reply.body)
+            $0.finish()
+        })
     }
 }
