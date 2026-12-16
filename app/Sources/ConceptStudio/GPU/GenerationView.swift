@@ -90,11 +90,8 @@ struct GenerationView: View {
                 Button("Refresh checkpoints on saved storage", systemImage: "arrow.clockwise") {
                     Task { await workspace.refreshRunFiles(run.runID) }
                 }.disabled(workspace.isBusy || !workspace.hasRunningPod)
-                if !run.supportsGeneration {
-                    StudioNotice(
-                        "Generation supports \(workspace.modelTable.generationModelList). "
-                            + "This run uses \(run.baseModel)."
-                    )
+                if let reason = run.generationUnsupportedReason(in: workspace.modelTable) {
+                    StudioNotice(reason)
                 }
                 if run.generatesVideo {
                     Text("Both outputs use the selected frame count at \(run.generationFrameRate) fps "
@@ -195,16 +192,7 @@ struct GenerationView: View {
             }
         }.disabled(workspace.isBusy || !workspace.hasRunningPod)
         if let manifest = workspace.comparisonManifest(comparison) {
-            ForEach(manifest.pairs) { pair in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(pair.prompt).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    Text("Seed \(pair.seed)").font(.caption).monospacedDigit()
-                    HStack(alignment: .top, spacing: 16) {
-                        generatedMedia(pair.basePath, comparison: comparison, label: "Base model", prompt: pair.prompt)
-                        generatedMedia(pair.loraPath, comparison: comparison, label: "With LoRA", prompt: pair.prompt)
-                    }
-                }.padding(.vertical, 8)
-            }
+            ComparisonPairPrintsView(workspace: workspace, comparison: comparison, manifest: manifest)
         }
         if let folder = comparison.folder {
             Button("Reveal downloaded files", systemImage: "folder") {
@@ -212,11 +200,28 @@ struct GenerationView: View {
             }
         }
     }
+}
 
-    /// A generated output as a print, labelled in its margin, so base and trained read as a pair.
-    private func generatedMedia(
-        _ path: String, comparison: GeneratedComparison, label: String, prompt: String
-    ) -> some View {
+/// Matched base-model and LoRA output prints shared by Generation and the warm sample sheet.
+struct ComparisonPairPrintsView: View {
+    @Bindable var workspace: GPUWorkspace
+    let comparison: GeneratedComparison
+    let manifest: ComparisonManifest
+
+    var body: some View {
+        ForEach(manifest.pairs) { pair in
+            VStack(alignment: .leading, spacing: 8) {
+                Text(pair.prompt).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Text("Seed \(pair.seed)").font(.caption).monospacedDigit()
+                HStack(alignment: .top, spacing: 16) {
+                    generatedMedia(pair.basePath, label: "Base model", prompt: pair.prompt)
+                    generatedMedia(pair.loraPath, label: "With LoRA", prompt: pair.prompt)
+                }
+            }.padding(.vertical, 8)
+        }
+    }
+
+    private func generatedMedia(_ path: String, label: String, prompt: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 if let url = workspace.comparisonFile(path, in: comparison) {
