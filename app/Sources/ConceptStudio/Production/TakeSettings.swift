@@ -7,6 +7,8 @@ struct TakeSetup: Codable, Equatable {
     let shot: Shot
     let blocking: BlockingTake
     let plan: ShotPlan
+    /// The people, places and RefPack builds the prompts were written for. Absent on takes from before it was kept.
+    var cast: String?
 }
 
 /// A new shot set up like an earlier take. It is only a draft: making one saves nothing and sends nothing.
