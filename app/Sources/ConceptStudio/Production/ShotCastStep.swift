@@ -19,10 +19,20 @@ struct ShotCastStep: View {
         H3VideoVariant(hasRefPack: plan.routes.contains { $0.method == .refpack })
     }
 
+    private var referenceUsage: ShotReferenceUsage.Report? {
+        guard shot.model == .h3, let scene = store.currentScene else { return nil }
+        return try? project.h3ReferenceUsage(scene: scene, shot: shot, plan: plan)
+    }
+
     var body: some View {
+        let usageReport = referenceUsage
         ShotStepColumns(minimumSideWidth: 212) {
             ShotColumnHeading("In this shot", help: ShotStepHelp.cast)
-            routes
+            routes(usageReport: usageReport)
+            if let usageReport {
+                Divider()
+                ShotCastReferenceUsageSummary(report: usageReport)
+            }
             Divider()
             let unbound = project.assets.filter { asset in !plan.routes.contains { $0.slug == asset.slug } }
             Menu {
@@ -44,8 +54,14 @@ struct ShotCastStep: View {
             if let selectedIndex {
                 let route = plan.routes[selectedIndex]
                 if let asset = project.assets.first(where: { $0.slug == route.slug }) {
-                    ShotCastPreview(asset: asset, project: project, route: route)
-                        .id(asset.id)
+                    ShotCastPreview(
+                        asset: asset,
+                        project: project,
+                        route: route,
+                        usages: usageReport?.usages(forSlug: route.slug) ?? [],
+                        hasApprovedPrompt: usageReport?.hasApprovedPrompt ?? false
+                    )
+                    .id(asset.id)
                 } else {
                     ShotColumnHeading(route.slug, help: ShotStepHelp.pictures)
                 }
@@ -86,7 +102,7 @@ struct ShotCastStep: View {
         }.textFieldStyle(.roundedBorder)
     }
 
-    @ViewBuilder private var routes: some View {
+    @ViewBuilder private func routes(usageReport: ShotReferenceUsage.Report?) -> some View {
         let groups = Dictionary(grouping: plan.routes) { route in
             GroupTitle(project.assets.first { $0.slug == route.slug }?.role)
         }
@@ -95,13 +111,13 @@ struct ShotCastStep: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(group.rawValue).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(groups[group] ?? []) { route in
-                    row(route)
+                    row(route, usageReport: usageReport)
                 }
             }
         }
     }
 
-    private func row(_ route: ShotRoute) -> some View {
+    private func row(_ route: ShotRoute, usageReport: ShotReferenceUsage.Report?) -> some View {
         let asset = project.assets.first { $0.slug == route.slug }
         let preview = (try? asset?.pictures.first?.source(in: project.directory))
             ?? project.refPackBuilds(slug: route.slug).first?.previewURL
@@ -110,6 +126,14 @@ struct ShotCastStep: View {
             ?? (shot.model == .h3 ? project.adapterVariantWarning(
                 for: route, takeVariant: takeVariant, adapterFolder: session.adapterLibrary.resolve
             ) : nil)
+        let routeUsages = usageReport?.usages(forSlug: route.slug) ?? []
+        let unaddressedNote: String? = if usageReport?.hasApprovedPrompt == true,
+                                          let unaddressed = routeUsages.first(where: \.isUnaddressed) {
+            unaddressed.retentionConsequence
+        } else {
+            nil
+        }
+        let tagPreview = routeUsages.first?.primaryLabel
         return Button { selected = route.id } label: {
             HStack(spacing: 7) {
                 Group {
@@ -121,12 +145,21 @@ struct ShotCastStep: View {
                 }
                 .frame(width: 32, height: 32).background(InstantPrint.chip)
                 .clipShape(RoundedRectangle(cornerRadius: 5)).accessibilityHidden(true)
-                Text(asset?.name ?? route.slug).font(.callout).lineLimit(2)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(asset?.name ?? route.slug).font(.callout).lineLimit(2)
+                    if let tagPreview {
+                        Text(tagPreview).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer(minLength: 0)
                 if let issue {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(InstantPrint.attentionText)
                         .accessibilityLabel(issue)
+                } else if let unaddressedNote {
+                    Image(systemName: "info.circle")
+                        .font(.caption).foregroundStyle(InstantPrint.attentionText)
+                        .accessibilityLabel(unaddressedNote)
                 }
                 Text(route.method.title).font(.caption).fixedSize()
                     .foregroundStyle(InstantPrint.chipText)
@@ -137,7 +170,7 @@ struct ShotCastStep: View {
             .background(current ? InstantPrint.developer.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help(issue ?? "").accessibilityAddTraits(current ? .isSelected : [])
+        .buttonStyle(.plain).help(issue ?? unaddressedNote ?? "").accessibilityAddTraits(current ? .isSelected : [])
     }
 
     private enum GroupTitle: String, CaseIterable {
@@ -165,6 +198,8 @@ private struct ShotCastPreview: View {
     let asset: ProductionAsset
     let project: ProductionProject
     let route: ShotRoute
+    let usages: [ShotReferenceUsage.GroupUsage]
+    let hasApprovedPrompt: Bool
     @State private var inspected: UUID?
 
     private var selected: ProductionPicture? {
@@ -212,6 +247,9 @@ private struct ShotCastPreview: View {
                     }
                 }
                 .font(.callout).foregroundStyle(.secondary)
+                if !usages.isEmpty {
+                    ShotCastGroupUsageDetail(usages: usages, hasApprovedPrompt: hasApprovedPrompt)
+                }
                 if let selected {
                     VStack(alignment: .leading, spacing: 8) {
                         image(selected, fill: false).aspectRatio(4 / 3, contentMode: .fit)

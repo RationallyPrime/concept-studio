@@ -79,6 +79,25 @@ struct ShotFrame {
         return gridCanvas(aspect.podShape, megapixels: mp)
     }
 
+    /// Puts back the frame a take was sent, for takes that kept only their request. Returns whether it now gives
+    /// exactly those dimensions.
+    static func restore(from request: TakeRequest, to shot: inout Shot, plan: inout ShotPlan) -> Bool {
+        guard let sent = resolution(for: request), sent.isValid else { return false }
+        let name = request.renderModel == .ltx25 ? nil : request.controls["18.aspect_ratio"]?.stringValue
+        let saved = request.controls[ShotPlan.megapixels.fieldID]?.doubleValue
+        if let aspect = name.flatMap(ShotAspect.init(rawValue:)), let saved {
+            shot.canvas = documentCanvas(for: aspect, megapixels: saved)
+            plan.namedAspect = ShotAspect.choices.contains(aspect) ? aspect : nil
+            plan.controls[ShotPlan.megapixels.fieldID] = .double(saved)
+        } else {
+            shot.canvas = sent
+            plan.namedAspect = nil
+            let pixels = Double(sent.width * sent.height) / 1_000_000
+            plan.controls[ShotPlan.megapixels.fieldID] = .double(min(pixels, validMegapixels.upperBound))
+        }
+        return (try? ShotFrame(shot: shot, plan: plan).resolution()) == sent
+    }
+
     var choice: ShotFrameChoice {
         ShotFrameChoice(canvas: canvas, aspect: aspect, megapixels: megapixels)
     }

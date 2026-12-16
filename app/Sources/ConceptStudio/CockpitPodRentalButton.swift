@@ -51,25 +51,48 @@ struct CockpitPodRentalSheet: View {
         self.finish = finish
     }
 
+    private var activeProfile: CockpitRentalProfile {
+        if let receipt = rental.receipt { return receipt.resolvedProfile }
+        return rental.rentalProfile
+    }
+
+    private var availableProfiles: [CockpitRentalProfile] {
+        guard let receipt = rental.receipt, receipt.stopped else { return CockpitRentalProfile.allCases }
+        return receipt.resolvedProfile == .ltxOnly ? [.ltxOnly] : [.h3Only, .h3AndLTX]
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(rental.inventory?.template.name ?? "H3 Lab on RunPod").font(.title2.weight(.semibold))
+                Text(rental.inventory?.template.name ?? "\(activeProfile.podTitle) on RunPod")
+                    .font(.title2.weight(.semibold))
                 Spacer()
                 Link("RunPod console", destination: URL(string: "https://www.runpod.io/console/pods")!)
                     .foregroundStyle(StudioStyle.accent)
             }
-            if let licence = ModelTable.shared.nativeRecipeRow(.minimaxH3)?.firstUseLicence {
-                DisclosureGroup("Model licence") { ModelLicenceNotice(licence: licence) }
+            if activeProfile.includesH3, let licence = ModelTable.shared.nativeRecipeRow(.minimaxH3)?.firstUseLicence {
+                DisclosureGroup("H3 model licence") { ModelLicenceNotice(licence: licence) }
             }
             if showOffers, rental.receipt == nil || rental.receipt?.stopped == true {
-                Toggle("Include LTX-2.5 Clip weights (39.71 GB)", isOn: $rental.includeLTX)
-                if rental.includeLTX {
+                Picker("Render weights", selection: $rental.rentalProfile) {
+                    ForEach(availableProfiles, id: \.self) { profile in
+                        Text(profile.title).tag(profile)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(rental.action != nil)
+                if rental.rentalProfile.includesLTX {
                     LTXRenderAccess()
-                    Text("The RunPod template’s \(CockpitPodProtection.hubTokenFallback) read secret needs "
-                        + "access to these weights. Signing in to ConceptStudio alone does not grant it. "
-                        + "GPU billing starts during setup, including downloads.")
-                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        (rental.rentalProfile == .ltxOnly
+                            ? "Downloads LTX-2.5 weights only (39.71 GB · no H3 downloads). "
+                            : "Adds LTX-2.5 Clip weights (39.71 GB) alongside H3. ")
+                            + "Before booting, ConceptStudio checks that the RunPod template declares "
+                            + "\(CockpitPodProtection.hubTokenFallback); it cannot verify remote LTX-2.5 access on "
+                            + "Hugging Face until the pod downloads the weights. Signing in to ConceptStudio alone "
+                            + "does not grant it. GPU billing starts during setup, including downloads."
+                    )
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     LabeledContent("GPU spending cap (USD)") {
@@ -90,7 +113,7 @@ struct CockpitPodRentalSheet: View {
             } else if showOffers {
                 offerList
             }
-            if let action = rental.stopRequested ? "Stopping H3 Lab…" : rental.action {
+            if let action = rental.stopRequested ? "Stopping \(activeProfile.podTitle)…" : rental.action {
                 ProgressView(action).controlSize(.small)
             }
             if let notice = rental.recoveryNotice {
@@ -117,9 +140,15 @@ struct CockpitPodRentalSheet: View {
                 await rental.refresh(userInitiated: true)
             }
         }
-        .alert("Approve H3 GPU rate?", isPresented: Binding(
-            get: { approval != nil }, set: { if !$0 { approval = nil } }
-        ), presenting: approval) { quoted in
+        .onChange(of: rental.rentalProfile) { _, _ in
+            guard showOffers, rental.receipt == nil else { return }
+            Task { await rental.refreshOffers() }
+        }
+        .alert(
+            approval?.profile == .ltxOnly ? "Approve LTX-2.5 GPU rate?" : "Approve H3 GPU rate?",
+            isPresented: Binding(get: { approval != nil }, set: { if !$0 { approval = nil } }),
+            presenting: approval
+        ) { quoted in
             Button(rental.receipt == nil ? "Rent GPU" : "Resume pod") {
                 let isNew = rental.receipt == nil
                 Task {
@@ -133,19 +162,9 @@ struct CockpitPodRentalSheet: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { quoted in
-            Text(
-                "\(quoted.offer.name) · \(StudioMoney.perHour(quoted.offer.price)) in Secure Cloud. "
-                    + "GPU cap \(StudioMoney.format(quoted.spendingLimit)). "
-                    +
-                    (quoted
-                        .keepsRunningWhenIdle ? "Keep running when idle. " :
-                        "Idle stop after \(quoted.idleMinutes) minutes. ")
-                    + (quoted.includeLTX ? "Includes LTX-2.5 weights (39.71 GB). " : "")
-                    + "GPU billing starts during boot. "
-                    + "RunPod bills storage separately, including while stopped. " + ComputePresentation.spendingNotice
-            )
+            Text(Self.approvalMessage(for: quoted))
         }
-        .alert("Stop the H3 pod?", isPresented: $confirmingStop) {
+        .alert("Stop the \(activeProfile.podTitle) pod?", isPresented: $confirmingStop) {
             Button("Stop pod") { Task { await rental.stop() } }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -154,7 +173,7 @@ struct CockpitPodRentalSheet: View {
                     + "Any take still in progress on this pod will be interrupted."
             )
         }
-        .alert("Remove the stopped H3 pod?", isPresented: $confirmingRemoval) {
+        .alert("Remove the stopped \(activeProfile.podTitle) pod?", isPresented: $confirmingRemoval) {
             Button("Remove pod and disk", role: .destructive) {
                 Task { await rental.remove(approvedOutputs: Set(removalOutputs), podID: removalPodID) }
             }
@@ -170,9 +189,30 @@ struct CockpitPodRentalSheet: View {
         }
     }
 
+    static func approvalMessage(for quoted: CockpitRentalApproval) -> String {
+        let weightsNote = switch quoted.profile {
+        case .h3Only: ""
+        case .h3AndLTX: "Includes LTX-2.5 weights (39.71 GB). "
+        case .ltxOnly: "LTX-2.5 weights only (39.71 GB · no H3 downloads). "
+        }
+        return "\(quoted.offer.name) · \(StudioMoney.perHour(quoted.offer.price)) in Secure Cloud. "
+            + "GPU cap \(StudioMoney.format(quoted.spendingLimit)). "
+            + (quoted.keepsRunningWhenIdle
+                ? "Keep running when idle. "
+                : "Idle stop after \(quoted.idleMinutes) minutes. ")
+            + weightsNote
+            + "GPU billing starts during boot. "
+            + "RunPod bills storage separately, including while stopped. " + ComputePresentation.spendingNotice
+    }
+
     private var offerList: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("Rent one Secure Cloud GPU to boot the H3 Lab ComfyUI kit. Stop the pod when you’re done.")
+            Text(
+                rental.rentalProfile == .ltxOnly
+                    ? "Rent one Secure Cloud GPU to boot the guarded LTX-2.5 renderer without H3 weights. "
+                    + "Stop the pod when you’re done."
+                    : "Rent one Secure Cloud GPU to boot the H3 Lab ComfyUI kit. Stop the pod when you’re done."
+            )
             if let inventory = rental.inventory {
                 if let disk = inventory.template.mounts?.persistent {
                     Text("\(disk.size) GB persistent output disk · \(inventory.template.disk) GB temporary disk")
