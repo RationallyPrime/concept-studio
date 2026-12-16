@@ -7,8 +7,15 @@ struct FittingTrainingView: View {
     let session: StudioSession
     let workspace: GPUWorkspace
     @State private var editing: ReferenceAssetRole?
+    @State private var examTarget: (run: TrainingRun, checkpoint: String)?
     @State private var set: FittingDataset?
     @State private var problem: String?
+
+    private var latestFittingRun: (run: TrainingRun, checkpoint: String)? {
+        guard let run = workspace.runHistory.last(where: { $0.isFitting && $0.retrievedCheckpoint != nil }),
+              let checkpoint = run.retrievedCheckpoint?.path else { return nil }
+        return (run, checkpoint)
+    }
 
     var body: some View {
         StudioSection(title: "Train an outfit change or prop action", subtitle: "H3 Ref2VA · paired photographs") {
@@ -48,9 +55,20 @@ struct FittingTrainingView: View {
                     Text("Choose the standard H3 recipe for paired training.").foregroundStyle(.secondary)
                 }
             }
+            if let latest = latestFittingRun, workspace.projectFolder != nil {
+                Button("Blind exam on unseen pairs…") { examTarget = latest }
+            }
         }
         .disabled(workspace.isBusy || workspace.isTraining || session.busy || session.editing)
         .sheet(item: $editing) { role in FittingEditor(session: session, workspace: workspace, role: role) }
+        .sheet(isPresented: Binding(
+            get: { examTarget != nil },
+            set: { if !$0 { examTarget = nil } }
+        )) {
+            if let target = examTarget, let folder = workspace.projectFolder {
+                FittingExamSheet(run: target.run, checkpointPath: target.checkpoint, projectFolder: folder)
+            }
+        }
         .task(id: workspace.fittingDigest) {
             problem = nil
             set = nil
