@@ -12,7 +12,7 @@ struct TakeRepair: Codable {
     }
 
     var title: String {
-        operation.rawValue
+        movingMask == nil ? operation.rawValue : "Repair moving region"
     }
 
     let operation: Operation
@@ -21,10 +21,18 @@ struct TakeRepair: Codable {
     let sourceMedia: TakeMedia
     let change: String
     let region: RepairRegion?
+    let movingMask: RepairMask.Approval?
     /// The pause the same director’s note asked for. It waits until this repair is delivered and chosen.
     var next: String?
 
-    init(operation: Operation, frames: Range<Int>, output: TakeOutput, change: String, region: RepairRegion?) throws {
+    init(
+        operation: Operation,
+        frames: Range<Int>,
+        output: TakeOutput,
+        change: String,
+        region: RepairRegion?,
+        movingMask: RepairMask.Approval? = nil
+    ) throws {
         guard let media = output.media, Self.onShotGrid(media), !frames.isEmpty, frames.lowerBound >= 0,
               frames.upperBound <= media.frameCount else {
             throw StudioError.message("Mark a nonempty interval within a 24 fps take starting at shot frame zero.")
@@ -39,7 +47,10 @@ struct TakeRepair: Codable {
         } else if media.audioTracks != 1 {
             throw StudioError.message("Choose a take with one audio track to replace a dialogue line.")
         }
-        guard (operation == .region) == (region != nil),
+        guard movingMask == nil || (region == nil && movingMask?.frames == frames) else {
+            throw StudioError.message("Use just the approved mask over its exact shot frames.")
+        }
+        guard (operation == .region) == (region != nil || movingMask != nil),
               region?.fits(width: media.width, height: media.height) ?? true else {
             throw StudioError.message("Draw a region within this picture before queueing.")
         }
@@ -49,6 +60,7 @@ struct TakeRepair: Codable {
         sourceMedia = media
         self.change = change
         self.region = region
+        self.movingMask = movingMask
     }
 
     /// Compare uncached repairs on this source, operation, span length and quoted lease.
@@ -86,7 +98,8 @@ extension ProductionProject {
     func freezeRepair(
         parentID: UUID, sceneID: String, shotID: String, operation: TakeRepair.Operation,
         frames: Range<Int>, change: String, region: RepairRegion? = nil, recording: URL? = nil,
-        next: String? = nil
+        next: String? = nil,
+        movingMask: RepairMask.Approval? = nil, retainedMask: TakeInput? = nil
     ) async throws -> TakeRecord {
         let parent = try take(sceneID: sceneID, shotID: shotID, id: parentID)
         guard parent.request.renderModel != .ltx25 else {
@@ -96,7 +109,11 @@ extension ProductionProject {
             throw StudioError.message("Choose a delivered take to repair.")
         }
         var repair = try TakeRepair(
-            operation: operation, frames: frames, output: output, change: change, region: region
+            operation: operation,
+            frames: frames,
+            output: output,
+            change: change,
+            region: region, movingMask: movingMask
         )
         repair.next = next
         let movie = try reviewMovieURL(output, sceneID: sceneID, shotID: shotID, takeID: parentID)
@@ -115,6 +132,18 @@ extension ProductionProject {
         )]
         if let region {
             try inputs.append(region.retainMask(in: self))
+        } else if let movingMask {
+            if var frozen = retainedMask {
+                guard frozen.sourceID == movingMask.digest,
+                      let file = ReferenceAssetPaths.confinedURL(relativePath: frozen.retainedPath, in: directory),
+                      try RunArtifacts.sha256(of: file) == frozen.digest else {
+                    throw StudioError.message("Restore the approved moving mask before retrying.")
+                }
+                frozen.stagedName = nil
+                inputs.append(frozen)
+            } else {
+                try await inputs.append(retainMovingMask(movingMask, for: parent, sceneID: sceneID))
+            }
         }
         if operation == .dialogue {
             guard let recording else { throw StudioError.message("Choose a WAV recording for the marked interval.") }
@@ -157,7 +186,8 @@ extension ProductionProject {
         let child = try await freezeRepair(
             parentID: parent, sceneID: sceneID, shotID: failed.shotID, operation: repair.operation,
             frames: repair.frames, change: repair.change, region: repair.region, recording: recording,
-            next: repair.next
+            next: repair.next,
+            movingMask: repair.movingMask, retainedMask: saved.inputs.first { $0.role == "mask" }
         )
         guard child.repair?.sourceDigest == repair.sourceDigest else {
             throw StudioError.message("The parent has changed since this repair was requested.")
@@ -224,6 +254,7 @@ extension TakeRepair {
             draft.set("20", "mask", nil)
             draft.set("30", "denoise", spanDenoise)
         }
+        if let movingMask { draft.set("20", "mask_sha256", .string(movingMask.digest)) }
         draft.set("20", "frame_start", .int(frames.lowerBound))
         draft.set("20", "frame_end", .int(frames.upperBound - 1))
         draft.set("21", "prompt", .string(change))

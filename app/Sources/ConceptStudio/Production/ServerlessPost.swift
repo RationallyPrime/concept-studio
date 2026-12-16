@@ -19,6 +19,7 @@ struct ServerlessPost: Equatable {
         guard take.isServerlessPost, take.finish?.upstreamFinishID == nil, !take.inputs.isEmpty else {
             throw StudioError.message("Choose one repair or finishing pass for this request.")
         }
+        try take.requireServerlessRepairSupport()
         try take.checkRefinementWorker()
         inputs = take.inputs
         retainedPins = take.isRefinement ? take.execution.hubFiles ?? [:] : [:]
@@ -117,8 +118,15 @@ extension TakeRecord {
         repair != nil || finish != nil || isRefinement
     }
 
+    fileprivate func requireServerlessRepairSupport() throws {
+        guard repair?.movingMask == nil else {
+            throw StudioError.message("Use a managed render pod for a moving repair mask.")
+        }
+    }
+
     var serverlessVariant: ServerlessRenderRoute {
         get throws {
+            try requireServerlessRepairSupport()
             if hasTimedGuide { throw StudioError.message(ShotAnchor.podOnly) }
             if request.renderModel == .ltx25 {
                 guard !isServerlessPost else { throw StudioError.message("Use a pod to finish an LTX-2.5 take.") }

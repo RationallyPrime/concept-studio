@@ -29,7 +29,12 @@ struct RevisionScope: Equatable {
         rows.filter { keep.contains($0.part) && $0.verdict != .kept }.map(\.part)
     }
 
-    static func repair(_ operation: TakeRepair.Operation, frames: Range<Int>, media: TakeMedia) -> Self {
+    static func repair(
+        _ operation: TakeRepair.Operation,
+        frames: Range<Int>,
+        media: TakeMedia,
+        moving: Bool = false
+    ) -> Self {
         let marks = "\(frames.lowerBound)–\(frames.upperBound - 1)"
         let all = frames == 0 ..< media.frameCount
         let others = all ? "" : " Every other frame is copied from this take."
@@ -42,11 +47,13 @@ struct RevisionScope: Equatable {
         case .region: .init(rows: [
                 .init(
                     part: .picture, verdict: .kept,
-                    detail: "Everything outside the box. The box is redrawn in frames \(marks)." + others
+                    detail: moving ? "Only the approved mask in frames \(marks) is redrawn." + others :
+                        "Everything outside the box. The box is redrawn in frames \(marks)." + others
                 ),
                 .init(
                     part: .performance, verdict: .uncertain,
-                    detail: "Movement inside the box is generated again. The box stays still, so look for anything "
+                    detail: moving ? "Check the new movement at each edge of the moving mask." :
+                        "Movement inside the box is generated again. The box stays still, so look for anything "
                         + "that leaves it."
                 ),
                 sound, length,
