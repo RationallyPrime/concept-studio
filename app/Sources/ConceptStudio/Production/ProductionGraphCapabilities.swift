@@ -59,9 +59,15 @@ enum ProductionGraphCapabilities {
         }
     }
 
-    private static func validateIngredients(_ take: TakeRecord, info _: JSONObject) throws {
-        guard take.ingredients != nil else { return }
-        try LTXIngredients.validateReachableGraph(take.request.graph)
+    private static func validateIngredients(_ take: TakeRecord, info: JSONObject) throws {
+        guard let recipe = take.ingredients else { return }
+        try LTXIngredients.validateReachableGraph(take.request.graph, backbone: recipe.backbone)
+        let missing = LTXIngredients.missing(in: info, for: recipe.backbone)
+        guard missing.isEmpty else {
+            throw StudioError
+                .message("This pod cannot render Ingredients with the \(recipe.backbone.title) files. Missing: " +
+                    missing.joined(separator: ", "))
+        }
     }
 
     private static func missing(_ kind: String) -> StudioError {

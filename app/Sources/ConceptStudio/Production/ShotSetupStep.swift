@@ -76,6 +76,12 @@ struct ShotSetupStep: View {
             if shot.model == .h3 { ShotSpeedAdvice(plan: plan) }
             if session.advancedUser {
                 advancedGeneration.disabled(store.isReadOnly)
+                if shot.model == .ltx25 {
+                    LTXIngredientsButton(
+                        session: session, project: project, scene: scene, shot: shot, plan: $plan, takes: takes,
+                        unrentedPrice: priceBasis
+                    ).disabled(store.isReadOnly)
+                }
             }
             Text(priceBasis).font(.callout).foregroundStyle(.secondary)
             if plan.recipe(for: shot) == .longTake, session.advancedUser || plan.h3BeatStarts != nil {

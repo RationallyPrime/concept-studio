@@ -22,9 +22,15 @@ extension TakeRecord {
         origin == "refine"
     }
 
+    /// A failed take that ordinary Render would not repeat, and where to start it again.
+    var retryAdvice: String? {
+        if isRefinement { return "Choose the original take in Takes and review H3 latent refinement again." }
+        return ingredients == nil ? nil : "Review Render with Ingredients again on Setup."
+    }
+
     var displayRecipe: String {
         if let recomposition { return "New set · " + recomposition.setName }
-        if ingredients != nil { return "LTX Ingredients" }
+        if let ingredients { return "LTX Ingredients · " + ingredients.backbone.title }
         if isLTXPixelPromotion { return "LTX Pixel 2× promotion" }
         if isLTXSingleStageDraft { return "LTX draft (single-stage)" }
         if refineWithoutSpeed == true { return "H3 refinement without speed adapter" }

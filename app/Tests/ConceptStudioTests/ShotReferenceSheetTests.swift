@@ -411,6 +411,7 @@ struct ReferenceSheetFixture {
             ShotRoute(slug: bram.slug, method: .textOnly),
             ShotRoute(slug: coat.slug, method: .textOnly),
         ])
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(768.0 * 448 / 1_000_000)
         plan.assignOutfit(coat.slug, to: nora.slug, assets: project.assets)
         try project.savePlan(plan, sceneID: scene.id, shotID: scene.shots[0].id)
         return Self(

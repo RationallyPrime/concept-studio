@@ -30,13 +30,8 @@ extension LTXClipTests {
         #expect(recipe.adapterFile == "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors")
         #expect(recipe.baseTransformerFile == "ltx-2.5-22b-distilled-transformer-bf16.safetensors")
         #expect(recipe.encoderFile == "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors")
-        #expect(recipe.workerTransformerFile == "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors")
-        #expect(recipe.workerEncoderFile == "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors")
-        #expect(recipe.precisionMismatchNote.contains("BF16") && recipe.precisionMismatchNote.contains("INT8 ConvRot"))
-        #expect(take.displayRecipe == "LTX Ingredients")
+        #expect(take.displayRecipe == "LTX Ingredients · BF16")
         #expect(take.request.reviewedPrompt == prompt.combinedText)
-        #expect(LTXIngredientsRecipe.screenedWorkerImage == nil)
-        #expect(throws: StudioError.self) { try LTXIngredientsRecipe.requireScreenedEvidence() }
         #expect(throws: StudioError.self) { _ = try take.serverlessVariant }
         await MainActor.run {
             let queue = ComputeJobList()
@@ -49,8 +44,8 @@ extension LTXClipTests {
         // Inspect reachable reference encoding, 121-frame repeat, pinned 2.5 adapter, BF16 backbone, prompt, and
         // output.
         let graph = H3CockpitGraph.Draft(take.request.graph)
-        #expect(graph.input("model", "unet_name") == .string(LTXIngredientsRecipe.baseTransformerFile))
-        #expect(graph.input("encoder", "clip_name") == .string(LTXIngredientsRecipe.encoderFile))
+        #expect(graph.input("model", "unet_name") == .string(LTXIngredientsRecipe.Backbone.bf16.transformerFile))
+        #expect(graph.input("encoder", "clip_name") == .string(LTXIngredientsRecipe.Backbone.bf16.encoderFile))
         #expect(take.request.graph["ic"]?.objectValue?["class_type"] == .string("LTXICLoRALoaderModelOnly"))
         #expect(graph.input("ic", "lora_name") == .string(LTXIngredientsRecipe.adapterFile))
         #expect(take.request.graph["sheetRepeat"]?.objectValue?["class_type"] == .string("RepeatImageBatch"))
@@ -120,15 +115,17 @@ extension LTXClipTests {
                 digest: "fixture", retainedPath: LTXIngredientsRecipe.adapterFile
             )]
         )
-        #expect(throws: StudioError.self) { try LTXIngredients.validateReachableGraph(modelOnlyGraph) }
+        #expect(throws: StudioError.self) { try LTXIngredients.validateReachableGraph(modelOnlyGraph, backbone: .bf16) }
 
-        // 3b. Substituting INT8 ConvRot weights for L04's pinned BF16 backbone is rejected.
+        // 3b. Swapping in INT8 weights under a take approved with BF16 is rejected.
         let frozenForSub = try setup.project.freezeLTXIngredientsTake(
             scene: setup.scene, shot: setup.shot, plan: setup.plan, prompt: prompt, seed: 42
         )
         var substitutedGraph = H3CockpitGraph.Draft(frozenForSub.request.graph)
-        substitutedGraph.set("model", "unet_name", .string(LTXIngredientsRecipe.workerTransformerFile))
-        #expect(throws: StudioError.self) { try LTXIngredients.validateReachableGraph(substitutedGraph.nodes) }
+        substitutedGraph.set("model", "unet_name", .string(LTXIngredientsRecipe.Backbone.int8.transformerFile))
+        #expect(throws: StudioError.self) {
+            try LTXIngredients.validateReachableGraph(substitutedGraph.nodes, backbone: .bf16)
+        }
 
         // 4. Absent IC node on pod fails preflight before upload.
         let validTake = try setup.project.freezeLTXIngredientsTake(
@@ -237,20 +234,22 @@ extension LTXClipTests {
         assertNoRetainedSheet()
     }
 
-    private struct ApprovedIngredientsFixture {
-        let project: ProductionProject
+    struct ApprovedIngredientsFixture {
+        var project: ProductionProject
         let scene: PrevisScene
         let shot: Shot
-        let plan: ShotPlan
+        var plan: ShotPlan
         let canvas: ShotCanvas
         let approved: ShotReferenceSheet.Approved
     }
 
-    private func makeApprovedIngredientsFixture(at root: URL) throws -> ApprovedIngredientsFixture {
+    /// The editor leaves the sheet's size to the shot. `sizedByShot` does the same.
+    func makeApprovedIngredientsFixture(
+        at root: URL, canvas: ShotCanvas = ShotCanvas(width: 768, height: 448), sizedByShot: Bool = false
+    ) throws -> ApprovedIngredientsFixture {
         var project = try ProductionProject.create(at: root)
         try project.saveDefaultRenderModel(.ltx25)
         var scene = try project.createScene(named: "Lanternfall")
-        let canvas = ShotCanvas(width: 768, height: 448)
         scene.shots[0].canvas = canvas
         scene.shots[0].frameCount = 121
         scene.shots[0].setRenderModel(.ltx25)
@@ -301,8 +300,8 @@ extension LTXClipTests {
                 ),
                 .init(source: .assetPicture(assetSlug: lantern.slug, pictureID: lanternPic.id), priority: .supporting),
             ],
-            canvasWidth: canvas.width,
-            canvasHeight: canvas.height
+            canvasWidth: sizedByShot ? nil : canvas.width,
+            canvasHeight: sizedByShot ? nil : canvas.height
         )
         let sheet = try project.approveReferenceSheet(scene: scene, shot: shot, plan: plan, draft: draft)
         let approved = try #require(sheet.approved)
@@ -311,7 +310,7 @@ extension LTXClipTests {
         )
     }
 
-    private func makeSolidPNG(red: UInt8, green: UInt8, blue: UInt8, width: Int, height: Int) throws -> Data {
+    func makeSolidPNG(red: UInt8, green: UInt8, blue: UInt8, width: Int, height: Int) throws -> Data {
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         for offset in stride(from: 0, to: bytes.count, by: 4) {
             bytes[offset] = red; bytes[offset + 1] = green; bytes[offset + 2] = blue; bytes[offset + 3] = 255

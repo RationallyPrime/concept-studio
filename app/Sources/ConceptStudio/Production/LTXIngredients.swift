@@ -7,27 +7,35 @@ import ShotsMedia
 /// Cast & World reference sheet. Preserves the exact sheet digest, ordered panel map, two-part
 /// reviewed prompt, pinned 2.5 adapter and base model files, and required IC node inventory.
 struct LTXIngredientsRecipe: Codable, Equatable, Sendable {
-    // Set to the reviewed worker image digest only after L04/L05 screening establishes
-    // a readable cast result against the no-sheet control.
-    static let screenedWorkerImage: String? = nil
-    static let needsL04Evidence =
-        "Ingredients rendering stays gated until L04/L05 screening establishes a readable cast result "
-            + "against the no-sheet control."
-
     static let adapterRepo = "Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients"
     static let adapterRevision = "e7ab724d46630b9f8b974c7ed807826ab040f4e6"
     static let adapterFile = "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"
-    // L04 specifies the BF16 backbone; keep the exact BF16 pin rather than silently substituting
-    // the app worker's current INT8 ConvRot weights, and record the unmeasured precision gap explicitly.
-    static let baseTransformerFile = "ltx-2.5-22b-distilled-transformer-bf16.safetensors"
-    static let encoderFile = "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"
+    /// The director picks one. L04 specifies BF16. INT8 is what ordinary LTX clips use.
+    enum Backbone: String, Codable, CaseIterable, Sendable {
+        case bf16, int8
+
+        var title: String {
+            self == .bf16 ? "BF16" : "INT8"
+        }
+
+        var transformerFile: String {
+            self == .bf16 ? "ltx-2.5-22b-distilled-transformer-bf16.safetensors"
+                : "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors"
+        }
+
+        var encoderFile: String {
+            self == .bf16 ? "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors"
+                : "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"
+        }
+
+        var note: String {
+            self == .bf16 ? "The files the Ingredients test recipe asks for. A pod needs about 68 GB extra for them."
+                : "The files ordinary LTX clips use. Ingredients has not been compared on them. Treat it as a trial."
+        }
+    }
+
     static let videoVAEFile = "ltx-2.5-video-vae-bf16.safetensors"
     static let audioVAEFile = "ltx-2.5-audio-vae-bf16.safetensors"
-    static let workerTransformerFile = "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors"
-    static let workerEncoderFile = "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"
-    static let precisionMismatchNote =
-        "L04 specifies LTX-2.5 22B distilled BF16 and Gemma 4 projected BF16, whereas the current app worker "
-            + "ships INT8 ConvRot weights. This precision difference is unmeasured; no INT8 substitution is performed."
     static let minimumReferenceFrames = 121
 
     let sheetID: UUID
@@ -41,19 +49,11 @@ struct LTXIngredientsRecipe: Codable, Equatable, Sendable {
     let adapterRepo: String
     let adapterRevision: String
     let adapterFile: String
+    let backbone: Backbone
     let baseTransformerFile: String
     let encoderFile: String
     let videoVAEFile: String
     let audioVAEFile: String
-    let workerTransformerFile: String
-    let workerEncoderFile: String
-    let precisionMismatchNote: String
-
-    static func requireScreenedEvidence() throws {
-        guard screenedWorkerImage != nil else {
-            throw StudioError.message(needsL04Evidence)
-        }
-    }
 }
 
 /// Native ComfyUI LTX-2.5 Ingredients workflow builder and strict preflight validator.
@@ -93,6 +93,37 @@ enum LTXIngredients {
             }
             return Self(sheetDescription: sheet, actionPrompt: action)
         }
+    }
+
+    /// The director's own words, kept with the shot and tied to the exact sheet they describe.
+    struct Wording: Codable, Equatable, Sendable {
+        var sheetDigest: String
+        var description: String
+        /// Nil follows the shot's own text.
+        var action: String?
+        /// Nil is BF16.
+        var backbone: LTXIngredientsRecipe.Backbone?
+    }
+
+    /// Everything Ingredients needs that this server does not list. Empty means ready.
+    static func missing(in info: JSONObject, for backbone: LTXIngredientsRecipe.Backbone) -> [String] {
+        let nodes = [
+            "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "RepeatImageBatch", "LTXVCropGuides", "CFGGuider",
+        ].filter { info[$0]?.objectValue == nil }
+        let files: [(kind: String, input: String, file: String)] = [
+            ("UNETLoader", "unet_name", backbone.transformerFile),
+            ("CLIPLoader", "clip_name", backbone.encoderFile),
+            ("VAELoader", "vae_name", LTXIngredientsRecipe.videoVAEFile),
+            ("VAELoader", "vae_name", LTXIngredientsRecipe.audioVAEFile),
+            ("LTXICLoRALoaderModelOnly", "lora_name", LTXIngredientsRecipe.adapterFile),
+        ]
+        return nodes + files.filter { item in
+            let input = info[item.kind]?.objectValue?["input"]?.objectValue
+            let field = (input?["required"]?.objectValue?[item.input] ?? input?["optional"]?.objectValue?[item.input])?
+                .arrayValue
+            let choices = field?.first?.arrayValue ?? field?.dropFirst().first?.objectValue?["options"]?.arrayValue
+            return choices?.contains(.string(item.file)) != true
+        }.map(\.file)
     }
 
     /// Structured panel map passed to the prompt writer or inspection view (not prose).
@@ -136,6 +167,7 @@ enum LTXIngredients {
         seed: Int,
         frames: Int,
         canvas: ShotCanvas,
+        backbone: LTXIngredientsRecipe.Backbone = .bf16,
         adapterFile: String = LTXIngredientsRecipe.adapterFile,
         strength: Double = 1.0
     ) throws -> JSONObject {
@@ -165,9 +197,8 @@ enum LTXIngredients {
         }
         let validatedPrompt = try prompt.validated()
         var draft = try H3CockpitGraph.Draft(LTXClip.template())
-        // Pin L04's exact BF16 backbone explicitly rather than substituting the worker's INT8 ConvRot weights.
-        draft.set("model", "unet_name", .string(LTXIngredientsRecipe.baseTransformerFile))
-        draft.set("encoder", "clip_name", .string(LTXIngredientsRecipe.encoderFile))
+        draft.set("model", "unet_name", .string(backbone.transformerFile))
+        draft.set("encoder", "clip_name", .string(backbone.encoderFile))
         draft.set("videoVAE", "vae_name", .string(LTXIngredientsRecipe.videoVAEFile))
         draft.set("audioVAE", "vae_name", .string(LTXIngredientsRecipe.audioVAEFile))
         draft.set("video", "width", .int(canvas.width))
@@ -181,7 +212,7 @@ enum LTXIngredients {
             to: &draft, sheetFilename: cleanSheet, frames: frames, adapterFile: adapterFile, strength: strength
         )
         let reachable = try draft.reachable(from: ["71"])
-        try validateReachableGraph(reachable)
+        try validateReachableGraph(reachable, backbone: backbone)
         return reachable
     }
 
@@ -215,7 +246,7 @@ enum LTXIngredients {
 
     /// Confirms the frozen graph actually routes the repeated reference video through IC guide encoding
     /// and cropping; a model-only LoRA load without reachable IC conditioning is refused.
-    static func validateReachableGraph(_ nodes: JSONObject) throws {
+    static func validateReachableGraph(_ nodes: JSONObject, backbone: LTXIngredientsRecipe.Backbone) throws {
         let draft = H3CockpitGraph.Draft(nodes)
         guard nodes["ic"]?.objectValue?["class_type"] == .string("LTXICLoRALoaderModelOnly"),
               let loraName = draft.input("ic", "lora_name")?.stringValue else {
@@ -224,11 +255,11 @@ enum LTXIngredients {
             )
         }
         try validateAdapterFilename(loraName)
-        guard draft.input("model", "unet_name") == .string(LTXIngredientsRecipe.baseTransformerFile),
-              draft.input("encoder", "clip_name") == .string(LTXIngredientsRecipe.encoderFile) else {
+        guard draft.input("model", "unet_name") == .string(backbone.transformerFile),
+              draft.input("encoder", "clip_name") == .string(backbone.encoderFile) else {
             throw StudioError.message(
-                "Ingredients requires L04's pinned BF16 backbone (\(LTXIngredientsRecipe.baseTransformerFile) and "
-                    + "\(LTXIngredientsRecipe.encoderFile)); do not silently substitute INT8 ConvRot weights."
+                "This Ingredients take was approved with the \(backbone.title) files "
+                    + "\(backbone.transformerFile) and \(backbone.encoderFile). Its workflow names others."
             )
         }
         guard nodes["portrait"]?.objectValue?["class_type"] == .string("LoadImage"),
@@ -257,22 +288,8 @@ enum LTXIngredients {
 }
 
 extension ProductionProject {
-    /// Freezes a managed LTX-2.5 Ingredients take from the shot's approved Cast & World reference sheet.
-    /// Refuses missing sheets, stale approvals, mismatched canvas, invalid 2.3 weights, or sub-121-frame
-    /// shots before retaining or uploading any media. Keeps the baseline LTX clip path untouched.
-    func freezeLTXIngredientsTake(
-        scene: PrevisScene,
-        shot: Shot,
-        plan: ShotPlan,
-        prompt: LTXIngredients.TwoPartPrompt,
-        seed: Int,
-        adapterFile: String = LTXIngredientsRecipe.adapterFile,
-        strength: Double = 1.0
-    ) throws -> TakeRecord {
-        try requireWritableScene(scene.id)
-        guard scene.shots.contains(shot), seed >= 0 else {
-            throw StudioError.message("Choose a planned shot in this scene and a nonnegative seed.")
-        }
+    /// The approved sheet, if this shot can render from it as it stands. Reads the project without changing it.
+    func ingredientsSheet(scene: PrevisScene, shot: Shot, plan: ShotPlan) throws -> ShotReferenceSheet.Approved {
         guard shot.model == .ltx25 else {
             throw StudioError.message("Ingredients rendering requires an LTX-2.5 shot.")
         }
@@ -288,6 +305,9 @@ extension ProductionProject {
         }
         guard plan.timedGuide == nil else {
             throw StudioError.message("Ingredients rendering does not support timed guides.")
+        }
+        guard shot.frameCount >= LTXIngredientsRecipe.minimumReferenceFrames else {
+            throw StudioError.message("Ingredients needs a shot of at least 5 seconds.")
         }
         guard plan.routes.allSatisfy({ $0.method == .textOnly }) else {
             throw StudioError.message(
@@ -314,6 +334,28 @@ extension ProductionProject {
                     + "the shot canvas (\(canvas.width)×\(canvas.height)). Approve a fresh sheet for this canvas."
             )
         }
+        return approved
+    }
+
+    /// Freezes a managed LTX-2.5 Ingredients take from the shot's approved Cast & World reference sheet.
+    /// Refuses missing sheets, stale approvals, mismatched canvas, invalid 2.3 weights, or sub-121-frame
+    /// shots before retaining or uploading any media. Keeps the baseline LTX clip path untouched.
+    func freezeLTXIngredientsTake(
+        scene: PrevisScene,
+        shot: Shot,
+        plan: ShotPlan,
+        prompt: LTXIngredients.TwoPartPrompt,
+        seed: Int,
+        backbone: LTXIngredientsRecipe.Backbone = .bf16,
+        adapterFile: String = LTXIngredientsRecipe.adapterFile,
+        strength: Double = 1.0
+    ) throws -> TakeRecord {
+        try requireWritableScene(scene.id)
+        guard scene.shots.contains(shot), seed >= 0 else {
+            throw StudioError.message("Choose a planned shot in this scene and a nonnegative seed.")
+        }
+        let approved = try ingredientsSheet(scene: scene, shot: shot, plan: plan)
+        let canvas = try ShotFrame(shot: shot, plan: plan).resolution()
         guard let sheetURL = ReferenceAssetPaths.confinedURL(
                   relativePath: approved.imagePath, in: directory, requireExisting: true
               ),
@@ -337,7 +379,8 @@ extension ProductionProject {
         }
         return try buildIngredientsTake(.init(
             scene: scene, shot: shot, plan: plan, approved: approved, canvas: canvas,
-            retained: retained, prompt: validatedPrompt, seed: seed, adapterFile: adapterFile, strength: strength
+            retained: retained, prompt: validatedPrompt, seed: seed, backbone: backbone,
+            adapterFile: adapterFile, strength: strength
         ))
     }
 
@@ -350,6 +393,7 @@ extension ProductionProject {
         let retained: TakeInput
         let prompt: LTXIngredients.TwoPartPrompt
         let seed: Int
+        let backbone: LTXIngredientsRecipe.Backbone
         let adapterFile: String
         let strength: Double
     }
@@ -363,6 +407,7 @@ extension ProductionProject {
             seed: ctx.seed,
             frames: ctx.shot.frameCount,
             canvas: ctx.canvas,
+            backbone: ctx.backbone,
             adapterFile: ctx.adapterFile,
             strength: ctx.strength
         )
@@ -378,13 +423,11 @@ extension ProductionProject {
             adapterRepo: LTXIngredientsRecipe.adapterRepo,
             adapterRevision: LTXIngredientsRecipe.adapterRevision,
             adapterFile: ctx.adapterFile,
-            baseTransformerFile: LTXIngredientsRecipe.baseTransformerFile,
-            encoderFile: LTXIngredientsRecipe.encoderFile,
+            backbone: ctx.backbone,
+            baseTransformerFile: ctx.backbone.transformerFile,
+            encoderFile: ctx.backbone.encoderFile,
             videoVAEFile: LTXIngredientsRecipe.videoVAEFile,
-            audioVAEFile: LTXIngredientsRecipe.audioVAEFile,
-            workerTransformerFile: LTXIngredientsRecipe.workerTransformerFile,
-            workerEncoderFile: LTXIngredientsRecipe.workerEncoderFile,
-            precisionMismatchNote: LTXIngredientsRecipe.precisionMismatchNote
+            audioVAEFile: LTXIngredientsRecipe.audioVAEFile
         )
         let request = TakeRequest(
             recipeID: .clip,
@@ -404,6 +447,28 @@ extension ProductionProject {
             request: request, inputs: [ctx.retained]
         )
         take.ingredients = recipe
+        take.setup = ctx.scene.pinnedBlocking(for: ctx.shot.id)
+            .map { .init(shot: ctx.shot, blocking: $0, plan: ctx.plan) }
+        take.execution.modelRevisions = [LTXIngredientsRecipe.adapterRepo: LTXIngredientsRecipe.adapterRevision]
+        take.runName = ctx.plan.runName
+        take.runNumber = try ctx.plan.runNumber(after: takes(sceneID: ctx.scene.id, shotID: ctx.shot.id))
         return take
+    }
+}
+
+extension ShotPlan {
+    /// The reviewed wording for this exact sheet. A description written for another sheet is refused.
+    func ingredientsPrompt(
+        for shot: Shot, sheet: ShotReferenceSheet.Approved
+    ) throws -> LTXIngredients.TwoPartPrompt {
+        guard let ingredients else {
+            throw StudioError.message("Describe what each panel of the sheet shows.")
+        }
+        guard ingredients.sheetDigest == sheet.imageDigest else {
+            throw StudioError.message("The sheet has changed since you described it. Check the description.")
+        }
+        return try LTXIngredients.TwoPartPrompt(
+            sheetDescription: ingredients.description, actionPrompt: ingredients.action ?? shotText(for: shot)
+        ).validated()
     }
 }
