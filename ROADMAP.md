@@ -161,7 +161,7 @@ Ship the finished short beside an editable production. Start with a script, stor
 | **Could You Step Out of the Picture?** | Use Alpha Gen and Clean Plate to change the set. Check hair, glass, reflections and motion blur. Try a masked repair, a wider frame and a looping book cover. |
 | **It Was Raining in the Previous Shot** | Change light, then weather. Keep the buildings straight and the fabric recognisable. |
 | **The Restoration of a Film That Never Existed** | Compare a cheap draft, pixel enlargement, the fidelity decoder and tiled refinement against a direct render. Try focus repair, compression cleanup, archive restoration, colour and separate HDR and SDR deliveries. |
-| **The Projectionist Left Early** | [Studio’s LTX text route](app/Tests/ConceptStudioTests/LTXServerlessTests.swift) has its own queue. Recorded responses cover one paid submission across reconnect, a lost ID, cancellation, wrong revision and denied access. Check sound and actual spend on cold and warm runs before pinning a released worker. End frames, identity, Ingredients and Layout remain separate. |
+| **The Projectionist Left Early** | [Studio’s LTX text route](app/Tests/ConceptStudioTests/LTXServerlessTests.swift) has its own queue. Offline checks feed the serialized Kitchen request into the Python worker and simulate one submission across reconnect, a lost ID, cancellation, wrong revision and denied access. Check sound and actual spend on cold and warm runs before pinning a released worker. End frames, identity, Ingredients and Layout remain separate. |
 
 ## The MiniMax masterclass
 

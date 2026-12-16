@@ -8,7 +8,7 @@ private actor LTXWire: HTTPTransport {
     let lifecycle = ServerlessLifecycleWire(streams: [.fail(.networkConnectionLost)])
     var gated = false
     var wrongRevision = false
-    private(set) var posted: JSONObject?
+    private(set) var body: Data?
     private(set) var posts = 0
     func denyAccess() {
         gated = true
@@ -49,7 +49,7 @@ private actor LTXWire: HTTPTransport {
         if let body = request.httpBody {
             let json = try JSONValue(parsing: body).objectValue
             if path.hasSuffix("/run") {
-                posted = json?["input"]?.objectValue
+                self.body = body
             } else if path.hasSuffix("/templates") {
                 #expect(json?["image"]?.stringValue == Self.image)
                 #expect(json?["env"]?.objectValue == route.environment)
@@ -63,6 +63,27 @@ private actor LTXWire: HTTPTransport {
 }
 
 extension RunPodServerlessTests {
+    /// Exercise the bytes sent to /run, including the worker's strict JSON number checks.
+    private func validateWithWorker(_ body: Data, in folder: URL) throws {
+        let file = folder.appendingPathComponent("submission.json")
+        try body.write(to: file)
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.currentDirectoryURL = repo.appendingPathComponent("pod/scripts")
+        process.arguments = ["python3", "-c", """
+        import json, sys
+        from pathlib import Path
+        import ltx_serverless as worker
+        worker.TEMPLATE = Path('../../app/Sources/ConceptStudio/Resources/Cockpit/ltx-clip.json')
+        worker.validate(json.loads(Path(sys.argv[1]).read_bytes())['input'])
+        """, file.path]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+    }
+
     private func openLTX(
         _ wire: LTXWire, _ root: URL, _ preferences: IsolatedDefaults, _ secrets: MemorySecretStore
     ) -> StudioSession {
@@ -112,7 +133,7 @@ extension RunPodServerlessTests {
         try project.saveDefaultRenderModel(.ltx25)
         let scene = try project.createScene(named: "Kitchen")
         let shot = try #require(scene.shots.first)
-        let plan = ShotPlan(writtenShot: "A blue cube slides across a pale tabletop and stops with a single knock.")
+        let plan = ShotPlan(writtenShot: "In the kitchen she stops stirring. The clink stops with her.", fixedSeed: 42)
         let take = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
             throw CancellationError()
         }
@@ -134,7 +155,9 @@ extension RunPodServerlessTests {
             return
         }
         #expect(await api.runRequests == 1)
-        #expect(try await wire.posted == take.ltxTextPayload())
+        let sent = try #require(await wire.body)
+        #expect(try JSONValue(parsing: sent).objectValue?["input"]?.objectValue == take.ltxTextPayload())
+        if scenario == "recover" { try validateWithWorker(sent, in: root) }
         let reopened = openLTX(wire, root, preferences, secrets)
         let row = try #require(reopened.compute.jobs.records.first)
         #expect(row.state == .unknown)
