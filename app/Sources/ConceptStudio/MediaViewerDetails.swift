@@ -100,9 +100,10 @@ struct MediaViewerDetails: View {
             info = nil; metadataError = nil; receipt = nil
             guard let url else { return }
             let fallbackURL = image?.url
-            let loadedReceipt = await Task.detached(priority: .userInitiated) {
-                PictureReceipt.read(url)
-                    ?? (fallbackURL != nil && fallbackURL != url ? fallbackURL.flatMap(PictureReceipt.read) : nil)
+            let loadedReceipt = await Task.detached(priority: .userInitiated) { () -> PictureReceipt? in
+                if let direct = PictureReceipt.read(url) { return direct }
+                if let fallbackURL, fallbackURL != url { return PictureReceipt.read(fallbackURL) }
+                return nil
             }.value
             if !Task.isCancelled { receipt = loadedReceipt }
             do {

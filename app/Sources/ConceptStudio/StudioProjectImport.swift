@@ -178,9 +178,9 @@ extension StudioProject {
                 stemKey($0.lastPathComponent)
             }
             let companions = children.filter {
-                !isPictureReceiptFile($0)
-                    && sidecarExtensions.contains($0.pathExtension.lowercased())
+                sidecarExtensions.contains($0.pathExtension.lowercased())
                     && requestedStems.contains(stemKey($0.lastPathComponent))
+                    && !isPictureReceiptFile($0)
             }
             let companionsByStem = Dictionary(grouping: companions, by: { stemKey($0.lastPathComponent) })
             for key in companionsByStem.keys {
@@ -224,11 +224,7 @@ extension StudioProject {
     }
 
     private static func isPictureReceiptFile(_ url: URL) -> Bool {
-        guard pictureReceiptMediaName(for: url.lastPathComponent) != nil,
-              let props = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-              props.isRegularFile == true, props.isSymbolicLink != true,
-              let data = try? Data(contentsOf: url) else { return false }
-        return (try? JSONDecoder().decode(PictureReceipt.self, from: data)) != nil
+        pictureReceiptMediaName(for: url.lastPathComponent) != nil && PictureReceipt.read(sidecar: url) != nil
     }
 
     private static func reservedStemKeys(for fileName: String) -> [String] {
