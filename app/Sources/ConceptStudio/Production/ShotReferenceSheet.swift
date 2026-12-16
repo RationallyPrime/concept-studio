@@ -199,6 +199,12 @@ struct ShotReferenceSheet: Codable, Equatable, Sendable {
     var draft = Draft()
     var approved: Approved?
 
+    /// LTX rounds the size it renders, and Ingredients needs a sheet of exactly that size.
+    static func canvas(for shot: Shot, plan: ShotPlan) -> PixelSize {
+        let rendered = shot.model == .ltx25 ? try? ShotFrame(shot: shot, plan: plan).resolution() : nil
+        return (rendered ?? shot.canvas).pixelSize
+    }
+
     func draftMatchesApproved(canvas: PixelSize) -> Bool {
         guard let approved,
               approved.pixelWidth == canvas.width, approved.pixelHeight == canvas.height,

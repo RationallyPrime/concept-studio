@@ -47,6 +47,7 @@ extension ProductionOperationQuote {
 
 extension TakeRecord {
     var operationTitle: String? {
+        if ingredients != nil { return "Render with Ingredients" }
         if let pixelPromotion { return pixelPromotion.title }
         if isRefinement { return "Upscale and refine the original H3 latent" }
         return repair?.title ?? finish?.title ?? reveal.map { "Reveal at frame \($0.selected)" }
@@ -114,9 +115,6 @@ extension StudioSession {
         }
         let client = try CockpitComfyClient(baseURL: endpoint, session: transport)
         for index in takes.indices {
-            if takes[index].ingredients != nil {
-                try LTXIngredientsRecipe.requireScreenedEvidence()
-            }
             if takes[index].pixelPromotion != nil || takes[index].request.ltxSingleStageDraft == true {
                 try LTXPixelPromotion.requireScreenedEvidence()
             }

@@ -185,10 +185,14 @@ struct CockpitComfyClient: Sendable {
         // Reveals are ordinary generated H3 takes with an approved lease. The cockpit graph includes
         // dynamic sockets and UI metadata that Comfy omits from the repair and finish schema check.
         if take.reveal != nil, take.request.renderModel != .ltx25, take.repair == nil, take.finish == nil { return }
-        let info = try await json(
+        try await ProductionGraphCapabilities.validate(take, info: installedNodes())
+    }
+
+    /// Every node this server offers, with its inputs and the model files it can load.
+    func installedNodes() async throws -> JSONObject {
+        try await json(
             request(to: baseURL.appendingPathComponent("object_info")), action: "check the installed render nodes"
         )
-        try ProductionGraphCapabilities.validate(take, info: info)
     }
 
     /// ComfyUI inventories local models and uploaded inputs in its widget definitions.

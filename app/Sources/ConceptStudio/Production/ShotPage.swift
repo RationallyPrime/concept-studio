@@ -307,8 +307,8 @@ struct ShotPage: View {
                     }
                     if presentation.state == .failed {
                         let failed = takes.last(where: { $0.execution.state == .failed })
-                        if let failed, failed.isRefinement {
-                            Text("Choose the original take in Takes and review H3 latent refinement again.")
+                        if let advice = failed?.retryAdvice {
+                            Text(advice)
                         } else if let failed, failed.repair != nil {
                             Button("Retry repair…") { reviewTake(failed.id) }.disabled(store.isReadOnly)
                         } else {

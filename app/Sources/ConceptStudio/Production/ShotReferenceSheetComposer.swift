@@ -280,7 +280,7 @@ extension ProductionProject {
         let resolved = try draft.panels.map { panel in
             try resolveReferenceSheetPanel(panel, scene: scene, plan: plan)
         }
-        let canvas = draft.canvasSize(defaultingTo: shot.canvas.pixelSize)
+        let canvas = draft.canvasSize(defaultingTo: ShotReferenceSheet.canvas(for: shot, plan: plan))
         return try ShotReferenceSheetComposer.render(resolved: resolved, canvas: canvas)
     }
 
