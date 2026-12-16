@@ -7,7 +7,7 @@ extension PreviewRenderTests {
         project: ProductionProject, session: StudioSession, output: URL, filter: Set<String>,
         captures: inout [[String: String]]
     ) async throws {
-        let names: Set = ["production-take-review", "production-take-rehearsal"]
+        let names: Set = ["production-take-review", "production-take-rehearsal", "production-take-excerpt"]
         guard filter.isEmpty || !filter.isDisjoint(with: names) else { return }
         let scene = try #require(project.scenes.first { $0.name == "Rooftop scene" })
         let shot = try #require(scene.shots.dropFirst().first)
@@ -47,6 +47,14 @@ extension PreviewRenderTests {
                 selectedTakeID: rehearsed.id, onClose: {}, onChoose: { _ in }
             ),
             output: output, filter: filter, captures: &captures, settleFor: .seconds(2)
+        )
+        try await capture(
+            "production-take-excerpt",
+            view: TakeExcerptSheet(
+                session: session, project: project, sceneID: scene.id, take: selected,
+                takeName: "Take 3", name: "Arrival take 3", frame: 24, marked: 24 ... 71, audioTrack: 0
+            ).instantPrintGround(),
+            output: output, filter: filter, captures: &captures
         )
     }
 }

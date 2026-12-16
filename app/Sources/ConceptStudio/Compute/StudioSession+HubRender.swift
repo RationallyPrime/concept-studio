@@ -12,11 +12,11 @@ extension GPUWorkspace {
         "\(H3VideoVariant.secret).\(runpodKeyFingerprint)"
     }
 
-    func renderEndpointKey(_ route: H3VideoVariant) -> String {
+    func renderEndpointKey(_ route: ServerlessRenderRoute) -> String {
         "ConceptStudio.render.\(runpodKeyFingerprint).\(route.rawValue).\(route.revision)"
     }
 
-    func renderEndpoint(_ route: H3VideoVariant) -> RunPodServerless.Endpoint? {
+    func renderEndpoint(_ route: ServerlessRenderRoute) -> RunPodServerless.Endpoint? {
         preferences.data(forKey: renderEndpointKey(route))
             .flatMap { try? JSONDecoder().decode(RunPodServerless.Endpoint.self, from: $0) }
     }
@@ -55,20 +55,21 @@ extension StudioSession {
 
     struct HubRenderAccess {
         let account: String
-        let route: H3VideoVariant
+        let route: ServerlessRenderRoute
         let publication: RefPackPublishing.Review?
     }
 
     /// Checks RunPod readiness, Hugging Face read-token permissions, and local RefPack upload
     /// eligibility before freezing a take or calling prompt writers.
     @discardableResult func preflightHubRender(
-        for route: H3VideoVariant,
+        for route: ServerlessRenderRoute,
         hasPendingRefPacks: Bool,
         publication: RefPackPublishing.Review? = nil,
         repositories: String,
         token: String,
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30)
     ) async throws -> HubRenderAccess {
+        _ = try route.image()
         _ = try requireServerlessComputeReady()
         let account = gpu.runpodKeyFingerprint
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -99,11 +100,20 @@ extension StudioSession {
     func submitHubRender(
         _ original: TakeRecord, project: ProductionProject, sceneID: String, repositories: String, token: String,
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30),
-        verifiedAccess: HubRenderAccess? = nil, post: ServerlessPost.Approval? = nil
+        verifiedAccess: HubRenderAccess? = nil, post: ServerlessPost.Approval? = nil,
+        ltxImage: String? = ServerlessRenderRoute.ltxImage
     ) async throws {
         if let verifiedAccess { try requireServerlessAccount(verifiedAccess.account) }
-        try H3CockpitGraph.checkStockSampling(in: original.request.graph)
         let route = try original.serverlessVariant
+        let image = try route.image(ltxImage: ltxImage)
+        let textPayload: JSONObject?
+        if route == .ltx25 {
+            guard post == nil else { throw StudioError.message(ServerlessRenderRoute.textOnly) }
+            textPayload = try original.ltxTextPayload()
+        } else {
+            try H3CockpitGraph.checkStockSampling(in: original.request.graph)
+            textPayload = nil
+        }
         let jobs = compute.jobs
         let provider = try requireServerlessComputeReady()
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -120,10 +130,13 @@ extension StudioSession {
         }
         let rate = try await runpod.renderRate()
         try requireServerlessAccount(account)
-        let payload = try await serverlessPayload(
-            for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
-            post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil), rate: rate
-        )
+        let payload: JSONObject = if let textPayload { textPayload } else {
+            try await serverlessPayload(
+                for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
+                post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil),
+                rate: rate
+            )
+        }
         _ = try runpod.submission(payload)
         try Task.checkCancellation()
         // Both the saved token and the remembered queue are scoped to the current account.
@@ -132,14 +145,14 @@ extension StudioSession {
         try await provider.storeSecret(name: H3VideoVariant.secret, value: trimmedToken)
         try requireServerlessAccount(account)
         message = "Preparing the \(route.rawValue.uppercased()) queue…"
-        let endpoint = try await runpod.ensureEndpoint(gpu.renderEndpoint(route), image: H3VideoVariant.renderImage)
+        let endpoint = try await runpod.ensureEndpoint(gpu.renderEndpoint(route), image: image)
         try requireServerlessAccount(account)
         try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
-        try await runpod.verifyRenderEndpoint(endpoint, route: route)
+        try await runpod.verifyRenderEndpoint(endpoint, route: route, ltxImage: ltxImage)
         try Task.checkCancellation()
         take.execution.renderEndpoint = endpoint
         take.execution.server = endpoint.queueURL
-        take.execution.modelRevisions = [H3VideoVariant.repo: route.revision]
+        take.execution.modelRevisions = [route.repo: route.revision]
         take.execution.imageDigest = endpoint.image.components(separatedBy: "@").last
         take.cost.approvedHourlyRate = rate
         take.cost.basis = "Serverless execution rate. Startup and idle time are charged separately."
@@ -153,13 +166,29 @@ extension StudioSession {
                 rate: rate, project: project, sceneID: sceneID
             )
         }
+        try await enqueueHubRender(
+            take,
+            project: project,
+            sceneID: sceneID,
+            runpod: runpod,
+            endpoint: endpoint,
+            payload: payload
+        )
+    }
+
+    private func enqueueHubRender(
+        _ prepared: TakeRecord, project: ProductionProject, sceneID: String, runpod: RunPodServerless,
+        endpoint: RunPodServerless.Endpoint, payload: JSONObject
+    ) async throws {
+        var take = prepared
+        let jobs = compute.jobs
         try jobs.enqueueTakes([take], sceneID: sceneID, in: project, budget: nil)
         do {
             try jobs.dispatch(take.id, podID: nil, external: endpoint.queueURL, ceiling: nil, spend: nil)
             take.execution.state = .unknown
             take.execution.submittedAt = Date()
             try project.saveTake(take, sceneID: sceneID)
-            let transportWait = (provider.transport as? URLSessionTransport)?.timeout ?? 600
+            let transportWait = (runpod.transport as? URLSessionTransport)?.timeout ?? 600
             try jobs.beginServerlessSubmission(take.id, lifetime: transportWait + runpod.lifetime)
             // Once POST begins, receive and persist its ID even if the user closes the sheet.
             let job = try await Task { try await runpod.submit(payload, to: endpoint) }.value
@@ -217,7 +246,7 @@ extension StudioSession {
     func requestHubStop(_ id: UUID) async throws {
         guard let row = compute.jobs.records.first(where: { $0.id == id }),
               row.canRequestHubStop, let job = row.remoteID, let provider = gpu.provider as? RunPodProvider,
-              let endpoint = H3VideoVariant.allCases.compactMap({ gpu.renderEndpoint($0) })
+              let endpoint = ServerlessRenderRoute.allCases.compactMap({ gpu.renderEndpoint($0) })
                   .first(where: { $0.queueURL == row.externalEndpoint }) else {
             throw StudioError.message("Check the original RunPod account and wait for the queued job ID.")
         }
@@ -347,7 +376,9 @@ extension StudioSession {
                     client, job: job, endpoint: endpoint, takeID: original.id, output: output
                 )
             }
-            take.outputs = try await pages.collect(original, in: project, output: output)
+            let collected = try await pages.collect(original, in: project, output: output)
+            take.outputs = collected.outputs
+            if let warning = collected.warning { take.execution.warning = warning }
             let status = try? await client?.status(of: job, on: endpoint)
             take.cost.recordServerlessExecution(status)
             take.execution.failure = nil
@@ -357,6 +388,7 @@ extension StudioSession {
             try project.saveTake(take, sceneID: sceneID)
             delivered = true
             message = project.savedTakeNotice(take, sceneID: sceneID, otherwise: "Serverless take saved.")
+            if let warning = collected.warning { message += " " + warning }
             try compute.jobs.update(take.id, state: .done, detail: message, executionCost: take.cost.gpuCost)
             try? FileManager.default.removeItem(at: output.appendingPathComponent(".stream"))
         } catch {
