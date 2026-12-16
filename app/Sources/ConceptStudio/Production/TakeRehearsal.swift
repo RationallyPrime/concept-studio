@@ -13,17 +13,19 @@ extension Shot {
     /// Everything timed in this shot's blocking: arrivals, departures from a hold, camera marks, lines and guides.
     func cues(in scene: PrevisScene) -> [TakeCue] {
         let names = Dictionary(scene.entities.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        // Frame 0 is dropped below, so a time outside the shot lands there instead of overflowing `Int`.
         func frame(_ seconds: Double) -> Int {
-            Int((seconds * Double(FrameGrid.fps)).rounded())
+            let exact = (seconds * Double(FrameGrid.fps)).rounded()
+            return (0 ..< Double(frameCount)).contains(exact) ? Int(exact) : 0
         }
         var cues: [TakeCue] = []
         for track in scene.blocking.first(where: { $0.id == blockingTakeID })?.tracks ?? [] {
             let name = names[track.entityID] ?? "Actor"
-            for (index, mark) in track.marks.enumerated() {
+            for mark in track.marks {
                 cues.append(.init(frame: frame(mark.time), label: "\(name) · \(mark.gait.rawValue)"))
-                if mark.hold > 0, index < track.marks.count - 1 {
-                    cues.append(.init(frame: frame(mark.time + mark.hold), label: "\(name) · leaves mark \(index + 1)"))
-                }
+            }
+            for leaving in track.departures where track.marks[leaving.mark].hold > 0 {
+                cues.append(.init(frame: frame(leaving.time), label: "\(name) · leaves mark \(leaving.mark + 1)"))
             }
         }
         for (index, mark) in camera.marks.enumerated() {

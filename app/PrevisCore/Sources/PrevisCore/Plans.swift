@@ -37,6 +37,15 @@ struct Leg: Sendable {
     var distanceBefore: Double
 }
 
+public extension Track {
+    /// When the actor sets off from each mark that has a next one, as the rehearsal plays it. A hold that would
+    /// overrun the next mark is cut short there, so `time + hold` can be too late.
+    var departures: [(mark: Int, time: Double)] {
+        let plan = TrackPlan(waypoints: marks.map(Waypoint.init))
+        return plan.legs.map { (plan.order[$0.from], $0.depart) }
+    }
+}
+
 struct TrackSample {
     var position: Vec3
     var distance: Double

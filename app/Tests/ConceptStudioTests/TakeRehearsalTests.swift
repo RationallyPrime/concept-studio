@@ -120,6 +120,31 @@ struct TakeRehearsalTests {
         #expect(ProductionProject.submittedCues(for: take, scene: edited, shot: f.shot).isEmpty)
     }
 
+    /// A four-second hold before a mark at three seconds: the rehearsal sets off at 2.9 s, not at 4 s.
+    @Test func aDepartureCueIsWhereTheActorSetsOffWhenTheHoldOverrunsTheNextMark() throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        var scene = f.scene
+        scene.shots[0].resize(frames: 124)
+        scene.blocking[0].tracks[0].marks[0].hold = 4
+        scene.blocking[0].tracks[0].marks[1].time = 3
+        scene.blocking[0].tracks[0].marks[1].position = Vec3(2, 0, 0)
+        let shot = scene.shots[0]
+        #expect(shot.cues(in: scene) == [
+            .init(frame: 70, label: "Ada · leaves mark 1"), .init(frame: 72, label: "Ada · sit"),
+        ])
+        let evaluator = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: .bundled())
+        func x(_ frame: Int) throws -> Double {
+            try #require(evaluator.frame(frame).entities.first { $0.id == "ada" }).position.x
+        }
+        #expect(try x(69) == 0 && x(71) > 0)
+
+        // A time no frame can hold is left out, not converted.
+        scene.blocking[0].tracks[0].marks[1].time = 1e300
+        scene.shots[0].camera.marks[0].time = -.infinity
+        #expect(scene.shots[0].cues(in: scene).map(\.label) == ["Ada · leaves mark 1"])
+    }
+
     @MainActor
     private struct Fixture {
         let root = temporaryTestDirectory("take-rehearsal")
