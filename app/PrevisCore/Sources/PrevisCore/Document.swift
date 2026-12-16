@@ -234,7 +234,11 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
 
     public mutating func setRenderModel(_ choice: ShotRenderModel) {
         renderModel = choice == .h3 ? nil : choice
-        resize(frames: frameCount)
+        // A model switch is not a trim. If rounding down would discard an authored
+        // guide or edit point, choose the next legal end on the same 24 fps clock.
+        let snapped = choice.snap(frameCount)
+        let clipsMark = guideFrames.contains { $0 >= snapped - 1 } || (editFrameCount ?? 0) >= snapped
+        resize(frames: snapped < frameCount && clipsMark ? snapped + choice.step : snapped)
     }
 
     public mutating func resize(frames: Int) {

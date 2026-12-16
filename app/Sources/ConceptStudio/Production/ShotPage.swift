@@ -53,21 +53,19 @@ struct ShotPage: View {
         edit.placements.contains { $0.shotID == shot.id }
     }
 
+    private func requirements(for plan: ShotPlan) -> ShotRequirements {
+        project.shotRequirements(
+            scene: scene, shot: shot, plan: plan, edit: edit, adapterFolder: session.adapterLibrary.resolve
+        )
+    }
+
     private var issues: [String] {
         var reasons = [loadError, renderError, cockpitIssue].compactMap(\.self)
         if let draft, draft.writtenShot == nil, let prompt = shot.prompt, prompt.sceneRevision != scene.revision {
             reasons.append("Write the prompt again on the stage to include the current blocking.")
         }
         if let draft {
-            if !draft.hasValidDuration(for: shot) {
-                reasons.append(ShotPlan.durationError(for: shot))
-            }
-            reasons += project.routeIssues(
-                scene: scene,
-                shot: shot,
-                plan: draft,
-                adapterFolder: session.adapterLibrary.resolve
-            )
+            reasons += requirements(for: draft).problems
         }
         let rental = session.compute.rental
         if rental.mayBeBilling, let receipt = rental.receipt, let policy = receipt.protection, let id = receipt.id,
@@ -117,8 +115,8 @@ struct ShotPage: View {
                         .disabled(job.remoteID == nil)
                     } else {
                         Spacer()
-                        if shot.model == .h3 {
-                            setupSummary
+                        if shot.model == .h3, session.shotStep != .setup, let draft {
+                            ShotAccountSummary(session: session, project: project, shot: shot, plan: draft)
                         }
                         Button("Render on RunPod Serverless…") { showingServerless = true }
                             .disabled(shot.model == .ltx25 || !canRender || session.busy)
@@ -178,25 +176,8 @@ struct ShotPage: View {
         }
         .onDisappear { live.stop() }
         .onChange(of: jobs + finishJobs, initial: true) { _, _ in refreshTakes() }
+        .onChange(of: shot.model) { _, _ in renderError = nil }
         .onChange(of: store.historyRestores) { _, _ in followHistory() }
-    }
-
-    @ViewBuilder private var setupSummary: some View {
-        let route = H3VideoVariant(hasRefPack: draft?.routes.contains { $0.method == .refpack } == true)
-        let publish = FilmSetup.needsPublisher(
-            localPacks: route == .ref2va && !project.refPacksPendingPublication(for: draft?.routes ?? []).isEmpty,
-            repositories: renderRepos
-        )
-        let operation = FilmSetup.Operation.take(publish: publish, long: draft?.recipe(for: shot) == .longTake)
-        let remaining = session.filmSetup(for: route).outstanding(for: operation)
-        FilmSetupButton(
-            session: session, operation: operation, route: route,
-            label: remaining.isEmpty ? "Accounts ready" : "Finish setup (\(remaining.count))…"
-        )
-        .task(id: operation) { await session.loadFilmConnections(operation) }
-        .task(id: route.rawValue + session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
-            await session.filmAccounts.refresh(session, route: route)
-        }
     }
 
     private func followHistory() {
@@ -251,6 +232,7 @@ struct ShotPage: View {
                     shot: shot,
                     takes: takes,
                     plan: plan,
+                    requirements: requirements(for: draft),
                     changeFrame: changeFrame
                 )
             case .cast:
@@ -502,7 +484,7 @@ extension ShotPage {
                 let access: StudioSession.HubRenderAccess?
                 if let serverlessToken {
                     try session.requireServerlessAccount(account)
-                    let variant = H3VideoVariant(hasRefPack: draft.routes.contains { $0.method == .refpack })
+                    let variant = draft.h3Variant
                     access = try await session.preflightHubRender(
                         for: variant,
                         hasPendingRefPacks: !project.refPacksPendingPublication(for: draft.routes).isEmpty,
