@@ -753,26 +753,76 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
     return len(data).to_bytes(4, "big") + chunk_type + data + crc.to_bytes(4, "big")
 
 
+def _png_frame_stream(width: int, height: int, fill: int = 0) -> bytes:
+    import zlib
+
+    row = b"\x00" + bytes([fill]) * (width * 3)
+    return zlib.compress(row * height)
+
+
+def _fctl_payload(seq: int, width: int, height: int) -> bytes:
+    return (
+        seq.to_bytes(4, "big")
+        + width.to_bytes(4, "big")
+        + height.to_bytes(4, "big")
+        + (0).to_bytes(8, "big")
+        + (1).to_bytes(2, "big")
+        + (24).to_bytes(2, "big")
+        + bytes([0, 0])
+    )
+
+
 def _make_mask_png(
-    width: int = 32, height: int = 32, frames: int = 1, *, fctl_override: int | None = None
+    width: int = 32,
+    height: int = 32,
+    frames: int = 1,
+    *,
+    fctl_override: int | None = None,
+    include_fdat: bool = True,
+    split_fdat: bool = False,
+    separate_default_image: bool = False,
+    frame_payload_override: bytes | None = None,
+    seq_gap_at: int | None = None,
 ) -> bytes:
     ihdr = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes([8, 2, 0, 0, 0])
     chunks = [_png_chunk(b"IHDR", ihdr)]
-    if frames > 1 or fctl_override is not None:
-        chunks.append(_png_chunk(b"acTL", frames.to_bytes(4, "big") + (0).to_bytes(4, "big")))
-        fctl_n = frames if fctl_override is None else fctl_override
-        for seq in range(fctl_n):
-            fctl = (
-                seq.to_bytes(4, "big")
-                + width.to_bytes(4, "big")
-                + height.to_bytes(4, "big")
-                + (0).to_bytes(8, "big")
-                + (1).to_bytes(2, "big")
-                + (24).to_bytes(2, "big")
-                + bytes([0, 0])
-            )
-            chunks.append(_png_chunk(b"fcTL", fctl))
-    chunks.append(_png_chunk(b"IDAT", b"\x00"))
+    if frames == 1 and fctl_override is None and not separate_default_image:
+        payload = (
+            _png_frame_stream(width, height, 255)
+            if frame_payload_override is None
+            else frame_payload_override
+        )
+        chunks.append(_png_chunk(b"IDAT", payload))
+        chunks.append(_png_chunk(b"IEND", b""))
+        return b"\x89PNG\r\n\x1a\n" + b"".join(chunks)
+
+    chunks.append(_png_chunk(b"acTL", frames.to_bytes(4, "big") + (0).to_bytes(4, "big")))
+    seq = 0
+    fctl_n = frames if fctl_override is None else fctl_override
+    if separate_default_image:
+        chunks.append(_png_chunk(b"IDAT", _png_frame_stream(width, height, 0)))
+    for index in range(fctl_n):
+        if seq_gap_at is not None and seq == seq_gap_at:
+            seq += 1
+        chunks.append(_png_chunk(b"fcTL", _fctl_payload(seq, width, height)))
+        seq += 1
+        payload = (
+            _png_frame_stream(width, height, (index * 17) % 256)
+            if frame_payload_override is None
+            else frame_payload_override
+        )
+        if index == 0 and not separate_default_image:
+            chunks.append(_png_chunk(b"IDAT", payload))
+        elif include_fdat:
+            if split_fdat and len(payload) > 4:
+                mid = len(payload) // 2
+                chunks.append(_png_chunk(b"fdAT", seq.to_bytes(4, "big") + payload[:mid]))
+                seq += 1
+                chunks.append(_png_chunk(b"fdAT", seq.to_bytes(4, "big") + payload[mid:]))
+                seq += 1
+            else:
+                chunks.append(_png_chunk(b"fdAT", seq.to_bytes(4, "big") + payload))
+                seq += 1
     chunks.append(_png_chunk(b"IEND", b""))
     return b"\x89PNG\r\n\x1a\n" + b"".join(chunks)
 
@@ -817,37 +867,53 @@ def test_f39_moving_mask_repair_validates_apng_frames_and_rejects_static_fallbac
         dict(path="moving.mov", size=len(b"repaired-moving"), sha256=digest(b"repaired-moving"))
     ]
 
-    # Single-frame static PNG, wrong APNG frame count, truncated APNG, bad dimensions, corrupt CRC, and span+mask_sha256 all fail before Comfy.
+    # Single-frame moving mask and multi-chunk fdAT APNG stage cleanly.
+    for label, good_bytes, end_frame in [
+        ("single", _make_mask_png(32, 32, frames=1), 95),
+        ("split-fdat", _make_mask_png(32, 32, frames=12, split_fdat=True), 106),
+    ]:
+        ok_prompt = deepcopy(prompt)
+        ok_prompt["20"]["inputs"].update(frame_start=95, frame_end=end_frame)
+        ok_mask = digest(good_bytes) + ".png"
+        ok_prompt["11"]["inputs"]["image"] = ok_mask
+        ok_root = tmp_path / f"moving-mask-{label}"
+        ok_root.mkdir()
+        worker.stage_inputs(
+            ok_prompt,
+            {
+                movie: assets[movie],
+                ok_mask: dict(
+                    sha256=digest(good_bytes), data=base64.b64encode(good_bytes).decode()
+                ),
+            },
+            ok_root,
+        )
+
+    # Damaged/static/incomplete moving masks fail before Comfy starts.
     corrupt_crc = bytearray(apng)
     corrupt_crc[-1] ^= 0xFF
-    single_prompt = deepcopy(prompt)
-    single_prompt["20"]["inputs"].update(frame_start=95, frame_end=95)
-    single_png = _make_mask_png(32, 32, frames=1)
-    single_mask = digest(single_png) + ".png"
-    single_prompt["11"]["inputs"]["image"] = single_mask
-    single_root = tmp_path / "single-moving-mask"
-    single_root.mkdir()
-    worker.stage_inputs(
-        single_prompt,
-        {
-            movie: assets[movie],
-            single_mask: dict(
-                sha256=digest(single_png), data=base64.b64encode(single_png).decode()
-            ),
-        },
-        single_root,
-    )
+    import zlib
 
+    short_stream = zlib.compress(b"\x00" * 16)
     monkeypatch.setattr(worker, "render", lambda *a, **k: pytest.fail("started Comfy on bad mask"))
     bad_cases = [
         ("static_fallback", _make_mask_png(32, 32, frames=1)),
         ("wrong_frame_count", _make_mask_png(32, 32, frames=11)),
         ("truncated_fctl", _make_mask_png(32, 32, frames=12, fctl_override=5)),
+        ("missing_fdat_payloads", _make_mask_png(32, 32, frames=12, include_fdat=False)),
+        ("empty_fdat_payload", _make_mask_png(32, 32, frames=12, frame_payload_override=b"")),
+        ("corrupt_zlib_payload", _make_mask_png(32, 32, frames=12, frame_payload_override=b"\x00")),
+        (
+            "truncated_scanlines",
+            _make_mask_png(32, 32, frames=12, frame_payload_override=short_stream),
+        ),
+        ("out_of_order_seq", _make_mask_png(32, 32, frames=12, seq_gap_at=3)),
+        ("separate_default_image", _make_mask_png(32, 32, frames=12, separate_default_image=True)),
         ("bad_dimensions", _make_mask_png(30, 32, frames=12)),
         ("corrupt_crc", bytes(corrupt_crc)),
         ("not_png", b"not-a-png-at-all"),
     ]
-    for _, bad_bytes in bad_cases:
+    for label, bad_bytes in bad_cases:
         bad_mask = digest(bad_bytes) + ".png"
         bad_prompt = deepcopy(prompt)
         bad_prompt["11"]["inputs"]["image"] = bad_mask
@@ -855,8 +921,9 @@ def test_f39_moving_mask_repair_validates_apng_frames_and_rejects_static_fallbac
             movie: assets[movie],
             bad_mask: dict(sha256=digest(bad_bytes), data=base64.b64encode(bad_bytes).decode()),
         }
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError) as exc_info:
             list(worker.handler({"input": dict(graph=bad_prompt, assets=bad_assets)}))
+        assert str(exc_info.value), label
 
     bad_digest_prompt = deepcopy(prompt)
     bad_digest_prompt["20"]["inputs"]["mask_sha256"] = "not-sha256"
