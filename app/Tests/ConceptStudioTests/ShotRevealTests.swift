@@ -361,7 +361,7 @@ extension CockpitComfyClientTests {
             let rehearsal = try await delivered.rehearsal(
                 for: take, scene: f.scene, shot: f.shot, temporary: root.appendingPathComponent("unused")
             )
-            #expect(rehearsal.source == .submitted && rehearsal.media.frameCount == f.shot.frameCount)
+            #expect(rehearsal.source == .submitted(.pose) && rehearsal.media.frameCount == f.shot.frameCount)
             #expect(try guides.contains { try $0.digest == RunArtifacts.sha256(of: rehearsal.url) })
             #expect(rehearsal.cues == take.cues && !rehearsal.cues.isEmpty)
         }
@@ -431,6 +431,9 @@ extension ShotRevealTests {
         )
         let opened = try ProductionProject.open(at: root)
         let saved = try opened.take(sceneID: f.scene.id, shotID: f.shot.id, id: boxes.id)
+        let shown = try await opened.rehearsal(for: saved, scene: moved, shot: f.shot, temporary: root)
+        #expect(shown.source == .submitted(.layout))
+        #expect(try RunArtifacts.sha256(of: shown.url) == guide.digest)
         #expect(try opened.replay(saved).inputs == boxes.inputs)
         #expect(try opened.plan(sceneID: moved.id, shot: f.shot, scene: moved).blockingGuide == .layout)
         plan.branches.remove(.controlVideo)

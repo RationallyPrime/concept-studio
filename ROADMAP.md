@@ -168,7 +168,7 @@ Ship the finished short beside an editable production. Start with a script, stor
 
 > “The cup is also an actor.”
 
-**Everybody Stand Exactly Where I Put You** · Compare first, last and paired FL2VA keys against the unbound paper boat. In the kitchen, compare no control, articulated pose and coloured layout boxes within each of FL2VA and Ref2VA. Try Union with contours, lines, depth or a drawing for the cup. Anchor picture or sound at contact. Keep cast numbering and visibility legible through long-take overlaps.
+**Everybody Stand Exactly Where I Put You** · Compare first, last and paired FL2VA keys against the unbound paper boat. Staging previews and sends one pose or layout pass. [The kitchen fixture](app/Tests/ConceptStudioTests/ShotRevealTests.swift) freezes both, checks different digests, verifies Follow off and reopens the original boxes after staging changes. Compare control off, pose and boxes on real FL2VA and Ref2VA runs before choosing a default other than pose. Try Union with contours, lines, depth or a drawing for the cup. Anchor picture or sound at contact. Keep cast numbering and visibility legible through long-take overlaps.
 
 **Six Steps to Get There, Three to Make It Pretty** · Reuse one Pika Flex draft after latent enlargement. Compare partial denoise with the speed adapter attached and removed, holding the identity adapter fixed. Count the actual steps and report the cost per keeper. The title is a wager. The refinement schedule stays an experiment.
 
