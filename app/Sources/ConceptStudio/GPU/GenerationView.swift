@@ -1,5 +1,6 @@
 import AppKit
 import AVKit
+import PrevisCore
 import SwiftUI
 
 struct GenerationView: View {
@@ -9,6 +10,7 @@ struct GenerationView: View {
     @State private var seedText = "42"
     @State private var inferenceSteps = 20
     @State private var videoFrames = 49
+    @State private var reviewingLTXIdentity = false
 
     private var selectedRun: TrainingRun? {
         workspace.runHistory.first { $0.runID == workspace.selectedHistoryRunID }
@@ -119,6 +121,22 @@ struct GenerationView: View {
             .disabled(workspace.isBusy || workspace.isTraining || !workspace.hasRunningPod
                 || selectedRun?.supportsGeneration != true || checkpointPath.isEmpty || workspace.demoMode
                 || selectedRun.map { workspace.generationUnavailableReason($0.trainer) != nil } == true)
+            if let run = selectedRun,
+               run.modelRow()?.id == ShotRenderModel.ltx25.rawValue,
+               let folder = workspace.projectFolder,
+               !workspace.demoMode {
+                Button("Held-out LTX identity review…", systemImage: "eye.slash") {
+                    reviewingLTXIdentity = true
+                }
+                .sheet(isPresented: $reviewingLTXIdentity) {
+                    LTXIdentityComparisonSheet(
+                        run: run,
+                        checkpointPath: checkpointPath,
+                        defaultTrigger: workspace.triggerWords,
+                        projectFolder: folder
+                    )
+                }
+            }
             if let generation = workspace.generation, generation.state != .saved {
                 Text(generation.summary).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 if generation.state == .pending {

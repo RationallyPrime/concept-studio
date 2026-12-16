@@ -93,6 +93,7 @@ struct TakeExecution: Codable {
     var remoteFinishedAt: Date?
     var observedCompletionAt: Date?
     var deliveredAt: Date?
+    var workerTiming: ServerlessMovie.Timing?
     var imageDigest: String?
     var componentVersions: [String: String]?
     var modelRevisions: [String: String]?
@@ -164,6 +165,7 @@ struct TakeRecord: Codable, Identifiable {
     var runName: String?
     var runNumber: Int?
     var finish: SceneFinish?
+    var pixelPromotion: LTXPixelPromotion?
     var origin = "render"
     var parentTakeID: UUID?
     var refinementSourceCanvas: ShotCanvas?

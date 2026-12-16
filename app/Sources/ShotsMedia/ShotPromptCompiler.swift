@@ -32,6 +32,19 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         }
     }
 
+    /// Where the camera's focus is at one frame. Between two points it moves steadily from one to the next.
+    public struct Focus: Codable, Sendable, Equatable {
+        public var frame: Int
+        public var distance: Double? // metres from the camera; nil when everything is sharp
+        public var entityID: EntityID? // the subject standing at that distance, when there is one
+
+        public init(frame: Int, distance: Double?, entityID: EntityID? = nil) {
+            self.frame = frame
+            self.distance = distance
+            self.entityID = entityID
+        }
+    }
+
     /// Named by its catalog noun only: entity names and labels are editor text and stay out of prompts.
     public struct Subject: Codable, Sendable, Equatable {
         public var entityID: EntityID
@@ -69,6 +82,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         public var tags: [String]
         public var description: String
         public var entityIDs: [EntityID]
+        public var videos: [ShotVideoReference]?
 
         public init(
             slug: String,
@@ -79,7 +93,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
             subjectTag: String? = nil,
             tags: [String] = [],
             description: String = "",
-            entityIDs: [EntityID] = []
+            entityIDs: [EntityID] = [],
+            videos: [ShotVideoReference]? = nil
         ) {
             self.slug = slug
             self.name = name
@@ -90,6 +105,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
             self.tags = tags
             self.description = description
             self.entityIDs = entityIDs
+            self.videos = videos
         }
     }
 
@@ -139,6 +155,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
     public var sensor: Sensor
     public var cameraRig: Rig?
     public var cameraLegs: [CameraLeg]
+    public var cameraCuts: [Double]? // seconds where the picture cuts to another camera position, angle or lens
+    public var focus: [Focus]?
     public var cameraSubjects: [EntityID] // what the camera aims at or rides with; empty for a free camera
     public var shake: CameraShake?
     public var subjects: [Subject]
@@ -164,6 +182,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         sensor: Sensor,
         cameraRig: Rig? = nil,
         cameraLegs: [CameraLeg] = [],
+        cameraCuts: [Double] = [],
+        focus: [Focus] = [],
         cameraSubjects: [EntityID] = [],
         shake: CameraShake? = nil,
         subjects: [Subject] = [],
@@ -188,6 +208,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         self.sensor = sensor
         self.cameraRig = cameraRig
         self.cameraLegs = cameraLegs
+        self.cameraCuts = cameraCuts.isEmpty ? nil : cameraCuts
+        self.focus = focus.isEmpty ? nil : focus
         self.cameraSubjects = cameraSubjects
         self.shake = shake
         self.subjects = subjects
@@ -206,7 +228,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case sceneRevision, frameCount, canvas, duration, pictureTimes, keys, middleGuides, sensor, cameraRig
-        case cameraLegs, cameraSubjects, shake, subjects, props, lighting, style, setting, sound, music
+        case cameraLegs, cameraCuts, focus, cameraSubjects, shake, subjects, props, lighting, style, setting, sound,
+             music
         case references, cast, dialogue, renderModel
     }
 
@@ -222,6 +245,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         sensor = try c.decode(Sensor.self, forKey: .sensor)
         cameraRig = try c.decodeIfPresent(Rig.self, forKey: .cameraRig)
         cameraLegs = try c.decodeIfPresent([CameraLeg].self, forKey: .cameraLegs) ?? []
+        cameraCuts = try c.decodeIfPresent([Double].self, forKey: .cameraCuts)
+        focus = try c.decodeIfPresent([Focus].self, forKey: .focus)
         cameraSubjects = try c.decodeIfPresent([EntityID].self, forKey: .cameraSubjects) ?? []
         shake = try c.decodeIfPresent(CameraShake.self, forKey: .shake)
         subjects = try c.decodeIfPresent([Subject].self, forKey: .subjects) ?? []
@@ -289,7 +314,8 @@ public enum ShotPromptCompiler {
             guard let asset = catalog.asset(entity.assetID) else { continue }
             let entityMarks = marks[entity.id] ?? []
             guard !entityMarks.isEmpty || entity.label != nil || subjectCategories.contains(asset.category)
-                || camera.subjects.contains(entity.id) || entity.referenceAssetSlug != nil
+                || camera.subjects.contains(entity.id) || camera.focus
+                .contains(where: { $0.entityID == entity.id }) || entity.referenceAssetSlug != nil
                 || shot.dialogue.contains(where: { $0.speakerID == entity.id })
             else {
                 // Blockout lists each noun once.
@@ -324,6 +350,8 @@ public enum ShotPromptCompiler {
             sensor: shot.camera.sensor,
             cameraRig: shot.camera.rig,
             cameraLegs: camera.legs,
+            cameraCuts: camera.cuts.map { (FrameGrid.time(ofFrame: $0) * 1000).rounded() / 1000 },
+            focus: camera.focus,
             cameraSubjects: camera.subjects,
             shake: camera.shake,
             subjects: subjects,
@@ -357,7 +385,8 @@ public enum ShotPromptCompiler {
                 subjectTag: group.subjectTag,
                 tags: group.tags,
                 description: group.description,
-                entityIDs: group.entityIDs
+                entityIDs: group.entityIDs,
+                videos: group.videos
             )
         }
     }
@@ -533,8 +562,9 @@ public enum ShotPromptCompiler {
 
     /// FL2VA's picture-alignment line, with Picture 2 at the last frame's time to two decimals.
     static func header(_ facts: PromptFacts) -> String {
-        "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the "
-            + "0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the "
+        let lastShot = (facts.cameraCuts?.count ?? 0) + 1
+        return "How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the "
+            + "0.00-second mark of the target video; Picture 2 (from Shot \(lastShot)) aligns with the "
             + "\(String(format: "%.2f", facts.duration))-second mark of the target video."
     }
 

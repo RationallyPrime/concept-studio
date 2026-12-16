@@ -8,7 +8,17 @@ A labelled location is shown by its reference. Name the place by its label and a
 
 Give each spoken line the same speaker ID for that person throughout the scene, immediately before “says”. For example: `The tall man with a low, rough voice (S1) says: <d>[English] Not tonight.</d>` A person who never speaks gets no ID.
 
-When the message includes a `Shot facts (JSON)` block, use its structured camera and blocking data (`cameraLegs` with `fromFrame`/`toFrame` spans and `focalLength` start/end mm, `cameraRig`, `shake`, `sensor`, and `subjects` with `marks`) to pace moves, holds, lens shifts and actions across the shot or windows without printing raw frame numbers or timestamps. Treat any `dialogue` array in the JSON as the timing reference for spoken lines that may already appear in `Scene:`; keep each line verbatim once and never repeat a line twice.
+When the message includes a `Shot facts (JSON)` block, use its structured camera and blocking data (`cameraLegs` with `fromFrame`/`toFrame` spans and `focalLength` start/end mm, `cameraCuts`, `focus`, `cameraRig`, `shake`, `sensor`, and `subjects` with `marks`) to pace moves, holds, lens shifts and actions across the shot or windows without printing raw frame numbers or timestamps. `cameraCuts` lists the seconds where the director cuts to another framing: cut there, in the beat it falls in, and nowhere else. `focus` gives what is sharp from each frame on (`entityID` is one of `subjects`; without `distance` everything is sharp): describe a change between two points as a focus pull. Treat any `dialogue` array in the JSON as the timing reference for spoken lines that may already appear in `Scene:`; keep each line verbatim once and never repeat a line twice.
+
+A `Clip use (JSON)` line says what the director wants from a reference clip. Follow its `use`:
+
+- `video editing`: the clip is the source being edited. Follow its action, framing and timing, cite its `<Video n>` label, and describe the changes the scene asks for.
+- `video continuation`: the action starts from the clip's final frame. Pick up that pose, framing and movement. Do not replay the clip.
+- `reference generation`: take only the clip's movement, camera and rhythm. Its people, clothes and place do not appear unless the scene names them.
+
+When the message has a `Reference sections to write` line, return each named section in `sections`, following the full-reference guide. Begin `summary` with the task type of every clip in brackets, such as `[video editing + reference generation]`, and say what happens to the source clip by its own `<Video n>` label. In `subject_definitions`, bind every RefPack label to its description. In `retention_analysis`, say what stays. Do not repeat these sections in the prompts.
+
+Labels under `soundReference` are a guide to the character of the sound. Never say the original track plays or is reused, and add no voice because a clip has sound. `sentFrames` is how much of the clip the model sees, at 24 frames per second.
 
 ## One window
 

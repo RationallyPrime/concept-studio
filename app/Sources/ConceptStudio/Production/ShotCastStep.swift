@@ -32,6 +32,9 @@ struct ShotCastStep: View {
             if let usageReport {
                 Divider()
                 ShotCastReferenceUsageSummary(report: usageReport)
+                if let check = ShotWordingCheck(shot: plan.shotText(for: shot), report: usageReport) {
+                    ShotWordingCheckView(input: check, session: session).id(check)
+                }
             }
             Divider()
             let unbound = project.assets.filter { asset in !plan.routes.contains { $0.slug == asset.slug } }
@@ -99,7 +102,8 @@ struct ShotCastStep: View {
                     wornOutfit: Binding(
                         get: { plan.outfit(wornBy: slug) },
                         set: { plan.assignOutfit($0, to: slug, assets: project.assets) }
-                    )
+                    ),
+                    clips: usageReport?.usages(forSlug: slug).compactMap(\.group.videos).flatMap(\.self) ?? []
                 ).id(slug + ":" + shot.model.rawValue).disabled(store.isReadOnly)
                 if let scene = store.currentScene, let issue = plan.removalIssue(for: slug, in: scene) {
                     Text(issue).font(.caption).fixedSize(horizontal: false, vertical: true)

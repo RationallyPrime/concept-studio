@@ -41,6 +41,8 @@ struct ShotRoute: Codable, Equatable, Identifiable {
     var runID: String?
     var checkpoint: String?
     var importedAdapterID: UUID?
+    /// What this shot does with the asset's clip. Nil follows its movement, as it did before there was a choice.
+    var videoUse: ShotVideoReference.Use?
     /// The character wearing this outfit in this shot.
     fileprivate(set) var wornBy: String?
 
@@ -52,6 +54,7 @@ struct ShotRoute: Codable, Equatable, Identifiable {
         runID: String? = nil,
         checkpoint: String? = nil,
         importedAdapterID: UUID? = nil,
+        videoUse: ShotVideoReference.Use? = nil,
         wornBy: String? = nil
     ) {
         self.slug = slug
@@ -61,11 +64,12 @@ struct ShotRoute: Codable, Equatable, Identifiable {
         self.runID = runID
         self.checkpoint = checkpoint
         self.importedAdapterID = importedAdapterID
+        self.videoUse = videoUse
         self.wornBy = wornBy
     }
 
     private enum CodingKeys: String, CodingKey {
-        case slug, method, strength, buildID, runID, checkpoint, wornBy, importedAdapterID
+        case slug, method, strength, buildID, runID, checkpoint, wornBy, importedAdapterID, videoUse
     }
 
     init(from decoder: Decoder) throws {
@@ -74,6 +78,7 @@ struct ShotRoute: Codable, Equatable, Identifiable {
         method = try box.decodeIfPresent(Method.self, forKey: .method) ?? .refpack
         strength = try box.decodeIfPresent(Double.self, forKey: .strength) ?? 1
         buildID = try box.decodeIfPresent(String.self, forKey: .buildID)
+        videoUse = try box.decodeIfPresent(ShotVideoReference.Use.self, forKey: .videoUse)
         runID = try box.decodeIfPresent(String.self, forKey: .runID)
         checkpoint = try box.decodeIfPresent(String.self, forKey: .checkpoint)
         importedAdapterID = try box.decodeIfPresent(UUID.self, forKey: .importedAdapterID)
@@ -108,6 +113,8 @@ struct ShotPlan: Codable, Equatable {
     var firstFrameSource: ShotFrameSource?
     var lastFrameSource: ShotFrameSource?
     var timedGuide: ShotAnchor?
+    /// When true on an LTX-2.5 shot without a last key, render one single-stage draft without latent 2× refine.
+    var ltxDraftOnly: Bool?
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
 
     /// Keep or drop the route an assignment edit left open, as the shot's asset list decides.
