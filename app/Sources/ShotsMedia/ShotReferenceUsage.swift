@@ -138,21 +138,33 @@ public extension ShotPromptCompiler {
         "detailed_description", "overall_soundscape", "non_diegetic_music",
     ]
 
-    /// Inspects every active RefPack group against the approved H3 prompt and declared wardrobe bindings.
-    /// Never matches asset names or prose keywords, and never blocks or rewrites the prompt.
+    /// Inspects every active RefPack group against the approved H3 prompt, Setup's shared sound/music fields,
+    /// and declared wardrobe bindings. Never matches asset names or prose keywords, and never blocks or rewrites
+    /// the prompt.
     static func referenceUsage(
         prompt: ShotPrompt?,
         referenceMap: ShotReferenceMap,
         wardrobeAssignments: [ShotReferenceUsage.WardrobeAssignment] = [],
-        isLongTake: Bool = false
+        isLongTake: Bool = false,
+        extraActionTexts: [String] = []
     ) -> ShotReferenceUsage.Report {
         let ordered = referenceMap.orderedForPrompt
         let assignmentsByOutfit = Dictionary(
             wardrobeAssignments.map { ($0.outfitSlug, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let tagProblems = prompt.map { referenceTagProblems($0, referenceMap: referenceMap) } ?? []
-        let (definitionTags, actionTags) = splitNativeTags(in: prompt)
+        var tagProblems = prompt.map { referenceTagProblems($0, referenceMap: referenceMap) } ?? []
+        if prompt != nil, !extraActionTexts.isEmpty {
+            let validTags = referenceMap.allValidNativeTags
+            for text in extraActionTexts {
+                for tag in nativeTags(in: text) where !validTags.contains(tag) {
+                    let message = "The prompt refers to \(tag), which is not in this shot's reference map; "
+                        + "write the prompt again."
+                    if !tagProblems.contains(message) { tagProblems.append(message) }
+                }
+            }
+        }
+        let (definitionTags, actionTags) = splitNativeTags(in: prompt, extraActionTexts: extraActionTexts)
 
         // Pass 1: find direct native-tag matches in action/sound vs shared definitions.
         let directActionByID = Dictionary(uniqueKeysWithValues: ordered.map { group in
@@ -191,21 +203,25 @@ public extension ShotPromptCompiler {
         )
     }
 
-    private static func splitNativeTags(in prompt: ShotPrompt?) -> (definitions: Set<String>, action: Set<String>) {
+    private static func splitNativeTags(
+        in prompt: ShotPrompt?,
+        extraActionTexts: [String]
+    ) -> (definitions: Set<String>, action: Set<String>) {
         guard let prompt else { return ([], []) }
+        let extraTags = extraActionTexts.flatMap { nativeTags(in: $0) }
         let sections = prompt.sections.isEmpty ? referenceSections(in: prompt.text) : prompt.sections
         let hasStructured = sections.contains {
             definitionSectionKeys.contains($0.key) || $0.key == "detailed_description"
         }
         guard hasStructured else {
-            return ([], Set(nativeTags(in: prompt.text)))
+            return ([], Set(nativeTags(in: prompt.text) + extraTags))
         }
         let definitions = sections
             .filter { definitionSectionKeys.contains($0.key) }
             .flatMap { nativeTags(in: $0.text) }
         let action = sections
             .filter { actionSectionKeys.contains($0.key) }
-            .flatMap { nativeTags(in: $0.text) }
+            .flatMap { nativeTags(in: $0.text) } + extraTags
         return (Set(definitions), Set(action))
     }
 
@@ -346,8 +362,9 @@ public extension ShotPromptCompiler {
         matchedAction: [String],
         isLongTake: Bool
     ) -> String {
-        let tokensNote = (group.windowTokens ?? 0) > 0 ? " (\(group.windowTokens ?? 0) tokens)" : ""
-        let scope = isLongTake ? "across every window" : "in this take"
+        let tokens = group.windowTokens ?? 0
+        let clipTokens = tokens > 0 ? " (\(tokens) tokens)" : ""
+        let longTakeTokens = tokens > 0 ? " (up to \(tokens) tokens per window)" : ""
         let primary = group.subjectTag ?? group.tags.first ?? group.name
         switch status {
         case .explicitAction:
@@ -359,19 +376,38 @@ public extension ShotPromptCompiler {
         case .boundWardrobe:
             guard let wearer else { return "Bound to a wearer at freeze." }
             if wearer.addressedInAction == false {
+                if isLongTake {
+                    return "Bound to \(wearer.displayLabel), who is not addressed in the approved shot text. "
+                        + "Freeze still inserts the wardrobe line, but whether \(primary) stays in every window"
+                        + "\(longTakeTokens) depends on the final per-window prompts written at freeze."
+                }
                 return "Bound to \(wearer.displayLabel), who is not addressed in the action. Freeze still inserts "
-                    + "the wardrobe line and retains \(primary)\(tokensNote) \(scope)."
+                    + "the wardrobe line and retains \(primary)\(clipTokens) in this take."
             }
             return "Bound to \(wearer.displayLabel); freeze adds the wardrobe direction for \(primary) into the action."
         case .automaticCompanion:
             let owner = companionOf ?? group.name
-            return "Carried automatically with \(owner) in its windows; not mentioned directly in the action or sound."
+            if isLongTake {
+                return "Carried automatically with \(owner) only in the final windows where \(owner) appears; "
+                    + "not mentioned directly in the approved prompt."
+            }
+            return "Carried automatically with \(owner) in this take; not mentioned directly in the action or sound."
         case .definitionOnly:
+            if isLongTake {
+                return "Appears only in shared prompt definitions, not in the action or sound. Still bundled, and "
+                    + "only stays across every window\(longTakeTokens) if final beat prompts written at freeze do "
+                    + "not scope it; you can keep it, assign a wearer, or mention \(primary) in Setup."
+            }
             return "Appears only in shared prompt definitions, not in the action or sound. Still bundled and retained "
-                + "\(scope)\(tokensNote) without an explicit action job; you can keep it, assign a wearer, or mention "
-                + "\(primary) in Setup."
+                + "in this take\(clipTokens) without an explicit action job; you can keep it, assign a wearer, or "
+                + "mention \(primary) in Setup."
         case .unmentioned:
-            return "Not mentioned in the approved prompt. Still bundled and retained \(scope)\(tokensNote) without "
+            if isLongTake {
+                return "Not mentioned in the approved shot text. Still bundled, and only stays across every window"
+                    + "\(longTakeTokens) if final beat prompts written at freeze do not scope it; you can keep it "
+                    + "as ambient context, assign a wearer, or remove it from the shot."
+            }
+            return "Not mentioned in the approved prompt. Still bundled and retained in this take\(clipTokens) without "
                 + "action direction; you can keep it as ambient context, assign a wearer, or remove it from the shot."
         }
     }

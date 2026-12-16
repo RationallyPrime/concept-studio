@@ -77,15 +77,38 @@ extension ShotOutfitAssignmentTests {
             try fixture.project.h3ReferenceUsage(scene: longScene, shot: longScene.shots[0], plan: longPlan)
         )
         let longKitchen = try #require(longPreview.groups.first { $0.group.slug == fixture.kitchen.slug })
-        #expect(longKitchen.isUnaddressed && longKitchen.retentionConsequence.contains("across every window"))
+        #expect(longKitchen.isUnaddressed)
+        #expect(
+            longKitchen.retentionConsequence
+                .contains("if final beat prompts written at freeze do not scope it")
+        )
+        // When final beat prompts leave <Picture 4> unmentioned, every window retains it;
+        // when final beat prompts scope <Subject 2> to window 1, window 3 omits <Subject 2>.
         let longTake = try await fixture.project.freezeTake(
             scene: longScene, shot: longScene.shots[0], plan: longPlan, catalog: .bundled(),
-            writePrompts: { _ in ["<Subject 1> enters.", "<Subject 1> turns.", "<Subject 1> exits."] },
+            writePrompts: { _ in [
+                "<Subject 1> greets <Subject 2>.",
+                "<Subject 1> turns alone.",
+                "<Subject 1> exits.",
+            ] },
             adapterFolder: { _ in throw CancellationError() }
         )
         let longWindows = try #require(longTake.request.refPackWindows)
         #expect(longWindows.count == 3)
         #expect(longWindows.allSatisfy { $0.labels.contains("<Picture 4>") })
+        #expect(longWindows[0].labels.contains("<Picture 2>") && !longWindows[2].labels.contains("<Picture 2>"))
+
+        // Setup's separate 35.soundscape and 35.music fields count as explicit sound participation.
+        var soundFixture = try makeCastReferenceUsageFixture(at: root.appendingPathComponent("sound-field"))
+        soundFixture.plan.controls[H3CockpitFieldAddress(node: "35", input: "soundscape").fieldID] =
+            .string("Echoing voice from <Audio 1> fills the corridor.")
+        let soundPreview = try #require(
+            try soundFixture.project.h3ReferenceUsage(
+                scene: soundFixture.scene, shot: soundFixture.shot, plan: soundFixture.plan
+            )
+        )
+        let soundAudio = try #require(soundPreview.groups.first { $0.group.role == .audio })
+        #expect(soundAudio.status == .explicitAction && soundAudio.matchedActionTags == ["<Audio 1>"])
 
         // Nonexistent label keeps the existing error in both preview and freeze.
         var badPlan = fixture.plan

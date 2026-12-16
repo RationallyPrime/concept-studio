@@ -23,16 +23,23 @@ struct ShotCastReferenceUsageSummary: View {
             } else if !report.unaddressedGroups.isEmpty {
                 let count = report.unaddressedGroups.count
                 let noun = count == 1 ? "reference has" : "references have"
-                let tokens = report.unaddressedTokens > 0 ? " (\(report.unaddressedTokens) tokens)" : ""
-                let scope = report.isLongTake ? "every window" : "this take"
-                Label(
-                    "\(count) loaded \(noun) no clear job in the approved prompt. Still retained in "
-                        + "\(scope)\(tokens); rendering stays unblocked.",
-                    systemImage: "info.circle"
-                )
-                .font(.caption)
-                .foregroundStyle(InstantPrint.attentionText)
-                .fixedSize(horizontal: false, vertical: true)
+                let clipTokens = report.unaddressedTokens > 0 ? " (\(report.unaddressedTokens) tokens)" : ""
+                let longTokens = report.unaddressedTokens > 0
+                    ? " (up to \(report.unaddressedTokens) tokens per window)"
+                    : ""
+                let message = if report.isLongTake {
+                    "\(count) loaded \(noun) no clear job in the approved shot text. Final long-take windows come "
+                        + "from the beat prompts written at freeze (plus Setup's shared fields), so unaddressed "
+                        + "groups only stay in every window\(longTokens) if none of those beats scopes them; "
+                        + "rendering stays unblocked."
+                } else {
+                    "\(count) loaded \(noun) no clear job in the approved prompt. Still retained in this "
+                        + "take\(clipTokens); rendering stays unblocked."
+                }
+                Label(message, systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(InstantPrint.attentionText)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Label(
                     "Every loaded H3 reference is addressed or bound in the approved prompt.",

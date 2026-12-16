@@ -27,7 +27,18 @@ extension H3PromptSkillTests {
         // Plain word "kitchen" in action must NOT count as addressing <Picture 4>.
         #expect(byID["kitchen:location:1"]?.status == .definitionOnly)
         #expect(byID["kitchen:location:1"]?.isUnaddressed == true)
-        #expect(byID["kitchen:location:1"]?.retentionConsequence.contains("across every window") == true)
+        #expect(
+            byID["kitchen:location:1"]?.retentionConsequence
+                .contains("up to 256 tokens per window") == true
+        )
+        #expect(
+            byID["kitchen:location:1"]?.retentionConsequence
+                .contains("if final beat prompts written at freeze do not scope it") == true
+        )
+        #expect(
+            byID["keeper:audio:1"]?.retentionConsequence
+                .contains("only in the final windows where Keeper (<Subject 1>) appears") == true
+        )
         #expect(byID["guest:character:2"]?.status == .definitionOnly)
         #expect(report.unaddressedGroups.map(\.group.slug) == ["guest", "kitchen"])
 
@@ -42,6 +53,10 @@ extension H3PromptSkillTests {
         #expect(reassignedCoat.status == .boundWardrobe)
         #expect(reassignedCoat.wearer?.displayLabel == "Guest (<Subject 2>)")
         #expect(reassignedCoat.wearer?.addressedInAction == false && reassignedCoat.isUnaddressed)
+        #expect(
+            reassignedCoat.retentionConsequence
+                .contains("depends on the final per-window prompts written at freeze")
+        )
 
         // Nonexistent label keeps the existing referenceTagProblems error.
         let broken = ShotPrompt(
@@ -52,6 +67,37 @@ extension H3PromptSkillTests {
         )
         let brokenReport = ShotPromptCompiler.referenceUsage(prompt: broken, referenceMap: map)
         #expect(brokenReport.tagProblems.contains { $0.contains("<Picture 99>") })
+    }
+
+    @Test func h3ReferenceUsageCountsSharedSoundAndMusicFields() throws {
+        let musicMap = ShotReferenceMap(
+            groups: [
+                .init(
+                    slug: "keeper", name: "Keeper", role: .character, roleID: 1,
+                    subjectID: 1, subjectTag: "<Subject 1>", tags: ["<Picture 1>"],
+                    mediaKinds: [.image], windowTokens: 256
+                ),
+                .init(
+                    slug: "rain", name: "Rain Ambience", role: .audio, roleID: 1,
+                    tags: ["<Audio 1>"], mediaKinds: [.audio], windowTokens: 8
+                ),
+            ],
+            pictureCount: 1, videoCount: 0, audioCount: 1, allowRawPromptRequired: true
+        )
+        let soundPrompt = ShotPrompt(
+            sections: [.init(key: "detailed_description", text: "<Subject 1> pauses by the window.")],
+            text: "<Subject 1> pauses by the window.",
+            sceneRevision: 1,
+            writtenBy: "user"
+        )
+        let withSoundscape = ShotPromptCompiler.referenceUsage(
+            prompt: soundPrompt,
+            referenceMap: musicMap,
+            extraActionTexts: ["Steady rain <Audio 1> tapping on the glass."]
+        )
+        let rainEntry = try #require(withSoundscape.groups.first { $0.group.slug == "rain" })
+        #expect(rainEntry.status == .explicitAction && rainEntry.matchedActionTags == ["<Audio 1>"])
+        #expect(withSoundscape.unaddressedGroups.isEmpty)
     }
 
     private static func sampleReferenceUsageMap() -> ShotReferenceMap {

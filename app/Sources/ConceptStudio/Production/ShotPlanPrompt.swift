@@ -160,11 +160,25 @@ extension ProductionProject {
                 wearerSubjectTag: wearerGroup?.subjectTag
             )
         }
+        let sharedPromptFields: [String]
+        if let graph = try? ShotPlan.graph() {
+            let overrides = plan.generationOverrides
+            sharedPromptFields = ["style", "soundscape", "music"].compactMap { input in
+                graph.value(at: .init(node: "35", input: input), overrides: overrides)?.stringValue?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }.filter { !$0.isEmpty }
+        } else {
+            sharedPromptFields = ["style", "soundscape", "music"].compactMap { input in
+                plan.controls[H3CockpitFieldAddress(node: "35", input: input).fieldID]?.stringValue?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }.filter { !$0.isEmpty }
+        }
         return ShotPromptCompiler.referenceUsage(
             prompt: prompt,
             referenceMap: references,
             wardrobeAssignments: assignments,
-            isLongTake: plan.recipe(for: shot) == .longTake
+            isLongTake: plan.recipe(for: shot) == .longTake,
+            extraActionTexts: sharedPromptFields
         )
     }
 }
