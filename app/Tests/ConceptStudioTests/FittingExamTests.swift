@@ -94,14 +94,21 @@ import UniformTypeIdentifiers
 
         let graphs = mock.state.withLock { $0.submittedGraphs }
         #expect(graphs.count == 2)
-        let offVal = H3CockpitGraph.value(at: CockpitLoRAValues.rows, in: graphs[0])
-        let onVal = H3CockpitGraph.value(at: CockpitLoRAValues.rows, in: graphs[1])
-        let offLoRAs = offVal?.arrayValue ?? offVal?.objectValue?["__value__"]?.arrayValue ?? []
-        let onLoRAs = onVal?.arrayValue ?? onVal?.objectValue?["__value__"]?.arrayValue ?? []
-        #expect(offLoRAs.isEmpty)
-        #expect(
-            onLoRAs.first?.objectValue?["name"]?.stringValue == "conceptstudio/\(fixture.checkpointDigest).safetensors"
-        )
+        let leftArm = try #require(planned.take(forCode: pair.left)?.arm)
+        let rightArm = try #require(planned.take(forCode: pair.right)?.arm)
+        let expectedLoRA = "conceptstudio/\(fixture.checkpointDigest).safetensors"
+        for (graph, arm) in zip(graphs, [leftArm, rightArm]) {
+            let val = H3CockpitGraph.value(at: CockpitLoRAValues.rows, in: graph)
+            let rows = val?.arrayValue ?? val?.objectValue?["__value__"]?.arrayValue ?? []
+            if arm == .off {
+                #expect(rows.isEmpty)
+            } else {
+                #expect(rows.first?.objectValue?["name"]?.stringValue == expectedLoRA)
+            }
+        }
+        let job = try #require(env.session.compute.jobs.records.last)
+        #expect(!job.detail.contains(pair.left) && !job.detail.contains(pair.right))
+        #expect(!job.detail.lowercased().contains("off") && !job.detail.lowercased().contains("on"))
         #expect(await !env.backend.watchdogApprovals.isEmpty)
         let targetHash = try RunArtifacts.sha256(of: unseenTarget)
         #expect(graphs.allSatisfy { !JSONValue.object($0).pythonDumps().contains(targetHash) })
@@ -342,7 +349,7 @@ import UniformTypeIdentifiers
 }
 
 @MainActor
-private extension FittingExamTests {
+extension FittingExamTests {
     static func writePNG(red: UInt8, green: UInt8, blue: UInt8, to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var pixel: [UInt8] = [red, green, blue, 255]

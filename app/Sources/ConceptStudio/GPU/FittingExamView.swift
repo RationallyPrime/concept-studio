@@ -216,6 +216,7 @@ struct FittingExamSheet: View {
         let currentChoice = exam.pairChoices.first { $0.left == pair.left && $0.right == pair.right }
         let bothReady = exam.pairHasVerifiedOutputs(pair, in: model.projectFolder)
         let identical = exam.pairHasIdenticalOutputs(pair, in: model.projectFolder)
+        let pendingGPU = exam.pairHasPendingSubmission(pair, in: model.projectFolder)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Pair \(pair.pair)").font(.subheadline.bold())
@@ -223,8 +224,15 @@ struct FittingExamSheet: View {
                 if exam.revealedAt == nil {
                     Button("Review & quote Ref2VA pair…") { model.openPairReview(pair: pair.pair) }
                         .controlSize(.small)
-                        .disabled(model.mutating)
+                        .disabled(model.mutating || pendingGPU)
                 }
+            }
+            if pendingGPU {
+                StudioNotice(
+                    "Pair \(pair.pair) has a pending or uncertain GPU submission. Recover it in Compute before "
+                        + "queueing or attaching replacement outputs.",
+                    symbol: "clock.badge.exclamationmark"
+                )
             }
             if identical {
                 StudioNotice(
@@ -234,8 +242,14 @@ struct FittingExamSheet: View {
                 )
             }
             HStack(alignment: .top, spacing: 12) {
-                outputColumn(code: pair.left, hasTarget: pair.judgingTargetPath != nil, exam: exam)
-                outputColumn(code: pair.right, hasTarget: pair.judgingTargetPath != nil, exam: exam)
+                outputColumn(
+                    code: pair.left, hasTarget: pair.judgingTargetPath != nil,
+                    pendingGPU: pendingGPU, exam: exam
+                )
+                outputColumn(
+                    code: pair.right, hasTarget: pair.judgingTargetPath != nil,
+                    pendingGPU: pendingGPU, exam: exam
+                )
                 if let targetPath = pair.judgingTargetPath,
                    let targetURL = ReferenceAssetPaths.confinedURL(
                        relativePath: targetPath, in: model.projectFolder, requireExisting: true
@@ -259,13 +273,16 @@ struct FittingExamSheet: View {
             }
             .disabled(exam.revealedAt != nil || model.mutating)
             if !bothReady {
-                Text("Render or attach both outputs before choosing a preference or scoring criteria.")
+                Text("Render or attach both outputs before choosing a preference; each verified output can be "
+                    + "assessed independently without exposing order.")
                     .font(.caption).foregroundStyle(StudioStyle.supportingText)
             }
         }
     }
 
-    private func outputColumn(code: String, hasTarget: Bool, exam: FittingExam) -> some View {
+    private func outputColumn(
+        code: String, hasTarget: Bool, pendingGPU: Bool, exam: FittingExam
+    ) -> some View {
         let output = exam.take(forCode: code)?.recordedOutput
         let verified = exam.isOutputVerified(forCode: code, in: model.projectFolder)
         let mediaURL = output.flatMap {
@@ -298,7 +315,7 @@ struct FittingExamSheet: View {
                 }
             }
             .controlSize(.small)
-            .disabled(exam.revealedAt != nil || model.mutating)
+            .disabled(exam.revealedAt != nil || model.mutating || pendingGPU)
             if verified, exam.revealedAt == nil {
                 criteriaControls(code: code, hasTarget: hasTarget, isVideo: isVideo, assessment: assessment)
             }

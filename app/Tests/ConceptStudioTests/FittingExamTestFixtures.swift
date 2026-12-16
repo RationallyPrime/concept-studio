@@ -60,25 +60,55 @@ actor FittingExamRentalWire: HTTPTransport {
 }
 
 final class FittingExamMockComfy: Sendable {
+    struct SubmittedRecord {
+        let promptID: String
+        let clientID: String
+    }
+
     struct State {
         var uploadedImages: [String] = []
         var submittedGraphs: [JSONObject] = []
+        var submittedRecords: [SubmittedRecord] = []
         var expectedLoRA: String
         var outputFiles: [Data]
         var failOnSubmitIndex: Int?
+        var dropReplyOnSubmitIndex: Int?
+        var blockRecoveryQueries = false
+        var failDownloadOnPromptID: String?
         var completedPrompts: [String: Data] = [:]
     }
 
     let state: Mutex<State>
-    private static let active = Mutex<FittingExamMockComfy?>(nil)
+    let id = UUID().uuidString
+    private static let registry = Mutex<[String: FittingExamMockComfy]>([:])
 
-    init(expectedLoRA: String, outputFiles: [Data], failOnSubmitIndex: Int? = nil) {
-        state = Mutex(State(expectedLoRA: expectedLoRA, outputFiles: outputFiles, failOnSubmitIndex: failOnSubmitIndex))
+    init(
+        expectedLoRA: String,
+        outputFiles: [Data],
+        failOnSubmitIndex: Int? = nil,
+        dropReplyOnSubmitIndex: Int? = nil,
+        blockRecoveryQueries: Bool = false,
+        failDownloadOnPromptID: String? = nil
+    ) {
+        state = Mutex(State(
+            expectedLoRA: expectedLoRA,
+            outputFiles: outputFiles,
+            failOnSubmitIndex: failOnSubmitIndex,
+            dropReplyOnSubmitIndex: dropReplyOnSubmitIndex,
+            blockRecoveryQueries: blockRecoveryQueries,
+            failDownloadOnPromptID: failDownloadOnPromptID
+        ))
+    }
+
+    deinit {
+        let key = id
+        Self.registry.withLock { _ = $0.removeValue(forKey: key) }
     }
 
     func makeSession() -> URLSession {
-        Self.active.withLock { $0 = self }
+        Self.registry.withLock { $0[id] = self }
         let config = URLSessionConfiguration.ephemeral
+        config.httpAdditionalHeaders = ["X-Fitting-Mock-ID": id]
         config.protocolClasses = [ProtocolHandler.self]
         return URLSession(configuration: config)
     }
@@ -95,15 +125,20 @@ final class FittingExamMockComfy: Sendable {
         override func stopLoading() {}
 
         override func startLoading() {
-            guard let mock = FittingExamMockComfy.active.withLock({ $0 }), let url = request.url else {
+            let mockID = request.value(forHTTPHeaderField: "X-Fitting-Mock-ID") ?? ""
+            guard let mock = FittingExamMockComfy.registry.withLock({ $0[mockID] }), let url = request.url else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
                 return
             }
-            let (status, data) = mock.handle(path: url.path, query: url.query, body: requestBody(request))
-            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: data)
-            client?.urlProtocolDidFinishLoading(self)
+            switch mock.handle(path: url.path, query: url.query, body: requestBody(request)) {
+            case let .error(code):
+                client?.urlProtocol(self, didFailWithError: URLError(code))
+            case let .reply(status, data):
+                let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
         }
 
         private func requestBody(_ req: URLRequest) -> Data {
@@ -119,30 +154,62 @@ final class FittingExamMockComfy: Sendable {
         }
     }
 
-    private func handle(path: String, query: String?, body: Data) -> (Int, Data) {
+    private enum Outcome {
+        case reply(Int, Data)
+        case error(URLError.Code)
+    }
+
+    private func handle(path: String, query: String?, body: Data) -> Outcome {
         if path == "/upload/image" {
             let text = String(data: body, encoding: .isoLatin1) ?? ""
             let name = text.firstMatch(of: /filename="([^"]+)"/).map { String($0.output.1) } ?? "upload.png"
             state.withLock { $0.uploadedImages.append(name) }
-            return (200, Data(#"{"name":"\#(name)","subfolder":"","type":"input"}"#.utf8))
+            return .reply(200, Data(#"{"name":"\#(name)","subfolder":"","type":"input"}"#.utf8))
         }
-        if path == "/object_info" { return (200, Data(#"{"MMH3References":{"input":{"required":{}}}}"#.utf8)) }
+        if path == "/object_info" { return .reply(200, Data(#"{"MMH3References":{"input":{"required":{}}}}"#.utf8)) }
         if path == "/models/loras" {
             let lora = state.withLock { $0.expectedLoRA }
-            return (200, Data("[\"\(lora)\"]".utf8))
+            return .reply(200, Data("[\"\(lora)\"]".utf8))
+        }
+        if path == "/queue" {
+            return state.withLock { s in
+                if s.blockRecoveryQueries { return .error(.networkConnectionLost) }
+                return .reply(200, Data(#"{"queue_running":[],"queue_pending":[]}"#.utf8))
+            }
+        }
+        if path == "/history" {
+            return state.withLock { s in
+                if s.blockRecoveryQueries { return .error(.networkConnectionLost) }
+                var entries: JSONObject = [:]
+                for (index, record) in s.submittedRecords.enumerated() {
+                    entries[record.promptID] = .object([
+                        "prompt": .array([
+                            .int(index), .string(record.promptID), .object([:]),
+                            .object(["client_id": .string(record.clientID)]), .array([]),
+                        ]),
+                    ])
+                }
+                return .reply(200, JSONValue.object(entries).pythonDumpsData())
+            }
         }
         if path == "/prompt" {
             return state.withLock { s in
                 let index = s.submittedGraphs.count
                 if let failIndex = s.failOnSubmitIndex, index == failIndex {
-                    return (400, Data(#"{"error":{"message":"Simulated GPU failure on second take"}}"#.utf8))
+                    return .reply(400, Data(#"{"error":{"message":"Simulated GPU rejection on second take"}}"#.utf8))
                 }
-                if let parsed = try? JSONValue(parsing: body).objectValue?["prompt"]?.objectValue {
+                let parsedBody = try? JSONValue(parsing: body).objectValue
+                if let parsed = parsedBody?["prompt"]?.objectValue {
                     s.submittedGraphs.append(parsed)
                 }
+                let clientID = parsedBody?["client_id"]?.stringValue ?? ""
                 let id = "prompt-\(index + 1)"
+                s.submittedRecords.append(SubmittedRecord(promptID: id, clientID: clientID))
                 s.completedPrompts[id] = index < s.outputFiles.count ? s.outputFiles[index] : Data()
-                return (200, Data(#"{"prompt_id":"\#(id)"}"#.utf8))
+                if let dropIndex = s.dropReplyOnSubmitIndex, index == dropIndex {
+                    return .error(.networkConnectionLost)
+                }
+                return .reply(200, Data(#"{"prompt_id":"\#(id)"}"#.utf8))
             }
         }
         if path.hasPrefix("/history/") {
@@ -151,13 +218,16 @@ final class FittingExamMockComfy: Sendable {
             {"\(id)":{"status":{"completed":true,"messages":[["execution_success",{"timestamp":2000}]]},
              "outputs":{"71":{"images":[{"filename":"\(id).png","subfolder":"","type":"output"}]}}}}
             """
-            return (200, Data(reply.utf8))
+            return .reply(200, Data(reply.utf8))
         }
         if path == "/view", let query {
             let filename = query.firstMatch(of: /filename=([^&]+)/).map { String($0.output.1) } ?? ""
             let id = filename.replacingOccurrences(of: ".png", with: "")
-            return (200, state.withLock { $0.completedPrompts[id] ?? Data() })
+            return state.withLock { s in
+                if s.failDownloadOnPromptID == id { return .error(.networkConnectionLost) }
+                return .reply(200, s.completedPrompts[id] ?? Data())
+            }
         }
-        return (404, Data())
+        return .reply(404, Data())
     }
 }

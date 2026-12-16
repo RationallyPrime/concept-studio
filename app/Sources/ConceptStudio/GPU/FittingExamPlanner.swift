@@ -518,13 +518,13 @@ private extension FittingExam {
             updated[ref.transferIndex].takes[indices[0]] = PlannedTake(
                 id: leftTake.id, transferID: leftTake.transferID, seed: leftTake.seed,
                 arm: leftTake.arm, blindCode: leftCode, ref2vaRequest: leftTake.ref2vaRequest,
-                promptID: leftTake.promptID, submittedAt: leftTake.submittedAt,
+                clientID: leftTake.clientID, promptID: leftTake.promptID, submittedAt: leftTake.submittedAt,
                 recordedOutput: leftTake.recordedOutput
             )
             updated[ref.transferIndex].takes[indices[1]] = PlannedTake(
                 id: rightTake.id, transferID: rightTake.transferID, seed: rightTake.seed,
                 arm: rightTake.arm, blindCode: rightCode, ref2vaRequest: rightTake.ref2vaRequest,
-                promptID: rightTake.promptID, submittedAt: rightTake.submittedAt,
+                clientID: rightTake.clientID, promptID: rightTake.promptID, submittedAt: rightTake.submittedAt,
                 recordedOutput: rightTake.recordedOutput
             )
             blinds.append(BlindPair(
