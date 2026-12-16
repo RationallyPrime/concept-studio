@@ -28,8 +28,9 @@ import Testing
         }
     }
 
-    /// A room and a 121-frame walk with its own sound. The pack was trimmed to H3's 107-frame length.
-    private func fixture(at root: URL) throws -> Fixture {
+    /// A room and a 121-frame walk with its own sound. H3's nearest lengths are 107 frames, which trims the
+    /// walk's end, and 124, which holds its last frame.
+    private func fixture(at root: URL, packed: Int = 107) throws -> Fixture {
         var project = try ProductionProject.create(at: root)
         var scene = try project.createScene(named: "Hall")
         scene.shots[0].frameCount = ShotPlan.frameCount(seconds: 5)
@@ -42,21 +43,22 @@ import Testing
         var record = try writeTestRefPackBuild(
             in: root, slug: clip.slug, name: clip.name, role: .motion, buildID: "v1", imageCount: 0, includeAudio: true
         )
-        try record.receipt.artifacts.append(writeClip(in: record.buildDirectory, slug: clip.slug))
+        try record.receipt.artifacts.append(writeClip(in: record.buildDirectory, slug: clip.slug, frames: packed))
         try JSONEncoder().encode(record.receipt)
             .write(to: record.buildDirectory.appendingPathComponent("receipt.json"))
         return Fixture(project: project, scene: scene, clip: clip, room: room)
     }
 
-    private func writeClip(in folder: URL, slug: String) throws -> ShotsMedia.ReferenceAssetArtifact {
-        let latents = FrameGrid.videoLatents(for: 107)
+    private func writeClip(in folder: URL, slug: String, frames: Int = 107) throws -> ShotsMedia
+        .ReferenceAssetArtifact {
+        let latents = FrameGrid.videoLatents(for: frames)
         let manifest: JSONValue = .object([
             "format": .string("bexplains.refpack"), "version": .int(1), "name": .string(slug),
             "target": .string("h3_video"), "source_target": .string("h3_video"),
             "encoder_class": .string("minimax_h3.MiniMaxH3VideoVAE"),
             "entries": .array([.object([
                 "kind": .string("video"), "latent_key": .string("latent"), "vision_key": .string("vision"),
-                "frame_count": .int(107), "original_resampled_frames": .int(121), "fps": .int(24),
+                "frame_count": .int(frames), "original_resampled_frames": .int(121), "fps": .int(24),
             ])]),
         ])
         let url = folder.appendingPathComponent("refpack/\(slug).safetensors")
@@ -85,7 +87,8 @@ import Testing
     func eachUseReachesTheWriterAndTheSections(use: ShotVideoReference.Use?, summary: String) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let f = try fixture(at: root)
+        let packed = use == .continuation ? 124 : 107
+        let f = try fixture(at: root, packed: packed)
         let saved = try JSONDecoder().decode(ShotPlan.self, from: JSONEncoder().encode(f.plan(use)))
         #expect(saved.routes.last?.videoUse == use)
         #expect(f.issues(saved).isEmpty)
@@ -103,11 +106,12 @@ import Testing
             [ShotVideoReference].self, from: Data(line.dropFirst("Clip use (JSON): ".count).utf8)
         )
         let sent = ShotVideoReference(
-            label: "<Video 1>", use: use ?? .movement, sourceFrames: 121, sentFrames: 107,
+            label: "<Video 1>", use: use ?? .movement, sourceFrames: 121, sentFrames: packed,
             soundReference: ["<Audio 1>"]
         )
         #expect(clips == [sent])
-        #expect(sent.summary.contains("Only 107 of them are sent.") && sent.summary.contains("<Audio 1>"))
+        #expect(sent.summary.contains(packed == 107 ? "Only 107 of them are sent." : "held for 3 more") && sent.summary
+            .contains("<Audio 1>"))
 
         let sections = try #require(take.request.controls["35.reference_sections"]?.stringValue)
         #expect(sections.contains("summary: " + summary))
@@ -124,6 +128,8 @@ import Testing
         let short = ShotPlan.frameCount(seconds: 4)
         #expect(f.issues(f.plan(.continuation), frames: short).contains { $0.contains("longer than this take") })
         #expect(f.issues(f.plan(.edit), frames: short).isEmpty)
+        // The take is long enough, but the pack lost the clip's last 14 frames when it was built.
+        #expect(f.issues(f.plan(.continuation)).contains { $0.contains("left out the clip’s last 14 frames") })
 
         // A build with only sound has nothing to edit.
         _ = try writeTestRefPackBuild(

@@ -50,11 +50,8 @@ public extension ShotPromptCompiler {
                 problems
                     .append("\(group.name) has \(clips.count) clips. Use a RefPack with one clip to edit or continue.")
             }
-            if clip.use == .continuation, let frames = clip.sourceFrames, frames > frameCount {
-                problems.append(
-                    "\(group.name) is longer than this take, so not all of it can be sent. "
-                        + "Trim the clip or lengthen the shot to continue from its end."
-                )
+            if clip.use == .continuation, let problem = missingEnding(clip, name: group.name, frameCount: frameCount) {
+                problems.append(problem)
             }
         }
         // Only a summary the director kept in the prompt can disagree. Otherwise it is written from the same choice.
@@ -72,5 +69,19 @@ public extension ShotPromptCompiler {
             )
         }
         return problems
+    }
+
+    /// H3 gets a clip from its start. The ending can be lost when the pack is built or when the take is shorter.
+    private static func missingEnding(_ clip: ShotVideoReference, name: String, frameCount: Int) -> String? {
+        guard let source = clip.sourceFrames, let sent = clip.sentFrames else {
+            return "\(name)’s RefPack does not record its clip’s length. Build it again to continue from its end."
+        }
+        guard sent < source else { return nil }
+        if source > frameCount {
+            return "\(name) is longer than this take, so its ending would not be sent. "
+                + "Trim the clip or lengthen the shot to continue from its end."
+        }
+        return "\(name)’s RefPack left out the clip’s last \(source - sent) frames. "
+            + "Build it again with Pad final frame to continue from its end."
     }
 }
