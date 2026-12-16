@@ -158,6 +158,17 @@ struct TakeRecompositionTests {
         let result = try await bands(f.project.reviewMovieURL(
             output, sceneID: f.sceneID, shotID: made.shotID, takeID: made.id
         ))
+        let mask = try #require(try f.project.repairMask(for: f.take, sceneID: f.sceneID))
+        let backdrop = try await f.project.backdrop(set, for: #require(output.media))
+        for frame in result.indices {
+            let shown = try #require(try await f.project.recomposedFrame(
+                frame, of: f.take, sceneID: f.sceneID, mask: mask, kept: .marked, over: backdrop
+            ))
+            let pixels = try PerformanceComposite.pixels(of: shown, width: 64, height: 32)
+            #expect([8, 24, 40, 56].enumerated().allSatisfy { index, x in
+                near(Int(pixels[(16 * 64 + x) * 4 + 1]), result[frame][index])
+            })
+        }
         let performance = try await bands(f.movie), stage = try await bands(set, scale: 2)
         #expect(result.count == 4)
         for frame in result.indices {

@@ -75,11 +75,13 @@ extension ProductionProject {
         guard let output = take.completedMovie, let media = output.media,
               let pixels = try repairMaskPixels(mask, at: frame, for: take, sceneID: sceneID) else { return nil }
         let movie = try reviewMovieURL(output, sceneID: sceneID, shotID: take.shotID, takeID: take.id)
-        let picture = try await Self.picture(in: movie, at: frame)
+        let picture = try await MediaEditor.frame(url: movie, at: media.time(ofSourceFrame: frame), pixels: 0).image
         let below: CGImage = switch backdrop {
         case let .still(image): image
         case let .movie(url):
-            try await Self.picture(in: url, at: frame)
+            try await MediaEditor.frame(
+                url: url, at: TakeMedia.measure(url).time(ofSourceFrame: frame), pixels: 0
+            ).image
         }
         let width = media.width, height = media.height
         return try await Task.detached {
@@ -94,12 +96,6 @@ extension ProductionProject {
 
     private static func digest(_ file: URL) async throws -> String {
         try await Task.detached { try RunArtifacts.sha256(of: file) }.value
-    }
-
-    private static func picture(in movie: URL, at frame: Int) async throws -> CGImage {
-        let times = try await MediaEditor.videoTimeline(url: movie).times
-        guard times.indices.contains(frame) else { throw StudioError.message("This movie has no frame \(frame).") }
-        return try await MediaEditor.frame(url: movie, at: times[frame], pixels: 0).image
     }
 
     /// Makes a new take. The take it came from, its mask and the edit stay as they are.
