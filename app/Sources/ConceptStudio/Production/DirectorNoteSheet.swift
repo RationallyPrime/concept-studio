@@ -23,7 +23,8 @@ struct DirectorNoteSheet: View {
     @State private var reviewing: DirectorNote.Action?
     @State private var queued = Set<UUID>()
     @State private var repairs: [TakeRecord] = []
-    @State private var chosen: DirectorRepairChoice?
+    /// Repairs used from this note, newest last. Each is undone to the one before it.
+    @State private var choices: [DirectorRepairChoice] = []
     @State private var operation = TakeRepair.Operation.region
     @State private var clock = TakeReviewClock()
     @State private var planning = false
@@ -289,6 +290,10 @@ struct DirectorNoteSheet: View {
         } catch { problem = StudioSession.describe(error) }
     }
 
+    private var chosen: DirectorRepairChoice? {
+        choices.last
+    }
+
     private func load() async {
         clock.configure([], plannedFrames: 1)
         context = nil
@@ -323,7 +328,7 @@ struct DirectorNoteSheet: View {
         Task { @MainActor in
             defer { planning = false }
             do {
-                chosen = try await source.choose(repair.id, scene: scene, cut: cut, in: project)
+                try await choices.append(source.choose(repair.id, scene: scene, cut: cut, in: project))
                 changed(nil)
                 await load()
                 if context != nil, let next = repair.repair?.next {
@@ -337,7 +342,7 @@ struct DirectorNoteSheet: View {
         clock.pause()
         do {
             try choice.undo(in: project)
-            chosen = nil
+            choices.removeLast()
             changed(nil)
             Task { await load() }
         } catch { problem = StudioSession.describe(error) }

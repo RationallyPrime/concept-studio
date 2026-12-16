@@ -1,3 +1,4 @@
+import AppKit
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
@@ -138,5 +139,41 @@ extension DirectorNoteTests {
         try await controls.requireText("Use this repair")
         #expect(try f.project.edit(for: f.scene.id) == f.edit)
         #expect(session.compute.jobs.records.isEmpty)
+    }
+
+    /// The second repair is made from the first, so going back has to pass through it.
+    @Test func chainedRepairsAreUndoneOneAtATime() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root)
+        let session = makeTestSession()
+        session.production = f.project
+        let source = try await f.note().current.take
+        let first = try await deliverRepair(of: source, in: f, next: nil)
+        let second = try await deliverRepair(of: first, in: f, next: nil)
+        let controls = ShotControls(content: DirectorNoteSheet(
+            session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
+            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: NoteClient()) }, changed: { _ in }
+        ))
+        defer { controls.close() }
+        func chosen() throws -> String? {
+            try f.project.edit(for: f.scene.id).chosenTakeByShot[source.shotID]
+        }
+        // The note reloads after each step, and its buttons wait for that.
+        func press(_ label: String) async throws {
+            try #require(await eventually { controls.find(label, control: true)?.isAccessibilityEnabled?() == true })
+            try await controls.press(label)
+        }
+        for repair in [first, second] {
+            try await press("Use this repair")
+            try #require(await eventually { (try? chosen()) == repair.id.uuidString })
+        }
+        try await press("Go back to the earlier take")
+        #expect(try chosen() == first.id.uuidString)
+        // The note works again on the first repair, and still knows the way back from it.
+        try await controls.requireText("Use this repair")
+        try await press("Go back to the earlier take")
+        try await controls.requireText("Use this repair")
+        #expect(try f.project.edit(for: f.scene.id) == f.edit)
     }
 }
