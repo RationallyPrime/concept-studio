@@ -141,6 +141,7 @@ struct ShotAccountSummary: View {
         let operation = FilmSetup.Operation.take(publish: publish, long: plan.recipe(for: shot) == .longTake)
         let setup = session.filmSetup(for: route)
         let remaining = setup.outstanding(for: operation)
+        if !details, shot.model == .h3 { ShotSpeedAdvice(plan: plan) }
         if details {
             ForEach(remaining, id: \.self) { item in
                 let state = setup.states[item]

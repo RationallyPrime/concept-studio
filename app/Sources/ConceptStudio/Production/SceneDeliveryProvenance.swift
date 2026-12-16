@@ -18,6 +18,7 @@ struct SceneDeliveryProvenance: Codable, Equatable, Sendable {
         case unverifiableMedia = "unverifiable_media"
         case unverifiedAdapter = "unverified_adapter"
         case unverifiedReference = "unverified_reference"
+        case unrecordedModelRevision = "unrecorded_model_revision"
     }
 
     struct HubSourceSummary: Codable, Equatable, Hashable, Sendable {
@@ -36,11 +37,18 @@ struct SceneDeliveryProvenance: Codable, Equatable, Sendable {
         }
     }
 
+    struct ModelRevision: Codable, Equatable, Hashable, Sendable {
+        let repo: String
+        let revision: String
+        let variant: String?
+    }
+
     struct EngineSummary: Codable, Equatable, Identifiable, Sendable {
         let id: String
         let displayName: String
         let variants: [String]
-        let modelRevisions: [String: String]
+        let modelRevisions: [ModelRevision]
+        let hasUnrecordedRevision: Bool
         let licenseID: String?
         let licenseName: String?
         let licenseURL: String?
@@ -50,7 +58,7 @@ struct SceneDeliveryProvenance: Codable, Equatable, Sendable {
         let id: UUID
         let relation: String
         let origin: String
-        let engineID: String
+        let engineID: String?
         let engineName: String
         let variant: String
         let outputDigest: String?
@@ -163,6 +171,7 @@ extension ProductionProject {
                 ordinal: index + 1,
                 placement: placement,
                 shot: shot,
+                resolved: resolved,
                 shotName: resolved?.name ?? shot?.name ?? placement.shotID,
                 inFrame: resolved?.inFrame ?? placement.inFrame ?? 0,
                 outFrame: resolved?.outFrameExclusive ?? placement.outFrameExclusive ?? frameCount,
