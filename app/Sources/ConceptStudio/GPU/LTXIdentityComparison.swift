@@ -314,39 +314,31 @@ extension LTXIdentityComparison {
         humanVerdict = nil
     }
 
-    /// Copies a rendered clip under the opaque presentation code so source filenames cannot disclose treatments.
+    /// Copies a rendered clip under a fresh opaque presentation-code path so source filenames cannot disclose
+    /// treatments and earlier saved clips stay intact if a subsequent `comparison.json` save fails.
     mutating func importOutput(
         forCode code: String, from sourceURL: URL, in projectFolder: URL, recordedAt: Date = Date()
     ) async throws {
         guard revealedAt == nil else {
             throw StudioError.message("Clips cannot be changed after treatments have been revealed.")
         }
-        guard let existingIndex = clips.firstIndex(where: { $0.presentationCode == code }) else {
+        guard clips.contains(where: { $0.presentationCode == code }) else {
             throw StudioError.message("Unknown blind presentation code “\(code)”.")
         }
         let resolvedSource = sourceURL.resolvingSymlinksInPath()
         guard FileManager.default.fileExists(atPath: resolvedSource.path) else {
             throw StudioError.message("The selected clip file could not be found.")
         }
-        // Validate readable video BEFORE touching disk so failed imports never invalidate an existing saved clip.
+        // Validate readable video BEFORE touching disk so failed imports never touch storage.
         _ = try await verifyReadableVideo(at: resolvedSource)
-        let previousPath = clips[existingIndex].recordedOutput?.relativePath
         let clipsFolder = try storageDirectory(in: projectFolder).appendingPathComponent("clips", isDirectory: true)
         try FileManager.default.createDirectory(at: clipsFolder, withIntermediateDirectories: true)
         let rawExt = resolvedSource.pathExtension.lowercased()
         let ext = rawExt.isEmpty || !rawExt.allSatisfy(\.isASCII) ? "mp4" : rawExt
-        let destination = clipsFolder.appendingPathComponent("\(code).\(ext)")
+        let destination = clipsFolder.appendingPathComponent("\(code)-\(UUID().uuidString.lowercased()).\(ext)")
         let data = try Data(contentsOf: resolvedSource)
         try AtomicFile.write(data, to: destination)
         try await recordOutput(forCode: code, fileURL: destination, in: projectFolder, recordedAt: recordedAt)
-        if let previousPath,
-           previousPath != clips[existingIndex].recordedOutput?.relativePath,
-           let oldURL = ReferenceAssetPaths.confinedURL(
-               relativePath: previousPath, in: projectFolder, requireExisting: true
-           ),
-           oldURL.deletingLastPathComponent().standardizedFileURL == clipsFolder.standardizedFileURL {
-            try? FileManager.default.removeItem(at: oldURL)
-        }
     }
 
     private func verifyReadableVideo(at url: URL) async throws -> TakeMedia {

@@ -53,7 +53,7 @@ extension LTXAdapterTests {
         #expect(comparison.humanVerdict == nil && comparison.evidenceStatus(in: root) == .complete)
         for entry in comparison.blindSheet().groups.flatMap(\.entries) {
             let rel = try #require(entry.recordedOutput?.relativePath)
-            #expect(rel.contains("/\(entry.presentationCode)."))
+            #expect(rel.contains("/\(entry.presentationCode)-"))
             #expect(!rel.contains("adapter") && !rel.contains("noTrigger") && !rel.contains("baseline"))
             #expect((entry.recordedOutput?.frameCount ?? 0) > 0)
         }
@@ -99,7 +99,7 @@ extension LTXAdapterTests {
         #expect(reopenedReveal.allSatisfy { $0.checkpointDigest == fixture.checkpointDigest })
     }
 
-    @Test func clipReplacementCleansOldExtensionFailedImportPreservesClipAndRevealLocksClips() async throws {
+    @Test func clipReplacementPreservesSavedClipAcrossUnsavedImportAndRevealLocksClips() async throws {
         let root = temporaryTestDirectory("f44-replace-lock")
         defer { try? FileManager.default.removeItem(at: root) }
         let fixture = try makeHeldOutFixture(at: root, localInputDigest: "verified-local-digest-005")
@@ -112,8 +112,10 @@ extension LTXAdapterTests {
             verifiedTrainingInputDigest: "verified-local-digest-005"
         ))
         try await importSyntheticOutputs(for: &comparison, in: root)
+        try comparison.save(in: root)
         let firstClip = try #require(comparison.clips.first)
         let savedRel = try #require(firstClip.recordedOutput?.relativePath)
+        let savedDigest = try #require(firstClip.recordedOutput?.sha256)
 
         // Failed non-video import leaves the previously saved clip intact and valid.
         let bogus = root.appendingPathComponent("external-staging/not-video.mp4")
@@ -124,12 +126,35 @@ extension LTXAdapterTests {
         #expect(comparison.clips.first?.recordedOutput?.relativePath == savedRel)
         #expect(comparison.evidenceStatus(in: root) == .complete)
 
-        // Replacing .mp4 with .mov deletes the stale .mp4 and updates path + digest.
+        // Importing a replacement (same or different extension) without saving the new JSON leaves the previously
+        // saved review and its original clip file intact on reopen.
+        var unsavedSameExt = comparison
+        let replacementMP4 = root.appendingPathComponent("external-staging/replacement.mp4")
+        try FileManager.default.copyItem(at: productionFixtureURL("clip-121.mp4"), to: replacementMP4)
+        try await unsavedSameExt.importOutput(forCode: firstClip.presentationCode, from: replacementMP4, in: root)
+        #expect(unsavedSameExt.clips.first?.recordedOutput?.relativePath != savedRel)
+
+        var unsavedOtherExt = comparison
         let replacementMov = root.appendingPathComponent("external-staging/replacement.mov")
-        try FileManager.default.copyItem(at: productionFixtureURL("clip-121.mp4"), to: replacementMov)
-        try await comparison.importOutput(forCode: firstClip.presentationCode, from: replacementMov, in: root)
-        #expect(comparison.clips.first?.recordedOutput?.relativePath.hasSuffix(".mov") == true)
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(savedRel).path))
+        try FileManager.default.copyItem(at: productionFixtureURL("take-2x.mov"), to: replacementMov)
+        try await unsavedOtherExt.importOutput(forCode: firstClip.presentationCode, from: replacementMov, in: root)
+        #expect(unsavedOtherExt.clips.first?.recordedOutput?.relativePath.hasSuffix(".mov") == true)
+
+        let reopenedPrevious = try #require(LTXIdentityComparison.loadAll(in: root).first)
+        let reopenedOutput = try #require(reopenedPrevious.clips.first?.recordedOutput)
+        #expect(reopenedOutput.relativePath == savedRel && reopenedOutput.sha256 == savedDigest)
+        let savedURL = root.appendingPathComponent(savedRel)
+        #expect(FileManager.default.fileExists(atPath: savedURL.path))
+        #expect(try RunArtifacts.sha256(of: savedURL) == savedDigest)
+        #expect(reopenedPrevious.evidenceStatus(in: root) == .complete)
+
+        // Saving the replacement records the new unique path while leaving earlier files untouched.
+        comparison = unsavedOtherExt
+        try comparison.save(in: root)
+        #expect(FileManager.default.fileExists(atPath: savedURL.path))
+        let reopenedUpdated = try #require(LTXIdentityComparison.loadAll(in: root).first)
+        #expect(reopenedUpdated.clips.first?.recordedOutput?.relativePath.hasSuffix(".mov") == true)
+        #expect(reopenedUpdated.evidenceStatus(in: root) == .complete)
 
         // After revealing, replacing clips is refused so post-reveal evidence cannot be altered.
         let picked = try #require(comparison.blindSheet().groups.first?.entries.first?.presentationCode)
