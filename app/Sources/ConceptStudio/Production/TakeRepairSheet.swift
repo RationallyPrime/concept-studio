@@ -106,10 +106,11 @@ struct TakeRepairSheet: View {
     }
 
     private func regionDescription(_ region: RepairRegion) -> String {
-        "Source pixels \(region.x), \(region.y) · \(region.width) × \(region.height)"
+        let size = "Source pixels \(region.x), \(region.y) · \(region.width) × \(region.height)"
+        return region.featherPixels.map { size + " · Feather \($0) px" } ?? size
     }
 
-    private func maskEditor(url: URL, media: TakeMedia) -> some View {
+    @ViewBuilder private func maskEditor(url: URL, media: TakeMedia) -> some View {
         GeometryReader { view in
             ZStack(alignment: .topLeading) {
                 Color.black
@@ -127,6 +128,16 @@ struct TakeRepairSheet: View {
                 )
             })
         }.frame(height: 168).accessibilityLabel("Draw repair region on the source frame")
+        if session.advancedUser, let box = region, box.maximumFeather > 0 {
+            HStack {
+                Stepper("Feather \(box.feather) px inside the box", value: Binding(
+                    get: { box.feather }, set: { region?.featherPixels = $0 }
+                ), in: 0 ... box.maximumFeather)
+                Button("Automatic") { region?.featherPixels = nil }
+                    .disabled(box.featherPixels == nil)
+            }
+            .help("Blend only inside the selected area. Zero gives a hard edge. Picture borders stay solid.")
+        }
     }
 
     private func freezeChild() async throws -> TakeRecord {
