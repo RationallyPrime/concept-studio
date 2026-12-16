@@ -167,6 +167,117 @@ struct MediaViewerTests {
         #expect(!FileManager.default.fileExists(atPath: PictureReceipt.sidecar(target).path))
     }
 
+    @Test func aiNamedMediaKeepsOrdinaryCaptionRecordAndOwnPictureReceipt() async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let png = try MediaFixtures.encoded(MediaFixtures.image(width: 64, height: 64), type: .png)
+        let source = folder.appendingPathComponent("source")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+
+        // Plain .ai-named file with an ordinary caption ResponseRecord (no PictureReceipt).
+        let plainAI = source.appendingPathComponent("portrait.ai.png")
+        try png.write(to: plainAI)
+        let plainRecord = ResponseRecord(
+            sampleID: "portrait.ai.png", status: .written, skill: "default", profile: "still",
+            captioner: ModelNames(requested: "test"), critic: nil,
+            caption: Caption(caption: "Portrait with .ai in its filename", usable: true, note: nil)
+        )
+        try AtomicFile.write(
+            plainRecord.jsonValue.pythonDumpsData(),
+            to: source.appendingPathComponent("portrait.ai.json")
+        )
+
+        // .ai-named file carrying BOTH an ordinary ResponseRecord and its own genuine PictureReceipt.
+        let editedAI = source.appendingPathComponent("studio.ai.png")
+        try png.write(to: editedAI)
+        let editedRecord = ResponseRecord(
+            sampleID: "studio.ai.png", status: .written, skill: "default", profile: "still",
+            captioner: ModelNames(requested: "test"), critic: nil,
+            caption: Caption(caption: "Edited .ai-named still", usable: true, note: nil)
+        )
+        try AtomicFile.write(
+            editedRecord.jsonValue.pythonDumpsData(),
+            to: source.appendingPathComponent("studio.ai.json")
+        )
+        try makeReceipt(model: "gpt-image-2.6-sunburst", requestID: "req-studio").write(beside: editedAI)
+
+        var project = try StudioProject.create(at: folder.appendingPathComponent("project"))
+        try await project.importFiles([plainAI, editedAI])
+
+        let importedPlain = try #require(project.images.first { $0.id == "portrait.ai.png" })
+        #expect(importedPlain.caption == "Portrait with .ai in its filename")
+        #expect(PictureReceipt.read(importedPlain.url) == nil)
+
+        let importedEdited = try #require(project.images.first { $0.id == "studio.ai.png" })
+        #expect(importedEdited.caption == "Edited .ai-named still")
+        #expect(PictureReceipt.read(importedEdited.url)?.requestID == "req-studio")
+    }
+
+    @Test func receiptStemCollisionsPreserveOriginalBytesInBothDirectionsAndOnRollback() async throws {
+        let folder = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let png = try MediaFixtures.encoded(MediaFixtures.image(width: 64, height: 64), type: .png)
+        let jpg = try MediaFixtures.encoded(MediaFixtures.image(width: 64, height: 64), type: .jpeg)
+
+        // 1. rose.png + rose.png.ai.json retained; importing rose.png.ai.jpg (success and failing rollback)
+        // must rename rose.png.ai.jpg and preserve rose.png.ai.json bytes exactly.
+        let sourceRose = folder.appendingPathComponent("source-rose")
+        try FileManager.default.createDirectory(at: sourceRose, withIntermediateDirectories: true)
+        let rose = sourceRose.appendingPathComponent("rose.png")
+        try png.write(to: rose)
+        try makeReceipt(model: "gpt-image-2.6-flare", requestID: "req-rose").write(beside: rose)
+
+        var project = try StudioProject.create(at: folder.appendingPathComponent("project"))
+        try await project.importFiles([rose])
+        let retainedReceiptURL = try PictureReceipt.sidecar(#require(project.images.first { $0.id == "rose.png" }).url)
+        let originalReceiptBytes = try Data(contentsOf: retainedReceiptURL)
+
+        let sourceColliding = folder.appendingPathComponent("source-colliding")
+        try FileManager.default.createDirectory(at: sourceColliding, withIntermediateDirectories: true)
+        let colliding = sourceColliding.appendingPathComponent("rose.png.ai.jpg")
+        try jpg.write(to: colliding)
+        try Data("Colliding caption".utf8).write(to: sourceColliding.appendingPathComponent("rose.png.ai.txt"))
+        try await project.importFiles([colliding])
+        let importedColliding = try #require(project.images.first { $0.id.hasPrefix("rose.png.ai-") })
+        #expect(importedColliding.id == "rose.png.ai-2.jpg")
+        #expect(importedColliding.caption == "Colliding caption")
+        #expect(try Data(contentsOf: retainedReceiptURL) == originalReceiptBytes)
+
+        let sourceFailing = folder.appendingPathComponent("source-failing")
+        try FileManager.default.createDirectory(at: sourceFailing, withIntermediateDirectories: true)
+        let failingColliding = sourceFailing.appendingPathComponent("rose.png.ai.jpg")
+        try jpg.write(to: failingColliding)
+        try Data("corrupt json".utf8).write(to: sourceFailing.appendingPathComponent("rose.png.ai.json"))
+        await #expect(throws: Error.self) { try await project.importFiles([failingColliding]) }
+        #expect(try Data(contentsOf: retainedReceiptURL) == originalReceiptBytes)
+
+        // 2. Reverse order: rose.png.ai.jpg + rose.png.ai.json ResponseRecord already in project,
+        // then importing rose.png + rose.png.ai.json PictureReceipt renames rose.png and preserves record bytes.
+        var reverseProject = try StudioProject.create(at: folder.appendingPathComponent("reverse-project"))
+        let sourceNamed = folder.appendingPathComponent("source-named")
+        try FileManager.default.createDirectory(at: sourceNamed, withIntermediateDirectories: true)
+        let existingNamed = sourceNamed.appendingPathComponent("rose.png.ai.jpg")
+        try jpg.write(to: existingNamed)
+        let namedRecord = ResponseRecord(
+            sampleID: "rose.png.ai.jpg", status: .written, skill: "default", profile: "still",
+            captioner: ModelNames(requested: "test"), critic: nil,
+            caption: Caption(caption: "Record for rose.png.ai.jpg", usable: true, note: nil)
+        )
+        try AtomicFile.write(
+            namedRecord.jsonValue.pythonDumpsData(),
+            to: sourceNamed.appendingPathComponent("rose.png.ai.json")
+        )
+        try await reverseProject.importFiles([existingNamed])
+        let retainedRecordURL = reverseProject.imagesDirectory.appendingPathComponent("rose.png.ai.json")
+        let retainedRecordBytes = try Data(contentsOf: retainedRecordURL)
+        #expect(reverseProject.images.first?.caption == "Record for rose.png.ai.jpg")
+
+        try await reverseProject.importFiles([rose])
+        let renamedRose = try #require(reverseProject.images.first { $0.id == "rose-2.png" })
+        #expect(PictureReceipt.read(renamedRose.url)?.requestID == "req-rose")
+        #expect(try Data(contentsOf: retainedRecordURL) == retainedRecordBytes)
+    }
+
     @Test func viewerSourceSummarySurfacesPictureReceiptForKeptAndImportedPictures() throws {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }

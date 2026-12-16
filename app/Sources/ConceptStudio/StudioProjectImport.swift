@@ -178,7 +178,7 @@ extension StudioProject {
                 stemKey($0.lastPathComponent)
             }
             let companions = children.filter {
-                !isPictureReceipt($0.lastPathComponent)
+                !isPictureReceiptFile($0)
                     && sidecarExtensions.contains($0.pathExtension.lowercased())
                     && requestedStems.contains(stemKey($0.lastPathComponent))
             }
@@ -213,15 +213,30 @@ extension StudioProject {
         return media.map { result[$0.standardizedFileURL] ?? ImportFile(source: $0) }
     }
 
-    private static func isPictureReceipt(_ name: String) -> Bool {
-        name.lowercased().hasSuffix(".ai.json")
+    private static func pictureReceiptMediaName(for fileName: String) -> String? {
+        guard fileName.lowercased().hasSuffix(".ai.json") else { return nil }
+        let mediaName = String(fileName.dropLast(".ai.json".count))
+        let suffix = Sources.suffix(of: mediaName).lowercased()
+        guard Sources.imageSuffixes.contains(suffix) || MediaEditor.convertibleImageSuffixes.contains(suffix) else {
+            return nil
+        }
+        return mediaName
     }
 
-    private static func reservedStemKey(for name: String) -> String {
-        if isPictureReceipt(name) {
-            return stemKey(String(name.dropLast(".ai.json".count)))
+    private static func isPictureReceiptFile(_ url: URL) -> Bool {
+        guard pictureReceiptMediaName(for: url.lastPathComponent) != nil,
+              let props = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              props.isRegularFile == true, props.isSymbolicLink != true,
+              let data = try? Data(contentsOf: url) else { return false }
+        return (try? JSONDecoder().decode(PictureReceipt.self, from: data)) != nil
+    }
+
+    private static func reservedStemKeys(for fileName: String) -> [String] {
+        let primary = stemKey(fileName)
+        if let mediaName = pictureReceiptMediaName(for: fileName) {
+            return [primary, stemKey(mediaName)]
         }
-        return stemKey(name)
+        return [primary]
     }
 
     private static func stemKey(_ name: String) -> String {
@@ -267,21 +282,31 @@ extension StudioProject {
         let stem = file.deletingPathExtension().lastPathComponent
         let suffix = Sources.suffix(of: file.lastPathComponent)
         let manager = FileManager.default
-        var taken = Set((images + excludedImages).map { Self.stemKey($0.id) })
+        var taken = Set((images + excludedImages).flatMap {
+            [Self.stemKey($0.id), Self.stemKey(PictureReceipt.sidecar($0.url).lastPathComponent)]
+        })
         for directory in [imagesDirectory, excludedDirectory] where manager.fileExists(atPath: directory.path) {
             let files = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey])
             for entry in files {
-                let media = Sources.mediaSuffixes.contains(Sources.suffix(of: entry.lastPathComponent).lowercased())
+                let name = entry.lastPathComponent
+                let media = Sources.mediaSuffixes.contains(Sources.suffix(of: name).lowercased())
                 let sidecar = directory == imagesDirectory && Self.sidecarExtensions
                     .contains(entry.pathExtension.lowercased())
-                if sidecar || (media && (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false) {
-                    taken.insert(Self.reservedStemKey(for: entry.lastPathComponent))
+                let receiptSidecar = Self.pictureReceiptMediaName(for: name) != nil
+                if sidecar || receiptSidecar {
+                    taken.formUnion(Self.reservedStemKeys(for: name))
+                } else if media, (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false {
+                    taken.insert(Self.stemKey(name))
+                    taken.insert(Self.stemKey(PictureReceipt.sidecar(entry).lastPathComponent))
                 }
             }
         }
         var target = imagesDirectory.appendingPathComponent(file.lastPathComponent)
         var counter = 1
-        while taken.contains(Self.stemKey(target.lastPathComponent)) || manager.fileExists(atPath: target.path) {
+        while taken.contains(Self.stemKey(target.lastPathComponent))
+            || taken.contains(Self.stemKey(PictureReceipt.sidecar(target).lastPathComponent))
+            || manager.fileExists(atPath: target.path)
+            || manager.fileExists(atPath: PictureReceipt.sidecar(target).path) {
             counter += 1
             target = imagesDirectory.appendingPathComponent("\(stem)-\(counter)\(suffix)")
         }
