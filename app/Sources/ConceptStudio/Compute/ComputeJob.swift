@@ -220,6 +220,9 @@ final class ComputeJobList {
         try project.checkPendingCockpitTake()
         for take in takes {
             try H3CockpitGraph.checkStockSampling(in: take.request.graph)
+            if take.ingredients != nil {
+                try LTXIngredientsRecipe.requireScreenedEvidence()
+            }
             if take.pixelPromotion != nil || take.request.ltxSingleStageDraft == true {
                 try LTXPixelPromotion.requireScreenedEvidence()
             }

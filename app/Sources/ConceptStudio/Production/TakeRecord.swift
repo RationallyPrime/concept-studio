@@ -165,6 +165,7 @@ struct TakeRecord: Codable, Identifiable {
     var runName: String?
     var runNumber: Int?
     var finish: SceneFinish?
+    var ingredients: LTXIngredientsRecipe?
     var pixelPromotion: LTXPixelPromotion?
     var origin = "render"
     var parentTakeID: UUID?

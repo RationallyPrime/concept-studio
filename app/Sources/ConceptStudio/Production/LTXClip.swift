@@ -85,6 +85,65 @@ enum LTXClip {
         draft.connect("guider", "model", from: model)
         return try draft.reachable(from: ["71"])
     }
+
+    /// Shared IC-LoRA video guide wiring used by LTX Pixel Spatial Upscaler 2× (`L17`) and
+    /// LTX Ingredients (`L04`). Attaches `LTXICLoRALoaderModelOnly`, `LTXAddVideoICLoRAGuide`,
+    /// `CFGGuider`, and `LTXVCropGuides` onto `LTXClip.template()`.
+    static func attachICLoRAGuide(
+        to draft: inout H3CockpitGraph.Draft,
+        adapterFile: String,
+        strength: Double,
+        imageSourceNode: String,
+        latentDownscaleFactor: Double
+    ) {
+        draft.nodes["ic"] = .object([
+            "class_type": .string("LTXICLoRALoaderModelOnly"),
+            "inputs": .object([
+                "model": .array([.string("model"), .int(0)]),
+                "lora_name": .string(adapterFile),
+                "strength_model": .double(strength),
+            ]),
+        ])
+        draft.nodes["baseReference"] = .object([
+            "class_type": .string("LTXAddVideoICLoRAGuide"),
+            "inputs": .object([
+                "positive": .array([.string("conditioning"), .int(0)]),
+                "negative": .array([.string("conditioning"), .int(1)]),
+                "latent": .array([.string("video"), .int(0)]),
+                "vae": .array([.string("videoVAE"), .int(0)]),
+                "image": .array([.string(imageSourceNode), .int(0)]),
+                "frame_idx": .int(0),
+                "strength": .double(strength),
+                "latent_downscale_factor": .double(latentDownscaleFactor),
+                "crop": .string("disabled"),
+                "use_tiled_encode": .bool(false),
+                "tile_size": .int(256),
+                "tile_overlap": .int(64),
+                "use_streaming": .bool(false),
+                "tile_frames": .int(97),
+            ]),
+        ])
+        draft.nodes["baseCFG"] = .object([
+            "class_type": .string("CFGGuider"),
+            "inputs": .object([
+                "model": .array([.string("ic"), .int(0)]),
+                "positive": .array([.string("baseReference"), .int(0)]),
+                "negative": .array([.string("baseReference"), .int(1)]),
+                "cfg": .double(1.0),
+            ]),
+        ])
+        draft.nodes["baseTrim"] = .object([
+            "class_type": .string("LTXVCropGuides"),
+            "inputs": .object([
+                "positive": .array([.string("baseReference"), .int(0)]),
+                "negative": .array([.string("baseReference"), .int(1)]),
+                "latent": .array([.string("split"), .int(0)]),
+            ]),
+        ])
+        draft.connect("av", "video_latent", from: "baseReference", output: 2)
+        draft.connect("sample", "guider", from: "baseCFG")
+        draft.connect("decodeVideo", "samples", from: "baseTrim", output: 2)
+    }
 }
 
 extension ShotPlan {
