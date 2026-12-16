@@ -238,6 +238,7 @@ struct LTXIdentityComparison: Codable, Equatable, Identifiable {
     let planDigest: String
     var clips: [PlannedClip]
     var humanVerdict: HumanVerdict?
+    var revealedAt: Date?
     var automatedScores: [AutomatedScore] = []
 
     /// Exact number of billable LTX clip renders required for this matched comparison.
@@ -290,6 +291,9 @@ extension LTXIdentityComparison {
     mutating func recordOutput(
         forCode code: String, fileURL: URL, in projectFolder: URL, recordedAt: Date = Date()
     ) async throws {
+        guard revealedAt == nil else {
+            throw StudioError.message("Clips cannot be changed after treatments have been revealed.")
+        }
         guard let index = clips.firstIndex(where: { $0.presentationCode == code }) else {
             throw StudioError.message("Unknown blind presentation code “\(code)”.")
         }
@@ -306,20 +310,27 @@ extension LTXIdentityComparison {
             relativePath: relative, sha256: digest, recordedAt: wholeSecond,
             frameCount: media.frameCount, width: media.width, height: media.height
         )
+        // Updating evidence before reveal clears any prior draft verdict so the reviewer decides on the current set.
+        humanVerdict = nil
     }
 
     /// Copies a rendered clip under the opaque presentation code so source filenames cannot disclose treatments.
     mutating func importOutput(
         forCode code: String, from sourceURL: URL, in projectFolder: URL, recordedAt: Date = Date()
     ) async throws {
-        guard clips.contains(where: { $0.presentationCode == code }) else {
+        guard revealedAt == nil else {
+            throw StudioError.message("Clips cannot be changed after treatments have been revealed.")
+        }
+        guard let existingIndex = clips.firstIndex(where: { $0.presentationCode == code }) else {
             throw StudioError.message("Unknown blind presentation code “\(code)”.")
         }
         let resolvedSource = sourceURL.resolvingSymlinksInPath()
         guard FileManager.default.fileExists(atPath: resolvedSource.path) else {
             throw StudioError.message("The selected clip file could not be found.")
         }
+        // Validate readable video BEFORE touching disk so failed imports never invalidate an existing saved clip.
         _ = try await verifyReadableVideo(at: resolvedSource)
+        let previousPath = clips[existingIndex].recordedOutput?.relativePath
         let clipsFolder = try storageDirectory(in: projectFolder).appendingPathComponent("clips", isDirectory: true)
         try FileManager.default.createDirectory(at: clipsFolder, withIntermediateDirectories: true)
         let rawExt = resolvedSource.pathExtension.lowercased()
@@ -328,6 +339,14 @@ extension LTXIdentityComparison {
         let data = try Data(contentsOf: resolvedSource)
         try AtomicFile.write(data, to: destination)
         try await recordOutput(forCode: code, fileURL: destination, in: projectFolder, recordedAt: recordedAt)
+        if let previousPath,
+           previousPath != clips[existingIndex].recordedOutput?.relativePath,
+           let oldURL = ReferenceAssetPaths.confinedURL(
+               relativePath: previousPath, in: projectFolder, requireExisting: true
+           ),
+           oldURL.deletingLastPathComponent().standardizedFileURL == clipsFolder.standardizedFileURL {
+            try? FileManager.default.removeItem(at: oldURL)
+        }
     }
 
     private func verifyReadableVideo(at url: URL) async throws -> TakeMedia {
@@ -345,6 +364,9 @@ extension LTXIdentityComparison {
     }
 
     mutating func recordHumanVerdict(_ verdict: HumanVerdict, in projectFolder: URL) throws {
+        guard revealedAt == nil else {
+            throw StudioError.message("The initial blind verdict is locked after treatments have been revealed.")
+        }
         let validCodes = Set(clips.map(\.presentationCode))
         for (seed, choice) in verdict.seedChoices {
             guard seeds.contains(seed) else {
@@ -411,10 +433,27 @@ extension LTXIdentityComparison {
         automatedScores.append(score)
     }
 
-    /// Repeatable blind reveal, refused until a human verdict has been recorded.
-    func reveal() throws -> [RevealedClip] {
+    /// Repeatable blind reveal: refused until a human verdict is recorded and evidence is complete
+    /// (preventing premature reveal on incomplete sets). Persists `revealedAt` to lock the blind verdict.
+    mutating func reveal(in projectFolder: URL) throws -> [RevealedClip] {
         guard humanVerdict != nil else {
             throw StudioError.message("Record your blind human verdict before revealing treatments.")
+        }
+        if revealedAt == nil {
+            guard evidenceStatus(in: projectFolder).isComplete else {
+                throw StudioError.message(
+                    "Record and verify all required clips with verified provenance before revealing treatments."
+                )
+            }
+            revealedAt = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.towardZero))
+        }
+        return try revealedClips()
+    }
+
+    /// Read-only access to treatments once already revealed.
+    func revealedClips() throws -> [RevealedClip] {
+        guard humanVerdict != nil, revealedAt != nil else {
+            throw StudioError.message("Record your blind human verdict and reveal treatments first.")
         }
         return clips
             .sorted { ($0.seed, $0.displayIndex, $0.presentationCode) < ($1.seed, $1.displayIndex, $1.presentationCode)

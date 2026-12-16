@@ -10,8 +10,9 @@ extension LTXIdentityComparison {
         let trigger = spec.trigger.trimmingCharacters(in: .whitespacesAndNewlines)
         let promptWithTrigger = spec.promptWithTrigger.trimmingCharacters(in: .whitespacesAndNewlines)
         let promptWithoutTrigger = spec.promptWithoutTrigger.trimmingCharacters(in: .whitespacesAndNewlines)
+        let comparisonID = UUID()
         let checkpoint = try resolveVerifiedCheckpoint(run: spec.run, relativePath: spec.checkpointPath)
-        let (heldOut, provenance) = try verifyHeldOutAndProvenance(spec)
+        let (heldOut, provenance) = try verifyHeldOutAndProvenance(spec, comparisonID: comparisonID)
         let arms: [Arm] = spec.includeNeutralBaseline
             ? [.off, .on, .noTrigger, .noTriggerOff]
             : Arm.requiredControls
@@ -28,7 +29,7 @@ extension LTXIdentityComparison {
             planDigest: planDigest
         )
         let comparison = Self(
-            id: UUID(),
+            id: comparisonID,
             createdAt: Date(),
             runID: spec.run.runID,
             checkpointPath: spec.checkpointPath,
@@ -211,12 +212,14 @@ private extension LTXIdentityComparison {
         return RunFile(path: relativePath, size: values.fileSize ?? 0, sha256: digest)
     }
 
-    static func verifyHeldOutAndProvenance(_ spec: PlanSpec) throws -> ([HeldOutReference], TrainingProvenance) {
+    static func verifyHeldOutAndProvenance(
+        _ spec: PlanSpec, comparisonID: UUID
+    ) throws -> ([HeldOutReference], TrainingProvenance) {
         let localImagesRoot = spec.projectFolder.appendingPathComponent("images").resolvingSymlinksInPath()
         let scannedLocal = scanTrainingImageDigests(in: localImagesRoot)
         let allKnownTrainingDigests = scannedLocal.union(spec.knownTrainingDigests ?? [])
 
-        var references: [HeldOutReference] = []
+        var validated: [(url: URL, name: String, digest: String)] = []
         var seenDigests: Set<String> = []
         for url in spec.heldOutFiles {
             let resolved = url.resolvingSymlinksInPath()
@@ -239,9 +242,31 @@ private extension LTXIdentityComparison {
             guard seenDigests.insert(digest).inserted else {
                 throw StudioError.message("Held-out reference “\(url.lastPathComponent)” was added twice.")
             }
-            let relative = (try? ComputeJobRequest.relative(resolved, within: spec.projectFolder))
-                ?? url.lastPathComponent
-            references.append(HeldOutReference(name: url.lastPathComponent, relativePath: relative, sha256: digest))
+            validated.append((resolved, url.lastPathComponent, digest))
+        }
+
+        // Retain external held-out photos inside comparison storage after all checks pass so reopen stays resolvable.
+        var references: [HeldOutReference] = []
+        for (index, item) in validated.enumerated() {
+            let relative: String
+            if let existing = try? ComputeJobRequest.relative(item.url, within: spec.projectFolder) {
+                relative = existing
+            } else {
+                let holdoutDirRel = "results/\(Self.folderName)/\(comparisonID.uuidString)/holdout"
+                guard let holdoutDir = ReferenceAssetPaths.confinedURL(
+                    relativePath: holdoutDirRel, in: spec.projectFolder, requireExisting: false
+                ) else {
+                    throw StudioError.message("Could not create holdout folder inside this project.")
+                }
+                try FileManager.default.createDirectory(at: holdoutDir, withIntermediateDirectories: true)
+                let rawExt = item.url.pathExtension.lowercased()
+                let ext = rawExt.isEmpty || !rawExt.allSatisfy(\.isASCII) ? "png" : rawExt
+                let retainedName = String(format: "%02d-%@.%@", index + 1, String(item.digest.prefix(12)), ext)
+                let destination = holdoutDir.appendingPathComponent(retainedName)
+                try AtomicFile.write(Data(contentsOf: item.url), to: destination)
+                relative = "\(holdoutDirRel)/\(retainedName)"
+            }
+            references.append(HeldOutReference(name: item.name, relativePath: relative, sha256: item.digest))
         }
 
         let provenance: TrainingProvenance = if let expected = spec.run.localInputDigest, !expected.isEmpty {

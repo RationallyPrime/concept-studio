@@ -31,6 +31,7 @@ struct LTXIdentityComparisonSheet: View {
     @State private var revealed: [LTXIdentityComparison.RevealedClip]?
     @State private var evidenceStatus: LTXIdentityComparison.EvidenceStatus = .inconclusive(reasons: [])
     @State private var resolvedClipURLs: [String: URL] = [:]
+    @State private var mutating = false
     @State private var statusMessage: String?
     @State private var errorMessage: String?
 
@@ -184,6 +185,7 @@ struct LTXIdentityComparisonSheet: View {
                         }
                     }
                     seedChoiceControls(group: group)
+                        .disabled(comparison.revealedAt != nil || mutating)
                 }
                 .padding(.vertical, 4)
             }
@@ -206,15 +208,22 @@ struct LTXIdentityComparisonSheet: View {
                     Text(choice.rawValue).tag(choice)
                 }
             }
+            .disabled(comparison.revealedAt != nil || mutating)
             if !evidenceStatus.isComplete {
-                Text("Conclusive verdicts require every blind clip to be recorded and verified with known provenance.")
+                Text("Conclusive verdicts and reveal require every blind clip to be recorded and verified.")
                     .font(.caption).foregroundStyle(StudioStyle.supportingText)
             }
             TextField("Human review notes", text: $verdictNotes, axis: .vertical).lineLimit(2 ... 3)
+                .disabled(comparison.revealedAt != nil || mutating)
             HStack(spacing: 12) {
                 Button("Save human verdict") { saveVerdict(comparison) }
+                    .disabled(comparison.revealedAt != nil || mutating)
                 Button("Reveal treatments") { revealTreatments(comparison) }
-                    .disabled(comparison.humanVerdict == nil)
+                    .disabled(
+                        comparison.humanVerdict == nil
+                            || (!evidenceStatus.isComplete && comparison.revealedAt == nil)
+                            || mutating
+                    )
             }
             if let revealed {
                 VStack(alignment: .leading, spacing: 4) {
@@ -234,8 +243,10 @@ struct LTXIdentityComparisonSheet: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(entry.presentationCode).font(.caption.monospaced().bold())
-            if let url = resolvedClipURLs[entry.presentationCode] {
-                GeneratedVideo(url: url).frame(width: 200, height: 120)
+            if let url = resolvedClipURLs[entry.presentationCode], let recorded = entry.recordedOutput {
+                GeneratedVideo(url: url)
+                    .id("\(entry.presentationCode):\(recorded.sha256):\(recorded.relativePath)")
+                    .frame(width: 200, height: 120)
             } else {
                 Text("Not recorded yet")
                     .font(.caption).foregroundStyle(StudioStyle.supportingText)
@@ -246,7 +257,7 @@ struct LTXIdentityComparisonSheet: View {
                 attachClip(forCode: entry.presentationCode, in: comparison)
             }
             .controlSize(.small)
-            .disabled(comparison.humanVerdict != nil)
+            .disabled(comparison.revealedAt != nil || mutating)
         }
     }
 
@@ -308,6 +319,7 @@ private extension LTXIdentityComparisonSheet {
     }
 
     func attachClip(forCode code: String, in comparison: LTXIdentityComparison) {
+        guard !mutating, comparison.revealedAt == nil else { return }
         errorMessage = nil
         statusMessage = nil
         let panel = NSOpenPanel()
@@ -315,13 +327,18 @@ private extension LTXIdentityComparisonSheet {
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
         guard panel.runModal() == .OK, let file = panel.url else { return }
+        mutating = true
+        let targetID = comparison.id
         Task {
-            var updated = comparison
+            defer { mutating = false }
             do {
+                let latestFile = try comparison.storageDirectory(in: projectFolder)
+                    .appendingPathComponent("comparison.json")
+                var updated = try LTXIdentityComparison.load(from: latestFile)
                 try await updated.importOutput(forCode: code, from: file, in: projectFolder)
                 try updated.save(in: projectFolder)
                 reloadComparisons()
-                selectedID = updated.id
+                selectedID = targetID
                 statusMessage = "Recorded clip \(code) into blind review."
             } catch {
                 errorMessage = StudioSession.describe(error)
@@ -330,10 +347,15 @@ private extension LTXIdentityComparisonSheet {
     }
 
     func saveVerdict(_ comparison: LTXIdentityComparison) {
+        guard !mutating, comparison.revealedAt == nil else { return }
         errorMessage = nil
         statusMessage = nil
-        var updated = comparison
+        mutating = true
+        defer { mutating = false }
         do {
+            let latestFile = try comparison.storageDirectory(in: projectFolder)
+                .appendingPathComponent("comparison.json")
+            var updated = try LTXIdentityComparison.load(from: latestFile)
             let verdict = LTXIdentityComparison.HumanVerdict(
                 seedChoices: seedChoices,
                 decision: overallDecision,
@@ -343,16 +365,28 @@ private extension LTXIdentityComparisonSheet {
             try updated.save(in: projectFolder)
             reloadComparisons()
             selectedID = updated.id
-            statusMessage = "Human verdict saved. You can now reveal the treatments."
+            statusMessage = evidenceStatus.isComplete
+                ? "Human verdict saved. You can now reveal the treatments."
+                : "Draft Inconclusive verdict saved. Attach remaining clips before revealing treatments."
         } catch {
             errorMessage = StudioSession.describe(error)
         }
     }
 
     func revealTreatments(_ comparison: LTXIdentityComparison) {
+        guard !mutating else { return }
         errorMessage = nil
+        mutating = true
+        defer { mutating = false }
         do {
-            revealed = try comparison.reveal()
+            let latestFile = try comparison.storageDirectory(in: projectFolder)
+                .appendingPathComponent("comparison.json")
+            var updated = try LTXIdentityComparison.load(from: latestFile)
+            let clips = try updated.reveal(in: projectFolder)
+            try updated.save(in: projectFolder)
+            reloadComparisons()
+            selectedID = updated.id
+            revealed = clips
         } catch {
             errorMessage = StudioSession.describe(error)
         }
@@ -370,8 +404,8 @@ private extension LTXIdentityComparisonSheet {
     }
 
     func loadSelectionState() {
-        revealed = nil
         guard let current = selectedComparison else {
+            revealed = nil
             seedChoices = [:]
             overallDecision = .inconclusive
             verdictNotes = ""
@@ -395,5 +429,6 @@ private extension LTXIdentityComparisonSheet {
         seedChoices = effective?.seedChoices ?? [:]
         overallDecision = effective?.decision ?? .inconclusive
         verdictNotes = effective?.notes ?? ""
+        revealed = current.revealedAt != nil ? (try? current.revealedClips()) : nil
     }
 }

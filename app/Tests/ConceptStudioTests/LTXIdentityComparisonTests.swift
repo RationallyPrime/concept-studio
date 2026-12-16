@@ -12,20 +12,13 @@ extension LTXAdapterTests {
         let fixture = try makeHeldOutFixture(at: root, localInputDigest: "verified-local-digest-001")
 
         var comparison = try LTXIdentityComparison.plan(LTXIdentityComparison.PlanSpec(
-            run: fixture.run,
-            checkpointPath: fixture.checkpointPath,
-            trigger: "NORA7",
+            run: fixture.run, checkpointPath: fixture.checkpointPath, trigger: "NORA7",
             promptWithTrigger: "NORA7 turns toward the kitchen doorway in morning light and says \"Komdu inn.\"",
             promptWithoutTrigger: "A woman turns toward the kitchen doorway in morning light and says \"Komdu inn.\"",
-            seeds: [42, 117, 831],
-            frames: 121,
-            canvas: ShotCanvas(width: 768, height: 512),
-            adapterStrength: 1.0,
-            heldOutFiles: [fixture.heldOutPhoto],
-            projectFolder: root,
+            seeds: [42, 117, 831], frames: 121, canvas: ShotCanvas(width: 768, height: 512), adapterStrength: 1.0,
+            heldOutFiles: [fixture.heldOutPhoto], projectFolder: root,
             knownTrainingDigests: [fixture.trainingPhotoDigest],
-            verifiedTrainingInputDigest: "verified-local-digest-001",
-            blindShuffleSeed: 77
+            verifiedTrainingInputDigest: "verified-local-digest-001", blindShuffleSeed: 77
         ))
 
         #expect(comparison.billableClipCount == 9)
@@ -46,15 +39,18 @@ extension LTXAdapterTests {
             #expect(!code.contains("off") && !code.contains("on") && !code.contains("noTrigger"))
             #expect(!code.contains("NORA7"))
         }
-        #expect(throws: StudioError.self) { _ = try comparison.reveal() }
+        #expect(throws: StudioError.self) { _ = try comparison.reveal(in: root) }
 
-        // A seed choice with zero recorded clips must refuse any conclusive verdict.
+        // A seed choice with zero recorded clips refuses conclusive verdicts; draft Inconclusive refuses premature
+        // reveal.
         let prematureVerdict = makeHumanVerdict(from: sheet)
         #expect(throws: StudioError.self) { try comparison.recordHumanVerdict(prematureVerdict, in: root) }
+        try comparison.recordHumanVerdict(.init(seedChoices: [:], decision: .inconclusive), in: root)
+        #expect(throws: StudioError.self) { _ = try comparison.reveal(in: root) }
 
-        // Import real video clips with treatment-revealing filenames via importOutput; blind paths stay opaque.
+        // Incomplete review can still receive remaining clips; opaque paths hide treatment cues.
         try await importSyntheticOutputs(for: &comparison, in: root)
-        #expect(comparison.evidenceStatus(in: root) == .complete)
+        #expect(comparison.humanVerdict == nil && comparison.evidenceStatus(in: root) == .complete)
         for entry in comparison.blindSheet().groups.flatMap(\.entries) {
             let rel = try #require(entry.recordedOutput?.relativePath)
             #expect(rel.contains("/\(entry.presentationCode)."))
@@ -72,31 +68,78 @@ extension LTXAdapterTests {
             measuredAt: Date(timeIntervalSince1970: 1_700_000_000)
         ))
         #expect(comparison.humanVerdict == nil)
-        #expect(throws: StudioError.self) { _ = try comparison.reveal() }
+        #expect(throws: StudioError.self) { _ = try comparison.reveal(in: root) }
 
-        // Record human verdict choosing a different code than the automated metric, then save & reopen.
+        // Record human verdict choosing a different code than the automated metric, reveal, lock, save & reopen.
         let verdict = makeHumanVerdict(from: sheet)
         try comparison.recordHumanVerdict(verdict, in: root)
-        let firstReveal = try comparison.reveal()
+        let firstReveal = try comparison.reveal(in: root)
+        #expect(comparison.revealedAt != nil)
+        #expect(throws: StudioError.self) {
+            try comparison.recordHumanVerdict(.init(seedChoices: [:], decision: .reject), in: root)
+        }
         try comparison.save(in: root)
 
         let reopenedAll = try LTXIdentityComparison.loadAll(in: root)
-        #expect(reopenedAll.count == 1)
-        let reopened = try #require(reopenedAll.first)
-        #expect(reopened.checkpointDigest == fixture.checkpointDigest)
-        #expect(reopened.hasCompleteControlGroup && reopened.hasDistinctPresentationCodes)
-        #expect(reopened.humanVerdict == verdict)
-        #expect(reopened.effectiveDecision(in: root) == .adoptForCast)
-        #expect(reopened.automatedScores.first?.presentationCode == seed42Entries[0].presentationCode)
-        #expect(reopened.humanVerdict?.seedChoices[42] == .preferred(code: seed42Entries[1].presentationCode))
-        #expect(reopened.evidenceStatus(in: root) == .complete)
+        let reopened = try #require(reopenedAll.count == 1 ? reopenedAll.first : nil)
+        #expect(reopened.checkpointDigest == fixture.checkpointDigest
+            && reopened.hasCompleteControlGroup && reopened.hasDistinctPresentationCodes)
+        #expect(reopened.humanVerdict == verdict && reopened.revealedAt != nil)
+        #expect(reopened.effectiveDecision(in: root) == .adoptForCast
+            && reopened.evidenceStatus(in: root) == .complete)
+        #expect(reopened.automatedScores.first?.presentationCode == seed42Entries[0].presentationCode
+            && reopened.humanVerdict?.seedChoices[42] == .preferred(code: seed42Entries[1].presentationCode))
 
-        let reopenedReveal = try reopened.reveal()
+        var reopenedCopy = reopened
+        let reopenedReveal = try reopenedCopy.reveal(in: root)
         #expect(reopenedReveal == firstReveal && reopenedReveal.count == 9)
         for seed in [42, 117, 831] {
             #expect(Set(reopenedReveal.filter { $0.seed == seed }.map(\.arm)) == [.off, .on, .noTrigger])
         }
         #expect(reopenedReveal.allSatisfy { $0.checkpointDigest == fixture.checkpointDigest })
+    }
+
+    @Test func clipReplacementCleansOldExtensionFailedImportPreservesClipAndRevealLocksClips() async throws {
+        let root = temporaryTestDirectory("f44-replace-lock")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try makeHeldOutFixture(at: root, localInputDigest: "verified-local-digest-005")
+        var comparison = try LTXIdentityComparison.plan(LTXIdentityComparison.PlanSpec(
+            run: fixture.run, checkpointPath: fixture.checkpointPath, trigger: "NORA7",
+            promptWithTrigger: "NORA7 turns beside a sunlit window.",
+            promptWithoutTrigger: "A woman turns beside a sunlit window.",
+            seeds: [42], heldOutFiles: [fixture.heldOutPhoto], projectFolder: root,
+            knownTrainingDigests: [fixture.trainingPhotoDigest],
+            verifiedTrainingInputDigest: "verified-local-digest-005"
+        ))
+        try await importSyntheticOutputs(for: &comparison, in: root)
+        let firstClip = try #require(comparison.clips.first)
+        let savedRel = try #require(firstClip.recordedOutput?.relativePath)
+
+        // Failed non-video import leaves the previously saved clip intact and valid.
+        let bogus = root.appendingPathComponent("external-staging/not-video.mp4")
+        try Data("bad-bytes".utf8).write(to: bogus)
+        await #expect(throws: StudioError.self) {
+            try await comparison.importOutput(forCode: firstClip.presentationCode, from: bogus, in: root)
+        }
+        #expect(comparison.clips.first?.recordedOutput?.relativePath == savedRel)
+        #expect(comparison.evidenceStatus(in: root) == .complete)
+
+        // Replacing .mp4 with .mov deletes the stale .mp4 and updates path + digest.
+        let replacementMov = root.appendingPathComponent("external-staging/replacement.mov")
+        try FileManager.default.copyItem(at: productionFixtureURL("clip-121.mp4"), to: replacementMov)
+        try await comparison.importOutput(forCode: firstClip.presentationCode, from: replacementMov, in: root)
+        #expect(comparison.clips.first?.recordedOutput?.relativePath.hasSuffix(".mov") == true)
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(savedRel).path))
+
+        // After revealing, replacing clips is refused so post-reveal evidence cannot be altered.
+        let picked = try #require(comparison.blindSheet().groups.first?.entries.first?.presentationCode)
+        try comparison.recordHumanVerdict(
+            .init(seedChoices: [42: .preferred(code: picked)], decision: .adoptForCast), in: root
+        )
+        _ = try comparison.reveal(in: root)
+        await #expect(throws: StudioError.self) {
+            try await comparison.importOutput(forCode: firstClip.presentationCode, from: replacementMov, in: root)
+        }
     }
 
     private static let distinctFixtureMovies = [
@@ -327,6 +370,47 @@ extension LTXAdapterTests {
         #expect(tamperedStatus.reasons.contains { $0.contains("changed on disk") })
         #expect(!tamperedStatus.reasons.joined(separator: " ").contains("No adapter"))
         #expect(reopenedTampered.effectiveDecision(in: localRoot) == .inconclusive)
+    }
+
+    @Test func retainsExternalHeldOutPhotoInsideComparisonStorageForReopen() throws {
+        let root = temporaryTestDirectory("f44-external-holdout-project")
+        let externalDir = temporaryTestDirectory("f44-external-downloads")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: externalDir)
+        }
+        try FileManager.default.createDirectory(at: externalDir, withIntermediateDirectories: true)
+        let fixture = try makeHeldOutFixture(at: root, localInputDigest: "verified-local-digest-004")
+        let externalPhoto = externalDir.appendingPathComponent("unseen-from-downloads.png")
+        let externalBytes = Data("external-unseen-reference-pixels".utf8)
+        try externalBytes.write(to: externalPhoto)
+        let expectedDigest = try RunArtifacts.sha256(of: externalPhoto)
+
+        let planned = try LTXIdentityComparison.plan(LTXIdentityComparison.PlanSpec(
+            run: fixture.run,
+            checkpointPath: fixture.checkpointPath,
+            trigger: "NORA7",
+            promptWithTrigger: "NORA7 stands near a harbour bench in cool morning light.",
+            promptWithoutTrigger: "A woman stands near a harbour bench in cool morning light.",
+            seeds: [42],
+            heldOutFiles: [externalPhoto],
+            projectFolder: root,
+            knownTrainingDigests: [fixture.trainingPhotoDigest],
+            verifiedTrainingInputDigest: "verified-local-digest-004"
+        ))
+        try planned.save(in: root)
+        // Remove external Downloads copy to prove the retained copy inside project storage stays resolvable.
+        try FileManager.default.removeItem(at: externalPhoto)
+
+        let reopened = try #require(LTXIdentityComparison.loadAll(in: root).first)
+        let ref = try #require(reopened.heldOutReferences.first)
+        #expect(ref.name == "unseen-from-downloads.png" && ref.sha256 == expectedDigest)
+        #expect(ref.relativePath
+            .hasPrefix("results/\(LTXIdentityComparison.folderName)/\(reopened.id.uuidString)/holdout/"))
+        let retainedURL = try #require(ReferenceAssetPaths.confinedURL(
+            relativePath: ref.relativePath, in: root, requireExisting: true
+        ))
+        #expect(try RunArtifacts.sha256(of: retainedURL) == expectedDigest)
     }
 
     private struct HeldOutFixture {
