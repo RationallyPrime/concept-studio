@@ -6,7 +6,45 @@ import UniformTypeIdentifiers
 struct FittingTrainingView: View {
     let session: StudioSession
     let workspace: GPUWorkspace
+    struct ExamTarget: Identifiable {
+        var id: String {
+            run.runID
+        }
+
+        let run: TrainingRun
+        let checkpoint: String
+    }
+
+    static func examTargets(
+        runs: [TrainingRun], selectedRunID: String, savedExams: [FittingExam]
+    ) -> [ExamTarget] {
+        let savedByRun = Dictionary(grouping: savedExams, by: \.runID)
+        let eligible = runs.compactMap { run -> ExamTarget? in
+            guard run.isFitting else { return nil }
+            if let checkpoint = run.retrievedCheckpoint?.path {
+                return ExamTarget(run: run, checkpoint: checkpoint)
+            }
+            if let existing = savedByRun[run.runID]?.last {
+                return ExamTarget(run: run, checkpoint: existing.checkpointPath)
+            }
+            return nil
+        }
+        var ordered = Array(eligible.reversed())
+        if let index = ordered.firstIndex(where: { $0.run.runID == selectedRunID }), index > 0 {
+            ordered.insert(ordered.remove(at: index), at: 0)
+        }
+        return ordered
+    }
+
+    private var availableExamTargets: [ExamTarget] {
+        let saved = workspace.projectFolder.flatMap { try? FittingExam.loadAll(in: $0) } ?? []
+        return Self.examTargets(
+            runs: workspace.runHistory, selectedRunID: workspace.selectedHistoryRunID, savedExams: saved
+        )
+    }
+
     @State private var editing: ReferenceAssetRole?
+    @State private var examTarget: ExamTarget?
     @State private var set: FittingDataset?
     @State private var problem: String?
 
@@ -48,9 +86,31 @@ struct FittingTrainingView: View {
                     Text("Choose the standard H3 recipe for paired training.").foregroundStyle(.secondary)
                 }
             }
+            let targets = availableExamTargets
+            if targets.count == 1, let only = targets.first, workspace.projectFolder != nil {
+                Button("Blind exam on unseen pairs…") { examTarget = only }
+            } else if targets.count > 1, workspace.projectFolder != nil {
+                Menu("Blind exam on unseen pairs…") {
+                    ForEach(targets) { target in
+                        Button("\(target.run.runID) · \((target.checkpoint as NSString).lastPathComponent)") {
+                            examTarget = target
+                        }
+                    }
+                }
+            }
         }
         .disabled(workspace.isBusy || workspace.isTraining || session.busy || session.editing)
         .sheet(item: $editing) { role in FittingEditor(session: session, workspace: workspace, role: role) }
+        .sheet(item: $examTarget) { target in
+            if let folder = workspace.projectFolder {
+                FittingExamSheet(
+                    session: session,
+                    run: target.run,
+                    checkpointPath: target.checkpoint,
+                    projectFolder: folder
+                )
+            }
+        }
         .task(id: workspace.fittingDigest) {
             problem = nil
             set = nil
