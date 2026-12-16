@@ -287,6 +287,31 @@ struct TemporaryRentalStorageTests {
         #expect(workspace.result?.state == .pushed(repo: "me/lora"))
     }
 
+    @Test func theSameWeightsInAnotherPlaceDoNotCountAsDelivered() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let rental = try await train(preferences, hub: true)
+        defer { try? FileManager.default.removeItem(at: rental.project) }
+        let workspace = rental.workspace
+        let listed = Self.listed("lora_000000300.safetensors", Self.checkpoint(300), minute: 1)
+        await rental.transport.files([listed], hasPendingCheckpoints: true)
+        await rental.transport.publish([listed])
+        // An earlier run sent identical weights to another repository and another results folder.
+        workspace.result?.outputRepo = "me/earlier"
+        try await workspace.deliverCheckpoints()
+        workspace.deliveredCheckpoints["/results/earlier/" + listed.path] = listed.sha256
+        #expect(workspace.undeliveredCheckpoint == nil)
+
+        workspace.result?.outputRepo = "me/lora"
+        workspace.result?.deliveredCheckpoint = nil
+        await rental.transport.publish([])
+        await workspace.stopEverything()
+        #expect(workspace.hasRunningPod)
+        #expect(workspace.outputsLostByStopping == ["the checkpoint step 300"])
+        await workspace.stopEverything(discardingPendingResult: true)
+        #expect(workspace.result?.state == .failed)
+    }
+
     @Test func anOlderUploadDoesNotReplaceANewerCheckpointOnTheMac() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }

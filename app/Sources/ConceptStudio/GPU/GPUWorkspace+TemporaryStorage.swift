@@ -132,8 +132,10 @@ extension GPUWorkspace {
         let missing = checkpoints.filter { !published.contains($0.sha256) }
         if result.destination == .hub {
             let kept = RunArtifacts.keptChecksums(files)
-            undeliveredCheckpoint = missing.first {
-                ($0 == newest || kept.contains($0.sha256)) && !deliveredCheckpoints.values.contains($0.sha256)
+            undeliveredCheckpoint = missing.first { file in
+                (file == newest || kept.contains(file.sha256)) && !deliveredCheckpoints.contains { path, checksum in
+                    checksum == file.sha256 && path.hasSuffix("/\(result.runID)/\(file.path)")
+                }
             }
             guard !missing.isEmpty else { return }
             let uploading = try await agent.hasPendingCheckpoints(runID: result.runID) == true
@@ -151,12 +153,14 @@ extension GPUWorkspace {
     /// proof: it says the same about a checkpoint it could not stage.
     private func publishedChecksums(for result: TrainingResult, listed: [RunFile]) async -> Set<String> {
         guard result.destination == .hub, let repo = try? RepoID(result.outputRepo) else { return [] }
-        guard !listed.allSatisfy({ publishedCheckpoints.contains($0.sha256) }) else { return publishedCheckpoints }
+        // Kept per repository: the same weights in another repository prove nothing about this one.
+        let known = publishedCheckpoints[repo.id] ?? []
+        guard !listed.allSatisfy({ known.contains($0.sha256) }) else { return known }
         let hub = HubClient(tokenProvider: { [weak self] in try await self?.freshHubToken() }, transport: transport)
-        if let files = try? await hub.listFiles(repo: repo, revision: "main", kind: .model) {
-            publishedCheckpoints.formUnion(files.filter(\.isLFS).map(\.oid))
-        }
-        return publishedCheckpoints
+        guard let files = try? await hub.listFiles(repo: repo, revision: "main", kind: .model) else { return known }
+        let published = known.union(files.filter(\.isLFS).map(\.oid))
+        publishedCheckpoints[repo.id] = published
+        return published
     }
 
     /// Copies checkpoints newest first. The newest finished one has to arrive, and so does any the person
