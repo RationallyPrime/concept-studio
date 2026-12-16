@@ -63,6 +63,18 @@ struct SceneBoardsTests {
         #expect((colour?.redComponent ?? 0) > 0.9 && (colour?.greenComponent ?? 1) < 0.3)
         #expect(drawn[3].file == nil && pixels(drawn[3].image) == expected[60])
 
+        // A drawing overtaken by a newer one must not deliver its picture late.
+        let overtaken = Task {
+            var late = 0
+            await SceneBoards.draw(
+                [cut.placements[2].id: 0, cut.placements[3].id: 60], project: project, scene: scene, edit: edit,
+                catalog: catalog, plateFolder: nil
+            ) { _, _ in late += 1 }
+            return late
+        }
+        overtaken.cancel()
+        #expect(await overtaken.value == 0)
+
         // A picture that has gone missing falls back to the blocking.
         try FileManager.default.removeItem(at: root.appendingPathComponent(red))
         await SceneBoards.draw(

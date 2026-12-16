@@ -56,6 +56,7 @@ struct SceneBoards: ViewModifier {
             guard !placements.isEmpty else { continue }
             let opening = placements.contains { frames[$0.placementID] == 0 }
                 ? await project.openingPicture(of: shot, in: scene) : nil
+            guard !Task.isCancelled else { return }
             var blocked: [Int: [UUID]] = [:]
             for placement in placements {
                 let frame = frames[placement.placementID] ?? 0
@@ -65,7 +66,7 @@ struct SceneBoards: ViewModifier {
                     blocked[frame, default: []].append(placement.placementID)
                 }
             }
-            guard !blocked.isEmpty, !Task.isCancelled else { continue }
+            guard !blocked.isEmpty else { continue }
             guard shot.hasBlocking(in: scene) else {
                 blocked.values.joined().forEach { receive($0, nil) }
                 continue
