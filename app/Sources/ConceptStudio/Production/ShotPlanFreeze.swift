@@ -81,12 +81,10 @@ extension ProductionProject {
             """
         }
         var take = TakeRecord(
-            takeID: id,
-            shotID: shot.id,
-            sceneRevision: scene.revision,
-            request: request,
-            inputs: inputs + guides
+            takeID: id, shotID: shot.id, sceneRevision: scene.revision,
+            request: request, inputs: inputs + guides
         )
+        take.setup = scene.pinnedBlocking(for: shot.id).map { .init(shot: shot, blocking: $0, plan: plan) }
         take.cues = shot.cues(in: scene)
         take.execution.modelRevisions = revisions
         if let name = plan.runName, !name.isEmpty {
@@ -223,6 +221,7 @@ extension ProductionProject {
         )
         take.execution.modelRevisions = original.execution.modelRevisions
         take.origin = "replay"
+        take.setup = original.setup
         take.cues = original.cues
         take.parentTakeID = original.takeID
         return take
