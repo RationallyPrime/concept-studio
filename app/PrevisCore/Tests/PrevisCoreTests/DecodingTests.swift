@@ -137,3 +137,35 @@ struct DecodingTests {
         }
     }
 }
+
+extension DecodingTests {
+    @Test func ltxLengthSurvivesSwitchReopenAndReturn() throws {
+        for frames in stride(from: 9, through: 257, by: 8) {
+            for marked in [true, false] {
+                var shot = fullDocument().scenes[0].shots[0]
+                shot.setRenderModel(.ltx25)
+                shot.resize(frames: frames)
+                shot.guideFrames = marked ? [frames - 2] : []
+                shot.editFrameCount = marked ? frames - 1 : nil
+                let original = shot
+                shot.setRenderModel(.h3)
+                #expect(shot.model.isValid(shot.frameCount))
+                var reopened = try JSONDecoder().decode(Shot.self, from: encoder.encode(shot))
+                reopened.setRenderModel(.ltx25)
+                #expect(reopened == original, "LTX \(frames), end marks \(marked)")
+            }
+        }
+    }
+
+    @Test func aDeliberateResizeReplacesTheOriginalTiming() {
+        var shot = fullDocument().scenes[0].shots[0]
+        shot.setRenderModel(.ltx25)
+        shot.resize(frames: 97)
+        shot.setRenderModel(.h3)
+        shot.resize(frames: 124)
+        shot.setRenderModel(.ltx25)
+        #expect(shot.frameCount == 121)
+        shot.setRenderModel(.h3)
+        #expect(shot.frameCount == 124)
+    }
+}

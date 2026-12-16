@@ -8,7 +8,7 @@ extension ServerlessRenderRoute {
         if model == .ltx25 {
             self = .ltx25
         } else {
-            self = .h3(H3VideoVariant(hasRefPack: plan?.routes.contains { $0.method == .refpack } == true))
+            self = .h3(plan?.h3Variant ?? .fl2va)
         }
     }
 }
