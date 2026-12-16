@@ -1,6 +1,7 @@
 import ConceptCore
 import CryptoKit
 import Foundation
+import PrevisCore
 import ShotsMedia
 import Yams
 
@@ -53,13 +54,14 @@ struct HubArtifactImport: Sendable {
     }
 
     enum Payload: Sendable {
-        case adapter(File, H3VideoVariant?, trigger: String)
+        case adapter(File, HubAdapterVariant?, trigger: String)
         case refPack(Pack)
     }
 
     let folder: URL
     let name: String
     let payload: Payload
+    var adapterModel: ShotRenderModel?
 
     static func catalog(_ input: String, client: HubClient) async throws -> Catalog {
         let location = try HubArtifactLocation(input)
@@ -146,13 +148,20 @@ private extension HubArtifactImport {
                     if let value = Self.metadata(data, name: name) { values.append(value) }
                 }
             }
-            let variant = try HubImportedAdapter.inspect(file.url, metadata: values)
-            let trigger = values.lazy.compactMap { value in
-                value.objectValue?["triggers"]?.arrayValue?.compactMap(\.stringValue).joined(separator: " ")
-                    ?? value.objectValue?["instance_prompt"]?.stringValue
-            }.first { !$0.isEmpty } ?? ""
+            let inspection = try HubImportedAdapter.inspectAdapter(
+                file.url,
+                metadata: values,
+                sourceRepo: catalog.location.repo.id,
+                sourcePath: selected.path
+            )
+            let trigger = HubImportedAdapter.suggestedTrigger(file: file.url, metadata: values)
             let name = ((selected.path as NSString).lastPathComponent as NSString).deletingPathExtension
-            return .init(folder: folder, name: name, payload: .adapter(file, variant, trigger: trigger))
+            return .init(
+                folder: folder,
+                name: name,
+                payload: .adapter(file, inspection.variant, trigger: trigger),
+                adapterModel: inspection.model
+            )
         }
 
         static func metadata(_ data: Data, name: String) -> JSONValue? {
@@ -261,7 +270,7 @@ extension ProductionProject {
         into assetID: UUID?,
         name: String,
         role: ReferenceAssetRole,
-        variant: H3VideoVariant?,
+        variant: HubAdapterVariant?,
         trigger: String,
         useSuggestedDescription: Bool
     ) throws -> ProductionAsset {
@@ -279,8 +288,15 @@ extension ProductionProject {
         let created: URL?
         switch prepared.payload {
         case let .adapter(file, detectedVariant, _):
-            guard let variant
-            else { throw StudioError.message("Choose the video variant this adapter was trained for.") }
+            guard let variant else {
+                let message = prepared.adapterModel == .ltx25
+                    ? "Confirm this adapter was trained for LTX-2.5 identity."
+                    : "Choose the video variant this adapter was trained for."
+                throw StudioError.message(message)
+            }
+            guard prepared.adapterModel == nil || variant.renderModel == prepared.adapterModel else {
+                throw StudioError.message("The selected target model conflicts with the adapter weights.")
+            }
             guard detectedVariant == nil || detectedVariant == variant else {
                 throw StudioError.message("The selected video variant conflicts with the adapter metadata.")
             }
