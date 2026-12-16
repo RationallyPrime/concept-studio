@@ -62,6 +62,9 @@ extension ProductionProject {
         draft.plan.routeIfAssigned = nil
         draft.plan.frameHistory = nil
         restoreFrames(from: take, to: &draft)
+        if take.ingredients != nil {
+            draft.missing.append("Reference sheet: approve one for this shot before rendering with Ingredients.")
+        }
         if take.setup == nil, !ShotFrame.restore(from: take.request, to: &draft.shot, plan: &draft.plan) {
             draft.missing.append("Frame: check its shape and size. This take’s own could not be brought back exactly.")
         }

@@ -110,7 +110,7 @@ struct ShotReferenceSheetEditor: View {
     }
 
     private var canvasSize: PixelSize {
-        draft.canvasSize(defaultingTo: shot.canvas.pixelSize)
+        draft.canvasSize(defaultingTo: ShotReferenceSheet.canvas(for: shot, plan: plan))
     }
 
     private var hasUnapprovedChanges: Bool {
