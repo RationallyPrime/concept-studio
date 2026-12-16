@@ -29,6 +29,45 @@ struct LongTakeCoverageTests {
         return (project, scene, plan)
     }
 
+    @MainActor @Test func shiftedCuesReachTheWriterCoverageAndFrozenBeats() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (project, scene, original) = try hall(at: root)
+        let shot = scene.shots[0]
+        var plan = original
+        plan.h3BeatStarts = [270, 601]
+        plan.controls["27.frozen_steps"] = .int(-1)
+        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        let saved = try project.plan(sceneID: scene.id, shot: shot)
+        let before = try #require(try LongTakeCoverage.of(
+            shot, in: scene, plan: saved, takes: [], project: project
+        ))
+        #expect(before.windows.map(\.beat) == [0 ... 269, 270 ... 600, 601 ... 871])
+        let written = prompts
+        let take = try await project.freezeTake(
+            scene: scene, shot: shot, plan: saved, catalog: .bundled(),
+            writePrompts: { input in
+                #expect(input.beatFrames == [270, 331, 271])
+                #expect(input.handOverSeconds > ShotPlan.windowOverlap)
+                return .init(prompts: written)
+            }, adapterFolder: { _ in throw CancellationError() }
+        )
+        #expect(take.request.beats.map(\.frameCount) == [270, 331, 271])
+        #expect(take.request.controls["27.frozen_steps"]?.intValue == -1)
+        let json = try #require(take.request.controls["35.shots_json"]?.stringValue)
+        let rows = try #require(try JSONValue(parsing: Data(json.utf8)).arrayValue)
+        #expect(rows.compactMap { $0.objectValue?["seconds"]?.doubleValue } == [270, 331, 271].map { Double($0) / 24 })
+        for starts in [[1, 2], [290, 290], [Int.min, Int.max], [291]] {
+            plan.h3BeatStarts = starts
+            #expect(throws: StudioError.self) { try plan.promptTiming(for: shot) }
+            let issues = project.shotRequirements(
+                scene: scene, shot: shot, plan: plan, edit: SceneEdit(),
+                adapterFolder: { _ in throw CancellationError() }
+            )
+            #expect(!issues.setup.isEmpty)
+        }
+    }
+
     @MainActor @Test func previewMatchesTheFrozenTake() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
