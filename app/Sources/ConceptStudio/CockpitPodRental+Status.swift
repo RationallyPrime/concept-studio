@@ -50,13 +50,17 @@ extension CockpitPodRental {
 
     func adopt(_ current: RentedPod, account: String) throws {
         guard receipt == nil, let name = current.name, name.hasPrefix(Self.namePrefix) else { return }
+        let approved = ltxTemplate.flatMap { $0.trimmedImage == current.image ? $0 : nil }
         try save(Receipt(
             name: name,
             account: account,
             gpuID: current.gpu.id ?? "",
             approvedRate: current.cost,
             id: current.id,
-            stopped: !current.mayBeBilling
+            stopped: !current.mayBeBilling,
+            outputDiskGB: current.mounts?.persistent?.size ?? 0,
+            templateID: approved?.trimmedTemplateID,
+            expectedImage: approved?.trimmedImage
         ))
     }
 

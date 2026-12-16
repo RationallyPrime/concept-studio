@@ -75,7 +75,7 @@ extension CockpitPodRental {
         var expectedImage: String?
 
         var resolvedProfile: CockpitRentalProfile {
-            protection?.resolvedProfile ?? .h3Only
+            protection?.resolvedProfile ?? (expectedImage == nil ? .h3Only : .ltxOnly)
         }
 
         var resolvedTemplateID: String {

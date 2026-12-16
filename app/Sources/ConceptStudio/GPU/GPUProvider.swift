@@ -113,7 +113,10 @@ struct RentedPod: Identifiable, Codable {
         var id: String?
     }
 
-    struct Mounts: Codable { let network: [PodNetworkMount]? }
+    struct Mounts: Codable {
+        let network: [PodNetworkMount]?
+        var persistent: PodKeptDisk?
+    }
 
     let id: String
     let status: String
@@ -160,6 +163,8 @@ struct RentedPod: Identifiable, Codable {
         name.map(PodNaming.isFromThisApp) ?? false
     }
 }
+
+struct PodKeptDisk: Codable { let size: Int }
 
 struct PodNetworkMount: Codable {
     let volumeId: String
