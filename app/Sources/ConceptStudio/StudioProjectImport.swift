@@ -69,8 +69,9 @@ extension StudioProject {
     func copyImport(_ file: ImportFile) async throws -> ProjectImage {
         try Task.checkCancellation()
         let name = file.source.lastPathComponent
+        let isVideo = Sources.isVideo(Sources.suffix(of: name))
         let target: URL
-        if Sources.isVideo(Sources.suffix(of: name)) {
+        if isVideo {
             target = try availableTarget(for: name)
             try ImportContent.video(file.source).write(to: target)
         } else {
@@ -79,6 +80,9 @@ extension StudioProject {
             try ImportContent.image(imported.data).write(to: target)
         }
         do {
+            if !isVideo, let receipt = PictureReceipt.read(file.source) {
+                try receipt.write(beside: target)
+            }
             return try await importSidecars(file, target: target)
         } catch {
             Self.discardImport(at: target)
@@ -174,8 +178,9 @@ extension StudioProject {
                 stemKey($0.lastPathComponent)
             }
             let companions = children.filter {
-                sidecarExtensions.contains($0.pathExtension.lowercased()) && requestedStems
-                    .contains(stemKey($0.lastPathComponent))
+                !isPictureReceipt($0.lastPathComponent)
+                    && sidecarExtensions.contains($0.pathExtension.lowercased())
+                    && requestedStems.contains(stemKey($0.lastPathComponent))
             }
             let companionsByStem = Dictionary(grouping: companions, by: { stemKey($0.lastPathComponent) })
             for key in companionsByStem.keys {
@@ -206,6 +211,17 @@ extension StudioProject {
             }
         }
         return media.map { result[$0.standardizedFileURL] ?? ImportFile(source: $0) }
+    }
+
+    private static func isPictureReceipt(_ name: String) -> Bool {
+        name.lowercased().hasSuffix(".ai.json")
+    }
+
+    private static func reservedStemKey(for name: String) -> String {
+        if isPictureReceipt(name) {
+            return stemKey(String(name.dropLast(".ai.json".count)))
+        }
+        return stemKey(name)
     }
 
     private static func stemKey(_ name: String) -> String {
@@ -259,7 +275,7 @@ extension StudioProject {
                 let sidecar = directory == imagesDirectory && Self.sidecarExtensions
                     .contains(entry.pathExtension.lowercased())
                 if sidecar || (media && (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false) {
-                    taken.insert(Self.stemKey(entry.lastPathComponent))
+                    taken.insert(Self.reservedStemKey(for: entry.lastPathComponent))
                 }
             }
         }

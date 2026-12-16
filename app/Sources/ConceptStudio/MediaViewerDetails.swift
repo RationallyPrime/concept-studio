@@ -35,12 +35,41 @@ struct MediaViewerFileInfo: Equatable, Sendable {
     }
 }
 
+struct MediaViewerSourceSummary: Equatable, Sendable {
+    let receiptLine: String?
+    let receiptDetail: String?
+    let importOrigin: String?
+    let missingOriginNote: String?
+
+    init(origin: String?, receipt: PictureReceipt?, hasUpscale: Bool) {
+        if let receipt {
+            let verb = receipt.inputs.isEmpty ? "Generated with AI" : "Edited with AI"
+            receiptLine = "Source: \(verb) · \(receipt.recipe.model.title)"
+            let inputNames = receipt.inputs.map(\.name).filter { !$0.isEmpty }
+            if !inputNames.isEmpty {
+                let label = inputNames.count == 1 ? "Source picture" : "Source pictures"
+                receiptDetail = "\(label): " + inputNames.joined(separator: ", ")
+            } else {
+                receiptDetail = nil
+            }
+        } else {
+            receiptLine = nil
+            receiptDetail = nil
+        }
+        importOrigin = origin
+        missingOriginNote = (origin == nil && receipt == nil && !hasUpscale)
+            ? "Original import source was not recorded."
+            : nil
+    }
+}
+
 struct MediaViewerDetails: View {
     @Bindable var session: StudioSession
     let item: MediaViewerItem
     let url: URL?
     @State private var info: MediaViewerFileInfo?
     @State private var metadataError: String?
+    @State private var receipt: PictureReceipt?
 
     private var image: ProjectImage? {
         guard case let .project(id) = item else { return nil }
@@ -68,8 +97,14 @@ struct MediaViewerDetails: View {
         .font(.callout)
         .focusedSceneValue(\.captionSaveAction, saveAction)
         .task(id: url) {
-            info = nil; metadataError = nil
+            info = nil; metadataError = nil; receipt = nil
             guard let url else { return }
+            let fallbackURL = image?.url
+            let loadedReceipt = await Task.detached(priority: .userInitiated) {
+                PictureReceipt.read(url)
+                    ?? (fallbackURL != nil && fallbackURL != url ? fallbackURL.flatMap(PictureReceipt.read) : nil)
+            }.value
+            if !Task.isCancelled { receipt = loadedReceipt }
             do {
                 let result = try await MediaViewerFileInfo.read(url)
                 if !Task.isCancelled { info = result }
@@ -92,18 +127,29 @@ struct MediaViewerDetails: View {
         case let .render(_, _, _, source): Text("Source: " + source)
         case .project:
             if let image {
-                if let upscale = session.upscaleRecord(for: image.id) {
+                let upscale = session.upscaleRecord(for: image.id)
+                if let upscale {
                     Text("Source: Upscale · " + upscale.model.title)
                     Text("Original: " + upscale.originalID)
                     Text("Use Original before upscale to inspect its retained file.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 let original = session.project?.mediaState.selections[image.id]?.originalName ?? image.id
-                if let origin = session.project?.mediaState.origins[original]
-                    ?? session.project?.mediaState.origins[image.id] {
-                    Text("Imported from: " + origin)
-                } else {
-                    Text("Original import source was not recorded.").foregroundStyle(.secondary)
+                let origin = session.project?.mediaState.origins[original]
+                    ?? session.project?.mediaState.origins[image.id]
+                let summary = MediaViewerSourceSummary(
+                    origin: origin, receipt: receipt, hasUpscale: upscale != nil
+                )
+                if let receiptLine = summary.receiptLine {
+                    Text(receiptLine)
+                }
+                if let receiptDetail = summary.receiptDetail {
+                    Text(receiptDetail).font(.caption).foregroundStyle(.secondary)
+                }
+                if let importOrigin = summary.importOrigin {
+                    Text("Imported from: " + importOrigin)
+                } else if let note = summary.missingOriginNote {
+                    Text(note).foregroundStyle(.secondary)
                 }
             }
         }
