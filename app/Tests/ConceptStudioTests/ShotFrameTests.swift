@@ -76,6 +76,25 @@ struct ShotFrameTests {
         }
     }
 
+    @Test func smallerScreenTestQuotesTheSubmittedCanvas() throws {
+        let graph = try ShotPlan.graph()
+        for size in [ShotCanvas(width: 768, height: 1024), .portrait, .init(width: 1024, height: 576)] {
+            var shot = Self.legacyShot(size)
+            var plan = ShotPlan()
+            let original = ShotFrame(shot: shot, plan: plan)
+            let option = try #require(original.smallerScreenTest)
+            shot.canvas = option.choice.canvas
+            plan.applyFrame(option.choice)
+            let draft = ShotFrame(shot: shot, plan: plan)
+            #expect(draft.aspect == original.aspect)
+            if original.aspect == nil { #expect(shot.canvas.aspect == size.aspect) }
+            #expect(draft.megapixels == original.megapixels / 4)
+            let request = try plan.request(for: shot, id: UUID(), seed: 7, inputs: [], graph: graph)
+            #expect(ShotFrame.resolution(for: request) == option.pixels)
+            #expect(ShotFrame(shot: shot, plan: plan).smallerScreenTest == nil)
+        }
+    }
+
     @Test func untouchedLegacyShotsUseTheirOriginalNode18Inputs() throws {
         let oldPlan = """
         {"version":2,"recipeID":"clip","routes":[],"takeCount":4,"fixedSeed":7,"branches":["manualPrompts"],

@@ -214,6 +214,8 @@ Ship the finished short beside an editable production. Start with a script, stor
 
 **Keep the original sleeve** · Advanced region repair adjusts the [inward feather](app/Sources/ConceptStudio/Production/RepairRegion.swift) in source pixels. A hard edge, a one-pixel fade and the automatic blend keep the exterior unchanged. Reopening and retrying use the same mask. Screen the edge in motion. A temporal ramp on the worker would extend beyond the approved marks and needs a separate check.
 
+**A smaller screen test** · In Advanced, a long H3 shot offers a separate five-second draft at a quarter of the requested megapixels. Setup shows the actual rounded size. The ordinary screen test keeps the original resolution. A [36-second scene](app/Tests/ConceptStudioTests/ShotWardrobePromptTests.swift) at 1024 × 576 reopened with the 512 × 288 test beside it, the same three references in the request and no change to the cut. Compare both drafts on a worker before judging the savings or the cloth.
+
 **Where Did You Put the Knobs?** · Check the running app before adding controls. Trace each useful H3Forge and ClipLoops setting into a frozen request. Keep ordinary shot direction simple. Put missing controls in Advanced, including unequal beat lengths and handovers, painted repair keys, audio repair, draft quality, refinement and finishing. NAG strength and FETA weight already have controls. Check the actual effect of each.
 
 **Screening test** · Open the same shot in Studio and an inspectable Cockpit workflow. Compare the effective dimensions, frame count, seeds, LoRAs, speed preset, guidance and guides at Generate. A direct ComfyUI node probe tests the model. Only a pass through the production nodes tests the product.
