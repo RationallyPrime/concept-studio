@@ -3,6 +3,7 @@ import ConceptCore
 import Foundation
 import PrevisCore
 import ShotsMedia
+import SwiftUI
 import Testing
 
 @MainActor
@@ -51,9 +52,7 @@ struct ShotWardrobePromptTests {
         #expect(frozen.inputs.map(\.role) == (characterMethod == .adapter ? ["adapter", "refpack"] : ["refpack"]))
     }
 
-    @Test func structuredPromptPreservesWardrobeReplacementAndAutoBundlesMultipleRefPacks() async throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
+    private func wardrobe(in root: URL) throws -> (ProductionProject, PrevisScene, ShotPlan) {
         var project = try ProductionProject.create(at: root)
         var scene = try project.createScene(named: "Hall")
         let keeper = try participant(
@@ -69,7 +68,6 @@ struct ShotWardrobePromptTests {
             project: &project
         )
         scene.shots[0].referenceAssetSlugs = [keeper.slug, cloak.slug, hall.slug]
-        let shot = scene.shots[0]
         var plan = ShotPlan(
             writtenShot: "The Keeper waits by the door.",
             routes: [
@@ -79,6 +77,85 @@ struct ShotWardrobePromptTests {
             ]
         )
         plan.assignOutfit(cloak.slug, to: keeper.slug, assets: project.assets)
+        return (project, scene, plan)
+    }
+
+    @Test(arguments: [true, false])
+    func screenTestUsesTheSameWardrobeWithoutTouchingTheLongTakeOrQueue(inherit: Bool) async throws {
+        let root = temporaryTestDirectory()
+        let defaults = IsolatedDefaults()
+        defer {
+            defaults.remove()
+            try? FileManager.default.removeItem(at: root)
+        }
+        var (project, scene, plan) = try wardrobe(in: root)
+        scene.shots[0].resize(frames: ShotPlan.frameCount(seconds: 36))
+        if inherit {
+            let text = try #require(plan.writtenShot)
+            scene.shots[0].prompt = ShotPrompt(text: text, sceneRevision: scene.revision, writtenBy: "model")
+            plan.writtenShot = nil
+        }
+        let original = scene.shots[0]
+        plan.requestedSeconds = 36
+        plan.setSource(.previousShot, for: .first)
+        plan.setSource(.blockout, for: .last)
+        plan.fixedSeed = 72
+        try ShotsDocumentFile.save(
+            ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
+        )
+        try project.savePlan(plan, sceneID: scene.id, shotID: original.id)
+        try project.reloadScenes()
+        let edit = try project.edit(for: scene.id)
+        let session = StudioSession(
+            preferences: defaults.defaults, secrets: MemorySecretStore(),
+            computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.production = project
+        session.openScene(scene.id)
+        let store = try #require(session.sceneShots)
+        if !inherit { _ = try store.copyShot(original.id) }
+        let before = try #require(store.currentScene?.shots)
+        if inherit {
+            let controls = ShotControls(content: ShotSetupStep(
+                session: session, project: project, store: store, scene: scene, shot: original, takes: [],
+                plan: .constant(plan), requirements: ShotRequirements(), changeFrame: { _, _ in }
+            ))
+            defer { controls.close() }
+            try await controls.press("Make a 5s screen test draft")
+        } else {
+            session.makeScreenTest(for: original.id, plan: plan)
+        }
+        #expect(session.errorMessage == nil)
+        try #require(session.flushShots())
+        let saved = try ProductionProject.open(at: root)
+        let current = try #require(saved.scenes.first)
+        let draft = try #require(current.shots.last)
+        #expect(draft.id == store.currentShotID && !before.contains { $0.id == draft.id })
+        #expect(Array(current.shots.dropLast()) == before)
+        #expect(try saved.edit(for: scene.id) == edit)
+        #expect(try saved.plan(sceneID: scene.id, shot: original) == plan)
+        let test = try saved.plan(sceneID: scene.id, shot: draft)
+        #expect(test.recipe(for: draft) == .clip && test.duration(for: draft) == 5)
+        #expect(test.source(for: .first) == .none && test.source(for: .last) == .none)
+        #expect(test.routes == plan.routes && test.fixedSeed == plan.fixedSeed)
+        #expect(test.writtenShot == plan.shotText(for: original))
+        let take = try await saved.freezeTake(scene: current, shot: draft, plan: test, catalog: .bundled()) { _ in
+            throw CancellationError()
+        }
+        #expect(take.request.expectedFrameCount == ShotPlan.frameCount(seconds: 5))
+        #expect(take.inputs.map(\.role) == ["refpack"])
+        #expect(take.request.routes == plan.routes)
+        #expect(session.compute.jobs.records.isEmpty && !session.busy)
+        #expect(try saved.takes(sceneID: scene.id, shotID: draft.id).isEmpty)
+        store.undo()
+        #expect(store.currentScene?.shots == before)
+    }
+
+    @Test func structuredPromptPreservesWardrobeReplacementAndAutoBundlesMultipleRefPacks() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (project, scene, plan) = try wardrobe(in: root)
+        let shot = scene.shots[0]
         let frozen = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
             throw CancellationError()
         }

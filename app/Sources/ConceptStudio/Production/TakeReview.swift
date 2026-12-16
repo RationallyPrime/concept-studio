@@ -80,6 +80,12 @@ struct TakeReview: View {
                             Text("Repair uses H3 nodes. LTX-2.5 takes can be finished and exported.")
                         }
                         repairPanel.disabled(readOnly || current?.request.renderModel == .ltx25)
+                        if let current {
+                            RepairMaskButton(
+                                session: session, project: project, sceneID: scene.id, take: current,
+                                takeName: title(target), marked: clock.marked, opening: clock.pause
+                            ).disabled(readOnly)
+                        }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     TakeReviewComparison(
                         takes: [aID, bID].compactMap { id in playable.first { $0.id == id } },
