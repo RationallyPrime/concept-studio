@@ -7,7 +7,8 @@ import ShotsMedia
     ConceptStudio production inspect PROJECT
     ConceptStudio production export PROJECT --scene ID --out FOLDER [--codec prores|h264]
 
-    Inspect prints JSON with scene and shot IDs, chosen takes and the saved cut in playback order.
+    Inspect prints JSON with scene and shot IDs, takes, saved cost estimates and the cut in playback order.
+    A repeated placement does not repeat the cost. An absent estimate means unmeasured.
     Export writes one movie to an existing folder using the saved loudness target. Default is ProRes.
     Close the project in Studio first. Neither command renders new takes or changes the edit.
     """
@@ -45,10 +46,21 @@ import ShotsMedia
     }
 
     private static func inspect(_ project: ProductionProject) async throws -> String {
+        struct Attempt: Encodable {
+            let id: UUID
+            let state: ComputeJob.State
+            let estimatedCost: Double?
+            let currency: String
+            let basis: String
+            let serverlessDelayMS: Int?
+            let serverlessExecutionMS: Int?
+        }
         struct ShotSummary: Encodable {
             let id: String
             let name: String
             let chosenTakeID: String?
+            let takes: [Attempt]
+            let unreadableTakes: Int
         }
         struct Placement: Encodable {
             let id: UUID
@@ -77,8 +89,20 @@ import ShotsMedia
         for scene in project.scenes {
             let edit = try project.edit(for: scene.id)
             let cut = try await project.resolveCut(scene: scene, edit: edit)
-            let shots = scene.shots.map {
-                ShotSummary(id: $0.id, name: $0.name, chosenTakeID: edit.chosenTakeByShot[$0.id])
+            let shots = try scene.shots.map { shot in
+                let records = try project.readableTakes(sceneID: scene.id, shotID: shot.id)
+                let takes = records.takes.map { take in
+                    Attempt(
+                        id: take.id, state: take.execution.state, estimatedCost: take.cost.gpuCost,
+                        currency: take.cost.currency, basis: take.cost.basis,
+                        serverlessDelayMS: take.cost.serverlessDelayMS,
+                        serverlessExecutionMS: take.cost.serverlessExecutionMS
+                    )
+                }
+                return ShotSummary(
+                    id: shot.id, name: shot.name, chosenTakeID: edit.chosenTakeByShot[shot.id],
+                    takes: takes, unreadableTakes: records.unreadable
+                )
             }
             let placements = zip(edit.placements, cut.placements).map { saved, resolved in
                 Placement(

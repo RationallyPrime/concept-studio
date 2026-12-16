@@ -564,6 +564,15 @@ read -r SCENE_ID
 swift run --package-path app ConceptStudio production export "$PROJECT" --scene "$SCENE_ID" --out "$HOME/Movies" --codec h264
 ```
 
+Each shot lists its readable `takes` once, including failed and unselected attempts.
+Repeating a placement does not repeat a take. Check `unreadableTakes` for damaged
+receipts. Each take shows its state, currency and cost basis. An absent
+`estimatedCost` means the amount is unknown. RunPod delay and execution appear
+separately as `serverlessDelayMS` and `serverlessExecutionMS` when recorded.
+Serverless execution estimates exclude startup and idle charges. This covers
+shot takes only. Separately billed finishing, training and asset jobs have
+their own records.
+
 Frame numbers start at zero and the out frame is excluded. The command
 uses the saved loudness target, trims and current finishes. Missing or
 unreadable media appears as an issue in the JSON and prevents export.
