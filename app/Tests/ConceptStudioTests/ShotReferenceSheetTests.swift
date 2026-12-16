@@ -4,9 +4,42 @@ import CoreGraphics
 import Foundation
 import PrevisCore
 import ShotsMedia
+import SwiftUI
 import Testing
 
+/// The Cast step's row, with a button that takes the coat off its wearer while the row is on screen.
+private struct SheetRowHost: View {
+    let fixture: ReferenceSheetFixture
+    @State var plan: ShotPlan
+
+    var body: some View {
+        ShotReferenceSheetStatusRow(
+            project: fixture.project, scene: fixture.scene, shot: fixture.shot, plan: plan, isReadOnly: false
+        )
+        Button("Change wearer") {
+            plan.assignOutfit(fixture.coat.slug, to: fixture.bram.slug, assets: fixture.project.assets)
+        }
+    }
+}
+
 extension ShotPlanTests {
+    @MainActor @Test func theCastRowAsksForFreshApprovalWhenTheWearerChangesOnScreen() async throws {
+        let root = temporaryTestDirectory("reference-sheet-row")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try ReferenceSheetFixture.makeTwoPeopleOutfitAndPlate(at: root)
+        let draft = fixture.project.suggestedReferenceSheetDraft(
+            scene: fixture.scene, shot: fixture.shot, plan: fixture.plan
+        )
+        _ = try fixture.project.approveReferenceSheet(
+            scene: fixture.scene, shot: fixture.shot, plan: fixture.plan, draft: draft
+        )
+        let row = ShotControls(content: SheetRowHost(fixture: fixture, plan: fixture.plan))
+        defer { row.close() }
+        try await row.requireText("Approved · 4 panels · 768×448")
+        try await row.press("Change wearer")
+        try await row.requireText("Needs fresh approval (1 issue)")
+    }
+
     @Test func composesReordersApprovesAndReopensReferenceSheetWithSamePixelsWearersAndDigests() throws {
         let root = temporaryTestDirectory("f07-reference-sheet-roundtrip")
         defer { try? FileManager.default.removeItem(at: root) }
