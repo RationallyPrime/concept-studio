@@ -88,7 +88,8 @@ struct TakeReview: View {
                     // The table's empty corner. A row of its own does not fit the smallest window.
                     .overlay(alignment: .topLeading) {
                         TakeExcerptButton(
-                            session: session, project: project, sceneID: scene.id,
+                            session: session,
+                            project: project, sceneID: scene.id,
                             take: clock.selected == Self.rehearsalID ? nil : current,
                             shotName: shot.name, takeName: title(target), clock: clock
                         ).disabled(readOnly).controlSize(.small).fixedSize().offset(y: -3)
@@ -145,7 +146,8 @@ struct TakeReview: View {
         .sheet(isPresented: $repairing) {
             if let current {
                 TakeRepairSheet(
-                    session: session, project: project, sceneID: scene.id, parent: current,
+                    session: session,
+                    project: project, sceneID: scene.id, parent: current,
                     frames: retry?.repair?.frames ?? clock.marked,
                     retry: retry, operation: $operation, attempts: refreshedTakes ?? takes,
                     queued: { requestedChild = $0; refresh() },
@@ -162,6 +164,7 @@ struct TakeReview: View {
             if let rehearsalFolder { try? FileManager.default.removeItem(at: rehearsalFolder) }
         }
         .modifier(TakeChoiceModifier(
+            session: session,
             project: project,
             sceneID: scene.id,
             shotID: shot.id,

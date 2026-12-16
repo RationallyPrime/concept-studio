@@ -12,7 +12,6 @@ struct DirectorNoteSheet: View {
     let cut: SceneCut
     let placementID: UUID
     let endpoint: @MainActor () async throws -> ResolvedEndpoint
-    let changed: (DirectorPause?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var context: DirectorNote?
     @State private var previousSceneID: SceneID?
@@ -290,6 +289,10 @@ struct DirectorNoteSheet: View {
         } catch { problem = StudioSession.describe(error) }
     }
 
+    private var history: SceneEditHistory {
+        session.editHistory(for: scene.id)
+    }
+
     private var chosen: DirectorRepairChoice? {
         choices.last
     }
@@ -328,8 +331,9 @@ struct DirectorNoteSheet: View {
         Task { @MainActor in
             defer { planning = false }
             do {
-                try await choices.append(source.choose(repair.id, scene: scene, cut: cut, in: project))
-                changed(nil)
+                let choice = try await source.choose(repair.id, scene: scene, cut: cut, in: project)
+                choices.append(choice)
+                history.record("repair choice", from: choice.original, to: choice.edit)
                 await load()
                 if context != nil, let next = repair.repair?.next {
                     proposal = .init(actions: [.init(kind: .pause, change: next, box: [])])
@@ -343,7 +347,7 @@ struct DirectorNoteSheet: View {
         do {
             try choice.undo(in: project)
             choices.removeLast()
-            changed(nil)
+            history.reconcile(with: choice.original)
             Task { await load() }
         } catch { problem = StudioSession.describe(error) }
     }
@@ -365,9 +369,14 @@ struct DirectorNoteSheet: View {
     private func commit(_ pause: DirectorPause) {
         clock.pause()
         do {
-            if applied { try pause.undo(in: project) } else { try pause.apply(in: project) }
+            if applied {
+                try pause.undo(in: project)
+                history.reconcile(with: pause.original)
+            } else {
+                try pause.apply(in: project)
+                history.record("pause", from: pause.original, to: pause.proposed)
+            }
             applied.toggle()
-            changed(applied ? pause : nil)
             problem = nil
         } catch { problem = StudioSession.describe(error) }
     }

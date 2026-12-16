@@ -94,6 +94,12 @@ extension StudioSession {
         return history
     }
 
+    func addToScene(_ shotID: ShotID, in sceneID: SceneID, of project: ProductionProject) throws {
+        let before = try project.edit(for: sceneID)
+        try project.addToScene(shotID: shotID, sceneID: sceneID)
+        try editHistory(for: sceneID).record("added shot", from: before, to: project.edit(for: sceneID))
+    }
+
     var undoTarget: (any StudioUndoTarget)? {
         if workspace.isShots { return shots }
         if case .sceneEdit = workspace { return selectedSceneID.map(editHistory) }

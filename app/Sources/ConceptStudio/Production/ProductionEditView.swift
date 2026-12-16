@@ -104,9 +104,7 @@ private struct SceneEditView: View {
                 DirectorNoteSheet(
                     session: session, project: project, scene: scene, edit: edit, cut: cut,
                     placementID: selection, endpoint: session.promptEndpoint
-                ) { pause in
-                    if let pause { history.record("pause", from: pause.original, to: pause.proposed) }
-                }
+                )
             }
         }
         .sheet(isPresented: $showingExport) {

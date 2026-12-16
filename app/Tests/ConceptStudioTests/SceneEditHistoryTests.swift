@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 import PrevisCore
 import ShotsMedia
+import SwiftUI
 import Testing
 
 @MainActor
@@ -95,6 +96,23 @@ struct SceneEditHistoryTests {
         #expect(f.session.errorMessage != nil)
         f.history.reconcile(with: chosen)
         #expect(!f.history.canUndo && !f.history.canRedo)
+    }
+
+    @Test func choosingATakeIsAStepThatPutsTheEarlierEditBack() async throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let shot = f.scene.shots[0].id
+        let take = try await ProductionMovieFixture.deliver(in: f.project, sceneID: f.scene.id, shotID: shot, frames: 9)
+        let chooser = ShotControls(content: Text("Takes").modifier(TakeChoiceModifier(
+            session: f.session, project: f.project, sceneID: f.scene.id, shotID: shot,
+            requested: .constant(take.id), onChoose: { _ in }, onError: { f.session.errorMessage = "\($0)" }
+        )))
+        defer { chooser.close() }
+        #expect(await eventually { f.history.canUndo })
+        #expect(f.history.done.map(\.name) == ["take choice"])
+        #expect(try f.saved.chosenTakeByShot[shot] == take.id.uuidString)
+        f.history.undo()
+        #expect(try f.saved == f.start && f.session.errorMessage == nil)
     }
 
     /// The director's note sheet can take its own pause back.
