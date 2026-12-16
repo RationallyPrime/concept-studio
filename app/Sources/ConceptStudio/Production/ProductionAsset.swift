@@ -21,6 +21,8 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     }
 
     var pictures: [ProductionPicture] = []
+    /// Movement or sound saved from a take.
+    var clip: ProductionClip?
 
     var id: UUID {
         assetID
@@ -90,6 +92,8 @@ struct ProductionPicture: Identifiable, Codable, Equatable, Sendable {
     let name: String
     var original: String
     var approvedCut: String?
+    /// Set when the picture is a frame of a take.
+    var excerpt: TakeExcerpt?
 
     func source(in project: URL, useCut: Bool = true) throws -> URL {
         let path = useCut ? approvedCut ?? original : original
@@ -306,13 +310,20 @@ extension ProductionProject {
             for picture in source.pictures {
                 let file = try picture.source(in: original, useCut: false)
                 let cut = try picture.approvedCut.map { _ in try picture.source(in: original) }
-                try copy.pictures.append(copyPicture(
+                var copied = try copyPicture(
                     file,
                     cut: cut,
                     name: picture.name,
                     assetID: copy.id,
                     written: &written
-                ))
+                )
+                copied.excerpt = picture.excerpt
+                copy.pictures.append(copied)
+            }
+            if let clip = source.clip {
+                copy.clip = try copyClip(
+                    clip.source(in: original), clip.excerpt, sha256: clip.sha256, assetID: copy.id, written: &written
+                )
             }
             for adapter in source.hubAdapters {
                 if let existing = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: directory) {
@@ -345,7 +356,7 @@ extension ProductionProject {
         }
     }
 
-    private func copyPicture(
+    func copyPicture(
         _ file: URL,
         cut: URL?,
         name: String,

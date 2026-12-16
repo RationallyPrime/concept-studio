@@ -68,7 +68,10 @@ struct CastAssetPage: View {
                     adapterSection.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 refPackTextSection
-                pictures
+                if let clip = asset.clip {
+                    CastClipPrint(clip: clip, project: project)
+                }
+                if asset.role.defaultMediaKind == .image || asset.clip == nil { pictures }
                 usedIn
                 DisclosureGroup("Asset settings") {
                     if asset.adapterID != nil { adapterPicker }
@@ -424,6 +427,9 @@ private extension CastAssetPage {
         let visuals = pictures.isEmpty
             ? (buildEntry?.rebuildRequest?.visualInputs.map(\.fileURL) ?? [])
             : pictures
+        if visuals.isEmpty, let clip = asset.clip, let url = try? clip.source(in: project.directory) {
+            return clip.excerpt.kind == .sound ? ([], url) : ([url], nil)
+        }
         return (visuals, buildEntry?.rebuildRequest?.audioInput?.fileURL)
     }
 
