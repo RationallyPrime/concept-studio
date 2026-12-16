@@ -61,9 +61,10 @@ struct ShotFrame {
     static func resolution(for request: TakeRequest) -> ShotCanvas? {
         let controls = request.controls
         if request.renderModel == .ltx25 {
-            guard let width = controls["video.width"]?.intValue, let height = controls["video.height"]?.intValue,
-                  (1 ... 4096).contains(width), (1 ... 4096).contains(height) else { return nil }
             let scale = request.graph["upscale"] == nil ? 1 : 2
+            let axes = 1 ... (6208 / scale)
+            guard let width = controls["video.width"]?.intValue, let height = controls["video.height"]?.intValue,
+                  axes.contains(width), axes.contains(height) else { return nil }
             return ShotCanvas(width: width * scale, height: height * scale)
         }
         guard let name = controls["18.aspect_ratio"]?.stringValue else { return nil }

@@ -12,7 +12,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     static let ref2va = Self.h3(.ref2va)
     static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.ltx25]
     static let ltxImage: String? = nil
-    static let textOnly = "For LTX serverless use one text clip without frames, adapters or a retained latent."
+    static let unsupportedLTX = "Use one LTX clip with text, a first frame or both keys. Remove adapters and latents."
     static let unavailable = "The LTX-2.5 worker is awaiting GPU verification. Use an LTX pod for now."
     private static let ltx = ModelTable.shared.row(id: ShotRenderModel.ltx25.rawValue)
 
