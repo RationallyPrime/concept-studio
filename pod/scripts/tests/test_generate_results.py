@@ -455,7 +455,6 @@ def test_ltx_generation_uses_retained_config_without_pruned_training_inputs(tmp_
 def test_musubi_krea2_renders_both_sides_on_the_rows_generation_weights(tmp_path, monkeypatch):
     """Turbo built twice (plain, then with the LoRA merged), the request's settings, Turbo's mu."""
     import argparse
-    import contextlib
     import types
 
     monkeypatch.setenv("PODAGENT_WORKSPACE", str(tmp_path))
