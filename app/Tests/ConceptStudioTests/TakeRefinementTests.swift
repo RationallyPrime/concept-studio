@@ -21,7 +21,12 @@ struct TakeRefinementTests {
         }
     }
 
-    private func fixture(_ root: URL, withCast: Bool, retainLatent: Bool = false) async throws -> Fixture {
+    private func fixture(
+        _ root: URL,
+        withCast: Bool,
+        retainLatent: Bool = false,
+        pika: Bool = false
+    ) async throws -> Fixture {
         var project = try ProductionProject.create(at: root)
         let scene = try project.createScene(named: "Ferry")
         let shot = scene.shots[0]
@@ -44,6 +49,10 @@ struct TakeRefinementTests {
             .init(node: "35", input: "shots_json"): .string(#"[{"text":"The ferry arrives.","seconds":5}]"#),
             .init(node: "49", input: "preset.refine_steps"): .int(11),
         ]
+        if pika {
+            settings[.init(node: "49", input: "preset")] = .string("Pika Flex 6-step")
+            settings.removeValue(forKey: .init(node: "49", input: "preset.refine_steps"))
+        }
         if withCast {
             settings[.init(node: "41", input: "unet_name")] = .string(ShotPlan.referenceCheckpoint)
             settings[.init(node: "35", input: "reference_sections")] = .string("A ferry in <Picture 1>.")
@@ -257,7 +266,7 @@ struct TakeRefinementTests {
             "-B", "-c", """
             import json, sys
             from pathlib import Path
-            from render_serverless import check_graph, inputs_for, latent_source
+            from render_serverless import check_graph, inputs_for, latent_source, refinement_source
             template = json.loads(Path(sys.argv[1]).read_bytes())
             generation, refinement = map(json.loads, sys.argv[2:])
             assert generation["retain_latent"]
@@ -265,7 +274,9 @@ struct TakeRefinementTests {
                 check_graph(job["graph"], template)
                 assert inputs_for(job["graph"]).keys() == job["assets"].keys()
             movie = refinement["parent_sha256"]
-            assert latent_source(generation["graph"], movie) == latent_source(refinement["graph"], movie)
+            source = latent_source(generation["graph"], movie)
+            expected = refinement_source(source, refinement.get("refine_without_speed", False))
+            assert expected == latent_source(refinement["graph"], movie)
             """,
             repo.appendingPathComponent("app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json").path,
             JSONValue.object(generation).pythonDumps(), JSONValue.object(refinement).pythonDumps(),
@@ -273,6 +284,52 @@ struct TakeRefinementTests {
         try python.run()
         python.waitUntilExit()
         #expect(python.terminationStatus == 0)
+    }
+
+    @Test func cleanPassStartsFromTheSamePikaLatentAndPreservesTheCast() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root, withCast: true, retainLatent: true, pika: true)
+        try await f.choose()
+        let original = try f.freeze()
+        #expect(original.hasSpeedAdapter)
+        let clean = try f.project.freezeRefinement(
+            sceneID: f.sceneID, shotID: f.parent.shotID, takeID: f.parent.id, withoutSpeed: true
+        )
+        #expect(clean.request.stage == .enhanceOnly && !clean.hasSpeedAdapter)
+        #expect(clean.inputs == original.inputs && clean.refinementSourceDigest == original.refinementSourceDigest)
+        #expect(clean.request.graph["71"] == nil)
+        for node in original.request.graph.keys where node != "49" {
+            #expect(clean.request.graph[node] == original.request.graph[node])
+        }
+        let graph = H3CockpitGraph.Draft(clean.request.graph)
+        #expect(graph.input("49", "preset.lora") == .string("None"))
+        #expect(graph.input("49", "preset.refine_steps") == .int(8))
+        #expect(graph.input("49", "preset.refine_sampler") == .string("euler"))
+        #expect(graph.input("49", "preset.refine_scheduler") == .string("simple"))
+        #expect(graph.input("49", "preset.refine_denoise")?.doubleValue == 0.25)
+        let repeated = try f.project.freezeRefinement(
+            sceneID: f.sceneID, shotID: f.parent.shotID, takeID: f.parent.id, withoutSpeed: true
+        )
+        #expect(repeated.request.graph == clean.request.graph)
+        #expect(try f.freeze().request.graph == original.request.graph)
+        let restored = try JSONDecoder().decode(TakeRecord.self, from: JSONEncoder().encode(clean))
+        #expect(restored.refineWithoutSpeed == true)
+        // Use the same latent and pinned cast as the standard sibling to exercise the worker without a live image.
+        let plan = try await ServerlessPost(take: original, project: f.project) { nil }
+        var sibling = original
+        var payload = try sibling.prepareHubPost(plan, pins: plan.retainedPins)
+        payload["graph"] = .object(restored.request.graph)
+        payload["refine_without_speed"] = .bool(true)
+        try checkWorkerRequests(generation: f.generation, refinement: payload)
+        if TakeRecord.cleanRefinementImage != H3VideoVariant.renderImage {
+            await #expect(throws: StudioError.self) {
+                try await ServerlessPost(take: restored, project: f.project) {
+                    Issue.record("An unsupported image must stop before any upload.")
+                    return nil
+                }
+            }
+        }
     }
 
     @Test func retentionIsExplicitAndDoesNotChangeTheGenerationGraph() async throws {

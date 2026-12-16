@@ -695,3 +695,52 @@ def test_main_preserves_check_and_serverless_start(monkeypatch, capsys):
     assert all(
         callable(item["handler"]) and item["return_aggregate_stream"] is False for item in started
     )
+
+
+def test_only_a_requested_partial_refine_can_discard_pika(graph, tmp_path):
+    template = json.loads(GRAPH.read_text())
+    recipe = "Pika Flex 6-step"
+    speed = template["choices"]["49"]["preset"][recipe]
+    graph["49"]["inputs"].update({f"preset.{k}": v for k, v in speed.items()}, preset=recipe)
+    graph["41"]["inputs"]["unet_name"] = REF
+    graph["155"]["inputs"]["loras"]["__value__"] = [
+        dict(name=f"conceptstudio/{digest(b'cast')}.safetensors", active=True, strength=0.75)
+    ]
+    movie = saved_guide_take(tmp_path)
+    saved = worker.retain_latent(movie, graph)
+    name = digest(saved.read_bytes()) + ".h3latent"
+    (tmp_path / "input").mkdir()
+    saved.rename(tmp_path / "input" / name)
+    draft = refinement(graph, name)
+    draft["49"]["inputs"].update(
+        {
+            "preset": "Custom",
+            "preset.lora": "None",
+            "preset.sigmas": "",
+            "preset.refine_steps": 8,
+            "preset.refine_denoise": 0.25,
+            "preset.refine_sampler": "euler",
+            "preset.refine_scheduler": "simple",
+        }
+    )
+    worker.check_graph(draft, template)
+    parent = digest(b"parent")
+    with pytest.raises(ValueError, match="engine settings"):
+        worker.restore_latent(tmp_path, draft, parent)
+    for node, field, value in [
+        ("49", "preset.refine_steps", 30),
+        ("49", "preset.refine_denoise", 1),
+        ("49", "preset.refine_sampler", "lcm"),
+        ("49", "preset.lora", speed["lora"]),
+        ("41", "unet_name", "other.safetensors"),
+        ("155", "loras", {"__value__": []}),
+        ("300", "sparse_attention", "changed"),
+    ]:
+        wrong = deepcopy(draft)
+        wrong[node]["inputs"][field] = value
+        with pytest.raises(ValueError, match="engine settings"):
+            worker.restore_latent(tmp_path, wrong, parent, without_speed=True)
+    with pytest.raises(ValueError, match="source movie"):
+        worker.restore_latent(tmp_path, draft, digest(b"changed"), without_speed=True)
+    worker.restore_latent(tmp_path, draft, parent, without_speed=True)
+    assert graph["49"]["inputs"]["preset.lora"] == speed["lora"]
