@@ -291,3 +291,32 @@ decoding. The refined soundtrack ended 8 ms later. Cross-correlation of the
 mono mixes peaked at zero delay across the take and in each of five sections.
 The test used no cast. The Ref2VA graph and reuse of adapter and RefPack pins
 were tested on CPU.
+
+## LTX text worker · offline acceptance
+
+The separate [ltx-serverless build target](../../pod/images/production.hcl)
+runs [ltx_serverless.py](../../pod/scripts/ltx_serverless.py). It shares the
+Comfy runtime, isolated process, job deadline and chunked movie receipt with
+H3. The job takes only the reachable text branch of the
+[Studio clip graph](../Sources/ConceptStudio/Resources/Cockpit/ltx-clip.json),
+an empty assets object and no retained latent. It uses the app's two-stage
+24 fps recipe with sound. Keys and adapters require their own acceptance checks.
+
+The worker reads the five `ltx` entries in the image's
+[weight inventory](../../pod/images/render/weights.txt) from the same pinned
+Hub snapshot. Provision that gated revision on the volume outside the job.
+The worker checks content addresses or hashes flat files. It never fetches a
+missing weight. Set `RENDER_TIMEOUT_SECONDS` for the job and, if supplied,
+`RENDER_REVISION` must match the inventory. The image runs `--check` without
+a GPU to verify the recipe and pins. Before streaming, ffprobe checks the
+output canvas, frame count, rate and audio against the submitted graph.
+
+Run the offline worker checks from the repository root with the pod agent environment.
+
+```sh
+python3 -m pytest -q pod/scripts/tests/test_ltx_serverless.py pod/scripts/tests/test_render_serverless.py
+```
+
+The fixtures use a simulated Comfy process and miniature weights. They do not
+prove GPU execution, mount performance or billing. A released endpoint still
+needs an approved image digest, access review and cold and warm screenings.
