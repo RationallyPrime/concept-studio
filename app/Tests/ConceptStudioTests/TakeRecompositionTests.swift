@@ -90,10 +90,10 @@ struct TakeRecompositionTests {
     @Test func halfCoverageMixesLightAndTheKeptPixelsAreCopied() throws {
         let kept = Data([0, 0, 0, 255, 0, 0, 0, 255, 13, 77, 201, 255])
         let set = Data([255, 255, 255, 255, 255, 255, 255, 255, 90, 91, 92, 255])
-        let mixed = try PerformanceComposite.blend(kept, over: set, coverage: Data([0, 127, 255]))
+        let mixed = try PerformanceComposite.blend(kept, over: set, coverage: Data([0, 127, 255]), curve: .itu709)
         #expect(Array(mixed) == [255, 255, 255, 255, 180, 180, 180, 255, 13, 77, 201, 255])
         #expect(throws: (any Error).self) {
-            try PerformanceComposite.blend(kept, over: set, coverage: Data([0, 127]))
+            try PerformanceComposite.blend(kept, over: set, coverage: Data([0, 127]), curve: .itu709)
         }
     }
 
@@ -166,7 +166,7 @@ struct TakeRecompositionTests {
             let shown = try #require(try await f.project.recomposedFrame(
                 frame, of: f.take, sceneID: f.sceneID, mask: mask, kept: .marked, over: backdrop
             ))
-            let pixels = try PerformanceComposite.pixels(of: shown, width: 64, height: 32)
+            let pixels = try PerformanceComposite.pixels(ofFrame: shown, width: 64, height: 32)
             #expect([8, 24, 40, 56].enumerated().allSatisfy { index, x in
                 near(Int(pixels[(16 * 64 + x) * 4 + 1]), result[frame][index])
             })
@@ -242,6 +242,59 @@ struct TakeRecompositionTests {
         #expect(try made?.recomposition?.setDigest == RunArtifacts.sha256(of: set))
     }
 
+    /// Delivered H3 takes are tagged sRGB. Their own values have to survive, and a BT.709 set has to show the same
+    /// light beside them. Grey 180 in BT.709 is 188 in sRGB, and half of it over grey 100 is 152.
+    @Test func anSRGBTakeKeepsItsOwnValuesAndTagOverARec709Set() async throws {
+        let root = temporaryTestDirectory("new-set-srgb")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let take = root.appendingPathComponent("take.mov"), set = root.appendingPathComponent("set.mov")
+        let output = root.appendingPathComponent("out.mov")
+        let standard = [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ]
+        try await tagged(
+            take, standard.merging([AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB]) { $1 }, grey: 100
+        )
+        try await tagged(set, standard, grey: 180)
+        #expect(try await PerformanceComposite.curve(of: take) == .sRGB)
+        try await PerformanceComposite.write(
+            take, over: .movie(set), width: 64, height: 32, frameCount: 4, to: output,
+            coverage: { _ in Data((0 ..< 64 * 32).map { [255, 127, 0, 0][$0 % 64 / 16] }) }
+        )
+        #expect(try await PerformanceComposite.curve(of: output) == .sRGB)
+        for frame in try await bands(output) {
+            #expect(near(frame[0], 100) && near(frame[1], 152) && near(frame[2], 188))
+        }
+        // The preview reads the same stored values, whichever tag the movie has.
+        for (url, grey) in [(take, 100), (set, 180)] {
+            let frame = try await MediaEditor.frame(url: url, at: .zero, pixels: 0).image
+            let pixels = try PerformanceComposite.pixels(ofFrame: frame, width: 64, height: 32)
+            #expect(near(Int(pixels[16 * 64 * 4 + 33]), grey))
+        }
+        // A still of grey 188 is the same light as 180 in BT.709.
+        let still = try #require(PhotoThumbnails.decode(grey(188, in: root), maxPixels: 64))
+        for (curve, wanted) in [(PerformanceComposite.Curve.sRGB, 188), (.itu709, 180)] {
+            let pixels = try PerformanceComposite.pixels(of: still, width: 64, height: 32, curve: curve)
+            #expect(near(Int(pixels[16 * 64 * 4 + 33]), wanted))
+        }
+    }
+
+    private func grey(_ value: UInt8, in root: URL) throws -> URL {
+        let url = root.appendingPathComponent("grey.png")
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(
+            data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 256, space: space,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        try memset(#require(context.data), Int32(value), 256 * 32)
+        let image = try #require(context.makeImage())
+        try MediaEditor.png(image).write(to: url)
+        return url
+    }
+
     @Test func hdrAndWideColourMoviesAreRefused() async throws {
         let root = temporaryTestDirectory("new-set-colour")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -280,8 +333,8 @@ struct TakeRecompositionTests {
         }
     }
 
-    /// Four black frames with the given colour tags.
-    private func tagged(_ url: URL, _ colour: [String: String]) async throws {
+    /// Four grey frames with the given colour tags.
+    private func tagged(_ url: URL, _ colour: [String: String], grey: UInt8 = 0) async throws {
         let writer = try AVAssetWriter(url: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.proRes422HQ, AVVideoWidthKey: 64, AVVideoHeightKey: 32,
@@ -294,8 +347,12 @@ struct TakeRecompositionTests {
         for frame in 0 ..< 4 {
             var buffer: CVPixelBuffer?
             CVPixelBufferCreate(nil, 64, 32, kCVPixelFormatType_32BGRA, nil, &buffer)
+            let made = try #require(buffer)
+            CVPixelBufferLockBaseAddress(made, [])
+            memset(CVPixelBufferGetBaseAddress(made), Int32(grey), CVPixelBufferGetDataSize(made))
+            CVPixelBufferUnlockBaseAddress(made, [])
             try #require(await eventually(within: 10) { input.isReadyForMoreMediaData })
-            try #require(try adaptor.append(#require(buffer), withPresentationTime: TakeReviewTiming.shotTime(frame)))
+            try #require(try adaptor.append(made, withPresentationTime: TakeReviewTiming.shotTime(frame)))
         }
         input.markAsFinished()
         writer.endSession(atSourceTime: TakeReviewTiming.shotTime(4))

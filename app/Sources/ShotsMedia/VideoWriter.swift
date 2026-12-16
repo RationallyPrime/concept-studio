@@ -16,7 +16,13 @@ import PrevisCore
     private let input: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
 
-    init(url: URL, size: PixelSize, frameCount: Int, codec: Codec = .h264) throws {
+    init(
+        url: URL,
+        size: PixelSize,
+        frameCount: Int,
+        codec: Codec = .h264,
+        transfer: String = AVVideoTransferFunction_ITU_R_709_2
+    ) throws {
         guard size.width > 0, size.height > 0, size.width.isMultiple(of: 2), size.height.isMultiple(of: 2) else {
             throw ShotsMediaError(
                 "A video must have an even, positive width and height, not \(size.width) × \(size.height)."
@@ -34,7 +40,7 @@ import PrevisCore
             AVVideoHeightKey: size.height,
             AVVideoColorPropertiesKey: [
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoTransferFunctionKey: transfer,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
             ],
         ]
@@ -124,10 +130,11 @@ import PrevisCore
         size: PixelSize,
         frameCount: Int,
         codec: Codec = .h264,
+        transfer: String = AVVideoTransferFunction_ITU_R_709_2,
         progress: ((Int) -> Void)? = nil,
         draw: @MainActor (CVPixelBuffer, Int) async throws -> Void
     ) async throws {
-        let writer = try VideoWriter(url: url, size: size, frameCount: frameCount, codec: codec)
+        let writer = try VideoWriter(url: url, size: size, frameCount: frameCount, codec: codec, transfer: transfer)
         do {
             for index in 0 ..< frameCount {
                 try Task.checkCancellation()

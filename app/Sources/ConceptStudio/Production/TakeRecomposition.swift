@@ -65,7 +65,7 @@ extension ProductionProject {
                     + "\(media.height). Choose a movie with the same shape."
             )
         }
-        try await PerformanceComposite.checkColour(of: set)
+        _ = try await PerformanceComposite.curve(of: set)
         return .movie(set)
     }
 
@@ -77,23 +77,27 @@ extension ProductionProject {
         guard let output = take.completedMovie, let media = output.media,
               let pixels = try repairMaskPixels(mask, at: frame, for: take, sceneID: sceneID) else { return nil }
         let movie = try reviewMovieURL(output, sceneID: sceneID, shotID: take.shotID, takeID: take.id)
-        try await PerformanceComposite.checkColour(of: movie)
+        let curve = try await PerformanceComposite.curve(of: movie)
         let picture = try await MediaEditor.frame(url: movie, at: media.time(ofSourceFrame: frame), pixels: 0).image
-        let below: CGImage = switch backdrop {
-        case let .still(image): image
-        case let .movie(url):
-            try await MediaEditor.frame(
-                url: url, at: TakeMedia.measure(url).time(ofSourceFrame: frame), pixels: 0
-            ).image
-        }
         let width = media.width, height = media.height
+        let set: Data
+        switch backdrop {
+        case let .still(image):
+            set = try PerformanceComposite.pixels(of: image, width: width, height: height, curve: curve)
+        case let .movie(url):
+            let time = try await TakeMedia.measure(url).time(ofSourceFrame: frame)
+            let below = try await MediaEditor.frame(url: url, at: time, pixels: 0).image
+            set = try await PerformanceComposite.rewritten(
+                PerformanceComposite.pixels(ofFrame: below, width: width, height: height),
+                from: PerformanceComposite.curve(of: url), to: curve
+            )
+        }
         return try await Task.detached {
             let mixed = try PerformanceComposite.blend(
-                PerformanceComposite.pixels(of: picture, width: width, height: height),
-                over: PerformanceComposite.pixels(of: below, width: width, height: height),
-                coverage: kept.coverage(pixels)
+                PerformanceComposite.pixels(ofFrame: picture, width: width, height: height), over: set,
+                coverage: kept.coverage(pixels), curve: curve
             )
-            return PerformanceComposite.image(mixed, width: width, height: height)
+            return PerformanceComposite.image(mixed, width: width, height: height, curve: curve)
         }.value
     }
 
