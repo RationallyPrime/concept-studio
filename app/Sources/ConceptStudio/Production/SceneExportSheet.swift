@@ -1,3 +1,4 @@
+import PrevisCore
 import ShotsMedia
 import SwiftUI
 
@@ -6,12 +7,22 @@ struct SceneExportSheet: View {
     let cut: SceneCut
     let mode: SceneExportMode
     let codec: SceneCodec
+    var project: ProductionProject?
+    var scene: PrevisScene?
+    var edit: SceneEdit?
     @Environment(\.dismiss) private var dismiss
     @Binding var target: LoudnessTarget
     let didExport: (URL) -> Void
     @State private var measured: (target: LoudnessTarget, value: SceneLoudness)?
     @State private var allowGaps = false
     @State private var writing: Task<Void, Never>?
+
+    private var provenance: SceneDeliveryProvenance? {
+        guard let project, let scene, let edit else { return nil }
+        return project.deliveryProvenance(
+            scene: scene, edit: edit, cut: cut, exportMode: mode, exportCodec: codec
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -32,6 +43,9 @@ struct SceneExportSheet: View {
                         Text("Choose or restore these takes before exporting.").font(.callout)
                     }
                 }.padding(12).background(InstantPrint.attentionWash, in: RoundedRectangle(cornerRadius: 5))
+            }
+            if let provenance {
+                SceneDeliveryProvenanceSection(report: provenance)
             }
             Picker("Loudness target", selection: $target) {
                 ForEach(LoudnessTarget.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -56,7 +70,7 @@ struct SceneExportSheet: View {
                     .disabled(currentMeasurement == nil || !canMeasure || writing != nil)
             }
         }
-        .foregroundStyle(InstantPrint.ink).padding(22).frame(width: 480)
+        .foregroundStyle(InstantPrint.ink).padding(22).frame(width: provenance == nil ? 480 : 560)
         .background(InstantPrint.paper).environment(\.colorScheme, .light)
         .task(id: canMeasure ? target : nil) { await measure() }
         .onDisappear { writing?.cancel() }
@@ -134,6 +148,13 @@ struct SceneExportSheet: View {
                 let output = try await SceneExport.write(
                     cut, mode: mode, codec: codec, gainDB: measure.gainDB, allowGaps: allowGaps, to: folder
                 )
+                if let project, let scene, let provenance {
+                    _ = try? project.saveLocalDeliveryProvenanceReceipt(
+                        provenance,
+                        sceneID: scene.id,
+                        exportedStem: output.deletingPathExtension().lastPathComponent
+                    )
+                }
                 session.telemetry.record(.sceneExported(outcome: .succeeded))
                 didExport(output)
                 dismiss()
