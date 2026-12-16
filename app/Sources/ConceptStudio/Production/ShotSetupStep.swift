@@ -363,8 +363,10 @@ struct ShotSetupStep: View {
             : rental.inventory?.offers.map(\.price) ?? []
         return ShotRenderEstimate.coldBasis(rates: rates, requestedCap: rental.spendingLimit)
     }
+}
 
-    private func aspectPicker(_ frame: ShotFrame) -> some View {
+private extension ShotSetupStep {
+    func aspectPicker(_ frame: ShotFrame) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text("Aspect Ratio").font(.callout.weight(.semibold))
@@ -405,7 +407,7 @@ struct ShotSetupStep: View {
         }
     }
 
-    private func numberField(
+    func numberField(
         _ title: String, unit: String, value: Binding<Double>, range: ClosedRange<Double>,
         step: Double, precision: FloatingPointFormatStyle<Double>.Configuration.Precision
     ) -> some View {
@@ -425,9 +427,7 @@ struct ShotSetupStep: View {
             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.separator) }
         }
     }
-}
 
-private extension ShotSetupStep {
     var productionPicker: some View {
         Picker("New shots", selection: Binding(
             get: { project.defaultRenderModel },
