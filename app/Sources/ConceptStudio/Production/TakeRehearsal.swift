@@ -5,13 +5,28 @@ import ShotsMedia
 
 /// A moment the director marked in Blockout, on the shot clock.
 struct TakeCue: Codable, Hashable {
+    enum Source: String, Codable { case arrival, departure, camera, line, guide }
+
     let frame: Int
     let label: String
+    /// Absent on takes frozen before this was recorded.
+    var source: Source?
+    /// A line's whole text. The label shortens it.
+    var line: String?
+    /// Whether the guide sent with the take drew this person, or anyone for a camera mark.
+    var drawn: Bool?
 }
 
 extension Shot {
-    /// Everything timed in this shot's blocking: arrivals, departures from a hold, camera marks, lines and guides.
     func cues(in scene: PrevisScene) -> [TakeCue] {
+        cues(in: scene) { _, _ in nil }
+    }
+
+    /// Everything timed in this shot's blocking: arrivals, departures from a hold, camera marks, lines and guides.
+    /// `drawn` says whether the guide being sent draws an actor, or anyone, at a frame.
+    func cues(
+        in scene: PrevisScene, drawn: (EntityID?, Int) throws -> Bool?
+    ) rethrows -> [TakeCue] {
         let names = Dictionary(scene.entities.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         // Frame 0 is dropped below, so a time outside the shot lands there instead of overflowing `Int`.
         func frame(_ seconds: Double) -> Int {
@@ -19,23 +34,37 @@ extension Shot {
             return (0 ..< Double(frameCount)).contains(exact) ? Int(exact) : 0
         }
         var cues: [TakeCue] = []
-        for track in scene.blocking.first(where: { $0.id == blockingTakeID })?.tracks ?? [] {
+        let tracks = scene.blocking.first { $0.id == blockingTakeID }?.tracks ?? []
+        for track in tracks {
             let name = names[track.entityID] ?? "Actor"
             for mark in track.marks {
-                cues.append(.init(frame: frame(mark.time), label: "\(name) · \(mark.gait.rawValue)"))
+                let at = frame(mark.time)
+                try cues.append(.init(
+                    frame: at, label: "\(name) · \(mark.gait.rawValue)", source: .arrival,
+                    drawn: drawn(track.entityID, at)
+                ))
             }
             for leaving in track.departures where track.marks[leaving.mark].hold > 0 {
-                cues.append(.init(frame: frame(leaving.time), label: "\(name) · leaves mark \(leaving.mark + 1)"))
+                let at = frame(leaving.time)
+                try cues.append(.init(
+                    frame: at, label: "\(name) · leaves mark \(leaving.mark + 1)", source: .departure,
+                    drawn: drawn(track.entityID, at)
+                ))
             }
         }
         for (index, mark) in camera.marks.enumerated() {
-            cues.append(.init(frame: frame(mark.time), label: "Camera · mark \(index + 1)"))
+            let at = frame(mark.time)
+            try cues.append(.init(
+                frame: at, label: "Camera · mark \(index + 1)", source: .camera, drawn: drawn(nil, at)
+            ))
         }
         for line in dialogue {
             let speaker = line.speakerID.flatMap { names[$0] } ?? "Voice"
-            cues.append(.init(frame: line.startFrame, label: "\(speaker) · “\(line.text.prefix(24))”"))
+            cues.append(.init(
+                frame: line.startFrame, label: "\(speaker) · “\(line.text.prefix(24))”", source: .line, line: line.text
+            ))
         }
-        cues += guideFrames.map { .init(frame: $0, label: "Guide") }
+        cues += guideFrames.map { .init(frame: $0, label: "Guide", source: .guide) }
         // The first frame is where everything starts, so a mark there times nothing.
         return Set(cues.filter { $0.frame > 0 && $0.frame < frameCount })
             .sorted { ($0.frame, $0.label) < ($1.frame, $1.label) }
@@ -132,9 +161,8 @@ extension ProductionProject {
         guard digest == input.digest else {
             throw StudioError.message("\(input.retainedPath) is no longer the blocking guide sent with this take.")
         }
-        let guide: BlockingGuide = input.sourceID?.hasSuffix("/control/layout.mp4") == true ? .layout : .pose
         return try await TakeRehearsal(
-            source: .submitted(guide), url: url, media: .measure(url),
+            source: .submitted(take.sentGuide ?? .pose), url: url, media: .measure(url),
             cues: Self.submittedCues(for: take, scene: scene, shot: shot)
         )
     }

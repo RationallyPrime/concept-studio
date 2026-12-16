@@ -364,6 +364,8 @@ extension CockpitComfyClientTests {
             #expect(rehearsal.source == .submitted(.pose) && rehearsal.media.frameCount == f.shot.frameCount)
             #expect(try guides.contains { try $0.digest == RunArtifacts.sha256(of: rehearsal.url) })
             #expect(rehearsal.cues == take.cues && !rehearsal.cues.isEmpty)
+            let movements = rehearsal.cues.filter { [.arrival, .departure, .camera].contains($0.source) }
+            #expect(!movements.isEmpty && movements.allSatisfy { $0.drawn != nil })
         }
     }
 

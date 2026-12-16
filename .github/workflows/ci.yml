@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 25
     env:
       UI_CASES: >-
-        earlyPlayWaitsForBothReelsUnlessScrubbed|SceneEditLayoutTests|ExternalProjectOpenTests|RunPodSignUpLinkTests|theSheetFollowsStopsAtTheLostFrameAndApprovesWhatHolds
+        earlyPlayWaitsForBothReelsUnlessScrubbed|SceneEditLayoutTests|ExternalProjectOpenTests|RunPodSignUpLinkTests|theSheetFollowsStopsAtTheLostFrameAndApprovesWhatHolds|TakeExcerptTests|ShotRevealTests
       MEDIA_CASES: 'ShotsMediaTests[.]'
     defaults:
       run:
@@ -52,8 +52,9 @@ jobs:
       # the watchdog's five minutes are for a hung test run, not a slow compile.
       - run: swift build --build-tests
       # Keep real-time playback and window transitions off the main actor used by the plate exports.
+      # Two suites encode real H.264. The runner's encoder fails when many tests share it, so they also run alone.
       # Use the same patterns for inclusion and exclusion so every test still runs exactly once.
-      - name: Playback and window transitions
+      - name: Playback, window transitions and H.264 encoding
         run: ../.github/scripts/swift-test-watchdog.sh --skip-build --no-parallel --filter "$UI_CASES"
       - name: Media rendering and export
         run: ../.github/scripts/swift-test-watchdog.sh --skip-build --filter "$MEDIA_CASES"
