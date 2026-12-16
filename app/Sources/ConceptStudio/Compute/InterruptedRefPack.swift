@@ -16,8 +16,8 @@ extension ComputeService {
 }
 
 extension StudioSession {
-    func acknowledgeInterruptedBuild(_ row: ComputeJob) async -> Bool {
-        guard await ask(.checkRefPackStop(row.detail)) == .confirm else { return false }
+    func acknowledgeInterruptedBuild(_ row: ComputeJob, warning: String? = nil) async -> Bool {
+        guard await ask(.checkRefPackStop(warning ?? row.detail)) == .confirm else { return false }
         do { try compute.acknowledgeBuild(row) } catch {
             errorMessage = Self.describe(error)
             return false
@@ -34,7 +34,14 @@ extension StudioSession {
         }
         let client = RunPodServerless(key: provider.key, transport: provider.transport)
         if stop { _ = try await client.cancel(id, on: endpoint) }
-        let status = try await client.status(of: id, on: endpoint)
+        guard let status = try await client.statusIfPresent(of: id, on: endpoint) else {
+            guard row == compute.interruptedBuild else { return }
+            let warning = "RunPod no longer lists job \(id). Charges may apply. Check that it has stopped in RunPod."
+            guard !stop, await acknowledgeInterruptedBuild(row, warning: warning) else {
+                throw StudioError.message(warning + " Choose Check job to confirm.")
+            }
+            return
+        }
         guard row == compute.interruptedBuild else { return }
         guard status.isTerminal else { throw StudioError.message(row.detail) }
         try compute.jobs.update(

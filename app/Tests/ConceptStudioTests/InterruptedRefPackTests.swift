@@ -54,6 +54,7 @@ extension RunPodServerlessTests {
             #expect(await wire.runRequests == 1)
             #expect(reopened.compute.interruptedBuild == row)
             if device == "dropped" {
+                try await verifyMissingJob(session, preferences, row)
                 await wire.setStatus("CANCELLED")
                 try await reopened.checkInterruptedBuild(row, stop: true)
                 #expect(await wire.cancelRequests == 2)
@@ -66,5 +67,31 @@ extension RunPodServerlessTests {
             #expect(again.compute.jobs.records.first?.state == .failed)
             #expect(!again.compute.hasServerlessWork)
         }
+    }
+
+    private func verifyMissingJob(
+        _ session: StudioSession, _ preferences: IsolatedDefaults, _ row: ComputeJob
+    ) async throws {
+        let missing = ServerlessLifecycleWire(streams: [], status: ("MISSING", nil, nil))
+        let reopened = makeTestSession(preferences: preferences.defaults, computeURL: session.compute.store.url)
+        reopened.gpu.provider = RunPodProvider(key: "build-fixture", transport: missing)
+        await #expect(throws: StudioError.self) { try await reopened.checkInterruptedBuild(row, stop: true) }
+        #expect(reopened.compute.interruptedBuild == row)
+        for answer in [StudioPromptChoice.cancel, .confirm] {
+            let check = Task { try await reopened.checkInterruptedBuild(row, stop: false) }
+            defer { check.cancel() }
+            try #require(await eventually { reopened.pendingPrompt != nil })
+            let prompt = try #require(reopened.pendingPrompt)
+            #expect(prompt.message.contains("no longer lists job rp-reconnect-1"))
+            reopened.answer(prompt, answer)
+            if answer == .cancel {
+                await #expect(throws: StudioError.self) { try await check.value }
+                #expect(reopened.compute.interruptedBuild == row)
+            } else {
+                try await check.value
+                #expect(!reopened.compute.hasServerlessWork)
+            }
+        }
+        #expect(await missing.runRequests == 0)
     }
 }

@@ -270,17 +270,20 @@ struct RunPodServerless {
     }
 
     func status(of job: String, on endpoint: Endpoint, expiry: Date? = nil) async throws -> Job {
-        let reply = try await call(
-            invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"),
-            accepting: expiry.map { $0 <= Date() } == true ? [404] : []
-        )
-        if reply.status == 404 {
-            return Job(
+        try await statusIfPresent(of: job, on: endpoint, allowMissing: expiry.map { $0 <= Date() } == true)
+            ?? Job(
                 state: .failed,
                 output: nil,
                 error: "The job expired and RunPod no longer has it. Charges may apply."
             )
-        }
+    }
+
+    func statusIfPresent(of job: String, on endpoint: Endpoint, allowMissing: Bool = true) async throws -> Job? {
+        let reply = try await call(
+            invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"),
+            accepting: allowMissing ? [404] : []
+        )
+        guard reply.status != 404 else { return nil }
         let root = try JSONValue(parsing: reply.body).objectValue
         let state = try JobState(response: root)
         let error = root?["error"]?.stringValue ?? root?["output"]?.objectValue?["error"]?.stringValue
