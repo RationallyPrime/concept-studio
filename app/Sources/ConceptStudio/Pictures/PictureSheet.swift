@@ -35,6 +35,21 @@ struct PictureSheet: View {
         /// The first picture sent for this attempt. The list on the left can change afterwards.
         let base: Data?
         var kept = false
+
+        /// Records what the attempt was made from: the pictures sent, and the rehearsal any of them came from.
+        init(_ picture: GeneratedPicture, from sources: [PictureSource], sent: [PictureInput]) {
+            var picture = picture
+            picture.receipt.staging = sources.lazy.compactMap(\.staging).first
+            result = picture
+            base = sent.first?.png
+        }
+
+        /// The result as the next picture to edit, still linked to the rehearsal.
+        var asBase: PictureSource {
+            var source = PictureSource(png: result.png, name: result.filename)
+            source.staging = result.receipt.staging
+            return source
+        }
     }
 
     init(
@@ -43,6 +58,7 @@ struct PictureSheet: View {
         destination: String,
         inputs: [PictureSource],
         aspect: Double? = nil,
+        attempts: [Candidate] = [],
         caution: @escaping @MainActor (GeneratedPicture) -> String? = { _ in nil },
         transport: any HTTPTransport = URLSessionTransport(),
         keep: @escaping (GeneratedPicture) throws -> Void
@@ -55,6 +71,8 @@ struct PictureSheet: View {
         self.caution = caution
         self.keep = keep
         _sources = State(initialValue: inputs)
+        _attempts = State(initialValue: attempts)
+        _selection = State(initialValue: attempts.last?.id)
     }
 
     private var chosen: Candidate? {
@@ -332,9 +350,7 @@ struct PictureSheet: View {
                         Toggle("Compare with base", isOn: $comparing)
                     }
                     Button("Use as base") {
-                        var base = PictureSource(png: chosen.result.png, name: chosen.result.filename)
-                        base.staging = chosen.result.receipt.staging
-                        sources = [base]
+                        sources = [chosen.asBase]
                         markup = nil; priorPrompt = nil; recipe.prompt = ""; selection = nil
                     }
                     if !chosen.kept {
@@ -397,12 +413,11 @@ struct PictureSheet: View {
             let files = sources
             let inputs = try await Task.detached(priority: .userInitiated) { try files.map { try $0.input() }}.value
             session.preferences.set(recipe.model.rawValue, forKey: purpose.preference)
-            var result = try await client.generate(recipe, inputs: inputs, markup: markup) { data in
+            let result = try await client.generate(recipe, inputs: inputs, markup: markup) { data in
                 await MainActor.run { preview = data }
             }
             try Task.checkCancellation()
-            result.receipt.staging = files.lazy.compactMap(\.staging).first
-            let item = Candidate(result: result, base: inputs.first?.png)
+            let item = Candidate(result, from: files, sent: inputs)
             attempts.append(item)
             selection = item.id
         }
