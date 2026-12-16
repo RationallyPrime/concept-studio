@@ -5,6 +5,10 @@ extension StudioSession {
     func checkComputeJob(_ job: ComputeJob) {
         guard job.state.occupiesGPU || job.state == .retained, !gpu.isBusy else { return }
         perform("Checking " + job.title, reporting: job.telemetryOperation) {
+            if job.isPendingRefPack {
+                try await self.checkInterruptedBuild(job, stop: false)
+                return
+            }
             guard let grant = job.bookmark else { throw StudioError.message("Open the job's original folder.") }
             let origin = try self.compute.jobs.resolveBookmark(grant)
             let scoped = origin.startAccessingSecurityScopedResource()
