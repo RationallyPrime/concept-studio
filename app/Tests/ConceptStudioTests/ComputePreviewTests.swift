@@ -3,6 +3,8 @@ import AppKit
 import Testing
 
 extension PreviewRenderTests {
+    static let arrivalExampleCost = 0.18
+
     @Test func renderCompute() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
@@ -31,7 +33,7 @@ extension PreviewRenderTests {
         var render = ComputeJob(kind: .render, origin: URL(fileURLWithPath: "/tmp/Arrival"), state: .done)
         render.startedAt = Date().addingTimeInterval(-4200)
         render.finishedAt = Date().addingTimeInterval(-3960)
-        render.cost = 0.18
+        render.cost = Self.arrivalExampleCost
         session.compute.jobs.restore([training, render])
         let output = URL(
             fileURLWithPath: ProcessInfo.processInfo.environment["CONCEPTSTUDIO_PREVIEW_OUTPUT"]

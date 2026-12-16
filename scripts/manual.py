@@ -73,6 +73,7 @@ def figures(text):
 def assemble(text, screens, target):
     images = target / "Images"
     images.mkdir(parents=True, exist_ok=True)
+    shutil.make_archive(str(target / "City Lights"), "zip", root_dir=screens, base_dir="City Lights")
     for name in figures(text):
         source = screens / (PREVIEWS.get(name, name) + ".png")
         shutil.copyfile(source, images / (name + ".png"))

@@ -37,6 +37,10 @@ extension PreviewRenderTests {
         )
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        let (bus, id) = try addBus(to: &project)
+        // Keep the practice project independent of the preview-only adapter library and its simulated receipts.
+        let sample = output.appendingPathComponent("City Lights")
+        try FileManager.default.copyItem(at: project.directory, to: sample)
         try Self.linkPreviewAdapters(in: &project, adapter: adapter, library: session.adapterLibrary)
         try await renderCompute()
         var captures: [[String: String]] = []
@@ -48,11 +52,10 @@ extension PreviewRenderTests {
             captures: &captures
         )
         try await captureProductionNewScene(project: project, output: output, filter: [], captures: &captures)
-        let (bus, id) = try addBus(to: &project)
         // Open this exact fixture with the staged executable before capturing its native views.
         let app = Process()
         app.executableURL = try URL(fileURLWithPath: #require(environment["CONCEPTSTUDIO_MANUAL_EXECUTABLE"]))
-        app.arguments = ["production", "inspect", project.directory.path]
+        app.arguments = ["production", "inspect", sample.path]
         app.standardOutput = FileHandle.nullDevice
         try app.run()
         app.waitUntilExit()
@@ -141,16 +144,10 @@ extension PreviewRenderTests {
         try await Task.sleep(for: .milliseconds(400))
         let gallery = try #require(demo.project)
         await prewarmThumbnails(gallery.images.map(\.url))
-        let clean = gallery.images.filter { (demo.analyses[$0.id]?.warnings ?? []).isEmpty }
-        try #require(!clean.isEmpty)
-        var subset = gallery
-        subset.images = clean
-        demo.project = subset
         demo.step = .images
         try await captureWindow(output, "images", StudioRootView(session: demo))
         let studio = try #require(gallery.images.first { $0.id == "studio.jpg" })
         try await captureWindow(output, "crop", MediaEditorView(session: demo, media: studio), width: 740, height: 740)
-        demo.project = gallery
         demo.step = .captioning
         try await captureWindow(output, "captions", StudioRootView(session: demo))
     }
@@ -318,7 +315,7 @@ extension PreviewRenderTests {
             }
             try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
             for (index, source) in board.clips.enumerated() {
-                let take = try await previewTake(
+                var take = try await previewTake(
                     in: project,
                     scene: scene,
                     shot: shot,
@@ -326,6 +323,11 @@ extension PreviewRenderTests {
                     number: index + 1
                 )
                 if index == 0 {
+                    if shot.name == "Arrival" {
+                        take.cost.gpuCost = Self.arrivalExampleCost
+                        take.cost.basis = "Simulated cost for the City Lights exercise."
+                        try project.saveTake(take, sceneID: scene.id)
+                    }
                     try await project.commitChoice(project.prepareChoice(
                         sceneID: scene.id,
                         shotID: shot.id,

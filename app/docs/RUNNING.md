@@ -699,7 +699,7 @@ exists on a different screen needs visual review.
 
 Both release variants run the staged executable’s `production inspect` on
 City Lights. SwiftPM’s preview host renders the native screens from the same
-checkout. Pandoc builds the illustrated guide before signing. In the release
+checkout. The guide includes a ZIP of the inspected project, before the preview host links its test adapter library. Pandoc builds the illustrated guide before signing. In the release
 app choose Help → ConceptStudio Help → User manual.
 
 Before publishing, open `app/dist/manual-comparison.html`. Compare new,
