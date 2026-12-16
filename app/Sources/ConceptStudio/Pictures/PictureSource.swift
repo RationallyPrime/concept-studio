@@ -8,6 +8,8 @@ struct PictureSource: Identifiable {
     let name: String
     let file: URL?
     let data: Data?
+    /// The rehearsal frame this picture shows or was made from.
+    var staging: PictureReceipt.Staging?
 
     init(file: URL, name: String? = nil) {
         self.file = file

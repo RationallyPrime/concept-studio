@@ -58,7 +58,7 @@ struct TakeRenderer {
                     throw StudioError.message("Review this job’s pod and ceiling in Compute.")
                 }
             }
-            if take.operationTitle != nil || take.request.renderModel == .ltx25 {
+            if take.operationTitle != nil || take.request.renderModel == .ltx25 || take.hasTimedGuide {
                 try await client.checkProductionGraph(take)
             }
             try await approve()

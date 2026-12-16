@@ -9,8 +9,16 @@ import PrevisCore
     private let sensor: Sensor
     private let size: PixelSize
 
-    static func canvas(shot: Shot, plate: LocationPlate?) -> ShotCanvas {
+    package nonisolated static func canvas(shot: Shot, plate: LocationPlate?) -> ShotCanvas {
         shot.keyCanvas ?? plate.map { ShotCanvas(width: $0.size.width, height: $0.size.height) } ?? shot.canvas
+    }
+
+    /// The lens as it frames the guide, whose shape can differ from the shot's.
+    package nonisolated static func verticalFOV(of camera: CameraFrame, sensor: Sensor, aspect: Double) -> Double {
+        CameraFrame.make(
+            position: camera.position, pan: camera.pan, tilt: camera.tilt, roll: camera.roll,
+            focalLength: camera.focalLength, sensor: sensor, aspect: aspect
+        ).verticalFOV
     }
 
     package init(
@@ -25,11 +33,7 @@ import PrevisCore
         sensor = shot.camera.sensor
         size = outputSize ?? Self.canvas(shot: shot, plate: plate).pixelSize
         var frame = frame
-        let camera = frame.camera
-        frame.camera.verticalFOV = CameraFrame.make(
-            position: camera.position, pan: camera.pan, tilt: camera.tilt, roll: camera.roll,
-            focalLength: camera.focalLength, sensor: sensor, aspect: size.aspect
-        ).verticalFOV
+        frame.camera.verticalFOV = Self.verticalFOV(of: frame.camera, sensor: sensor, aspect: size.aspect)
         self.frame = frame
         background = try await Self.background(
             for: frame,

@@ -1,3 +1,4 @@
+import AppKit
 import ConceptCore
 import PrevisCore
 import ShotsMedia
@@ -13,11 +14,46 @@ extension ServerlessRenderRoute {
     }
 }
 
+/// The pictures the director sees and the submission share the same retained inputs.
+struct LTXKeyReview {
+    let take: TakeRecord
+    let plan: ShotPlan
+    let images: [NSImage]
+    let sceneID: SceneID
+
+    init(take: TakeRecord, sceneID: SceneID, plan: ShotPlan, directory: URL) throws {
+        let payload = try take.ltxPayload(in: directory)
+        let keys = try ShotFrameEndpoint.allCases.compactMap { endpoint -> NSImage? in
+            guard let key = take.inputs.first(where: { $0.slot == endpoint.branch.rawValue }),
+                  let node = key.socket?.node else { return nil }
+            guard let encoded = payload["assets"]?.objectValue?[node]?.objectValue?["data"]?.stringValue,
+                  let data = Data(base64Encoded: encoded), let image = NSImage(data: data) else {
+                throw StudioError.message("Choose a readable key in Staging.")
+            }
+            return image
+        }
+        guard !keys.isEmpty else { throw StudioError.message("Choose a first frame in Staging.") }
+        images = keys
+        self.sceneID = sceneID
+        self.take = take
+        self.plan = plan
+    }
+
+    func reviewedTake(shot: Shot, scene: PrevisScene, plan: ShotPlan) throws -> TakeRecord {
+        guard scene.id == sceneID, self.plan == plan, shot.id == take.shotID, scene.revision == take.sceneRevision,
+              scene.shots.contains(shot), shot.model == .ltx25 else {
+            throw StudioError.message("The shot changed. Review the LTX frames again.")
+        }
+        return take
+    }
+}
+
 struct ServerlessRenderSheet: View {
     let session: StudioSession
     let project: ProductionProject
     let draft: ShotPlan?
     var model: ShotRenderModel = .h3
+    var keys: LTXKeyReview?
     private var variant: ServerlessRenderRoute {
         ServerlessRenderRoute(model: model, plan: draft)
     }
@@ -39,12 +75,35 @@ struct ServerlessRenderSheet: View {
             publish: FilmSetup.needsPublisher(localPacks: !pending.isEmpty, repositories: renderRepos),
             long: longTake
         )
+        let missingKeys = variant == .ltx25 && (draft?.ltxKeyframeMode ?? .none) != .none && keys == nil
         let remaining = session.filmSetup(for: variant).outstanding(for: operation)
         VStack(alignment: .leading, spacing: 14) {
             Text("Render one take on RunPod").font(.title2)
-            Text(FilmSetupView.price)
+            if missingKeys { Text("The shot changed. Cancel and review its frames again.") }
+            if let keys {
+                let price = ServerlessPost.Price(
+                    hourlyRate: H3VideoVariant.maximumRate, seconds: H3VideoVariant.timeout,
+                    account: session.gpu.runpodKeyFingerprint
+                )
+                Text("Estimated execution charge up to \(StudioMoney.format(price.maximumExecutionCost)) "
+                    + "at \(StudioMoney.perHour(price.hourlyRate)) for the full \(Int(price.seconds / 60)) minutes. "
+                    + ComputePresentation.serverlessExtras)
+                HStack {
+                    ForEach(keys.images.indices, id: \.self) { index in
+                        VStack {
+                            Text(index == 0 ? "First frame" : "Last frame")
+                            Image(nsImage: keys.images[index]).resizable().scaledToFit().frame(height: 112)
+                        }
+                    }
+                }
+                Text("These pictures and the shot text go directly to your LTX worker. No Hub upload.")
+            } else { Text(FilmSetupView.price) }
             if variant == .ltx25 {
-                Text("One LTX-2.5 text clip with sound. Rendering stores your Hugging Face read token "
+                if let adapter = draft?.routes.first(where: { $0.method == .adapter }) {
+                    Text("Use \(adapter.slug) at \(adapter.strength.formatted()) from its pinned Hub revision. "
+                        + "The worker downloads the checkpoint. No weights are uploaded.")
+                }
+                Text("One LTX-2.5 clip with sound. Rendering stores your Hugging Face read token "
                     + "as a RunPod secret to cache the model.")
             } else {
                 Text("Your \(variant.title) worker reads the model and this shot’s assets with your saved "
@@ -89,7 +148,7 @@ struct ServerlessRenderSheet: View {
                 Spacer()
                 Button("Cancel", action: onCancel)
                 Button("Render one take") {
-                    guard remaining.isEmpty else { return }
+                    guard remaining.isEmpty, !missingKeys else { return }
                     guard let token = session.checkedRenderToken(for: variant) else {
                         credentialsChanged = true
                         Task { await session.filmAccounts.refresh(session, route: variant, transport: transport) }
@@ -98,7 +157,7 @@ struct ServerlessRenderSheet: View {
                     credentialsChanged = false
                     onSubmit(token, retainLatent, publication)
                 }
-                .disabled(!remaining.isEmpty)
+                .disabled(!remaining.isEmpty || missingKeys)
                 .help("Starts a paid RunPod Serverless take.")
             }
         }

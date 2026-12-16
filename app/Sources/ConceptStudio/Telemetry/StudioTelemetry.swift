@@ -8,7 +8,7 @@ final class StudioTelemetry {
     private let context: TelemetryContext
     private let preferences: UserDefaults
     private let transport: (any ReportTransport)?
-    private let termsVersion: Int
+    private let documentVersions: [String: Int]
     private(set) var sharingEnabled: Bool
     private(set) var hasAcceptedTerms: Bool
     private var history: [(sequence: Int, body: Data)]
@@ -33,7 +33,7 @@ final class StudioTelemetry {
 
     private enum Key {
         static let sharing = "betaReports.sharing"
-        static let acceptedTermsVersion = "ConceptStudio.acceptedTermsVersion"
+        static let reviewedDocuments = "ConceptStudio.reviewedDocuments"
         static let since = "betaReports.consentSince"
         static let active = "betaReports.launchActive"
         static let build = "betaReports.lastBuild"
@@ -45,15 +45,15 @@ final class StudioTelemetry {
     init(
         preferences: UserDefaults, transport: (any ReportTransport)?,
         diagnosticsEnabled: Bool = true, context: TelemetryContext = .current,
-        termsVersion: Int = BetaDocument.termsVersion
+        termsVersion: Int = BetaDocument.termsVersion, privacyVersion: Int = BetaDocument.privacyVersion
     ) {
-        self.termsVersion = termsVersion
+        documentVersions = [BetaDocument.terms.rawValue: termsVersion, BetaDocument.privacy.rawValue: privacyVersion]
         self.context = context
         self.preferences = preferences
         self.transport = transport
         self.diagnosticsEnabled = diagnosticsEnabled
         sharingEnabled = preferences.object(forKey: Key.sharing) as? Bool ?? true
-        hasAcceptedTerms = preferences.object(forKey: Key.acceptedTermsVersion) as? Int == termsVersion
+        hasAcceptedTerms = preferences.dictionary(forKey: Key.reviewedDocuments) as? [String: Int] == documentVersions
         installID = preferences.string(forKey: Key.install).flatMap { UUID(uuidString: $0) } ?? UUID()
         let saved = preferences.array(forKey: Key.history) as? [Data] ?? []
         history = saved.enumerated().map { ($0.offset, $0.element) }
@@ -99,7 +99,7 @@ final class StudioTelemetry {
     func continueFromSheet() {
         guard !hasAcceptedTerms else { return }
         hasAcceptedTerms = true
-        preferences.set(termsVersion, forKey: Key.acceptedTermsVersion)
+        preferences.set(documentVersions, forKey: Key.reviewedDocuments)
         startReporting()
     }
 

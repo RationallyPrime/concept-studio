@@ -15,8 +15,14 @@ or see [published images](../../pod/images/README.md).
 
 ## Training and filmmaking on main
 
-**Train an adapter.** With the standard H3 recipe, open **Training → Train an outfit change →
-Pair photographs…**. Provide a person, an outfit on another wearer and a separate target photo
+**Teach a prop action.** In the standard H3 recipe choose **Training → Pair photographs… → Prop action**.
+Supply the character first, the item second and a third photo showing the result. Write the action
+in your own words using `<Subject 1>` for the person and `<Subject 2>` for the prop. Check each saved
+caption before training. The paired dataset and pruned Ref2VA selection have passed an offline
+two-example test. Transfer quality has yet to be measured on held-out actors and props.
+
+**Train an adapter.** With the standard H3 recipe, open **Training → Pair photographs… →
+Outfit change**. Provide a person, an outfit on another wearer and a separate target photo
 of the first person wearing that outfit. Saving the set selects pruned Ref2VA. Review the captions.
 Enable **Draw sample pictures at each checkpoint** to compare four fixed prompts before
 and during training. Drawing samples adds billed GPU time. In **Monitor → Sample pictures**,
@@ -154,9 +160,9 @@ to existing Keychain items after the update.
 ## Private beta B3 — terms, model licences and GPU spending (2026-12-09)
 
 **Before you start** shows the terms summary, the existing sharing switch and the report
-list. Continue records the version printed in the bundled terms. A reports-only B2 choice
-preserves the switch setting and still requires acceptance. The same applies after a terms
-version change. For a material privacy change, raise the version in the terms header as well.
+list. Continue records the bundled terms and privacy notice versions together. A reports-only
+or terms-only record preserves the switch setting and shows the sheet once on upgrade. A change
+to either document version brings the sheet back. Bump the changed document’s own header.
 Reporting waits for Continue, including when a rental interrupts Quit and the person cancels. The full terms and privacy notice open offline from the sheet and Help.
 Their source files live at the repository root. A SwiftPM build tool copies both and the
 MIT licence they link into the app resource bundle. The reader keeps the privacy table's

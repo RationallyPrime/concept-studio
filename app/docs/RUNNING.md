@@ -27,7 +27,9 @@ running. The update can be retried later.
 and privacy notice from the sheet or from **Help → ConceptStudio Help**. Both texts come
 with the app and can be read offline. **Continue** accepts the terms for this version.
 People who continued through the earlier reports-only sheet see the terms on update.
-The sheet returns when the terms version changes.
+The sheet returns when either the terms or the privacy notice changes version. Earlier builds
+recorded only the terms version, so the first update shows both documents once. Your sharing
+choice stays as you left it. Reporting waits for **Continue**.
 
 **Share usage and crash reports** starts on for a new installation. If you have already
 chosen a setting, the sheet shows that choice. No reports are sent while the sheet is
