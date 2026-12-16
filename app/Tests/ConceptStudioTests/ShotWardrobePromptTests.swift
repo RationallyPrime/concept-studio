@@ -3,6 +3,7 @@ import ConceptCore
 import Foundation
 import PrevisCore
 import ShotsMedia
+import SwiftUI
 import Testing
 
 @MainActor
@@ -114,7 +115,16 @@ struct ShotWardrobePromptTests {
         let store = try #require(session.sceneShots)
         if !inherit { _ = try store.copyShot(original.id) }
         let before = try #require(store.currentScene?.shots)
-        session.makeScreenTest(for: original.id, plan: plan)
+        if inherit {
+            let controls = ShotControls(content: ShotSetupStep(
+                session: session, project: project, store: store, scene: scene, shot: original, takes: [],
+                plan: .constant(plan), requirements: ShotRequirements(), changeFrame: { _, _ in }
+            ))
+            defer { controls.close() }
+            try await controls.press("Make a 5s screen test draft")
+        } else {
+            session.makeScreenTest(for: original.id, plan: plan)
+        }
         #expect(session.errorMessage == nil)
         try #require(session.flushShots())
         let saved = try ProductionProject.open(at: root)

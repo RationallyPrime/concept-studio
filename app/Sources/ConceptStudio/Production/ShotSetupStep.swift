@@ -42,7 +42,7 @@ struct ShotSetupStep: View {
             productionPicker
             runFields.disabled(store.isReadOnly)
             if plan.recipe(for: shot) == .longTake {
-                Button("Make a \\(Int(TakeDraft.testSeconds))s screen test draft") {
+                Button("Make a \(Int(TakeDraft.testSeconds))s screen test draft") {
                     session.makeScreenTest(for: shot.id, plan: plan)
                 }.disabled(store.isReadOnly)
                 Text("Adds a separate shot with this cast, wardrobe, location and text. Leaves out dialogue tracks, "
