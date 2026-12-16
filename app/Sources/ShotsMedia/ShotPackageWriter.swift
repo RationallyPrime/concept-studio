@@ -5,6 +5,7 @@ import PrevisCore
 
 /// Writes one package's files into a folder and returns its manifest (CONTRACTS section 8.3).
 @MainActor final class PackageWriter {
+    private(set) var hasLayoutBoxes = false
     private let scene: PrevisScene
     private let shot: Shot
     private let frames: [SceneFrame]
@@ -82,7 +83,9 @@ import PrevisCore
                 try await video(
                     PackageFile(role: .control, path: "control/layout.mp4", variant: .layout, frameCount: count),
                     guides: .layout, step: "Drawing the layout pass…"
-                ) { try PassDrawing.layout($0, into: $1) }
+                ) { frame, buffer in
+                    if try PassDrawing.layout(frame, into: buffer) { self.hasLayoutBoxes = true }
+                }
             case .matte:
                 for (actor, slug) in zip(actors, PackageNames.entitySlugs(actors.map(\.name))) {
                     try await matte(actor, slug: slug)

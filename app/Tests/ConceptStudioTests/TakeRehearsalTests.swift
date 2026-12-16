@@ -85,7 +85,7 @@ struct TakeRehearsalTests {
         scene.blocking[0].tracks[0].marks[1].time = 0.25
         shot = scene.shots[0]
         let shown = try await f.project.rehearsal(for: take, scene: scene, shot: shot, temporary: f.temporary)
-        #expect(shown.source == .submitted && shown.cues == take.cues)
+        #expect(shown.source == .submitted(.pose) && shown.cues == take.cues)
         #expect(try RunArtifacts.sha256(of: shown.url) == input.digest)
         // A repair is reviewed against the rehearsal its parent was made from.
         var repair = f.take(inputs: [])
