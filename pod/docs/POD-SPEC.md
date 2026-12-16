@@ -43,19 +43,19 @@ checked on a real pod.
 | HTTP ports | declared at pod creation ("Expose HTTP Ports", max 10); cannot be added later without a reset | the app declares `8800/http,8000/http` (agent, vLLM; TensorBoard stays on loopback) when it creates the pod |
 | Proxy URL | `https://<pod-id>-<internal-port>.proxy.runpod.net`, HTTPS only, **public and unauthenticated**, **100 s Cloudflare timeout** (`524`) | every agent endpoint starts its answer in well under 100 s; only run-file downloads (2.11) stream a body. The agent, vLLM and TensorBoard must carry their own auth or be treated as public |
 | Bind address | public services bind `0.0.0.0`; TensorBoard binds `127.0.0.1` | TensorBoard is reached only through the authenticated agent route |
-| Volume | network volume (or pod volume disk) mounted at `/workspace`; survives stop/restart; container disk is wiped | all data, logs and caches live under `/workspace`; the image holds only code and wheels |
+| Volume | a network volume mounted at `/workspace` survives stop/restart; without one `/workspace` is on the container disk, which is wiped | all data, logs and caches live under `/workspace`; the image holds only code and wheels |
 | Env vars | `--env` at creation reach **PID 1** (our entrypoint → the agent); not SSH shells | the agent inherits `PODAGENT_TOKEN`, `HF_TOKEN`; every child service inherits the agent's env minus `PODAGENT_TOKEN` / `VLLM_API_KEY` (2.6), plus per-service additions |
 | "Running" ≠ ready | proxy returns 502 for the first 30–60 s | the app polls `GET /health` with backoff, up to ~10 min |
 | Runtime env (*verify*) | `RUNPOD_POD_ID`, `RUNPOD_PUBLIC_IP`, `RUNPOD_GPU_COUNT`, `RUNPOD_TCP_PORT_22` | `RUNPOD_POD_ID` binds watchdog stops to this pod |
 | GPU count | not in the references; the agent reads it from `nvidia-smi` | `/gpus` is the source of truth, not the pod spec |
 
-The app creates pods through RunPod REST v2 `POST /v2/pods`: `image` names
-`ghcr.io/<owner>/concept-captioner-pod-<trainer>:<tag>`, `gpu` carries `id`, `count`,
-`minCudaVersion: "13.0"` and `minRamPerGpu: 60`; `disk: 50` is the temporary container disk.
-With saved storage, `mounts.network` attaches the selected `volumeId` at `/workspace` and
-`dataCenterIds` selects that volume's location. Without saved storage, `mounts.persistent`
-creates a 300 GB pod disk at `/workspace`; placement is not tied to a network-volume data
-center. `ports` is `["8800/http", "8000/http"]`. The `env` object carries
+The app creates pods through RunPod REST v2 `POST /v2/pods`: `gpu` carries `id`, `count`,
+`minCudaVersion: "13.0"` and `minRamPerGpu: 60`, and `templateId` names the published template. With
+saved storage, `disk: 50` is the container disk, `mounts.network` attaches the selected `volumeId` at
+`/workspace` and `dataCenterIds` selects that volume's location. Without saved storage (the default),
+`disk: 350` holds the system and `/workspace`, and the request sends an explicit `mounts: {}`. Leaving
+`mounts` out would give the pod the template's own 300 GB persistent disk. The app reads the created
+pod's `mounts` and treats a disk it finds there as kept and billed. `ports` is `["8800/http", "8000/http"]`. The `env` object carries
 `PODAGENT_TOKEN` and, when the user has a Hub token, `HF_TOKEN`, both as RunPod secret
 references rather than values (and `LOGFIRE_TOKEN`, as the secret `conceptstudio_logfire_token`,
 only when a diagnostics token is saved in Settings → Advanced): the app writes the Hub token to the account secret
@@ -70,14 +70,16 @@ The agent enforces spending-cap and idle-stop guards on the pod itself once arme
 `PUT /watchdog` (2.15), so closing the Mac lid cannot bypass the budget. On Secure Cloud pods the
 app supplies the RunPod API key strictly in process memory over `PUT /watchdog` (never in pod
 creation `env` vars or on disk), so the agent stops local services gracefully and calls RunPod
-REST v2 `POST https://api.runpod.io/v2/pods/<id>/action` with `{"action":"stop"}` (preserving
-the pod disk). On Community Cloud pods the key stays off the untrusted host: the pod watchdog
+REST v2 `POST https://api.runpod.io/v2/pods/<id>/action` with `{"action":"stop"}` (which erases
+temporary storage and preserves a network volume or pod disk). On Community Cloud pods the key stays off the untrusted host: the pod watchdog
 still stops local services cleanly and reports `triggered_reason`, while the Mac app keeps
 belt-and-suspenders provider-level enforcement and confirms stopped status. Removal is a separate,
 confirmed DELETE operation.
-The temporary container disk is cleared on stop/restart. Both network storage and the pod
-disk retain `/workspace` files and remain billed while stopped; only the pod disk is deleted
-with the pod. Pending results, run history and comparisons use the network volume ID or
+The container disk is cleared on stop/restart, so a pod without saved storage keeps nothing. While it
+trains, the app copies each finished checkpoint to the Mac, or confirms by checksum that the run's
+Hub repository holds it. Budget and watchdog stops do not wait for either. Pods rented by older
+versions have a persistent pod disk. Both network storage and that pod disk retain `/workspace` files
+and remain billed while stopped; only the pod disk is deleted with the pod. Pending results, run history and comparisons use the network volume ID or
 `pod:<id>` as their storage identity. A replacement pod cannot recover a different pod's disk.
 The app blocks removal while a pod disk holds undelivered training/generated outputs, offers
 starting the original stopped computer for retrieval, and retains result metadata across budget

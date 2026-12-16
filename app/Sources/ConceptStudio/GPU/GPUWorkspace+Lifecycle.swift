@@ -122,6 +122,7 @@ extension GPUWorkspace {
                 settlementRevision: settlementRevision, resultBefore: resultBefore
             )
             startAutomaticReport()
+            startCheckpointDelivery()
             clearRefreshFailure()
         } catch is CancellationError {
             return
@@ -219,7 +220,7 @@ extension GPUWorkspace {
                     : "Your cloud GPU's spending limit was reached."
                 message = (exceededRun ? "This training run's budget was reached."
                     : reason) + " The GPU is stopped."
-                    + (stranded ? " " + outputCustodyExplanation : "")
+                    + (stranded || usesTemporaryStorage ? " " + outputCustodyExplanation : "")
             }
         }
     }
@@ -271,8 +272,10 @@ extension GPUWorkspace {
             }
             return
         }
+        guard await (discardingPendingResult ? true : saveCheckpointsBeforeStop()), stillSelected() else { return }
         isStopping = true
         defer { isStopping = false }
+        checkpointDeliveryTask?.cancel()
         operationTask?.cancel()
         await operationTask?.value
         guard stillSelected(), let provider, let pod else { return }
@@ -289,8 +292,7 @@ extension GPUWorkspace {
                 self.pod = current
                 persist()
                 if !(compute != nil ? current.mayBeBilling : current.isRunning) {
-                    message = "RunPod confirms this cloud GPU is stopped. "
-                        + "Workspace files remain; storage charges continue."
+                    message = "RunPod confirms this cloud GPU is stopped. " + stoppedFilesSentence
                     trainingState = "stopped"
                     await refreshStoppedGPUCharges()
                     return
@@ -313,8 +315,7 @@ extension GPUWorkspace {
                 self.pod = updated
                 persist()
                 if !(compute != nil ? updated.mayBeBilling : updated.isRunning) {
-                    message = "Cloud GPU stopped. GPU billing has ended; "
-                        + "workspace files remain and storage charges continue."
+                    message = "Cloud GPU stopped. GPU billing has ended. " + stoppedFilesSentence
                     trainingState = "stopped"
                     await refreshStoppedGPUCharges()
                     return
@@ -376,6 +377,7 @@ extension GPUWorkspace {
     }
 
     func forgetPod(_ pod: RentedPod) async {
+        if hasRunningPod { settleErasedStorage() }
         let agentSecret = saved?.agentSecret ?? ""
         self.pod = nil
         message = "Cloud GPU removed."
@@ -399,6 +401,7 @@ extension GPUWorkspace {
         guard let provider, let target = pod else { return }
         let requestingKey = runpodKeyFingerprint
         let lost = undeliveredPodOutputs
+        let temporary = usesTemporaryStorage
         let sharedStorage = !currentVolumeID.hasPrefix("pod:")
         let approvedLoss = discardingUndeliveredOutputs ? Set(lost) : []
         if !demoMode, await (try? provider.exists(id: target.id)) == false {
@@ -418,7 +421,9 @@ extension GPUWorkspace {
         guard pod?.id == target.id, runpodKeyFingerprint == requestingKey else { return }
         guard Set(undeliveredPodOutputs).isSubset(of: approvedLoss) else {
             message = "This cloud GPU holds outputs that have not been published or saved. "
-                + "Start this same cloud GPU and retrieve them before removing it. " + stoppedPodDiskCostExplanation
+                + (temporary ? "Save them before removing it. " + temporaryStorageExplanation
+                    : "Start this same cloud GPU and retrieve them before removing it. " +
+                    stoppedPodDiskCostExplanation)
             failure = message
             return
         }
@@ -429,11 +434,11 @@ extension GPUWorkspace {
                   Set(self.undeliveredPodOutputs).isSubset(of: approvedLoss) else {
                 throw StudioError.message("The cloud GPU or its unsaved outputs changed. Review the disk again.")
             }
-            self.message = "Removing cloud GPU and its disk…"
+            self.message = "Removing cloud GPU…"
             try await provider.terminate(id: target.id)
             guard self.pod?.id == target.id else { return }
             await self.forgetPod(target)
-            self.message = lost.isEmpty
+            self.message = temporary ? "Cloud GPU removed." : lost.isEmpty
                 ? "Cloud GPU removed. Its disk was deleted; separate saved storage remains in RunPod."
                 : sharedStorage
                 ? "Cloud GPU removed without collecting " + lost.joined(separator: ", ")

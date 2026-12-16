@@ -32,6 +32,8 @@ struct SavedPod: Codable {
     var agentReadyAt: Date?
     var lastServiceReportAt: Date?
     var volumeID = ""
+    /// True when RunPod erases this pod's files as it stops; nil or false for a pod rented with its own disk.
+    var temporaryStorage: Bool?
     var agentSecret = ""
     var hubTokenOnPod = true
     var cloud: GPUCloud?
@@ -76,6 +78,7 @@ extension SavedPod {
         agentReadyAt = try values.decodeIfPresent(Date.self, forKey: .agentReadyAt)
         lastServiceReportAt = try values.decodeIfPresent(Date.self, forKey: .lastServiceReportAt)
         volumeID = try values.decodeIfPresent(String.self, forKey: .volumeID) ?? ""
+        temporaryStorage = try values.decodeIfPresent(Bool.self, forKey: .temporaryStorage)
         agentSecret = try values.decodeIfPresent(String.self, forKey: .agentSecret) ?? ""
         hubTokenOnPod = try values.decodeIfPresent(Bool.self, forKey: .hubTokenOnPod) ?? true
         cloud = try values.decodeIfPresent(String.self, forKey: .cloud).flatMap { GPUCloud(rawValue: $0.uppercased()) }

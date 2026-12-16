@@ -141,15 +141,16 @@ extension GPUWorkspace {
             async let volumes = provider.volumes()
             self.offers = try await offers
             self.volumes = try await volumes
-            if (!self.hasLoadedVolumes && self.selectedVolume.isEmpty && !self.prefersNoSavedStorage)
-                || (!self.selectedVolume.isEmpty && !self.volumes.contains(where: { $0.id == self.selectedVolume })) {
-                self.selectedVolume = self.volumes.first?.id ?? ""
-            }
-            self.hasLoadedVolumes = true
+            let lostVolume = !self.selectedVolume.isEmpty
+                && !self.volumes.contains { $0.id == self.selectedVolume }
+            if lostVolume { self.selectedVolume = "" }
             let forgotten = try await self.forgetMissingKeptPods(provider)
             self.selectAvailableOffer()
             let state = if self.pod != nil, !self.hasRunningPod {
-                "Your cloud GPU is stopped. Start it or rent another and keep its files."
+                self.usesTemporaryStorage ? "Your cloud GPU is stopped. Rent another when you need one."
+                    : "Your cloud GPU is stopped. Start it or rent another and keep its files."
+            } else if lostVolume {
+                "RunPod no longer lists your saved storage. New rentals use temporary storage."
             } else if self.availableOffers.isEmpty {
                 "No cloud GPUs are available beside this storage. Choose other storage, fewer GPUs, or refresh later."
             } else {

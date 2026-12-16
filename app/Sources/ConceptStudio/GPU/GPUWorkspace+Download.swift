@@ -20,12 +20,14 @@ extension GPUWorkspace {
                   run.volumeID == self.currentVolumeID else {
                 throw StudioError.message("Connect a cloud GPU to this run's saved storage, then save its model.")
             }
-            let files = try await RunArtifacts.selection(agent.runFiles(runID: run.runID))
+            let listed = try await agent.runFiles(runID: run.runID)
+            let files = RunArtifacts.selection(listed)
             guard !files.isEmpty else {
                 throw StudioError.message("No trained model was found for run \(run.runID).")
             }
             let folder = try self.resultsFolder(for: run.runID)
             let logs = try await self.saveTrainedModel(files, runID: run.runID, into: folder, agent: agent)
+            let missed = try await self.saveEarlierCheckpoints(listed, runID: run.runID, into: folder, agent: agent)
             try Task.checkCancellation()
             guard self.projectFolder == project,
                   let current = self.runHistory.firstIndex(where: { $0.runID == run.runID }) else {
@@ -39,6 +41,7 @@ extension GPUWorkspace {
                 throw StudioError.message(self.message)
             }
             self.message = "The selected run's trained model is saved to \(folder.path)." + Self.logsSentence(logs)
+                + missed
         }
     }
 
@@ -70,7 +73,9 @@ extension GPUWorkspace {
             message = "Your LoRA was published to \(result.outputRepo)."
             return
         }
-        let files = try await RunArtifacts.selection(agent.runFiles(runID: result.runID))
+        await cancelCheckpointDelivery()
+        let listed = try await agent.runFiles(runID: result.runID)
+        let files = RunArtifacts.selection(listed)
         let hasPendingCheckpoints = try await pendingCheckpointStatus(for: result, agent: agent)
         guard !files.isEmpty else {
             if hasPendingCheckpoints == true {
@@ -86,6 +91,7 @@ extension GPUWorkspace {
         try requireCurrentAgentStart(revision)
         let folder = try resultsFolder(for: result.runID, origin: project)
         let logs = try await saveTrainedModel(files, runID: result.runID, into: folder, agent: agent)
+        let missed = try await saveEarlierCheckpoints(listed, runID: result.runID, into: folder, agent: agent)
         try Task.checkCancellation()
         try requireCurrentAgentStart(revision)
         guard destination != nil || projectFolder == project, self.result == result else {
@@ -108,7 +114,8 @@ extension GPUWorkspace {
         persist()
         persistResult()
         scheduleWatchdogSync()
-        message = "Your LoRA was saved to \(folder.path)." + Self.logsSentence(logs) + unpublishedSentence(result)
+        message = "Your LoRA was saved to \(folder.path)." + Self.logsSentence(logs) + missed
+            + unpublishedSentence(result)
         if hasPendingCheckpoints == true {
             message += " Checkpoint uploads to \(result.outputRepo) are still pending."
         } else if hasPendingCheckpoints == nil {

@@ -36,6 +36,8 @@ struct TrainingResult: Codable, Equatable {
     var reportedAttempt: ReportedAttempt?
     /// A verified Mac copy saved while the intended Hub publication is still pending.
     var localFolder: String?
+    /// The newest checkpoint that left a temporary cloud GPU before the run ended.
+    var deliveredCheckpoint: DeliveredCheckpoint?
 
     var savedFolder: String? {
         if case let .saved(folder) = state { return folder }
@@ -68,12 +70,7 @@ enum RunArtifacts {
     /// trainer's emitted config and run files, and any samples. Event files and LTX's preprocessed
     /// latents stay on the volume.
     static func selection(_ files: [RunFile]) -> [RunFile] {
-        let usable = files.filter { file in
-            let parts = file.path.split(separator: "/")
-            return !parts.contains("..") && !file.path.hasPrefix("/")
-                && !parts.contains("tensorboard") && !parts.contains("preprocessed")
-        }
-        let weights = usable.filter { $0.path.hasSuffix(".safetensors") }
+        let usable = usable(files), weights = usable.filter { $0.path.hasSuffix(".safetensors") }
         guard let final = newest(weights) else { return [] }
         let others = usable.filter { file in
             let ext = (file.path as NSString).pathExtension.lowercased()
@@ -203,6 +200,7 @@ extension GPUWorkspace {
                 volumeID: adopted.volumeID ?? "pod:" + adopted.id, hubTokenOnPod: false,
                 cloud: adopted.resolvedCloud, adoptedPendingWatchdogReconcile: true
             )
+            saved?.temporaryStorage = adopted.keepsNoFiles
             pod = adopted
             recordVerifiedProviderPod(adopted, keyFingerprint: requestingKey)
             restoreAgentToken(podID: adopted.id)
@@ -284,7 +282,7 @@ extension GPUWorkspace {
             }
             if let compute {
                 try compute.rememberDiscovered([readback], account: account)
-                try compute.jobs.confirmStopped(podID: id)
+                try compute.jobs.confirmStopped(podID: id, temporaryOutputs: readback.keepsNoFiles == true)
             }
             if let index = keptPods.firstIndex(where: { $0.pod.id == id && $0.runpodKey == account }) {
                 keptPods[index].pod = readback
@@ -292,7 +290,8 @@ extension GPUWorkspace {
             }
             strayPods.removeAll { $0.id == id }
             compute?.refreshAwake()
-            message = "RunPod confirmed that cloud GPU stopped. Its saved storage remains."
+            message = "RunPod confirmed that cloud GPU stopped."
+                + (readback.keepsNoFiles == true ? " Its temporary files are gone." : " Its saved storage remains.")
         } catch { message = error.localizedDescription }
     }
 
@@ -372,6 +371,7 @@ extension GPUWorkspace {
         await perform {
             if self.generation?.state == .pending { try await self.retrieveGeneration() }
             if self.result?.state == .pending { try await self.retrievePendingResult() }
+            if self.usesTemporaryStorage { try await self.deliverCheckpoints() }
         }
     }
 

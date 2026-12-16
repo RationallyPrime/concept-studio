@@ -208,6 +208,7 @@ struct PodWatchdogAuditTests {
         defer { preferences.removePersistentDomain(forName: suite) }
         let (workspace, _, transport) = try await rentWatchdogPod(.secure, preferences: preferences)
 
+        workspace.saved?.temporaryStorage = nil // Rented by a version that gave each pod its own disk.
         let eightHoursAgo = watchdogBillingDate.addingTimeInterval(-8 * 3600)
         workspace.saved?.started = eightHoursAgo
         workspace.saved?.lastObservedRunningAt = eightHoursAgo

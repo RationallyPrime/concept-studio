@@ -8,6 +8,7 @@ extension GPUWorkspace {
         refreshTask?.cancel()
         await refreshTask?.value
         persist()
+        if usesTemporaryStorage, await removeEmptyPod(pod) { return }
         if let saved {
             let parked = keptPods.filter { $0.pod.id != pod.id || $0.runpodKey != saved.runpodKey } + [saved]
             if let compute {
@@ -30,6 +31,16 @@ extension GPUWorkspace {
         points = []
         restartBlockedByHost = false
         if compute == nil, !demoMode { preferences.removeObject(forKey: Self.activePodKey) }
+    }
+
+    /// A stopped temporary pod holds nothing, so renting another removes it instead of keeping it.
+    private func removeEmptyPod(_ empty: RentedPod) async -> Bool {
+        guard empty.status == "EXITED", let provider, demoMode || saved?.runpodKey == runpodKeyFingerprint,
+              undeliveredPodOutputs.isEmpty, await (try? provider.terminate(id: empty.id)) != nil,
+              pod?.id == empty.id else { return false }
+        await forgetPod(empty)
+        (result, generation, runID, points) = (nil, nil, "", [])
+        return true
     }
 
     func forgetMissingKeptPods(_ provider: any GPUProvider) async throws -> [String] {
@@ -72,7 +83,7 @@ extension GPUWorkspace {
 
     func resumeParkedPod(id: String, approval: ComputeResumeApproval? = nil) async {
         guard !isBusy, !isStopping, let kept = keptPods.first(where: { $0.pod.id == id }) else { return }
-        if hasRunningPod { await stopEverything(discardingPendingResult: true) }
+        if hasRunningPod { await stopEverything(discardingPendingResult: !usesTemporaryStorage) }
         guard !hasRunningPod else { return }
         await keepStoppedPod()
         let remaining = keptPods.filter { $0.pod.id != id || $0.runpodKey != kept.runpodKey }
@@ -140,6 +151,7 @@ extension GPUWorkspace {
     }
 
     func keptContents(_ record: SavedPod) -> String {
+        if record.temporaryStorage == true { return "No files: it used temporary storage" }
         var parts = ["Model cache and workspace files"]
         if let usage = record.storage, usage.workspaceScoped == true {
             parts.append(ByteCountFormatter.string(fromByteCount: usage.usedBytes, countStyle: .file))
@@ -160,6 +172,7 @@ extension GPUWorkspace {
     }
 
     func keptStorageCost(_ record: SavedPod) -> String {
+        if record.temporaryStorage == true { return "No storage charge: temporary files end with the cloud GPU" }
         if !record.volumeID.hasPrefix("pod:") {
             guard let volume = record.networkVolume ?? volumes.first(where: { $0.id == record.volumeID }),
                   let rate = Self.networkStorageMonthlyRate(volume) else {
@@ -168,7 +181,7 @@ extension GPUWorkspace {
             return "Shared storage: about \(StudioMoney.format(Double(volume.size) * rate / 30))/day "
                 + "(\(volume.size) GB; billed once for this volume)"
         }
-        let daily = Double(RunPodProvider.podDiskGB) * Self.stoppedPodDiskUSDPerGBMonth / 30
-        return "Storage: about \(StudioMoney.format(daily))/day (\(RunPodProvider.podDiskGB) GB disk)"
+        let daily = Double(record.keptDiskGB) * Self.stoppedPodDiskUSDPerGBMonth / 30
+        return "Storage: about \(StudioMoney.format(daily))/day (\(record.keptDiskGB) GB disk)"
     }
 }

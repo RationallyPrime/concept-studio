@@ -212,9 +212,9 @@ extension GPUWorkspace {
             message = trigger.summary
         } else if wasSelfStopArmed {
             message = "This cloud GPU stopped while ConceptStudio was away. Its watchdog was armed at the last "
-                + "check. Workspace files remain and storage charges continue."
+                + "check. " + stoppedFilesSentence
         } else {
-            message = "RunPod reports that this cloud GPU stopped. Workspace files remain and storage charges continue."
+            message = "RunPod reports that this cloud GPU stopped. " + stoppedFilesSentence
         }
         if costUncertain, let explanation = offlineSpendExplanation { message += " " + explanation }
         trainingState = "stopped"

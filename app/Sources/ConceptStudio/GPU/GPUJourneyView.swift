@@ -78,7 +78,10 @@ struct GPUJourneyView: View {
                 if let id = keptToStart { Task { await workspace.startKeptPod(id: id) } }
             }
         } message: {
-            Text("The running GPU will stop first. Its files and storage are kept. "
+            Text("The running GPU will stop first. "
+                +
+                (workspace
+                    .usesTemporaryStorage ? "Its temporary files are deleted. " : "Its files and storage are kept. ")
                 + ComputePresentation.spendingNotice)
         }
         .confirmationDialog(
@@ -86,7 +89,11 @@ struct GPUJourneyView: View {
                 get: { diskToRemove != nil }, set: { if !$0 { diskToRemove = nil } }
             ), presenting: diskToRemove
         ) { disk in
-            Button(disk.outputs.isEmpty ? "Remove and delete disk" : "Remove and delete outputs", role: .destructive) {
+            Button(
+                disk.temporary ? "Remove" : disk.outputs
+                    .isEmpty ? "Remove and delete disk" : "Remove and delete outputs",
+                role: .destructive
+            ) {
                 Task { await removeConfirmedDisk(disk) }
             }
         } message: { disk in Text(disk.message) }

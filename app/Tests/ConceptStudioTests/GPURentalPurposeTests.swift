@@ -14,6 +14,7 @@ struct GPURentalPurposeTests {
         try gpu.configure(runpodKey: "fixture", hubToken: "fixture", imageName: "fixture")
         gpu.rentsCaptionServer = captioning
         await gpu.refreshOffers()
+        gpu.useSavedStorage()
         await gpu.rent()
         try #require(gpu.pod)
         gpu.monitorTask?.cancel()

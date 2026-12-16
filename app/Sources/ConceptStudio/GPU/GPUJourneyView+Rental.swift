@@ -60,10 +60,8 @@ extension GPUJourneyView {
             Divider()
             StudioSection(
                 title: "Training storage",
-                subtitle: "Your training files (the base model, your images and the trained result) live on "
-                    + "RunPod while you train. Keep them on the cloud GPU's own disk, or on saved storage you can "
-                    + "reuse with any cloud GPU in the same data centre. RunPod bills storage directly to your "
-                    + "RunPod account, including while the cloud GPU is stopped."
+                subtitle: "Where your training files live on RunPod while you train. Finished models go to this Mac "
+                    + "or Hugging Face either way."
             ) {
                 StudioTermsHelp(terms: [.podDisk, .networkStorage, .secureVsCommunityCloud])
                 Form {
@@ -71,7 +69,7 @@ extension GPUJourneyView {
                         get: { workspace.selectedVolume },
                         set: { workspace.chooseStorage($0) }
                     )) {
-                        Text("The cloud GPU's own disk · 300 GB").tag("")
+                        Text("Temporary · \(RunPodProvider.podDiskGB) GB").tag("")
                         ForEach(workspace.volumes) { volume in
                             Text("\(volume.name) · \(volume.size) GB · \(volume.dataCenter)").tag(volume.id)
                         }
@@ -80,14 +78,15 @@ extension GPUJourneyView {
                     .onChange(of: workspace.selectedVolume) { _, _ in workspace.selectAvailableOffer() }
                 }.formStyle(.columns)
                 if workspace.selectedVolume.isEmpty, !workspace.hasRunningPod {
-                    Text("The disk comes with the cloud GPU. Stopping the cloud GPU keeps your files; removing it "
-                        + "deletes them. When training finishes, the trained model is published to your Hugging Face "
-                        + "account if you chose a destination there and a Secure Cloud GPU, or saved to your Mac.")
+                    Text("Stopping the cloud GPU deletes its files, and storage billing ends with it. Each checkpoint "
+                        + "is published to Hugging Face or copied to this Mac as it finishes. Choose saved storage "
+                        + "if you want to stop and continue a run later.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let volume = workspace.volumes.first(where: { $0.id == workspace.selectedVolume }) {
-                    Text("Only cloud GPUs in \(volume.dataCenter), where this storage lives, can use it.")
+                    Text("Files stay here after the cloud GPU stops, and RunPod bills this storage until you "
+                        + "delete it. Only cloud GPUs in \(volume.dataCenter) can use it.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
                 if workspace.volumes.isEmpty, !workspace.demoMode,
@@ -95,6 +94,10 @@ extension GPUJourneyView {
                     Link("Create saved storage in RunPod", destination: url).foregroundStyle(StudioStyle.accent)
                 }
                 if workspace.hasRunningPod {
+                    if workspace.usesTemporaryStorage {
+                        Text(workspace.temporaryStorageExplanation)
+                            .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
                     if let storage = workspace.storage {
                         if storage.workspaceScoped == true {
                             LabeledContent("Workspace used", value: bytes(storage.usedBytes))
@@ -230,9 +233,13 @@ extension GPUJourneyView {
             if let pod = workspace.pod {
                 if let explanation = workspace.offlineSpendExplanation {
                     Text(explanation).font(.callout).foregroundStyle(StudioStyle.supportingText)
-                    if !workspace.hasRunningPod { additionalAllowanceControls(podID: pod.id) }
+                    if !workspace.hasRunningPod,
+                       !workspace.usesTemporaryStorage { additionalAllowanceControls(podID: pod.id) }
                 }
-                if !workspace.hasRunningPod {
+                if !workspace.hasRunningPod, workspace.usesTemporaryStorage {
+                    Text(workspace.outputCustodyExplanation)
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                } else if !workspace.hasRunningPod {
                     Button("Start this stopped cloud GPU · "
                         + StudioMoney
                         .perHour(workspace.saved
@@ -263,9 +270,13 @@ extension GPUJourneyView {
                     Button(
                         "Remove cloud GPU…",
                         role: .destructive
-                    ) { diskToRemove = DiskRemoval(id: pod.id, kept: false, outputs: []) }
-                        .disabled(workspace.hasUndeliveredPodOutputs)
-                        .help("Publish or save outputs from the cloud GPU's disk before removing it.")
+                    ) {
+                        diskToRemove = DiskRemoval(
+                            id: pod.id, kept: false, outputs: [], temporary: workspace.usesTemporaryStorage
+                        )
+                    }
+                    .disabled(workspace.hasUndeliveredPodOutputs)
+                    .help("Publish or save outputs from the cloud GPU's disk before removing it.")
                 }
             }
         }
@@ -277,12 +288,15 @@ extension GPUJourneyView {
         let outputs: [String]
         /// The outputs sit on a network volume that outlives the pod; only Compute's collection path ends.
         var sharedStorage = false
+        var temporary = false
 
         var title: String {
-            outputs.isEmpty ? "Remove this cloud GPU and its disk?" : "Remove this cloud GPU and its unsaved outputs?"
+            temporary ? "Remove this cloud GPU?"
+                : "Remove this cloud GPU and its \(outputs.isEmpty ? "disk" : "unsaved outputs")?"
         }
 
         var message: String {
+            if temporary { return "Removing \(id) stops it and deletes any temporary files still on it." }
             let disk = "Removing \(id) deletes its disk, including model caches and datasets. Separate storage remains."
             guard !outputs.isEmpty else { return disk }
             let listed = outputs.joined(separator: ", ")

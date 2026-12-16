@@ -83,8 +83,9 @@ extension GPUWorkspace {
 
     /// What keeping this stopped computer's pod disk costs, stated as an estimate.
     var stoppedPodDiskCostExplanation: String {
-        let monthly = Double(RunPodProvider.podDiskGB) * Self.stoppedPodDiskUSDPerGBMonth
-        return "While stopped, its \(RunPodProvider.podDiskGB) GB disk costs about "
+        let size = saved?.keptDiskGB ?? RunPodProvider.podDiskGB
+        let monthly = Double(size) * Self.stoppedPodDiskUSDPerGBMonth
+        return "While stopped, its \(size) GB disk costs about "
             + "\(StudioMoney.format(monthly)) a month (estimated)."
     }
 
@@ -106,6 +107,7 @@ extension GPUWorkspace {
     }
 
     var outputCustodyExplanation: String {
+        if usesTemporaryStorage { return temporaryStorageExplanation }
         if currentVolumeID.hasPrefix("pod:") {
             return "Your files stay on this cloud GPU's disk while stopped. Start this same cloud GPU to retrieve "
                 + "them; removing it deletes that disk. Storage charges continue while stopped."
@@ -206,7 +208,16 @@ extension GPUWorkspace {
         return cap
     }
 
+    /// A temporary pod restarts empty, so a new rental is the same thing with a choice of GPU.
+    nonisolated static let nothingToRestart = StudioError.message(
+        "This cloud GPU used temporary storage and kept no files. Rent a new one."
+    )
+
     func startStoppedComputer(additionalAllowance: Double? = nil, forPodID id: String? = nil) async {
+        guard !usesTemporaryStorage || (id != nil && id != pod?.id) else {
+            message = Self.nothingToRestart.localizedDescription
+            return
+        }
         if let compute, let target = id ?? pod?.id {
             await compute.trainingStart(resumeID: target, allowance: additionalAllowance)
         } else { await resumeTrainingPod(additionalAllowance: additionalAllowance, forPodID: id) }
@@ -272,6 +283,7 @@ extension GPUWorkspace {
                   id == nil || id == pod.id else {
                 throw StudioError.message("Choose the stopped cloud GPU before starting it.")
             }
+            guard !self.usesTemporaryStorage else { throw Self.nothingToRestart }
             let fingerprint = self.runpodKeyFingerprint
             await self.refreshStoppedGPUCharges()
             guard var saved = self.saved, self.pod?.id == pod.id, !self.hasRunningPod,

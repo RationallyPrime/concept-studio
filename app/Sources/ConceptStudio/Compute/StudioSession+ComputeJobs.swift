@@ -196,11 +196,11 @@ extension StudioSession {
         Task { [gpu] in
             guard gpu === self.gpu else { return }
             var discardingPendingResult = false
-            if gpu.resultNeedsSaving {
-                switch await ask(.stopWithPendingResult) {
+            if gpu.stopNeedsDecision {
+                switch await ask(.stopWithPendingResult(losing: gpu.outputsLostByStopping)) {
                 case .confirm:
                     await gpu.retrieveResult()
-                    guard !gpu.resultNeedsSaving else { return }
+                    guard !gpu.stopNeedsDecision else { return }
                 case .alternate: discardingPendingResult = true
                 case .cancel: return
                 }

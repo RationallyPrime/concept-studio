@@ -15,6 +15,8 @@ struct StudioPrompt: Identifiable {
         var spendIncludesReserve = false
         var retainedStorage: String?
         var serverlessNotice: String?
+        /// Set when stopping deletes the files; says where the newest checkpoint is.
+        var temporaryStorage: String?
     }
 
     enum Kind {
@@ -23,7 +25,8 @@ struct StudioPrompt: Identifiable {
         case stopWork(RunningWork)
         case stopCockpitPod(purpose: StudioClosePurpose, hourlyRate: Double?, protection: String)
         /// Stop everything while a trained result has been neither pushed nor saved.
-        case stopWithPendingResult
+        /// `losing` names what a temporary cloud GPU would delete; empty when its disk keeps everything.
+        case stopWithPendingResult(losing: [String])
         /// Raise the spending limit of a running computer.
         case raiseBudget(from: Double, to: Double, hourlyRate: Double?)
     }
@@ -54,6 +57,9 @@ struct StudioPrompt: Identifiable {
             let price = rate.map { " H3 Lab can keep billing at \(StudioMoney.perHour($0))." } ?? ""
             return "Stopping interrupts any take still in progress and retains the output disk." + price
                 + " " + protection
+        case let .stopWithPendingResult(losing) where !losing.isEmpty:
+            return "This cloud GPU uses temporary storage, so stopping it deletes " + losing.joined(separator: ", ")
+                + ". Save first, or stop now and lose that. The cloud GPU bills until it stops."
         case .stopWithPendingResult:
             return "Some training outputs still need to be saved to your Mac or published to the Hub. "
                 + "Collect them now or stop and keep them on the cloud GPU disk for later. "
@@ -98,7 +104,7 @@ struct StudioPrompt: Identifiable {
         case let .stopWork(work) where work.offerKeepRunning:
             work.serverlessNotice == nil ? "Keep the cloud GPU running" : "Leave and check RunPod"
         case .stopCockpitPod: "Keep H3 Lab running"
-        case .stopWithPendingResult: "Stop anyway"
+        case let .stopWithPendingResult(losing): losing.isEmpty ? "Stop anyway" : "Stop and delete"
         default: nil
         }
     }
@@ -108,44 +114,6 @@ struct StudioPrompt: Identifiable {
         case .discardCaptionDrafts: "Keep editing"
         case .checkRefPackStop, .stopWork, .stopCockpitPod, .stopWithPendingResult, .raiseBudget: "Cancel"
         }
-    }
-
-    private static func stopMessage(_ work: RunningWork) -> String {
-        if let notice = work.serverlessNotice, !work.hasRunningPod { return notice }
-        guard work.hasRunningPod else {
-            return "Finished work is saved. Work still in progress will be cancelled first."
-        }
-        let price = work.hourlyRate.map { "It costs \(StudioMoney.format($0)) per hour" } ?? "It is still billing"
-        let spend = work.spendIncludesReserve
-            ? "estimated GPU spend is up to \(StudioMoney.format(work.spent)), including the offline reserve"
-            : "it has used about \(StudioMoney.format(work.spent)) so far"
-        var text = "\(price) and \(spend). "
-            + "Stop ends GPU billing; saved storage and the cloud GPU's disk remain. "
-            + "If the stop cannot be confirmed, ConceptStudio stays open so you can retry."
-        if work.offerKeepRunning {
-            if work.podWatchdogProtects, work.keepsRunningWhenIdle {
-                text += "\n\nIf you keep it running, the cloud GPU keeps billing "
-                    + "and can request a stop at the spending limit. "
-                    + "You selected Keep running while idle, so it can stay on after training finishes."
-            } else if work.podWatchdogProtects {
-                text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes. "
-                    + "The cloud GPU can request a stop at your spending or idle limit while the app is closed. "
-                    + "Stopping keeps your model on the GPU's disk. "
-                    + "Reopen ConceptStudio anytime to stop it early or collect outputs."
-            } else {
-                text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes. "
-                    + "Your Mac's spending and idle limits are not enforced while the app is closed. "
-                    + "ConceptStudio could not verify that the cloud GPU can stop itself. "
-                    + "Reopen ConceptStudio to stop it."
-            }
-        }
-        if let storage = work.retainedStorage { text += "\n\n" + storage }
-        if let notice = work.serverlessNotice { text += "\n\n" + notice }
-        return text
-    }
-
-    private static func hours(_ value: Double) -> String {
-        value < 1 ? "\(Int((value * 60).rounded())) minutes" : String(format: "%.1f hours", value)
     }
 }
 
@@ -239,8 +207,10 @@ extension StudioSession {
             purpose: purpose,
             podWatchdogProtects: gpu.podWatchdogProtectsOffline,
             keepsRunningWhenIdle: gpu.keepsRunningWhenIdle,
-            spendIncludesReserve: gpu.unconfirmedSpendReserve > 0, retainedStorage: gpu.saved.map(gpu.keptStorageCost)
+            spendIncludesReserve: gpu.unconfirmedSpendReserve > 0, retainedStorage: gpu.saved
+                .flatMap { $0.temporaryStorage == true ? nil : gpu.keptStorageCost($0) }
         )
+        if gpu.hasRunningPod, gpu.usesTemporaryStorage { work.temporaryStorage = gpu.temporaryStorageExplanation }
         if !demoMode, compute.hasServerlessWork {
             let saved = compute.savedRendersForClose
             work.offerKeepRunning = saved?.isEmpty == false && purpose != .closeProject && !work.hasRunningPod
@@ -279,11 +249,11 @@ extension StudioSession {
             case .cancel: return nil
             }
         }
-        if decision != .keepRunning, gpu.resultNeedsSaving {
-            switch await ask(.stopWithPendingResult) {
+        if decision != .keepRunning, gpu.stopNeedsDecision {
+            switch await ask(.stopWithPendingResult(losing: gpu.outputsLostByStopping)) {
             case .confirm:
                 await gpu.retrieveResult()
-                guard !gpu.resultNeedsSaving else { return nil }
+                guard !gpu.stopNeedsDecision else { return nil }
             case .alternate: decision = .stop(discardingPendingResult: true)
             case .cancel: return nil
             }

@@ -13,6 +13,7 @@ struct GPUReadinessTests {
         try workspace.configure(runpodKey: "fixture", hubToken: hubToken, imageName: "fixture")
         workspace.chooseTrainingModel(ungatedModel)
         await workspace.refreshOffers()
+        workspace.useSavedStorage()
         await workspace.rent()
         try #require(workspace.pod)
         workspace.monitorTask?.cancel()

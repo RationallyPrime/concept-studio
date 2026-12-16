@@ -57,6 +57,7 @@ struct GPUResultTests {
         workspace.chooseTrainingModel(ungatedModel)
         workspace.projectFolder = project
         await workspace.refreshOffers()
+        workspace.useSavedStorage()
         await workspace.rent()
         let inputProject = try await captionedUploadProject(at: workspace.projectFolder)
         workspace.projectFolder = inputProject.directory
@@ -184,6 +185,7 @@ struct GPUResultTests {
         try workspace.configure(runpodKey: "provider-only", hubToken: "", imageName: "test")
         workspace.chooseTrainingModel(ungatedModel)
         await workspace.refreshOffers()
+        workspace.useSavedStorage()
         await workspace.rent()
         let inputProject = try await captionedUploadProject(at: workspace.projectFolder)
         workspace.projectFolder = inputProject.directory
@@ -287,6 +289,7 @@ struct GPUResultTests {
         try workspace.configure(runpodKey: "provider-only", hubToken: "", imageName: "test")
         workspace.chooseTrainingModel(ungatedModel)
         await workspace.refreshOffers()
+        workspace.useSavedStorage()
         await workspace.rent()
         let inputProject = try await captionedUploadProject(at: workspace.projectFolder)
         workspace.projectFolder = inputProject.directory
@@ -514,6 +517,7 @@ extension GPUResultTests {
         workspace.telemetry = reports
         try workspace.configure(runpodKey: "fixture", hubToken: "fixture", imageName: "fixture")
         await workspace.refreshOffers()
+        workspace.useSavedStorage()
         await workspace.rent()
         workspace.monitorTask?.cancel()
         await workspace.monitorTask?.value

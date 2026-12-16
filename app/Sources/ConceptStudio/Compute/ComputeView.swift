@@ -312,8 +312,10 @@ struct ComputeView: View {
     @ViewBuilder private var retainedStorage: some View {
         let gpu = session.gpu
         let current = gpu.saved.flatMap { $0.pod.status == "EXITED" ? $0 : nil }
-        let disks = gpu.keptPods.filter { $0.pod.id != current?.pod.id } + [current].compactMap(\.self)
-        let recovered = session.compute.store.records.discovered.filter { $0.pod.status == "EXITED" }
+        let disks = (gpu.keptPods.filter { $0.pod.id != current?.pod.id } + [current].compactMap(\.self))
+            .filter { $0.temporaryStorage != true }
+        let recovered = session.compute.store.records.discovered
+            .filter { $0.pod.status == "EXITED" && $0.pod.keepsNoFiles != true }
         if !disks.isEmpty || !recovered.isEmpty || session.compute.rental.receipt?.stopped == true {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Stored disks").font(.headline).accessibilityAddTraits(.isHeader)
