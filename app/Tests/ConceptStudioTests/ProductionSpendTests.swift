@@ -12,6 +12,11 @@ struct ProductionSpendTests {
         let scene = try project.createScene(named: "Kitchen")
         let shot = scene.shots[0].id
         let endpoint = try #require(URL(string: "https://api.runpod.ai/v2/kitchen"))
+        var recovered = ComputeJob(kind: .render, origin: root, state: .unknown)
+        recovered.request = .productionTake(sceneID: scene.id, shotID: shot)
+        recovered.externalEndpoint = endpoint
+        recovered.remoteID = "first"
+        recovered.cost = 0.01
         var first = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot, frames: 124)
         first.cost.gpuCost = 0.21
         first.execution.server = endpoint
@@ -46,17 +51,21 @@ struct ProductionSpendTests {
         )
         try project.saveTake(finish, sceneID: scene.id)
 
-        var recovered = ComputeJob(kind: .render, origin: root, state: .done)
-        recovered.request = .productionTake(sceneID: scene.id, shotID: shot)
-        recovered.externalEndpoint = endpoint
-        recovered.remoteID = "first"
-        recovered.cost = 0.21
         var other = ComputeJob(kind: .render, origin: root.appendingPathComponent("other"), state: .done)
         other.request = recovered.request
         other.cost = 99
         let jobs = [recovered, other]
         let before = ProductionSpend(project, jobs: jobs)
         #expect(before.lines.count == 5)
+        let winning = try #require(before.lines.first { $0.remoteID == "first" })
+        #expect(winning.operation == "Take" && winning.state == .done && winning.estimate == 0.21)
+        #expect(winning.title == scene.name + " · " + scene.shots[0].name)
+        var orphan = ComputeJob(kind: .render, origin: root, state: .waiting)
+        orphan.request = recovered.request
+        orphan.cost = 0.05
+        let unpaired = ProductionSpend(project, jobs: jobs + [orphan])
+        let orphanLine = try #require(unpaired.lines.first { $0.id == orphan.id })
+        #expect(orphanLine.title == winning.title && orphanLine.estimate == 0.05)
         #expect(before.perChoice == nil)
         #expect(before.lines.first(where: { $0.operation == "Retry" })?.state == .failed)
         #expect(before.lines.contains { $0.operation == repair.repair?.title })

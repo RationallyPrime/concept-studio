@@ -59,24 +59,31 @@ struct ProductionSpend {
             }
         }
         // A failed or interrupted attempt can survive in Compute even if its scene no longer opens.
-        for job in remaining.values {
+        var recovered: [Line] = []
+        for job in remaining.values.sorted(by: { $0.enqueuedAt > $1.enqueuedAt }) {
             guard let request = job.request, let scene = request.productionScene else { continue }
             if let take = try? request.productionAttempt(job.id, in: project) {
                 add(take, scene: scene, title: take.shotID, chosen: false, job: job)
                 continue
             }
-            guard job.state != .waiting, job.state != .planned else { continue }
+            guard job.state != .waiting && job.state != .planned || job.cost != nil else { continue }
             let shot: String
             switch request {
             case let .productionTake(_, id), let .productionFinish(_, id): shot = id
             default: continue
             }
-            lines.append(Line(
-                id: job.id, scene: scene, shot: shot, title: shot, operation: job.operationTitle ?? "Recovered attempt",
-                state: job.state, date: job.enqueuedAt, provider: job.externalEndpoint?.absoluteString ?? job.podID,
+            let title = project.scenes.first { $0.id == scene }.flatMap { scene in
+                scene.shots.first { $0.id == shot }.map { scene.name + " · " + $0.name }
+            }
+            recovered.append(Line(
+                id: job.id, scene: scene, shot: shot, title: title ?? shot,
+                operation: job.operationTitle ?? "Recovered attempt",
+                state: job.state, date: job.enqueuedAt, provider: job.podID ?? job.externalEndpoint?.absoluteString,
                 remoteID: job.remoteID, estimate: job.cost, chosen: false
             ))
         }
+        // Receipts own the final amount and identity even when an older queue row survived recovery.
+        lines += recovered
         consolidate()
     }
 
@@ -103,7 +110,7 @@ struct ProductionSpend {
 
     private mutating func consolidate() {
         var byID: [String: Line] = [:]
-        for var line in lines.sorted(by: { ($0.date, $0.id.uuidString) < ($1.date, $1.id.uuidString) }) {
+        for var line in lines {
             if let amount = line.estimate, !amount.isFinite || amount < 0 { line.estimate = nil }
             if var prior = byID[line.identity] {
                 prior.chosen = prior.chosen || line.chosen
