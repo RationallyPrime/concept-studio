@@ -113,14 +113,8 @@ extension StudioSession {
         guard flushShots(), let production, let scene = production.scenes.first(where: { $0.id == id }) else { return }
         do {
             if sceneStores[id] == nil {
-                let shotsURL = production.shotsURL(for: id)
-                let store = try ShotsStore(
-                    catalog: .bundled(),
-                    document: ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
-                    saveURL: shotsURL, readOnly: !production.isSceneWritable(id)
-                )
+                let store = try production.sceneStore(for: scene)
                 store.onError = { [weak self] in self?.errorMessage = $0 }
-                store.plateFolder = PlateImages.folder(inProject: production.directory)
                 sceneStores[id] = store
             }
             editingBlockout = false
@@ -132,5 +126,20 @@ extension StudioSession {
             recents.rememberScene(id, in: production.directory)
             message = ""
         } catch { errorMessage = Self.describe(error) }
+    }
+}
+
+@MainActor
+extension ProductionProject {
+    /// The one editor for a scene, shared by its shot pages and Blockout.
+    func sceneStore(for scene: PrevisScene) throws -> ShotsStore {
+        let store = try ShotsStore(
+            catalog: .bundled(),
+            document: ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
+            saveURL: shotsURL(for: scene.id), readOnly: !isSceneWritable(scene.id)
+        )
+        store.plateFolder = PlateImages.folder(inProject: directory)
+        store.settlePlans = settlePlans
+        return store
     }
 }

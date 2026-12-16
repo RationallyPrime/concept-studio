@@ -88,7 +88,7 @@ struct ShotPlan: Codable, Equatable {
     var writtenShot: String?
     var routes: [ShotRoute] = []
     /// During an assignment edit, shots.json alone commits whether this route is active.
-    /// Consumed on load, so the next ordinary plan save drops the marker.
+    /// Consumed on load. The next plan save or scene edit drops the marker from disk.
     var routeIfAssigned: String?
     var runName: String?
     // An edit shifts the next render ordinal. Later queued renders advance it automatically.
@@ -106,6 +106,13 @@ struct ShotPlan: Codable, Equatable {
     var firstFrameSource: ShotFrameSource?
     var lastFrameSource: ShotFrameSource?
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
+
+    /// Keep or drop the route an assignment edit left open, as the shot's asset list decides.
+    mutating func settleAssignment(for shot: Shot) {
+        guard let slug = routeIfAssigned else { return }
+        if !shot.referenceAssetSlugs.contains(slug) { routes.removeAll { $0.slug == slug } }
+        routeIfAssigned = nil
+    }
 
     func runNumber(after takes: [TakeRecord]) -> Int {
         let ordinal = Self.renderOrdinal(after: takes)
@@ -297,21 +304,11 @@ extension ProductionProject {
         let scene = currentScene ?? scenes.first { $0.id == sceneID }
         var plan: ShotPlan
         do {
-            let data = try Data(contentsOf: url)
-            do {
-                plan = try JSONDecoder().decode(ShotPlan.self, from: data)
-            } catch {
-                throw StudioError.message(Self.unreadablePlan(url))
-            }
-            // Only the current version opens. The file is left as it is and nothing is written.
-            guard plan.version == ShotPlan.currentVersion else { throw StudioError.message(Self.unreadablePlan(url)) }
+            plan = try Self.storedPlan(at: url)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             plan = .suggested(for: shot, in: scene)
         }
-        if let slug = plan.routeIfAssigned {
-            if !shot.referenceAssetSlugs.contains(slug) { plan.routes.removeAll { $0.slug == slug } }
-            plan.routeIfAssigned = nil
-        }
+        plan.settleAssignment(for: shot)
         if let scene {
             let bound = Set(scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs)
             for slug in bound.sorted() where !plan.routes.contains(where: { $0.slug == slug }) {
@@ -319,6 +316,26 @@ extension ProductionProject {
             }
         }
         return plan
+    }
+
+    private static func storedPlan(at url: URL) throws -> ShotPlan {
+        let data = try Data(contentsOf: url)
+        // Only the current version opens. The file is left as it is and nothing is written.
+        guard let plan = try? JSONDecoder().decode(ShotPlan.self, from: data),
+              plan.version == ShotPlan.currentVersion else { throw StudioError.message(unreadablePlan(url)) }
+        return plan
+    }
+
+    /// Plans without an open assignment, and plans that cannot be read, are left untouched.
+    func settlePlans(in document: ShotsDocument) throws {
+        for scene in document.scenes {
+            for shot in scene.shots {
+                guard var plan = try? Self.storedPlan(at: planURL(sceneID: scene.id, shotID: shot.id)),
+                      plan.routeIfAssigned != nil else { continue }
+                plan.settleAssignment(for: shot)
+                try savePlan(plan, sceneID: scene.id, shotID: shot.id)
+            }
+        }
     }
 
     private static func unreadablePlan(_ url: URL) -> String {
