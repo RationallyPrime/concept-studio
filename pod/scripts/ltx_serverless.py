@@ -6,6 +6,7 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -60,12 +61,46 @@ def recipe(keys: int = 0) -> dict:
 
 
 def validate(payload: dict, input_dir: Path | None = None) -> dict:
-    if set(payload) != {"graph", "assets"} or not isinstance(payload["assets"], dict):
-        raise ValueError("Expected a frozen LTX clip with inline keys only.")
+    if set(payload) not in ({"graph", "assets"}, {"graph", "assets", "adapter"}) or not isinstance(
+        payload["assets"], dict
+    ):
+        raise ValueError("Expected a frozen LTX clip with inline keys and at most one adapter.")
     graph, keys = payload["graph"], payload["assets"]
     if set(keys) not in (set(), {"88"}, {"88", "90"}):
         raise ValueError("Only first or first and last LTX keys are supported.")
     expected = recipe(len(keys))
+    if "adapter" in payload:
+        asset = payload["adapter"]
+        if not (
+            isinstance(asset, dict)
+            and set(asset) == {"url", "sha256", "bytes"}
+            and type(asset["bytes"]) is int
+            and asset["bytes"] > 0
+            and isinstance(asset["sha256"], str)
+            and worker.SHA256.fullmatch(asset["sha256"])
+            and isinstance(asset["url"], str)
+            and re.fullmatch(
+                r"https://huggingface[.]co/[\w.-]+/[\w.-]+/resolve/[0-9a-f]{40}/[^?#]+[.]safetensors",
+                asset["url"],
+                re.IGNORECASE,
+            )
+        ):
+            raise ValueError("Expected one digest-pinned LTX model from a Hub commit.")
+        try:
+            strength = graph["adapter0"]["inputs"]["strength_model"]
+        except (KeyError, TypeError) as error:
+            raise ValueError("Missing LTX identity adapter.") from error
+        if type(strength) not in (int, float) or not math.isfinite(strength) or strength < 0:
+            raise ValueError("Invalid LTX identity strength.")
+        expected["adapter0"] = {
+            "class_type": "LoraLoaderModelOnly",
+            "inputs": {
+                "model": ["model", 0],
+                "lora_name": "conceptstudio/" + asset["sha256"] + ".safetensors",
+                "strength_model": strength,
+            },
+        }
+        expected["guider"]["inputs"]["model"] = ["adapter0", 0]
     if not isinstance(graph, dict) or set(graph) != set(expected):
         raise ValueError("Unexpected nodes in the frozen LTX clip.")
 
@@ -239,6 +274,12 @@ def handler(job: dict) -> Iterator[dict]:
         graph = validate(job["input"], root / "input")
         yield {"phase": "staging"}
         link_weights(root, deadline)
+        if "adapter" in job["input"]:
+            asset = job["input"]["adapter"]
+            target = root / "models/loras" / graph["adapter0"]["inputs"]["lora_name"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            worker.fetch(asset, target)
+            worker.verify(target, asset["sha256"], asset["bytes"])
         staged = time.monotonic()
         yield {"phase": "rendering", "bundles": []}
         movie = worker.render(graph, root, deadline=deadline)
