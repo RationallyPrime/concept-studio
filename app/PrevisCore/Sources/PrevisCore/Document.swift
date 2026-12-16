@@ -225,7 +225,12 @@ public enum Joint: String, Codable, CodingKeyRepresentable, Sendable, CaseIterab
 public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var id: ShotID
     public var name: String
-    public var frameCount: Int // on the grid
+    public var frameCount: Int {
+        didSet { authoredFrameCount = nil }
+    }
+
+    /// Keep the director's length across grid conversions until the next duration edit.
+    var authoredFrameCount: Int?
     /// A missing model denotes an H3 shot. The production default only applies at creation.
     public var renderModel: ShotRenderModel?
     public var model: ShotRenderModel {
@@ -233,12 +238,15 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     }
 
     public mutating func setRenderModel(_ choice: ShotRenderModel) {
+        guard choice != model else { return }
+        let authored = authoredFrameCount ?? frameCount
         renderModel = choice == .h3 ? nil : choice
-        // A model switch is not a trim. If rounding down would discard an authored
-        // guide or edit point, choose the next legal end on the same 24 fps clock.
-        let snapped = choice.snap(frameCount)
-        let clipsMark = guideFrames.contains { $0 >= snapped - 1 } || (editFrameCount ?? 0) >= snapped
-        resize(frames: snapped < frameCount && clipsMark ? snapped + choice.step : snapped)
+        // A guide needs a frame after it, and a trim must end before the take.
+        // Either can also have been added while using the other model.
+        let minimum = max((guideFrames.max() ?? 0) + 2, (editFrameCount ?? 0) + 1)
+        let snapped = choice.snap(max(authored, minimum))
+        resize(frames: snapped < minimum ? snapped + choice.step : snapped)
+        authoredFrameCount = frameCount == authored ? nil : authored
     }
 
     public mutating func resize(frames: Int) {
