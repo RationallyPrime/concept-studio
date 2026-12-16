@@ -119,14 +119,37 @@ def test_frozen_clip_twice_with_sound_and_one_verified_receipt(ltx, job, monkeyp
         assert "stats" in events[-1] and not roots[-1].exists()
     assert roots[0] != roots[1]
 
+    receipt = events[-2]["files"]
+    for frames in range(9, 258, 8):
+        size["length"] = graph["audio"]["inputs"]["frames_number"] = frames
+        streams[0]["nb_frames"] = str(frames)
+        native = (round(frames / 24 * 25) * 4 - 3) / 100
+        for seconds in (native, native + 1024 / 44100):
+            streams[1]["duration"] = str(seconds)
+            assert "warning" not in list(ltx.handler(job))[-2]
+
+    def check_delivery():
+        delivered = list(ltx.handler(job))
+        assert b"".join(base64.b64decode(e["data"]) for e in delivered[2:-2]) == movie
+        assert delivered[-2]["files"] == receipt
+        assert delivered[-2]["warning"]
+        assert not roots[-1].exists()
+
     streams[0]["nb_frames"] = "120"
-    with pytest.raises(ValueError, match="picture and sound"):
-        list(ltx.handler(job))
-    streams[0]["nb_frames"] = "121"
+    check_delivery()
+    streams[0]["nb_frames"] = "257"
+    streams[1]["duration"] = "0.1"
+    check_delivery()
     streams.pop()
-    with pytest.raises(ValueError, match="picture and sound"):
-        list(ltx.handler(job))
-    assert not roots[-1].exists()
+    check_delivery()
+
+    def failed_probe(*args, **kwargs):
+        raise OSError("ffprobe unavailable")
+
+    monkeypatch.setattr(ltx.subprocess, "run", failed_probe)
+    check_delivery()
+    with pytest.raises(ValueError, match="filename"):
+        ltx.check_movie(roots[-1].resolve() / "output" / "other.mp4", roots[-1], graph, 0)
 
 
 @pytest.mark.parametrize(

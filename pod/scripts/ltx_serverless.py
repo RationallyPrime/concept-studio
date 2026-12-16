@@ -151,11 +151,25 @@ def link_weights(root: Path, deadline: float) -> None:
         target.symlink_to(source)
 
 
-def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> None:
+def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> str | None:
     prefix = graph["71"]["inputs"]["filename_prefix"]
     relative = movie.relative_to((root / "output").resolve()).as_posix()
     if not re.fullmatch(re.escape(prefix) + r"_\d+_?\.mp4", relative):
         raise ValueError("Unexpected LTX take filename.")
+    try:
+        return probe_movie(movie, graph["video"]["inputs"], deadline)
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        ZeroDivisionError,
+    ):
+        return "Could not verify the LTX movie. Check the picture and sound before using this take."
+
+
+def probe_movie(movie: Path, size: dict, deadline: float) -> str | None:
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(movie)],
         capture_output=True,
@@ -165,8 +179,10 @@ def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> None:
     streams = json.loads(result.stdout)["streams"]
     videos = [s for s in streams if s["codec_type"] == "video"]
     audio = [s for s in streams if s["codec_type"] == "audio"]
-    size = graph["video"]["inputs"]
-    # LTX audio can end on the last image timestamp, one frame before the video end.
+    # Comfy LTX AudioVAE rounds to 25 latents/s and drops three causal 10 ms hops.
+    # Accept that end through the picture end, allowing a frame for muxer padding.
+    picture = Fraction(size["length"], 24)
+    native = Fraction(round(picture * 25) * 4 - 3, 100)
     if (
         len(videos) != 1
         or len(audio) != 1
@@ -174,9 +190,10 @@ def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> None:
         or Fraction(videos[0]["avg_frame_rate"]) != 24
         or videos[0]["width"] != size["width"] * 2
         or videos[0]["height"] != size["height"] * 2
-        or abs(Fraction(audio[0]["duration"]) * 24 - size["length"]) > 1
+        or not native <= Fraction(audio[0]["duration"]) <= picture + Fraction(1, 24)
     ):
-        raise ValueError("The returned LTX movie does not match the frozen picture and sound.")
+        return "The LTX picture or sound differs from the requested take. Review before use."
+    return None
 
 
 def handler(job: dict) -> Iterator[dict]:
@@ -190,9 +207,12 @@ def handler(job: dict) -> Iterator[dict]:
         staged = time.monotonic()
         yield {"phase": "rendering", "bundles": []}
         movie = worker.render(graph, root, deadline=deadline)
-        check_movie(movie, root, graph, deadline)
+        warning = check_movie(movie, root, graph, deadline)
         rendered = time.monotonic()
-        yield from worker.stream(movie)
+        for event in worker.stream(movie):
+            if warning and "files" in event:
+                event["warning"] = warning
+            yield event
         yield {
             "stats": {
                 "stage_s": staged - start,

@@ -310,6 +310,9 @@ missing weight. Set `RENDER_TIMEOUT_SECONDS` for the job and, if supplied,
 `RENDER_REVISION` must match the inventory. The image runs `--check` without
 a GPU to verify the recipe and pins. Before streaming, ffprobe checks the
 output canvas, frame count, rate and audio against the submitted graph.
+After the filename and output directory are verified, a probe failure or
+mismatch adds a `warning` beside `files` on the receipt. The movie and its
+digest still reach the client. Never resubmit a paid take to clear a warning.
 
 Run the offline worker checks from the repository root with the pod agent environment.
 
