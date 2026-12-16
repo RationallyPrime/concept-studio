@@ -1,6 +1,7 @@
 # Modified for the ConceptStudio import. See H3FORGE-IMPORT.md.
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -1132,6 +1133,13 @@ class H3ForgeRenoiseWindow:
                 ),
             },
             "optional": {
+                "mask_sha256": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "tooltip": "Verify the approved 8-bit mask frames before repair.",
+                    },
+                ),
                 "mask": (
                     "MASK",
                     {
@@ -1204,11 +1212,26 @@ class H3ForgeRenoiseWindow:
         renoise_audio=False,
         inpainted_frames=None,
         inpainted_frame_idx=0,
+        mask_sha256="",
     ):
         import comfy.nested_tensor
         from comfy_extras.nodes_minimax_h3 import _encode_ref_audio, temporal_shape
 
         source_frames, height, width = images.shape[0], images.shape[1], images.shape[2]
+        if mask_sha256:
+            # Static masks can broadcast and resize. An approved sequence must never do either.
+            if mask is None or tuple(mask.shape) != (frame_end - frame_start + 1, height, width):
+                raise ValueError(
+                    "Expected one approved mask at source dimensions for every repair frame"
+                )
+            digest = hashlib.sha256()
+            for frame in mask.cpu():
+                pixels = (frame * 255).round().byte()
+                if not torch.equal(frame, pixels.float() / 255):
+                    raise ValueError("The loader changed the approved mask weights")
+                digest.update(pixels.contiguous().numpy())
+            if digest.hexdigest() != mask_sha256:
+                raise ValueError("The decoded mask does not match the approved repair frames")
         if height % CANVAS_MULTIPLE or width % CANVAS_MULTIPLE:
             raise ValueError(
                 f"{LOG} frames are {width}x{height}; H3 needs sides that are multiples of 32 "

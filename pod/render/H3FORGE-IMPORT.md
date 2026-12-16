@@ -11,6 +11,12 @@ node for long takes, and the native RefPack compiler. The renderer no longer
 registers standalone guidance, timeline planning or separate asset routing nodes.
 [Upstream tree](https://github.com/RationallyPrime/ComfyUI-H3Forge/tree/3179e04db82924b527e4e2cbc836c63825a3f0c7)
 
+For moving repairs, the imported window node accepts an optional
+`mask_sha256`. With this input the decoded masks must match the approved
+8-bit frames, in order and at the source dimensions. The app checks that
+the worker supports this input before sending the repair. Ordinary
+rectangles and unmasked repairs keep the existing node behaviour.
+
 ## Public import
 
 - Retained the CPU behavior tests, shared helpers and masked-interval API workflow

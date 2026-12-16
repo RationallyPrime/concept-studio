@@ -254,3 +254,35 @@ def test_example_graph_wires_every_renoise_input(monkeypatch):
         spec = cls.INPUT_TYPES()
         assert set(spec["required"]) <= set(node["inputs"])
         assert set(node["inputs"]) <= set(spec["required"]) | set(spec.get("optional", {}))
+
+
+def test_approved_mask_keeps_each_frame_and_never_broadcasts(monkeypatch):
+    import hashlib
+
+    nodes = _import_nodes(monkeypatch)
+    images = torch.zeros(175, 64, 96, 3)
+    pixels = torch.zeros(12, 64, 96, dtype=torch.uint8)
+    for i, frame in enumerate(pixels):
+        x = 4 + i * 3
+        y = 36 if i == 6 else 16
+        frame[y : y + 12, x : x + 8] = 255
+        frame[y : y + 12, x] = 97
+        if i in (4, 5):
+            frame[y : y + 6] = 0
+    mask = pixels.float() / 255
+    digest = hashlib.sha256(pixels.numpy()).hexdigest()
+
+    def prepare(batch):
+        return nodes.H3ForgeRenoiseWindow().plan(
+            images, FakeVAE(), 95, 106, 1.0, 0, 17, True, 0, 0, mask=batch, mask_sha256=digest
+        )
+
+    _, plan, _, _, length, _ = prepare(mask)
+    out, blend = nodes.H3ForgeRenoiseStitch().stitch(plan, torch.ones(length, 64, 96, 3))
+    expected = torch.zeros_like(blend)
+    expected[95:107] = mask
+    assert torch.equal(out[..., 0], expected)
+    assert torch.equal(out[expected == 0], images[expected == 0])
+    for invalid in (None, mask[:1], mask[:, :, :-1], mask.flip(0), mask * 0.9961):
+        with pytest.raises(ValueError, match="approved"):
+            prepare(invalid)
