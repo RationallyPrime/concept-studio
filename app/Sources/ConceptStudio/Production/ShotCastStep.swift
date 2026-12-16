@@ -32,6 +32,9 @@ struct ShotCastStep: View {
             if let usageReport {
                 Divider()
                 ShotCastReferenceUsageSummary(report: usageReport)
+                if let check = ShotWordingCheck(shot: plan.shotText(for: shot), report: usageReport) {
+                    ShotWordingCheckView(input: check, session: session).id(check)
+                }
             }
             Divider()
             let unbound = project.assets.filter { asset in !plan.routes.contains { $0.slug == asset.slug } }
