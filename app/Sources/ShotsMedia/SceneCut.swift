@@ -36,6 +36,8 @@ public struct SceneCut: Sendable {
         public let frameCount: Int
         public let inFrame: Int
         public let outFrameExclusive: Int
+        /// When each frame of the whole take starts, then when the last one ends. Empty when the movie wasn't measured.
+        public var frameTimes: [CMTime] = []
         /// Length on the sequence frame grid. A coarse source clock can put a cut between two output frames.
         public fileprivate(set) var duration: CMTime
         public fileprivate(set) var offset = CMTime.zero
@@ -97,12 +99,17 @@ public struct SceneCut: Sendable {
         self.placements = placements.map { placement in
             var entry = placement
             entry.offset = cursor
-            let frames = max(1, (entry.range.duration.seconds / grid.seconds).rounded())
+            let frames = Self.editFrames(entry.range.duration, grid: grid)
             entry.duration = CMTimeMultiplyByFloat64(grid, multiplier: frames)
             cursor = CMTimeAdd(cursor, entry.duration)
             return entry
         }
         duration = cursor
+    }
+
+    /// Each placement is rounded to whole edit frames on its own.
+    static func editFrames(_ duration: CMTime, grid: CMTime) -> Double {
+        max(1, (duration.seconds / grid.seconds).rounded())
     }
 }
 
