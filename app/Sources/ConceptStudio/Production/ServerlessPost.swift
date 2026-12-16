@@ -116,14 +116,15 @@ extension TakeRecord {
         repair != nil || finish != nil || isRefinement
     }
 
-    var serverlessVariant: H3VideoVariant {
+    var serverlessVariant: ServerlessRenderRoute {
         get throws {
-            guard request.renderModel != .ltx25 else {
-                throw StudioError.message("Serverless uses H3. Use a pod with LTX-2.5 weights for this take.")
+            if request.renderModel == .ltx25 {
+                guard !isServerlessPost else { throw StudioError.message("Use a pod to finish an LTX-2.5 take.") }
+                return .ltx25
             }
             // The repair graph binds the bundled image-to-video transformer. Finishes need only its shared toolkit.
             if isServerlessPost, !isRefinement { return .fl2va }
-            return try H3VideoVariant(graph: request.graph)
+            return try .h3(H3VideoVariant(graph: request.graph))
         }
     }
 

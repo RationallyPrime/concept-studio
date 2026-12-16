@@ -142,7 +142,7 @@ extension RunPodServerlessTests {
                 .init(node: "35", input: "shots_json"): .string(#"[{"text":"A train arrives.","seconds":5}]"#),
             ]
         )
-        let route = try H3VideoVariant(graph: nodes)
+        let route = try ServerlessRenderRoute.h3(H3VideoVariant(graph: nodes))
         #expect(route == .fl2va)
         let endpoint = RunPodServerless.Endpoint(
             endpointID: "ep-c2",
@@ -214,7 +214,7 @@ extension RunPodServerlessTests {
     }
 
     /// The movie worker streams raw chunks. The builder uses deflate for RefPack files.
-    private func movieStream(_ data: Data, corrupt: Bool = false, missing: Bool = false) -> [JSONValue] {
+    func movieStream(_ data: Data, corrupt: Bool = false, missing: Bool = false) -> [JSONValue] {
         let chunk = 256
         let count = (data.count + chunk - 1) / chunk
         var items: [JSONValue] = []

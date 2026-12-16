@@ -117,14 +117,15 @@ struct ShotPage: View {
                         .disabled(job.remoteID == nil)
                     } else {
                         Spacer()
-                        if shot.model == .h3 {
+                        if let serverlessIssue {
+                            Text(serverlessIssue).font(.caption).foregroundStyle(.secondary)
+                        } else if shot.model == .h3 {
                             setupSummary
                         }
                         Button("Render on RunPod Serverless…") { showingServerless = true }
-                            .disabled(shot.model == .ltx25 || !canRender || session.busy)
+                            .disabled(serverlessIssue != nil || !canRender || session.busy)
                             .help(
-                                shot.model == .ltx25 ? "Serverless uses H3. Use a pod with the LTX-2.5 weights." :
-                                    renderBlockedReason
+                                serverlessIssue ?? renderBlockedReason
                                     ?? "Paid RunPod Serverless render. Reviews cost, Hugging Face permissions, "
                                     + "and any RefPack upload before submitting."
                             )
@@ -138,6 +139,7 @@ struct ShotPage: View {
                 session: session,
                 project: project,
                 draft: draft,
+                model: shot.model,
                 renderRepos: $renderRepos,
                 longTake: draft?.recipe(for: shot) == .longTake,
                 onCancel: { showingServerless = false },
@@ -182,7 +184,7 @@ struct ShotPage: View {
     }
 
     @ViewBuilder private var setupSummary: some View {
-        let route = H3VideoVariant(hasRefPack: draft?.routes.contains { $0.method == .refpack } == true)
+        let route = ServerlessRenderRoute(model: shot.model, plan: draft)
         let publish = FilmSetup.needsPublisher(
             localPacks: route == .ref2va && !project.refPacksPendingPublication(for: draft?.routes ?? []).isEmpty,
             repositories: renderRepos
@@ -502,7 +504,7 @@ extension ShotPage {
                 let access: StudioSession.HubRenderAccess?
                 if let serverlessToken {
                     try session.requireServerlessAccount(account)
-                    let variant = H3VideoVariant(hasRefPack: draft.routes.contains { $0.method == .refpack })
+                    let variant = ServerlessRenderRoute(model: shot.model, plan: draft)
                     access = try await session.preflightHubRender(
                         for: variant,
                         hasPendingRefPacks: !project.refPacksPendingPublication(for: draft.routes).isEmpty,
@@ -566,6 +568,14 @@ extension ShotPage {
 }
 
 private extension ShotPage {
+    var serverlessIssue: String? {
+        guard shot.model == .ltx25 else { return nil }
+        if let draft, draft.ltxKeyframeMode != .none || draft.routes.contains(where: { $0.method != .textOnly }) {
+            return ServerlessRenderRoute.textOnly
+        }
+        return ServerlessRenderRoute.ltxImage == nil ? ServerlessRenderRoute.unavailable : nil
+    }
+
     var canRender: Bool {
         renderBlockedReason == nil
     }
