@@ -1,4 +1,5 @@
 import ConceptCore
+import PrevisCore
 import SwiftUI
 
 struct ShotControlEditor: View {
@@ -47,8 +48,9 @@ struct ShotControlEditor: View {
             Text(label).font(.callout.weight(.semibold))
             Picker(label, selection: string) {
                 let current = string.wrappedValue
-                let options = field.options ?? []
-                if !options.contains(current) { Text(current).tag(current) }
+                let sage = field.address == H3CockpitGraph.sageMode
+                let options = sage ? H3CockpitGraph.stockSageModes : field.options ?? []
+                if !options.contains(current) { Text(current).tag(current).disabled(sage) }
                 ForEach(options, id: \.self) { Text(field.optionTitle($0)).tag($0) }
             }.labelsHidden()
         default:
@@ -68,7 +70,13 @@ struct ShotControlEditor: View {
 
     private func save(_ value: JSONValue) {
         if let branch = H3CockpitGraph.Branch(rawValue: field.id) {
-            if value.boolValue == true { plan.branches.insert(branch) } else { plan.branches.remove(branch) }
+            if value.boolValue == true {
+                if branch == .sparseAttention { plan.branches.remove(.flexAttention) }
+                if branch == .flexAttention { plan.branches.remove(.sparseAttention) }
+                plan.branches.insert(branch)
+            } else {
+                plan.branches.remove(branch)
+            }
         } else if let address = field.address {
             if let number = value.doubleValue,
                !number.isFinite || field.minimum.map({ number < $0 }) == true || field.maximum
@@ -82,7 +90,7 @@ struct ShotControlEditor: View {
 
 /// Shot-facing fields for the editor and the frozen take. Rendering keeps the complete graph.
 enum ShotFieldSection {
-    case basic, production, direction, guidance, speed, speedModifiers, references, blocking, receipt, hidden
+    case basic, production, direction, guidance, attention, speed, speedModifiers, references, blocking, receipt, hidden
 
     static let fetaWeight = "300.feta_weight_per_frame"
     static let nagStrength = "300.nag_scale"
@@ -100,12 +108,16 @@ enum ShotFieldSection {
              "49.preset.sigmas": self = .speedModifiers
         case "102.strength", "102.start_percent", "102.end_percent", "71.anchor_offset",
              "71.color_match", "71.color_match_strength": self = .blocking
+        case "sparseAttention", "flexAttention", "sageAttention", "int8Backend",
+             "41.weight_dtype", "300.sparse_attention": self = .attention
+        case _ where id.hasPrefix("300.sol_"): self = .attention
         case "49.preset.lora", "192.labels", "140.latent_upscale.model", "140.pixel_upscale.dit",
              "140.pixel_upscale.vae", "140.interpolation.model", "111.model":
             self = .hidden
         default:
             switch id.prefix(while: { $0 != "." }) {
-            case "27", "41", "50", "52", "87", "101", "127", "155", "190", "191", "206", "215:205", "300", "301":
+            case "52", "206", "215:205": self = .attention
+            case "27", "41", "50", "87", "101", "127", "155", "190", "191", "300", "301":
                 self = .hidden
             default: self = id.hasSuffix(".crf") ? .hidden : .receipt
             }
@@ -160,5 +172,74 @@ struct ShotSpeedSettings: View {
                 .padding()
                 .frame(width: 350)
             }
+    }
+}
+
+extension ShotSetupStep {
+    var nagSwitch: some View {
+        HStack(spacing: 1) {
+            Text("Negative Guidance").font(.callout.weight(.semibold)).fixedSize()
+            ShotInfo(ShotStepHelp.negative)
+            branchSwitch(.nag, title: "NAG")
+        }
+    }
+
+    var nagStrength: some View {
+        HStack(spacing: 2) {
+            Text("Strength").font(.caption2).fixedSize()
+            weightField("Strength", id: ShotFieldSection.nagStrength).frame(width: 30)
+        }
+        .disabled(!plan.branches.contains(.nag) || store.isReadOnly)
+    }
+
+    private func branchSwitch(_ branch: H3CockpitGraph.Branch, title: String) -> some View {
+        Toggle(title, isOn: Binding(get: { plan.branches.contains(branch) }, set: { enabled in
+            if enabled { plan.branches.insert(branch) } else { plan.branches.remove(branch) }
+        }))
+        .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(InstantPrint.developer)
+        .disabled(store.isReadOnly)
+    }
+
+    @ViewBuilder private func weightField(_ title: String, id: String) -> some View {
+        if let field = ShotPlan.catalog?.fields.first(where: { $0.id == id }),
+           let graph = ShotAdvancedControls.graph {
+            ShotControlEditor(plan: $plan, graph: graph, field: field, title: title, inline: true)
+        }
+    }
+
+    @ViewBuilder var advancedGeneration: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 3) {
+                Text("Seed").font(.callout.weight(.semibold))
+                ShotInfo(ShotStepHelp.seed)
+            }
+            TextField("Random", text: Binding(get: { plan.fixedSeed.map(String.init) ?? "" }, set: { text in
+                if text.isEmpty {
+                    plan.fixedSeed = nil
+                } else if let value = Int(text), value >= 0 {
+                    plan.fixedSeed = value
+                }
+            }))
+            .accessibilityLabel("Seed")
+        }
+        HStack(spacing: 4) {
+            Text("FETA").font(.callout.weight(.semibold)).fixedSize()
+            ShotInfo(ShotStepHelp.feta)
+            branchSwitch(.feta, title: "FETA")
+            Spacer()
+            weightField("FETA weight", id: ShotFieldSection.fetaWeight).frame(width: 54)
+                .disabled(!plan.branches.contains(.feta))
+        }
+        .disabled(shot.model == .ltx25)
+        DisclosureGroup("Attention and precision") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(
+                    "Turn Sol and Flex off for dense attention. Check the H3 worker supports your settings."
+                )
+                .font(.caption).foregroundStyle(.secondary)
+                ShotAdvancedControls(section: .attention, plan: $plan)
+            }
+        }
+        .disabled(shot.model == .ltx25)
     }
 }

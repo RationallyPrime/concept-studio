@@ -208,13 +208,23 @@ extension ComputeJobRequest {
 }
 
 extension H3CockpitGraph {
+    // KJNodes also advertises Sage 2 kernels, but our worker installs only SageAttention3.
+    static let sageMode = H3CockpitFieldAddress(node: "215:205", input: "sage_attention")
+    static let stockSageModes = ["disabled", "sageattn3", "sageattn3_per_block_mean"]
+
     /// The bundled choices describe the standard render image, shared by rentals and the queue.
     static func checkStockSampling(in graph: JSONObject) throws {
         guard graph[ShotPlan.sampler.node] != nil else { return }
-        try checkStockSampling { value(at: $0, in: graph) }
+        try checkStockSampling(sage: graph[sageMode.node] != nil) { value(at: $0, in: graph) }
     }
 
-    static func checkStockSampling(_ read: (H3CockpitFieldAddress) -> JSONValue?) throws {
+    static func checkStockSampling(sage: Bool, _ read: (H3CockpitFieldAddress) -> JSONValue?) throws {
+        if sage, let mode = read(sageMode)?.stringValue, !stockSageModes.contains(mode) {
+            throw StudioError.message(
+                "The standard H3 worker cannot run Sage mode “\(mode)”. "
+                    + "Choose SageAttention3 under Advanced → Attention and precision or turn off Patch Sage Attention."
+            )
+        }
         guard let catalog = ShotPlan.catalog else {
             throw StudioError.message("The Cockpit field catalog is missing from the app bundle.")
         }
