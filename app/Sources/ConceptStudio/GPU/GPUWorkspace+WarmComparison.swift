@@ -73,14 +73,16 @@ extension GPUWorkspace {
     }
 
     func warmComparisons(for row: SampleGrid.Row) -> [GeneratedComparison] {
-        guard let runID = sampleGrid?.runID ?? monitoredRunID, let checkpoint = row.checkpoint else { return [] }
-        return generations.filter { $0.sourceRunID == runID && $0.checkpoint == checkpoint }.reversed()
+        guard let origin = sampleGridSource, currentSampleSource == origin,
+              let checkpoint = row.checkpoint else { return [] }
+        return generations.filter { $0.sourceRunID == origin.runID && $0.checkpoint == checkpoint }.reversed()
     }
 
     func activeWarmComparison(for row: SampleGrid.Row) -> GeneratedComparison? {
         guard let current = generation, current.state != .saved,
-              let runID = sampleGrid?.runID ?? monitoredRunID, let checkpoint = row.checkpoint,
-              current.sourceRunID == runID, current.checkpoint == checkpoint else { return nil }
+              let origin = sampleGridSource, currentSampleSource == origin,
+              let checkpoint = row.checkpoint,
+              current.sourceRunID == origin.runID, current.checkpoint == checkpoint else { return nil }
         return current
     }
 

@@ -224,8 +224,8 @@ private struct WarmCheckpointComparisonView: View {
                 }
                 .padding(.top, 6)
             }
-            .onChange(of: row.checkpoint, initial: true) { _, _ in
-                seedDefaults(from: status)
+            .onChange(of: status, initial: true) { _, updated in
+                seedDefaults(from: updated)
             }
         }
         .padding(10)
