@@ -168,11 +168,8 @@ struct DirectorNoteSheet: View {
 
     private func frame(_ source: DirectorNote.Source, at index: Int) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            PhotoView(
-                url: source.url,
-                time: CMTime(seconds: source.media.presentationTimes[index], preferredTimescale: 600)
-            )
-            .frame(maxWidth: .infinity).frame(height: 140).background(.black)
+            PhotoView(url: source.url, time: source.media.time(ofSourceFrame: index))
+                .frame(maxWidth: .infinity).frame(height: 140).background(.black)
             Text(source.title).font(.caption.bold()).lineLimit(2).help(source.title)
             Text("Frame \(index)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
@@ -268,7 +265,7 @@ struct DirectorNoteSheet: View {
 
     @ViewBuilder private func area(_ action: DirectorNote.Action, source: DirectorNote.Source) -> some View {
         if let region = action.region(in: source.media) {
-            PhotoView(url: source.url, time: TakeReviewTiming.shotTime(first))
+            PhotoView(url: source.url, time: source.media.time(ofSourceFrame: first))
                 .frame(maxWidth: .infinity).frame(height: 150).background(.black)
                 .overlay { RepairRegionOutline(region: region) }
             Text("Suggested area \(region.x), \(region.y) · \(region.width) × \(region.height) px. "

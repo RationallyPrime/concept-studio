@@ -85,6 +85,8 @@ The app already has [region, span and dialogue repairs](app/Sources/ConceptStudi
 
 **F61 · One note at a time.** KRA-1603. When a note asks for a repair and a pause, the pause now waits with the repair. Once the repair is delivered, the note shows it beside the current take and [**Use this repair**](app/Sources/ConceptStudio/Production/DirectorRepairChoice.swift) puts it in the cut with the same trims. The pause is then worked out again on the repaired take. Each step can be undone, newest first. An unfinished, damaged or outdated repair is refused, and so is one checked while the edit changed. [Fixtures](app/Tests/ConceptStudioTests/DirectorRepairChoiceTests.swift) cover the chain. Still to do: the same chain with a live model and a delivered repair (X07).
 
+**The frame you marked.** Some movies store frame times rounded to a millisecond. On one of those the director’s note sent the model the frame before the marked one, for 13 of 20 frames tested. The note, its previews and the repair comparison [now read each frame at the movie’s own time](app/Sources/ConceptStudio/Production/TakeReviewClock.swift). Proved on a fixture whose frames can be told apart.
+
 **Screening test** · Approve the pause alone. Hear the extra beat. Compare the two cuts in sync, confirm the picture outside the change survives and return to the original take in one move.
 
 ### 04 · There Is Only One Ball
