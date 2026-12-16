@@ -80,17 +80,6 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
     let variant: HubAdapterVariant
     let trigger: String
 
-    init(id: UUID, source: HubArtifactOrigin, variant: HubAdapterVariant, trigger: String) {
-        self.id = id
-        self.source = source
-        self.variant = variant
-        self.trigger = trigger
-    }
-
-    init(id: UUID, source: HubArtifactOrigin, variant: H3VideoVariant, trigger: String) {
-        self.init(id: id, source: source, variant: HubAdapterVariant(h3Variant: variant), trigger: trigger)
-    }
-
     var name: String {
         (source.path as NSString).lastPathComponent
     }
