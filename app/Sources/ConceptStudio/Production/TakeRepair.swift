@@ -74,7 +74,7 @@ struct TakeRepair: Codable {
             && media.height == sourceMedia.height && media.audioTracks == sourceMedia.audioTracks
     }
 
-    private static func onShotGrid(_ media: TakeMedia) -> Bool {
+    static func onShotGrid(_ media: TakeMedia) -> Bool {
         media.startSeconds == 0 && media.width > 0 && media.height > 0 &&
             media.matchesClock(count: media.frameCount, fps: FrameGrid.fps)
     }
