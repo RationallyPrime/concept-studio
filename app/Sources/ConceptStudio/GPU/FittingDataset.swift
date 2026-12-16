@@ -103,7 +103,7 @@ struct FittingDataset: Sendable {
 
     private static func location(in project: URL, name: String) throws -> URL {
         guard let url = ReferenceAssetCatalog.safeRelativeURL(".conceptstudio/fittings/\(name)", base: project)
-        else { throw StudioError.message("Restore the fitting pictures in this project.") }
+        else { throw StudioError.message("Restore the paired pictures in this project.") }
         return url
     }
 
@@ -123,11 +123,11 @@ struct FittingDataset: Sendable {
 
     static func load(in project: URL, digest: String) throws -> Self {
         guard digest.count == 64, digest.allSatisfy(\.isHexDigit) else {
-            throw StudioError.message("Choose a saved fitting set in this project.")
+            throw StudioError.message("Choose a saved paired set in this project.")
         }
         let set = try Self(reading: location(in: project, name: digest))
         guard set.digest == digest else {
-            throw StudioError.message("The fitting pictures or captions changed. Review and save a new set.")
+            throw StudioError.message("The paired pictures or captions changed. Review and save a new set.")
         }
         return set
     }
@@ -138,12 +138,12 @@ struct FittingDataset: Sendable {
         func input(_ path: String) throws -> LocalTrainingDataset.File {
             guard !path.contains("~"), let url = ReferenceAssetCatalog.safeRelativeURL(path, base: folder),
                   let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
-                throw StudioError.message("Restore the missing or unsafe fitting file \(path).")
+                throw StudioError.message("Restore the missing or unsafe paired file \(path).")
             }
             bytes += Int64(size)
             guard size <= LocalTrainingDataset.maximumFileBytes,
                   bytes <= LocalTrainingDataset.maximumDatasetBytes else {
-                throw StudioError.message("A fitting upload allows 2 GiB per file and 20 GiB in total.")
+                throw StudioError.message("A paired upload allows 2 GiB per file and 20 GiB in total.")
             }
             // The upload API is flat. Only the writer's generated basenames cross it.
             let file = try LocalTrainingDataset.File(
@@ -195,7 +195,7 @@ struct FittingDataset: Sendable {
                 let url = folder.appendingPathComponent(file.name)
                 try FileManager.default.copyItem(at: file.url, to: url)
                 guard try RunArtifacts.sha256(of: url) == file.sha256 else {
-                    throw StudioError.message("The fitting set changed during capture. Review the pictures again.")
+                    throw StudioError.message("The paired set changed during capture. Review the pictures again.")
                 }
                 return LocalTrainingDataset.File(name: file.name, url: url, size: file.size, sha256: file.sha256)
             }
@@ -229,11 +229,11 @@ extension GPUWorkspace {
     var fittingTrainingIssue: String? {
         guard fittingDigest != nil else { return nil }
         guard !demoMode, projectFolder != nil, isH3Training else {
-            return "Select MiniMax H3 in a training project to use the fitting set."
+            return "Select MiniMax H3 in a training project to use the paired set."
         }
         guard batchSize == 1, !usesRegularization, !usesRepa, effectiveAugmentation == .none,
               nativeRecipe == nil, initialCheckpoint == nil else {
-            return "Fittings require batch size 1 with no augmentation, regularization, REPA or starting recipe."
+            return "Paired examples require batch size 1 with no augmentation, regularization, REPA or starting recipe."
         }
         return nil
     }
@@ -249,11 +249,11 @@ extension GPUWorkspace {
     }
 
     func captureFitting(_ digest: String, triggers: [String]? = nil) async throws -> LocalTrainingDataset {
-        guard let projectFolder else { throw StudioError.message("Open this fitting’s training project.") }
+        guard let projectFolder else { throw StudioError.message("Open the training project with this paired set.") }
         return try await Task.detached {
             let set = try FittingDataset.load(in: projectFolder, digest: digest)
             if let triggers, !set.rows.allSatisfy({ $0.matches(triggers) }) {
-                throw StudioError.message("The triggers changed. Review and save the fitting set again.")
+                throw StudioError.message("The triggers changed. Review and save the paired set again.")
             }
             return try set.capture()
         }.value
@@ -263,7 +263,7 @@ extension GPUWorkspace {
         if let issue = fittingTrainingIssue { throw StudioError.message(issue) }
         let paired = local?.files.contains { $0.name == "pairs.json" } == true
         guard (fittingDigest != nil) == paired, !paired || local?.digest == fittingDigest else {
-            throw StudioError.message("The paired training selection changed. Review the fitting set before starting.")
+            throw StudioError.message("The paired training selection changed. Review the paired set before starting.")
         }
     }
 }
