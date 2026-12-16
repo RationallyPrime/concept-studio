@@ -79,6 +79,8 @@ A [four-step synthetic run](app/docs/APP-STATUS.md#training-and-filmmaking-on-ma
 
 The app already has [region, span and dialogue repairs](app/Sources/ConceptStudio/Production/TakeRepair.swift). Give the language model the chosen take, the previous shot and the edit. Let it point to the hand, find the coat, and check for twelve spare frames before suggesting another render. Show the proposed changes, what stays untouched and the cost before committing.
 
+**F45 · Read the fine print.** KRA-1588. Each proposal now shows its source take, frames, repair box, price basis and [what happens to picture, performance, sound and length](app/Sources/ConceptStudio/Production/RevisionScope.swift). Those lines describe the edit itself, never the model's opinion. If the director asked to keep something an edit changes or cannot promise, the sheet says so. Requests outside hand, coat and pause are listed as not possible. The same lines appear in the repair sheet for spans and dialogue. A changed take or trim stops the repair. [Fixtures](app/Tests/ConceptStudioTests/DirectorNoteTests.swift) compare the promises with the frozen request. Still to do: the twelve paired X07 requests with a live model, and a delivered repair measured against its promises.
+
 **Screening test** · Approve the pause alone. Hear the extra beat. Compare the two cuts in sync, confirm the picture outside the change survives and return to the original take in one move.
 
 ### 04 · There Is Only One Ball
