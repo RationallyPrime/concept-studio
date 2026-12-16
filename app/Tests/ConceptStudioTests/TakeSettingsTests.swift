@@ -129,6 +129,8 @@ struct TakeSettingsTests {
         take.request.routes.append(.init(slug: "old-coat", method: .refpack, buildID: "v1"))
         let sent = try #require(take.inputs.first { $0.slot == ShotFrameEndpoint.first.branch.rawValue })
         try FileManager.default.removeItem(at: root.appendingPathComponent(sent.retainedPath))
+        // The shot has been reframed since. The take's own shape is in its request.
+        try store.perform(.setCanvas(take.shotID, ShotCanvas(width: 1024, height: 576)))
         session.useSettings(of: take, in: scene.id)
         let notice = try #require(session.errorMessage)
         #expect(notice.contains("Both come from \(scene.shots[0].name) as it is now"))
@@ -137,19 +139,48 @@ struct TakeSettingsTests {
         let draft = try #require(store.currentShot)
         let plan = try #require(session.production).plan(sceneID: scene.id, shot: draft, scene: store.currentScene)
         #expect(plan.source(for: .first) == .none && plan.fixedSeed == take.request.seed)
+        #expect(try ShotFrame(shot: draft, plan: plan).resolution() == ShotFrame.resolution(for: take.request))
+        #expect(!notice.contains("Frame: check"))
         #expect(plan.controls[ShotPlan.steps.fieldID] == .int(12))
         #expect(session.compute.jobs.records.isEmpty)
     }
 
     @Test func anActorWhoLeftTheSceneIsReportedInsteadOfBreakingIt() async throws {
         defer { clean() }
-        let take = try await freeze()
+        var take = try await freeze()
+        let setup = try #require(take.setup)
+        var shot = setup.shot
+        shot.notes.characters = [.init(entityID: "ava", appearance: "Wet hair.")]
+        take.setup = TakeSetup(shot: shot, blocking: setup.blocking, plan: setup.plan)
         try store.perform(.deleteEntities(["ava"]))
         session.useSettings(of: take, in: scene.id)
         #expect(session.errorMessage?.contains("no longer in the scene") == true)
         let draft = try #require(store.currentShot)
+        #expect(draft.id != take.shotID && draft.notes.characters.isEmpty)
         #expect(store.currentScene?.blocking.first { $0.id == draft.blockingTakeID }?.tracks.isEmpty == true)
         try store.flush()
         #expect(try ProductionProject.open(at: root).brokenScenes.isEmpty)
+    }
+
+    /// Older takes kept only their request. Named, custom and LTX sizes all come back as they were sent.
+    @Test(arguments: [
+        ["18": ["aspect_ratio": JSONValue.string("16:9"), "megapixels": .double(0.9)]],
+        ["18": ["aspect_ratio": .string("21:9"), "megapixels": .double(0.5)]],
+        ["18": ["aspect_ratio": .string("custom"), "aspect_ratio.width": .int(1120), "aspect_ratio.height": .int(608)]],
+        ["video": ["width": .int(640), "height": .int(352)], "upscale": [:]],
+    ]) func anOlderTakesFrameIsRestoredExactly(_ nodes: [String: [String: JSONValue]]) throws {
+        defer { clean() }
+        let graph = OrderedJSONObject(nodes.map { node, inputs in
+            (node, .object(OrderedJSONObject([
+                ("inputs", .object(OrderedJSONObject(inputs.map { ($0.key, $0.value) }))),
+            ])))
+        })
+        var request = TakeRequest(recipeID: .clip, seed: 1, expectedFrameCount: 22, graph: graph)
+        request.renderModel = nodes["video"] == nil ? .h3 : .ltx25
+        var shot = scene.shots[0], plan = ShotPlan()
+        shot.setRenderModel(request.renderModel ?? .h3)
+        #expect(ShotFrame.restore(from: request, to: &shot, plan: &plan))
+        #expect(shot.canvas.isValid)
+        #expect(try ShotFrame(shot: shot, plan: plan).resolution() == ShotFrame.resolution(for: request))
     }
 }

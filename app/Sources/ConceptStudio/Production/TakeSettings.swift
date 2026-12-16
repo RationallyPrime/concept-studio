@@ -59,6 +59,9 @@ extension ProductionProject {
         draft.plan.routeIfAssigned = nil
         draft.plan.frameHistory = nil
         restoreFrames(from: take, to: &draft)
+        if take.setup == nil, !ShotFrame.restore(from: take.request, to: &draft.shot, plan: &draft.plan) {
+            draft.missing.append("Frame: check its shape and size. This take’s own could not be brought back exactly.")
+        }
         let placed = Set(scene.entities.compactMap(\.referenceAssetSlug) + draft.shot.referenceAssetSlugs)
         draft.shot.referenceAssetSlugs += draft.plan.routes.map(\.slug).filter { !placed.contains($0) }
         draft.rename(id: id, name: name)
@@ -134,6 +137,7 @@ private extension TakeDraft {
             missing.append("Location picture: no longer in the scene.")
         }
         shot.asks.removeAll { !present.contains($0.entityID) }
+        shot.notes.characters.removeAll { !present.contains($0.entityID) }
         for index in shot.dialogue.indices
             where shot.dialogue[index].speakerID.map({ !present.contains($0) }) == true {
             shot.dialogue[index].speakerID = nil
