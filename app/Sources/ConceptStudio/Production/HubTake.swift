@@ -2,11 +2,19 @@ import ConceptCore
 import CryptoKit
 import Foundation
 
+extension ShotPlan {
+    var supportsLTXQueue: Bool {
+        routes.count(where: { $0.method != .textOnly }) <= 1 && routes.allSatisfy {
+            $0.method == .textOnly || ($0.method == .adapter && $0.importedAdapterID != nil)
+        }
+    }
+}
+
 extension TakeRecord {
     /// Rebuild from the frozen facts so a different graph cannot incur a charge on the LTX worker.
     func ltxPayload(in directory: URL) throws -> JSONObject {
         guard request.renderModel == .ltx25, request.recipeID == .clip, !isServerlessPost,
-              request.routes.allSatisfy({ $0.method == .textOnly }),
+              ShotPlan(routes: request.routes).supportsLTXQueue,
               execution.retainLatent != true, request.batchCount == 1, request.seed >= 0,
               !request.reviewedPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let canvas = ShotFrame.resolution(for: request) else {
@@ -26,7 +34,14 @@ extension TakeRecord {
         var graph = H3CockpitGraph.Draft(request.graph)
         var assets = JSONObject()
         let endpoints = ShotFrameEndpoint.allCases.filter { request.branches.contains($0.branch) }
-        let keys = inputs.filter { $0.socket != nil }
+        let keys = inputs.filter { $0.socket != nil && $0.role != "adapter" }
+        let adapters = inputs.filter { $0.role == "adapter" }
+        let routes = request.routes.filter { $0.method == .adapter }
+        guard adapters.count == routes.count else { throw StudioError.message(ServerlessRenderRoute.unsupportedLTX) }
+        if let adapter = adapters.first, let selected = routes.first {
+            try adapter.checkLTXIdentity(selected, in: directory)
+            graph.set("adapter0", "lora_name", .string("conceptstudio/" + adapter.digest + ".safetensors"))
+        }
         guard endpoints.count == keys.count, request.branches.count == keys.count,
               inputs.allSatisfy({ $0.socket != nil || $0.role == "plate" }) else {
             throw StudioError.message(ServerlessRenderRoute.unsupportedLTX)
@@ -42,6 +57,20 @@ extension TakeRecord {
             assets[node] = .object(["sha256": .string(key.digest), "data": .string(data.base64EncodedString())])
         }
         return ["graph": .object(graph.nodes), "assets": .object(assets)]
+    }
+
+    /// Bind the exact imported commit, path and digest. A missing file never starts a publication.
+    mutating func pinLTXIdentity(_ payload: JSONObject, hub: RenderHub) async throws -> JSONObject {
+        guard let adapter = inputs.first(where: { $0.role == "adapter" }) else { return payload }
+        guard let origin = adapter.hubSources?.first, origin.commit.wholeMatch(of: /[a-f0-9]{40}/) != nil else {
+            throw StudioError.message(ServerlessRenderRoute.unsupportedLTX)
+        }
+        let pins = try await hub.resolve([adapter.digest], repositories: [], origins: [origin])
+        guard let pin = pins[adapter.digest] else { throw StudioError.message(ServerlessRenderRoute.unsupportedLTX) }
+        execution.hubFiles = pins
+        var result = payload
+        result["adapter"] = pin.value
+        return result
     }
 
     var requiredRefPackDigests: Set<String> {
@@ -144,6 +173,22 @@ extension TakeRecord {
 }
 
 extension TakeInput {
+    func checkLTXIdentity(_ route: ShotRoute, in directory: URL) throws {
+        guard socket == .init(node: "adapter0", input: "lora_name"), slot == route.slug,
+              strength == route.strength, route.strength.isFinite, route.strength >= 0,
+              let id = route.importedAdapterID, id.uuidString == sourceID, checkpointVerified == true,
+              let sources = hubSources, sources.count == 1, let source = sources.first,
+              source.kind == .model, source.sha256 == digest, source.commit.wholeMatch(of: /[a-f0-9]{40}/) != nil,
+              source.path.lowercased().hasSuffix(".safetensors"),
+              let file = ReferenceAssetPaths.confinedURL(relativePath: retainedPath, in: directory),
+              try RunArtifacts.sha256(of: file) == digest,
+              try HubImportedAdapter.inspectAdapter(
+                  file, metadata: [], sourceRepo: source.repo, sourcePath: source.path
+              ).model == .ltx25 else {
+            throw StudioError.message("Restore the selected LTX-2.5 identity checkpoint from its pinned Hub revision.")
+        }
+    }
+
     func ltxPicture(in directory: URL) throws -> Data {
         guard let url = ReferenceAssetPaths.confinedURL(relativePath: retainedPath, in: directory),
               url.pathExtension.lowercased() == "png",

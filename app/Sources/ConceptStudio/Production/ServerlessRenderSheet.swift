@@ -54,6 +54,8 @@ struct ServerlessRenderSheet: View {
     let draft: ShotPlan?
     var model: ShotRenderModel = .h3
     var keys: LTXKeyReview?
+    var priorTakes: [TakeRecord] = []
+
     private var variant: ServerlessRenderRoute {
         ServerlessRenderRoute(model: model, plan: draft)
     }
@@ -79,6 +81,9 @@ struct ServerlessRenderSheet: View {
         let remaining = session.filmSetup(for: variant).outstanding(for: operation)
         VStack(alignment: .leading, spacing: 14) {
             Text("Render one take on RunPod").font(.title2)
+            if let previous = Self.lastTiming(priorTakes, endpoint: session.gpu.renderEndpoint(variant)) {
+                Text(previous).font(.callout).foregroundStyle(.secondary)
+            }
             if missingKeys { Text("The shot changed. Cancel and review its frames again.") }
             if let keys {
                 let price = ServerlessPost.Price(
@@ -99,6 +104,10 @@ struct ServerlessRenderSheet: View {
                 Text("These pictures and the shot text go directly to your LTX worker. No Hub upload.")
             } else { Text(FilmSetupView.price) }
             if variant == .ltx25 {
+                if let adapter = draft?.routes.first(where: { $0.method == .adapter }) {
+                    Text("Use \(adapter.slug) at \(adapter.strength.formatted()) from its pinned Hub revision. "
+                        + "The worker downloads the checkpoint. No weights are uploaded.")
+                }
                 Text("One LTX-2.5 clip with sound. Rendering stores your Hugging Face read token "
                     + "as a RunPod secret to cache the model.")
             } else {
@@ -206,5 +215,17 @@ struct ServerlessRenderSheet: View {
         }
         let summary = kinds.isEmpty ? size : "\(kinds.joined(separator: " + ")), \(size)"
         return "\(upload.record.name) (\(summary))"
+    }
+}
+
+extension ServerlessRenderSheet {
+    static func lastTiming(_ takes: [TakeRecord], endpoint: RunPodServerless.Endpoint?) -> String? {
+        guard let endpoint,
+              let take = takes.last(where: {
+                  $0.execution.renderEndpoint == endpoint && $0.canReuseSettings && $0.execution.state == .done
+              }),
+              let delay = take.cost.serverlessDelayMS, let work = take.cost.serverlessExecutionMS else { return nil }
+        return "Last take of this shot on this endpoint had \((Double(delay) / 1000).formatted()) s delay "
+            + "and \((Double(work) / 1000).formatted()) s execution. Settings and startup time can vary."
     }
 }

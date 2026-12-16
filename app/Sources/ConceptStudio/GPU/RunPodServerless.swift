@@ -52,6 +52,7 @@ struct RunPodServerless {
         let state: JobState
         let output: JSONValue?
         let error: String?
+        var delayMilliseconds: Int?
         var executionMilliseconds: Int?
 
         var isTerminal: Bool {
@@ -288,6 +289,7 @@ struct RunPodServerless {
             state: state,
             output: root?["output"],
             error: error,
+            delayMilliseconds: root?["delayTime"]?.intValue,
             executionMilliseconds: root?["executionTime"]?.intValue
         )
     }

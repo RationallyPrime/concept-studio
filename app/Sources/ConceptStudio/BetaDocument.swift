@@ -17,14 +17,17 @@ enum BetaDocument: String, Identifiable {
         return url
     }
 
-    static let termsVersion: Int = {
-        guard let source = try? String(contentsOf: terms.url, encoding: .utf8),
+    static let termsVersion = terms.version
+    static let privacyVersion = privacy.version
+
+    private var version: Int {
+        guard let source = try? String(contentsOf: url, encoding: .utf8),
               let match = source.firstMatch(of: /(?m)^\*Version ([0-9]+),/),
               let version = Int(match.1), version > 0 else {
-            preconditionFailure("TERMS.md needs a positive version in its header.")
+            preconditionFailure("\(rawValue) needs a positive version in its header.")
         }
         return version
-    }()
+    }
 }
 
 /// Both entry points open a reader inside the current window, including before acceptance.

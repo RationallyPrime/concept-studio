@@ -38,14 +38,17 @@ extension GPUJourneyView {
                         : "One GPU captions while the others train.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }.formStyle(.columns)
-                if !workspace.hasProvider, !workspace.demoMode {
-                    RunPodAccountPrompt()
-                }
-                gatedTrainingNotice
-                if workspace.gatedModelWithoutHubToken != nil
-                    || session.huggingFace.status.needsSignIn
-                    || session.huggingFace.errorMessage != nil {
-                    HuggingFaceAccountView(session: session)
+                if workspace.rentsCaptionServer {
+                    if !workspace.hasProvider, !workspace.demoMode { RunPodAccountPrompt() }
+                    if session.huggingFace.status.needsSignIn || session.huggingFace.errorMessage != nil {
+                        HuggingFaceAccountView(session: session)
+                    }
+                } else if !workspace.demoMode {
+                    FilmSetupButton(session: session, operation: workspace.trainingOperation, label: "Set up training…")
+                    if let row = workspace.exactModelRow, row.source.gated {
+                        Text("\(row.displayName) requires Hugging Face access on Secure Cloud. "
+                            + "Check access before renting a GPU.").font(.callout).foregroundStyle(.secondary)
+                    }
                 }
                 CloudGPUList(workspace: workspace)
                 Button("Refresh prices and availability") { Task { await workspace.refreshOffers() } }
@@ -124,30 +127,6 @@ extension GPUJourneyView {
             if !workspace.keptPods.isEmpty {
                 Divider()
                 keptComputers
-            }
-        }
-    }
-
-    @ViewBuilder private var gatedTrainingNotice: some View {
-        if !workspace.rentsCaptionServer, !workspace.demoMode, let gated = workspace.exactModelRow, gated.source.gated {
-            VStack(alignment: .leading, spacing: 6) {
-                if workspace.gatedModelWithoutHubToken != nil {
-                    Text("\(gated.displayName) (\(gated.modelRef)) is a gated model. To train it, sign in with "
-                        + "Hugging Face below and accept its licence on the model’s Hugging Face page with the same "
-                        + "account. Models that are not gated train without a Hugging Face account.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("\(gated.displayName) (\(gated.modelRef)) is a gated model. Before renting a cloud GPU, "
-                        + "make sure your connected Hugging Face account has accepted its licence on the model page, "
-                        + "or choose an ungated model.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let url = gated.huggingFaceURL {
-                    Link("Open \(gated.displayName) on Hugging Face", destination: url)
-                        .foregroundStyle(StudioStyle.accent)
-                }
             }
         }
     }

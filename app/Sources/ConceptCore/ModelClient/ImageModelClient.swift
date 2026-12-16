@@ -33,6 +33,14 @@ public struct PictureRecipe: Sendable, Codable, Equatable {
             case .wide: (2048, 1152)
             }
         }
+
+        /// The shape that loses least when it is cropped to `aspect` (width over height).
+        public static func nearest(to aspect: Double) -> Self {
+            func distance(_ shape: Self) -> Double {
+                abs(log(Double(shape.pixels.width) / Double(shape.pixels.height) / aspect))
+            }
+            return allCases.min { distance($0) < distance($1) } ?? .wide
+        }
     }
 
     public enum Quality: String, Codable, CaseIterable, Sendable {
@@ -109,12 +117,25 @@ public struct PictureReceipt: Codable, Sendable {
     public let usage: [String: Int]
     public let estimatedUSD: Double?
     public let created: Date
+    /// The rehearsal frame the picture was made from, when it was made from one.
+    public var staging: Staging?
+
+    public struct Staging: Codable, Sendable, Equatable {
+        /// The shot's last frame rather than its first.
+        public let last: Bool
+        public let digest: String
+
+        public init(last: Bool, digest: String) {
+            self.last = last
+            self.digest = digest
+        }
+    }
 }
 
 public struct GeneratedPicture: Sendable, Identifiable {
     public let id = UUID()
     public let png: Data
-    public let receipt: PictureReceipt
+    public var receipt: PictureReceipt
 }
 
 public struct ImageModelClient: Sendable {

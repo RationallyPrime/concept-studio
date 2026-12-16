@@ -24,7 +24,10 @@ extension GPUWorkspace {
 
 private extension TakeCost {
     mutating func recordServerlessExecution(_ status: RunPodServerless.Job?) {
-        guard let cost = status?.executionCost(hourlyRate: approvedHourlyRate) else { return }
+        guard let status, status.isTerminal else { return }
+        if let delay = status.delayMilliseconds, delay >= 0 { serverlessDelayMS = delay }
+        if let execution = status.executionMilliseconds, execution >= 0 { serverlessExecutionMS = execution }
+        guard let cost = status.executionCost(hourlyRate: approvedHourlyRate) else { return }
         gpuCost = cost
         basis = "Estimated from RunPod execution time. Excludes startup and idle charges."
     }
@@ -130,7 +133,9 @@ extension StudioSession {
         }
         let rate = try await runpod.renderRate()
         try requireServerlessAccount(account)
-        let payload: JSONObject = if let ltxPayload { ltxPayload } else {
+        let payload: JSONObject = if let ltxPayload {
+            try await take.pinLTXIdentity(ltxPayload, hub: hub)
+        } else {
             try await serverlessPayload(
                 for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
                 post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil),
