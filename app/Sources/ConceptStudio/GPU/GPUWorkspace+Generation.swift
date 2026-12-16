@@ -22,7 +22,7 @@ extension GPUWorkspace {
 
     func startComparison(
         run: TrainingRun, checkpoint: RunFile, prompts: [String], seeds: [Int], inferenceSteps: Int? = nil,
-        videoFrames: Int? = nil, report: ReportComparisonRequest? = nil
+        videoFrames: Int? = nil, report: ReportComparisonRequest? = nil, allowPublishedFallback: Bool = true
     ) async throws {
         guard !demoMode else {
             throw StudioError.message("The demo has no trained weights. Generation uses a real checkpoint.")
@@ -30,8 +30,8 @@ extension GPUWorkspace {
         guard let agent, hasRunningPod, projectFolder != nil, projectOwnsRun(run.runID) else {
             throw StudioError.message("Open this run's project and connect a suitable cloud GPU before generating.")
         }
-        guard run.supportsGeneration(in: modelTable) else {
-            throw StudioError.message("Generation supports \(modelTable.generationModelList) checkpoints.")
+        if let reason = run.generationUnsupportedReason(in: modelTable) {
+            throw StudioError.message(reason)
         }
         let frames = report?.group.settings.frames ?? videoFrames ?? run.defaultGenerationFrames(in: modelTable)
         if let problem = Self.generationFramesError(run: run, frames: frames, table: modelTable) {
@@ -68,7 +68,9 @@ extension GPUWorkspace {
             "num_frames": .int(run.generatesVideo(in: modelTable) ? frames : 1),
             "frame_rate": .double(Double(report?.group.settings.frameRate ?? run.generationFrameRate(in: modelTable))),
         ]
-        if let source = try await portableComparisonSource(run, checkpoint: checkpoint, agent: agent, uploadID: id) {
+        if let source = try await portableComparisonSource(
+            run, checkpoint: checkpoint, agent: agent, uploadID: id, allowPublishedFallback: allowPublishedFallback
+        ) {
             params["source"] = .object(source)
         }
         if let references = report?.styleReferences { params["style_references"] = .object(references) }

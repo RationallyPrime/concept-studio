@@ -145,6 +145,36 @@ extension LTXIdentityComparison {
         }
         return loaded.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
     }
+
+    static func resolveVerifiedCheckpoint(
+        run: TrainingRun, relativePath: String, modelLabel: String = "LTX"
+    ) throws -> RunFile {
+        guard let savedPath = run.localSavedFolder else {
+            throw StudioError.message("Retrieve this \(modelLabel) run’s checkpoint to this Mac before comparing.")
+        }
+        let root = URL(fileURLWithPath: savedPath).standardizedFileURL
+        guard let file = ReferenceAssetPaths.confinedURL(
+                  relativePath: relativePath, in: root, requireExisting: true
+              ),
+              file.pathExtension.lowercased() == "safetensors",
+              let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else {
+            throw StudioError
+                .message("The selected \(modelLabel) checkpoint “\(relativePath)” is unavailable in this run.")
+        }
+        let digest = try RunArtifacts.sha256(of: file)
+        if let recorded = run.retrievedCheckpoint, recorded.path == relativePath, !recorded.sha256.isEmpty {
+            guard recorded.sha256 == digest else {
+                throw StudioError.message("Checkpoint “\(relativePath)” changed on disk since retrieval.")
+            }
+        }
+        if let recorded = run.checkpoints.first(where: { $0.path == relativePath }), !recorded.sha256.isEmpty {
+            guard recorded.sha256 == digest else {
+                throw StudioError.message("Checkpoint “\(relativePath)” digest does not match this run’s record.")
+            }
+        }
+        return RunFile(path: relativePath, size: values.fileSize ?? 0, sha256: digest)
+    }
 }
 
 private extension LTXIdentityComparison {
@@ -183,33 +213,6 @@ private extension LTXIdentityComparison {
         guard !spec.heldOutFiles.isEmpty else {
             throw StudioError.message("Choose at least one held-out reference photo to check unseen provenance.")
         }
-    }
-
-    static func resolveVerifiedCheckpoint(run: TrainingRun, relativePath: String) throws -> RunFile {
-        guard let savedPath = run.localSavedFolder else {
-            throw StudioError.message("Retrieve this LTX run’s checkpoint to this Mac before running a comparison.")
-        }
-        let root = URL(fileURLWithPath: savedPath).standardizedFileURL
-        guard let file = ReferenceAssetPaths.confinedURL(
-                  relativePath: relativePath, in: root, requireExisting: true
-              ),
-              file.pathExtension.lowercased() == "safetensors",
-              let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
-              values.isRegularFile == true, values.isSymbolicLink != true else {
-            throw StudioError.message("The selected LTX checkpoint “\(relativePath)” is unavailable in this run.")
-        }
-        let digest = try RunArtifacts.sha256(of: file)
-        if let recorded = run.retrievedCheckpoint, recorded.path == relativePath, !recorded.sha256.isEmpty {
-            guard recorded.sha256 == digest else {
-                throw StudioError.message("Checkpoint “\(relativePath)” changed on disk since retrieval.")
-            }
-        }
-        if let recorded = run.checkpoints.first(where: { $0.path == relativePath }), !recorded.sha256.isEmpty {
-            guard recorded.sha256 == digest else {
-                throw StudioError.message("Checkpoint “\(relativePath)” digest does not match this run’s record.")
-            }
-        }
-        return RunFile(path: relativePath, size: values.fileSize ?? 0, sha256: digest)
     }
 
     static func verifyHeldOutAndProvenance(

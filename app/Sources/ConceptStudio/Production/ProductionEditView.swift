@@ -25,10 +25,10 @@ private struct SceneEditView: View {
     @State private var time = CMTime.zero
     @State private var playing = false
     @State private var takeNumbers: [UUID: Int] = [:]
+    @State private var boards: [UUID: SceneBoard] = [:]
     @State private var shotTakes: [ShotID: Int] = [:]
     @State private var showingPlacement = false
     @State private var showingNote = false
-    @State private var lastPause: DirectorPause?
     @State private var selection: UUID?
     @State private var revision = 0
     @State private var canvas: ShotCanvas?
@@ -42,7 +42,10 @@ private struct SceneEditView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 24) {
-                    SceneCutViewer(cut: cut, player: player, takeNumbers: takeNumbers, time: $time, playing: $playing)
+                    SceneCutViewer(
+                        cut: cut, player: player, takeNumbers: takeNumbers, boards: boards, time: $time,
+                        playing: $playing
+                    )
                     exportSettings.frame(idealWidth: 236, maxWidth: 240)
                 }
                 .foregroundStyle(InstantPrint.frameText)
@@ -56,15 +59,18 @@ private struct SceneEditView: View {
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if let lastPause, edit == lastPause.proposed {
-                            Button("Undo pause") {
-                                do {
-                                    try lastPause.undo(in: project)
-                                    self.lastPause = nil
-                                    refresh()
-                                } catch { session.errorMessage = StudioSession.describe(error) }
-                            }
+                        if let change = history.done.last {
+                            Button("Undo \(change.name)") { history.undo() }.disabled(edit == nil)
                         }
+                        if let change = history.undone.last {
+                            Button("Redo \(change.name)") { history.redo() }.disabled(edit == nil)
+                        }
+                        Button("Open shot") {
+                            if let item = cut?.placements.first(where: { $0.id == selection }) {
+                                player.pause()
+                                session.openShot(of: item, at: time, in: scene, edit: edit)
+                            }
+                        }.disabled(selection == nil || cut == nil || edit == nil)
                         Button("Director’s note…") { player.pause(); showingNote = true }
                             .disabled(selection == nil || cut == nil || edit == nil)
                         Menu("Add shot") {
@@ -97,17 +103,21 @@ private struct SceneEditView: View {
         }
         .instantPrintGround()
         .task(id: revision) { await reload() }
+        .modifier(SceneBoards(
+            project: project, scene: scene, edit: edit, cut: cut, store: session.sceneShots, boards: $boards
+        ))
         .onChange(of: session.compute.jobs.records.filter {
             if case let .productionFinish(sceneID, _) = $0.request { return sceneID == scene.id }
             return false
         }) { refresh() }
+        .onChange(of: history.steps) { refresh() }
         .onDisappear { player.pause() }
         .sheet(isPresented: $showingNote, onDismiss: refresh) {
             if let edit, let cut, let selection {
                 DirectorNoteSheet(
                     session: session, project: project, scene: scene, edit: edit, cut: cut,
                     placementID: selection, endpoint: session.promptEndpoint
-                ) { lastPause = $0 }
+                )
             }
         }
         .sheet(isPresented: $showingExport) {
@@ -133,6 +143,10 @@ private struct SceneEditView: View {
         })
     }
 
+    private var history: SceneEditHistory {
+        session.editHistory(for: scene.id)
+    }
+
     private var exportSettings: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Finishing").font(.headline)
@@ -141,7 +155,7 @@ private struct SceneEditView: View {
             ForEach(SceneFinish.Settings.allCases, id: \.self) { setting in
                 Divider()
                 Toggle(isOn: Binding(get: { edit?.sceneFinish == setting }, set: { enabled in
-                    save { $0.sceneFinish = enabled ? setting : nil }
+                    save("finishing") { $0.sceneFinish = enabled ? setting : nil }
                 })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(setting == .upscale ? "Upscale 2×" : "Smooth motion to 48 fps").bold()
@@ -239,7 +253,8 @@ private struct SceneEditView: View {
                 width: width - 6,
                 planned: shot?.prompt != nil,
                 playing: playing && current,
-                takeCount: shot.flatMap { shotTakes[$0.id] }
+                takeCount: shot.flatMap { shotTakes[$0.id] },
+                board: boards[item.id]
             )
         }.buttonStyle(.plain).frame(width: width)
             .draggable(item.id.uuidString)
@@ -262,7 +277,7 @@ private struct SceneEditView: View {
                 Button("Move later", systemImage: "arrow.right") { move(item.id, to: index + 1) }
                     .disabled(index + 1 == cut.placements.count)
                 Button("Repeat") { repeatPlacement(item.id) }
-                Button("Remove") { save { $0.placements.removeAll { $0.placementID == item.id } } }
+                Button("Remove") { save("removal") { $0.placements.removeAll { $0.placementID == item.id } } }
             }
             if let issue = item.issue {
                 Label(issue, systemImage: "exclamationmark.circle")
@@ -278,7 +293,7 @@ private struct SceneEditView: View {
                     placement: placement,
                     finishes: finishes
                 ) { settings in
-                    save { updated in
+                    save("finishing") { updated in
                         guard let index = updated.placements.firstIndex(where: { $0.placementID == item.id })
                         else { return }
                         updated.placements[index].finishOverride = settings
@@ -287,41 +302,44 @@ private struct SceneEditView: View {
             }
             if item.url != nil {
                 SceneTrimControls(placement: item) { first, last in
-                    save { try $0.trim(item.id, first: first, last: last, frameCount: item.frameCount) }
+                    save("trim") { try $0.trim(item.id, first: first, last: last, frameCount: item.frameCount) }
                 }.id(item.id)
             } else if let original = edit?.placements.first(where: { $0.placementID == item.id }),
                       original.inFrame != nil || original.outFrameExclusive != nil {
                 Button("Reset trim to full length") {
-                    save { try $0.trim(item.id, first: 0, last: item.frameCount - 1, frameCount: item.frameCount) }
+                    save("trim") {
+                        try $0.trim(item.id, first: 0, last: item.frameCount - 1, frameCount: item.frameCount)
+                    }
                 }
             }
         }
     }
 
     private func add(_ shot: ShotID) {
-        save { selection = project.place(shot, in: scene, edit: &$0) }
+        save("added shot") { selection = project.place(shot, in: scene, edit: &$0) }
     }
 
     private func repeatPlacement(_ id: UUID) {
-        save { selection = $0.repeatPlacement(id) }
+        save("repeat") { selection = $0.repeatPlacement(id) }
     }
 
     private func move(_ id: UUID, to index: Int) {
-        save { $0.move(id, to: index) }
+        save("move") { $0.move(id, to: index) }
     }
 
     private var loudness: Binding<LoudnessTarget> {
         Binding(get: { edit?.loudness ?? .noChange }, set: { value in
-            save(reloadCut: false) { $0.loudness = value == .noChange ? nil : value }
+            save("loudness", reloadCut: false) { $0.loudness = value == .noChange ? nil : value }
         })
     }
 
-    private func save(reloadCut: Bool = true, _ mutate: (inout SceneEdit) throws -> Void) {
+    private func save(_ name: String, reloadCut: Bool = true, _ mutate: (inout SceneEdit) throws -> Void) {
         guard let edit else { return }
         do {
             var updated = edit
             try mutate(&updated)
             try project.saveEdit(updated, replacing: edit, for: scene.id)
+            history.record(name, from: edit, to: updated)
             if !reloadCut {
                 self.edit = updated
                 return
@@ -341,6 +359,7 @@ private struct SceneEditView: View {
     private func reload() async {
         do {
             let edit = try project.edit(for: scene.id)
+            history.reconcile(with: edit)
             let records = try session.compute.store.failure == nil
                 ? session.compute.jobs.sceneFinishes(in: project, sceneID: scene.id) : project
                 .finishes(sceneID: scene.id)

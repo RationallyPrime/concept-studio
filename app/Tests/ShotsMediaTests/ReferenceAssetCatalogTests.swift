@@ -41,8 +41,13 @@ struct ReferenceAssetCatalogTests {
             .init(slug: "room", name: "Room", role: .location, roleID: 1, tags: ["<Picture 3>"]),
         ]
         let sections = ReferencePromptTemplate.sharedSections(for: refs)
-        #expect(sections[1] == "summary: [reference generation] One continuous shot of <Subject 1> and <Subject 2> "
+        #expect(sections[1] == "summary: [reference generation] <Subject 1> and <Subject 2> "
             + "in the location shown in <Picture 3>.")
+        let room = ReferencePromptTemplate.sharedSections(for: [refs[2]])
+        #expect(room[1] == "summary: [reference generation] the location shown in <Picture 3>.")
+        let style = PromptFacts.Reference(slug: "ink", name: "Ink", role: .style, roleID: 1, tags: ["<Picture 1>"])
+        #expect(ReferencePromptTemplate.sharedSections(for: [style])[1]
+            == "summary: [reference generation] <Picture 1>.")
     }
 
     @Test func catalogScansLatestReceiptPerSlugAndSkipsBrokenBuilds() throws {

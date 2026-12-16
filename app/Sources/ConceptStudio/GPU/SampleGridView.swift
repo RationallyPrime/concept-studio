@@ -164,6 +164,7 @@ struct SampleGridView: View {
                         + "it is done with Stop everything.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
+                WarmCheckpointComparisonView(workspace: workspace, row: row)
             } else {
                 Text(row.base ? "These pictures are the model before training. There is no checkpoint to keep."
                     : "\(row.title) has pictures but its checkpoint is gone: the trainer keeps only its most "
@@ -183,6 +184,132 @@ struct SampleGridView: View {
         } message: {
             Text("Training ends where it is. The kept checkpoint stays on this run's saved storage, which "
                 + "keeps its storage charge. The cloud GPU is stopped only after the checkpoint is kept.")
+        }
+    }
+}
+
+/// Compact warm-pod base-vs-LoRA comparison kept directly beside the sample checkpoint sheet.
+private struct WarmCheckpointComparisonView: View {
+    @Bindable var workspace: GPUWorkspace
+    let row: SampleGrid.Row
+    @State private var expanded = false
+    @State private var promptsText = ""
+    @State private var seedsText = "42"
+    @State private var inferenceSteps = TrainingRun.defaultGeneration.steps
+    @State private var videoFrames = 1
+
+    private var run: TrainingRun? {
+        workspace.monitoredRun
+    }
+
+    var body: some View {
+        let status = workspace.warmCheckpointComparisonStatus(for: row)
+        VStack(alignment: .leading, spacing: 8) {
+            DisclosureGroup("Compare \(row.title) with base on this GPU", isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Uses this warm training GPU directly with the selected local checkpoint — no second "
+                        + "rental and no Hugging Face upload. Keep it small: up to "
+                        + "\(WarmCheckpointComparisonLimits.maxPrompts) prompts and "
+                        + "\(WarmCheckpointComparisonLimits.maxSeeds) seeds.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    switch status {
+                    case let .unavailable(reason):
+                        StudioNotice(reason)
+                    case .ready:
+                        controls
+                    }
+                    activeStatus
+                    savedResults
+                }
+                .padding(.top, 6)
+            }
+            .onChange(of: status, initial: true) { _, updated in
+                seedDefaults(from: updated)
+            }
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Prompts (1–\(WarmCheckpointComparisonLimits.maxPrompts), one per line)")
+                .font(.callout.weight(.semibold))
+            TextEditor(text: $promptsText)
+                .frame(minHeight: 54, idealHeight: 68)
+                .border(Color(nsColor: .separatorColor))
+                .accessibilityLabel("Warm comparison prompts, one per line")
+            HStack(spacing: 12) {
+                TextField("Seeds (1–\(WarmCheckpointComparisonLimits.maxSeeds))", text: $seedsText)
+                    .frame(maxWidth: 160)
+                Stepper("Steps: \(inferenceSteps)", value: $inferenceSteps, in: 1 ... 100)
+                if let run, run.generatesVideo {
+                    Picker("Output", selection: $videoFrames) {
+                        ForEach(run.generationFrameChoices, id: \.self) { frames in
+                            Text(frames == 1 ? "Still" : "\(frames) frames").tag(frames)
+                        }
+                    }
+                    .frame(maxWidth: 150)
+                }
+            }
+            Button("Compare on this warm GPU", systemImage: "photo.on.rectangle.angled") {
+                submit()
+            }
+            .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+            .disabled(workspace.isBusy || workspace.isStopping)
+        }
+    }
+
+    @ViewBuilder private var activeStatus: some View {
+        if let active = workspace.activeWarmComparison(for: row) {
+            HStack(spacing: 8) {
+                Text(active.summary).font(.callout).foregroundStyle(StudioStyle.supportingText)
+                if active.state == .pending {
+                    Button("Download outputs") { Task { await workspace.retrieveResult() } }
+                        .disabled(workspace.isBusy)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var savedResults: some View {
+        let saved = workspace.warmComparisons(for: row)
+        if !saved.isEmpty {
+            Divider()
+            ForEach(saved) { comparison in
+                if let manifest = workspace.comparisonManifest(comparison) {
+                    ComparisonPairPrintsView(workspace: workspace, comparison: comparison, manifest: manifest)
+                }
+            }
+        }
+    }
+
+    private func seedDefaults(from status: WarmCheckpointComparisonStatus) {
+        if case let .ready(_, _, defaultPrompt, defaultSeed) = status {
+            if promptsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                promptsText = defaultPrompt
+            }
+            seedsText = "\(defaultSeed)"
+        }
+        inferenceSteps = run?.generationDefaults.steps ?? TrainingRun.defaultGeneration.steps
+        videoFrames = run?.defaultGenerationFrames ?? 1
+    }
+
+    private func submit() {
+        let parts = seedsText.split(separator: ",", omittingEmptySubsequences: false)
+        let seeds = parts.compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard seeds.count == parts.count else {
+            let maxSeeds = WarmCheckpointComparisonLimits.maxSeeds
+            workspace.message = "Enter 1–\(maxSeeds) whole-number seeds separated by commas."
+            return
+        }
+        let promptLines = promptsText.split(separator: "\n").map(String.init)
+        Task {
+            await workspace.generateWarmCheckpointComparison(
+                row: row, prompts: promptLines, seeds: seeds,
+                inferenceSteps: inferenceSteps, videoFrames: videoFrames
+            )
         }
     }
 }

@@ -12,9 +12,15 @@ import Testing
         var project = try ProductionProject.create(at: folder)
         let scene = try project.createScene(named: "Opening")
         let shot = try #require(scene.shots.first)
-        let selected = try await ProductionMovieFixture.deliver(
+        var selected = try await ProductionMovieFixture.deliver(
             in: project, sceneID: scene.id, shotID: shot.id, frames: 9
         )
+        selected.cost.gpuCost = 0.125
+        selected.cost.serverlessExecutionMS = 120_000
+        selected.cost.serverlessDelayMS = 11000
+        selected.cost.basis = "Execution only"
+        selected.execution.renderEndpoint = .init(endpointID: "private-id", templateID: "test", image: "test")
+        try project.saveTake(selected, sceneID: scene.id)
         let choice = try await project.prepareChoice(sceneID: scene.id, shotID: shot.id, takeID: selected.id)
         try project.commitChoice(choice)
         try project.addToScene(shotID: shot.id, sceneID: scene.id)
@@ -30,6 +36,13 @@ import Testing
         #expect(!inspect.contains(root.path))
         let data = try #require(try JSONSerialization.jsonObject(with: Data(inspect.utf8)) as? [String: Any])
         let scenes = try #require(data["scenes"] as? [[String: Any]])
+        let shots = try #require(scenes.first?["shots"] as? [[String: Any]])
+        let takes = try #require(shots.first?["takes"] as? [[String: Any]])
+        #expect(takes.count == 1 && takes.first?["id"] as? String == selected.id.uuidString)
+        #expect(takes.first?["estimatedCost"] as? Double == selected.cost.gpuCost)
+        #expect(takes.first?["serverlessExecutionMS"] as? Int == 120_000)
+        #expect(takes.first?["serverlessDelayMS"] as? Int == 11000)
+        #expect(!inspect.contains("private-id"))
         let cut = try #require(scenes.first?["placements"] as? [[String: Any]])
         #expect(cut.compactMap { $0["inFrame"] as? Int } == [2, 1])
         #expect(cut.compactMap { $0["outFrameExclusive"] as? Int } == [6, 3])
