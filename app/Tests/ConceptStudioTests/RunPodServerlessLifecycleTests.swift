@@ -214,7 +214,7 @@ extension RunPodServerlessTests {
     }
 
     /// The movie worker streams raw chunks. The builder uses deflate for RefPack files.
-    private func movieStream(_ data: Data, corrupt: Bool = false, missing: Bool = false) -> [JSONValue] {
+    func movieStream(_ data: Data, corrupt: Bool = false, missing: Bool = false) -> [JSONValue] {
         let chunk = 256
         let count = (data.count + chunk - 1) / chunk
         var items: [JSONValue] = []
