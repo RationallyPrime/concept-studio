@@ -1,4 +1,5 @@
 import ConceptCore
+import CoreMedia
 import Foundation
 import PrevisCore
 import ShotsMedia
@@ -87,5 +88,21 @@ private extension ProductionProject {
               let file = ReferenceAssetPaths.confinedURL(relativePath: path, in: directory) else { return nil }
         let image = await Task.detached { PhotoThumbnails.decode(file, maxPixels: 1280) }.value
         return image.map { SceneBoard(image: $0, file: file) }
+    }
+}
+
+extension StudioSession {
+    /// Follow a placement back to its shot: its takes, or without one its staging at the frame on screen.
+    func openShot(of item: SceneCut.Placement, at time: CMTime, in scene: PrevisScene, edit: SceneEdit?) {
+        guard let shotID = edit?.placements.first(where: { $0.placementID == item.id })?.shotID,
+              scene.shots.contains(where: { $0.id == shotID }) else { return }
+        openScene(scene.id, shotID: shotID)
+        guard showsSteps(for: shotID, in: scene.id) else { return }
+        guard item.url == nil else { return showShotStep(.takes) }
+        showShotStep(.staging)
+        let last = max(item.inFrame, item.outFrameExclusive - 1)
+        let into = time > item.offset
+            ? Int((time - item.offset).convertScale(Int32(FrameGrid.fps), method: .roundTowardZero).value) : 0
+        sceneShots?.playhead = min(item.inFrame + into, last)
     }
 }

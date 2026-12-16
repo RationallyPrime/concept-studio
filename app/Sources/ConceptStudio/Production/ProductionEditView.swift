@@ -69,6 +69,12 @@ private struct SceneEditView: View {
                                 } catch { session.errorMessage = StudioSession.describe(error) }
                             }
                         }
+                        Button("Open shot") {
+                            if let item = cut?.placements.first(where: { $0.id == selection }) {
+                                player.pause()
+                                session.openShot(of: item, at: time, in: scene, edit: edit)
+                            }
+                        }.disabled(selection == nil || cut == nil || edit == nil)
                         Button("Director’s note…") { player.pause(); showingNote = true }
                             .disabled(selection == nil || cut == nil || edit == nil)
                         Menu("Add shot") {

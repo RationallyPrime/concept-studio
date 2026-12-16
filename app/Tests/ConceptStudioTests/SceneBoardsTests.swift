@@ -1,6 +1,7 @@
 import AppKit
 import ConceptCore
 @testable import ConceptStudio
+import CoreMedia
 import PrevisCore
 import ShotsMedia
 import Testing
@@ -68,6 +69,53 @@ struct SceneBoardsTests {
             [cut.placements[2].id: 0], project: project, scene: scene, edit: edit, catalog: catalog, plateFolder: nil
         ) { boards[$0] = $1 }
         #expect(boards[cut.placements[2].id]?.file == nil)
+    }
+
+    @Test func openingAPlacementGoesToItsStagingAtTheFrameOnScreenOrToItsTakes() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = makeTestSession(preferences: preferences.defaults)
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "Hall")
+        var cup = scene.shots[0]
+        cup.id = "cup"
+        cup.camera.marks[0].id = "cup_camera"
+        scene.shots.append(cup)
+        try ShotsDocumentFile.save(
+            .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
+        )
+        try project.reloadScenes()
+        let take = try await ProductionMovieFixture.deliver(
+            in: project, sceneID: scene.id, shotID: cup.id, frames: 9
+        )
+        var edit = SceneEdit()
+        edit.chosenTakeByShot[cup.id] = take.id.uuidString
+        for shot in scene.shots + [scene.shots[0]] {
+            edit.append(shotID: shot.id)
+        }
+        edit.placements[2].inFrame = 40
+        edit.placements[2].outFrameExclusive = 60
+        try project.saveEdit(edit, replacing: .init(), for: scene.id)
+        let cut = try await project.resolveCut(scene: scene, edit: edit)
+        session.production = project
+        session.openScene(scene.id, edit: true)
+
+        let board = cut.placements[2]
+        session.openShot(of: board, at: board.offset + CMTime(value: 7, timescale: 24), in: scene, edit: edit)
+        #expect(session.showsSteps(for: scene.shots[0].id, in: scene.id) && session.shotStep == .staging)
+        #expect(session.sceneShots?.playhead == 47)
+        // The very end of a placement is its last frame, not the one the trim took away.
+        session.openShot(of: board, at: board.offset + board.duration, in: scene, edit: edit)
+        #expect(session.sceneShots?.playhead == 59)
+        // Selected, with the playhead still earlier in the cut.
+        session.openShot(of: board, at: .zero, in: scene, edit: edit)
+        #expect(session.sceneShots?.playhead == 40)
+
+        session.openShot(of: cut.placements[1], at: cut.placements[1].offset, in: scene, edit: edit)
+        #expect(session.showsSteps(for: cup.id, in: scene.id) && session.shotStep == .takes)
+        #expect(try project.edit(for: scene.id) == edit)
     }
 
     private func pixels(_ image: CGImage) -> Data? {
