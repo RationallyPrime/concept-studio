@@ -1,6 +1,8 @@
 import ConceptCore
 @testable import ConceptStudio
+import CoreGraphics
 import Foundation
+import ShotsMedia
 import Testing
 
 private actor LTXWire: HTTPTransport {
@@ -156,7 +158,7 @@ extension RunPodServerlessTests {
         }
         #expect(await api.runRequests == 1)
         let sent = try #require(await wire.body)
-        #expect(try JSONValue(parsing: sent).objectValue?["input"]?.objectValue == take.ltxTextPayload())
+        #expect(try JSONValue(parsing: sent).objectValue?["input"]?.objectValue == take.ltxPayload(in: root))
         if scenario == "recover" { try validateWithWorker(sent, in: root) }
         let reopened = openLTX(wire, root, preferences, secrets)
         let row = try #require(reopened.compute.jobs.records.first)
@@ -197,5 +199,59 @@ extension RunPodServerlessTests {
             #expect(result.completedMovie?.media?.audioTracks == 1)
         }
         #expect(await api.runRequests == 1)
+    }
+}
+
+extension RunPodServerlessTests {
+    @Test(arguments: [false, true])
+    func ltxFrozenKeysReachTheWorkerInOrderAndSurviveReopening(paired: Bool) async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        try project.saveDefaultRenderModel(.ltx25)
+        let scene = try project.createScene(named: "Kitchen")
+        let shot = try #require(scene.shots.first)
+        var plan = ShotPlan(writtenShot: "She stops stirring as the spoon knocks against the cup.", fixedSeed: 42)
+        for endpoint in ShotFrameEndpoint.allCases where endpoint == .first || paired {
+            let context = try #require(CGContext(
+                data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.setFillColor(CGColor(gray: endpoint == .first ? 0.1 : 0.9, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+            let url = root.appendingPathComponent(endpoint.rawValue + ".png")
+            try MediaEditor.png(#require(context.makeImage())).write(to: url)
+            try plan.setSource(project.importFramePicture(url), for: endpoint)
+            try FileManager.default.removeItem(at: url)
+        }
+        let frozen = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
+            throw CancellationError()
+        }
+        let review = try LTXKeyReview(take: frozen, plan: plan, directory: root)
+        #expect(review.images.count == (paired ? 2 : 1))
+        var changed = plan
+        changed.setSource(.none, for: .first)
+        #expect(throws: StudioError.self) { try review.reviewedTake(shot: shot, scene: scene, plan: changed) }
+        try project.saveTake(frozen, sceneID: scene.id)
+        let opened = try ProductionProject.open(at: root)
+        let take = try opened.take(sceneID: scene.id, shotID: shot.id, id: frozen.id)
+        let client = RunPodServerless(key: "", transport: LTXWire(), render: .ltx25)
+        let input = try take.ltxPayload(in: root)
+        let submission = try client.submission(input)
+        try validateWithWorker(JSONValue.object(submission).pythonDumpsData(), in: root)
+        let replay = try opened.replay(take)
+        #expect(try replay.ltxPayload(in: root)["assets"] == input["assets"])
+        #expect(replay.inputs.map(\.digest) == frozen.inputs.map(\.digest))
+        if paired {
+            var swapped = take
+            swapped.inputs.reverse()
+            #expect(throws: StudioError.self) { try swapped.ltxPayload(in: root) }
+        }
+        var huge = input
+        huge["padding"] = .string(String(repeating: "a", count: RunPodServerless.maxRequestBytes))
+        #expect(throws: StudioError.self) { try client.submission(huge) }
+        let path = try #require(take.inputs.first?.retainedPath)
+        try Data("changed".utf8).write(to: root.appendingPathComponent(path))
+        #expect(throws: StudioError.self) { try take.ltxPayload(in: root) }
     }
 }

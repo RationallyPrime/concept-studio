@@ -1,3 +1,4 @@
+import AppKit
 import ConceptCore
 import PrevisCore
 import ShotsMedia
@@ -13,11 +14,44 @@ extension ServerlessRenderRoute {
     }
 }
 
+/// The pictures the director sees and the submission share the same retained inputs.
+struct LTXKeyReview {
+    let take: TakeRecord
+    let plan: ShotPlan
+    let images: [NSImage]
+
+    init(take: TakeRecord, plan: ShotPlan, directory: URL) throws {
+        let payload = try take.ltxPayload(in: directory)
+        let keys = try ShotFrameEndpoint.allCases.compactMap { endpoint -> NSImage? in
+            guard let key = take.inputs.first(where: { $0.slot == endpoint.branch.rawValue }),
+                  let node = key.socket?.node else { return nil }
+            guard let encoded = payload["assets"]?.objectValue?[node]?.objectValue?["data"]?.stringValue,
+                  let data = Data(base64Encoded: encoded), let image = NSImage(data: data) else {
+                throw StudioError.message("Choose a readable key in Staging.")
+            }
+            return image
+        }
+        guard !keys.isEmpty else { throw StudioError.message("Choose a first frame in Staging.") }
+        images = keys
+        self.take = take
+        self.plan = plan
+    }
+
+    func reviewedTake(shot: Shot, scene: PrevisScene, plan: ShotPlan) throws -> TakeRecord {
+        guard self.plan == plan, shot.id == take.shotID, scene.revision == take.sceneRevision,
+              scene.shots.contains(shot), shot.model == .ltx25 else {
+            throw StudioError.message("The shot changed. Review the LTX frames again.")
+        }
+        return take
+    }
+}
+
 struct ServerlessRenderSheet: View {
     let session: StudioSession
     let project: ProductionProject
     let draft: ShotPlan?
     var model: ShotRenderModel = .h3
+    var keys: LTXKeyReview?
     private var variant: ServerlessRenderRoute {
         ServerlessRenderRoute(model: model, plan: draft)
     }
@@ -43,7 +77,17 @@ struct ServerlessRenderSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Render one take on RunPod").font(.title2)
             Text(FilmSetupView.price)
-            if variant == .ltx25 {
+            if let keys {
+                HStack {
+                    ForEach(keys.images.indices, id: \.self) { index in
+                        VStack {
+                            Text(index == 0 ? "First frame" : "Last frame")
+                            Image(nsImage: keys.images[index]).resizable().scaledToFit().frame(height: 112)
+                        }
+                    }
+                }
+                Text("These pictures and the shot text go directly to your LTX worker. No Hub upload.")
+            } else if variant == .ltx25 {
                 Text("One LTX-2.5 text clip with sound. Studio checks model access and sends the text recipe only.")
             } else {
                 Text("Your \(variant.title) worker reads the model and this shot’s assets with your saved "

@@ -24,6 +24,7 @@ struct ShotPage: View {
     @State private var previewTakeID: UUID?
     @State private var renderError: String?
     @State private var showingServerless = false
+    @State private var preparedKeys: LTXKeyReview?
     @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
 
     private var jobs: [ComputeJob] {
@@ -120,7 +121,7 @@ struct ShotPage: View {
                         } else if shot.model == .h3, session.shotStep != .setup, let draft {
                             ShotAccountSummary(session: session, project: project, shot: shot, plan: draft)
                         }
-                        Button("Render on RunPod Serverless…") { showingServerless = true }
+                        Button("Render on RunPod Serverless…", action: reviewServerless)
                             .disabled(serverlessIssue != nil || !canRender || session.busy)
                             .help(
                                 serverlessIssue ?? renderBlockedReason
@@ -134,16 +135,18 @@ struct ShotPage: View {
         }
         .sheet(isPresented: $showingServerless) {
             ServerlessRenderSheet(
-                session: session,
-                project: project,
-                draft: draft,
-                model: shot.model,
+                session: session, project: project, draft: draft, model: shot.model, keys: preparedKeys,
                 renderRepos: $renderRepos,
                 longTake: draft?.recipe(for: shot) == .longTake,
                 onCancel: { showingServerless = false },
                 onSubmit: { token, retainLatent, publication in
                     showingServerless = false
-                    enqueue(serverlessToken: token, retainLatent: retainLatent, publication: publication)
+                    enqueue(
+                        serverlessToken: token,
+                        retainLatent: retainLatent,
+                        publication: publication,
+                        prepared: preparedKeys
+                    )
                 }
             )
         }
@@ -476,8 +479,26 @@ extension ShotPage {
         enqueue(serverlessToken: nil)
     }
 
+    private func reviewServerless() {
+        preparedKeys = nil
+        guard shot.model == .ltx25, let draft, draft.ltxKeyframeMode != .none else {
+            showingServerless = true
+            return
+        }
+        guard canRender, session.flushShots() else { return }
+        session.perform("Preparing the LTX keys for review…") {
+            let take = try await project.freezeTake(
+                scene: scene, shot: shot, plan: draft, catalog: store.catalog,
+                adapterFolder: session.adapterLibrary.resolve
+            )
+            preparedKeys = try LTXKeyReview(take: take, plan: draft, directory: project.directory)
+            showingServerless = true
+        }
+    }
+
     private func enqueue(
-        serverlessToken: String?, retainLatent: Bool = false, publication: RefPackPublishing.Review? = nil
+        serverlessToken: String?, retainLatent: Bool = false, publication: RefPackPublishing.Review? = nil,
+        prepared: LTXKeyReview? = nil
     ) {
         guard canRender, let draft, session.flushShots() else { return }
         let account = session.gpu.runpodKeyFingerprint
@@ -490,30 +511,29 @@ extension ShotPage {
                     access = try await session.preflightHubRender(
                         for: variant,
                         hasPendingRefPacks: !project.refPacksPendingPublication(for: draft.routes).isEmpty,
-                        publication: publication,
-                        repositories: renderRepos,
-                        token: serverlessToken
+                        publication: publication, repositories: renderRepos, token: serverlessToken
                     )
                 } else {
                     access = nil
                 }
                 let estimate = ShotRenderEstimate.current(
-                    takes: takes,
-                    plan: draft,
-                    shot: shot,
-                    scene: scene,
-                    project: project,
+                    takes: takes, plan: draft, shot: shot, scene: scene, project: project,
                     rental: session.compute.rental
                 )
-                var frozen = try await project.freezeTake(
-                    scene: scene,
-                    shot: shot,
-                    plan: draft,
-                    catalog: store.catalog,
-                    runNamer: session.takeRunNamer(),
-                    writePrompts: session.shotPromptWriter(for: draft.recipe(for: shot)),
-                    adapterFolder: session.adapterLibrary.resolve
-                )
+                var frozen: TakeRecord
+                if let prepared {
+                    frozen = try prepared.reviewedTake(shot: shot, scene: scene, plan: draft)
+                    if frozen.runName == "" {
+                        frozen.runName = await session.takeRunNamer()?.name(for: frozen.request.reviewedPrompt) ?? ""
+                    }
+                } else {
+                    frozen = try await project.freezeTake(
+                        scene: scene, shot: shot, plan: draft, catalog: store.catalog,
+                        runNamer: session.takeRunNamer(),
+                        writePrompts: session.shotPromptWriter(for: draft.recipe(for: shot)),
+                        adapterFolder: session.adapterLibrary.resolve
+                    )
+                }
                 if let serverlessToken {
                     frozen.execution.retainLatent = retainLatent
                     try await session.submitHubRender(
@@ -552,8 +572,8 @@ extension ShotPage {
 private extension ShotPage {
     var serverlessIssue: String? {
         guard shot.model == .ltx25 else { return nil }
-        if let draft, draft.ltxKeyframeMode != .none || draft.routes.contains(where: { $0.method != .textOnly }) {
-            return ServerlessRenderRoute.textOnly
+        if let draft, draft.routes.contains(where: { $0.method != .textOnly }) {
+            return ServerlessRenderRoute.unsupportedLTX
         }
         return ServerlessRenderRoute.ltxImage == nil ? ServerlessRenderRoute.unavailable : nil
     }

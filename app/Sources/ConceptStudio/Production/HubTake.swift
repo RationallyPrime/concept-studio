@@ -1,15 +1,16 @@
 import ConceptCore
+import CryptoKit
 import Foundation
 
 extension TakeRecord {
     /// Rebuild from the frozen facts so a different graph cannot incur a charge on the text worker.
-    func ltxTextPayload() throws -> JSONObject {
+    func ltxPayload(in directory: URL) throws -> JSONObject {
         guard request.renderModel == .ltx25, request.recipeID == .clip, !isServerlessPost,
-              request.branches.isEmpty, inputs.isEmpty, request.routes.allSatisfy({ $0.method == .textOnly }),
+              request.routes.allSatisfy({ $0.method == .textOnly }),
               execution.retainLatent != true, request.batchCount == 1, request.seed >= 0,
               !request.reviewedPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let canvas = ShotFrame.resolution(for: request), max(canvas.width, canvas.height) <= 6208 else {
-            throw StudioError.message(ServerlessRenderRoute.textOnly)
+            throw StudioError.message(ServerlessRenderRoute.unsupportedLTX)
         }
         let route = ServerlessRenderRoute.ltx25
         guard execution.modelRevisions?[route.repo] == route.revision else {
@@ -17,12 +18,30 @@ extension TakeRecord {
         }
         let expected = try LTXClip.graph(
             id: id, prompt: request.reviewedPrompt, seed: request.seed, frames: request.expectedFrameCount,
-            canvas: canvas, inputs: []
+            canvas: canvas, inputs: inputs
         )
         guard request.graph == expected else {
             throw StudioError.message("The frozen LTX recipe changed. Prepare this shot again.")
         }
-        return ["graph": .object(request.graph), "assets": .object([:])]
+        var graph = H3CockpitGraph.Draft(request.graph)
+        var assets = JSONObject()
+        let endpoints = ShotFrameEndpoint.allCases.filter { request.branches.contains($0.branch) }
+        let keys = inputs.filter { $0.socket != nil }
+        guard endpoints.count == keys.count, request.branches.count == keys.count,
+              inputs.allSatisfy({ $0.socket != nil || $0.role == "plate" }) else {
+            throw StudioError.message(ServerlessRenderRoute.unsupportedLTX)
+        }
+        for (endpoint, key) in zip(endpoints, keys) {
+            let node = endpoint == .first ? "88" : "90"
+            guard key.slot == endpoint.branch.rawValue, key.role == key.slot,
+                  key.socket == .init(node: node, input: "image") else {
+                throw StudioError.message("The LTX frame order changed. Check the keys in Staging.")
+            }
+            let data = try key.ltxPicture(in: directory)
+            graph.set(node, "image", .string(key.digest + ".png"))
+            assets[node] = .object(["sha256": .string(key.digest), "data": .string(data.base64EncodedString())])
+        }
+        return ["graph": .object(graph.nodes), "assets": .object(assets)]
     }
 
     var requiredRefPackDigests: Set<String> {
@@ -121,5 +140,23 @@ extension TakeRecord {
         request.graph = try H3CockpitGraph.validatedRender(draft.nodes)
         execution.hubFiles = files
         return ["graph": .object(request.graph), "assets": .object(assets)]
+    }
+}
+
+extension TakeInput {
+    func ltxPicture(in directory: URL) throws -> Data {
+        guard let url = ReferenceAssetPaths.confinedURL(relativePath: retainedPath, in: directory),
+              url.pathExtension.lowercased() == "png",
+              let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+            throw StudioError.message("Restore the prepared LTX key picture in Staging.")
+        }
+        guard size <= RunPodServerless.maxRequestBytes * 3 / 4 else {
+            throw StudioError.message("This key exceeds the serverless limit. Reduce the picture or use a pod.")
+        }
+        let data = try Data(contentsOf: url)
+        guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest else {
+            throw StudioError.message("The prepared LTX key changed. Choose the frame again in Staging.")
+        }
+        return data
     }
 }

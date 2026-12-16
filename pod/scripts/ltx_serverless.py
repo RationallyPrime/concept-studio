@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -28,13 +29,23 @@ TEMPLATE = Path("/opt/render/ltx-clip.json")
 WEIGHTS = Path("/opt/render/weights.txt")
 
 
-def recipe() -> dict:
-    """Project the bundled graph from SaveVideo just as the app does for a text-only take."""
+def recipe(keys: int = 0) -> dict:
+    """Keep only the branch of the bundled LTXClip recipe that reaches SaveVideo."""
     # JSONEncoder emits integral doubles (including the fixed CFG) as JSON integers.
     template = json.loads(
         TEMPLATE.read_text(),
         parse_float=lambda s: int(float(s)) if float(s).is_integer() else float(s),
     )
+    if keys == 1:
+        template["av"]["inputs"]["video_latent"] = ["firstInPlace", 0]
+        template["refineAV"]["inputs"]["video_latent"] = ["refineInPlace", 0]
+    elif keys == 2:
+        template["guider"]["inputs"].update(positive=["lastGuide", 0], negative=["lastGuide", 1])
+        template["av"]["inputs"]["video_latent"] = ["lastGuide", 2]
+        template["sample"]["inputs"]["sampler"] = ["keySampler", 0]
+        template["split"]["inputs"]["av_latent"] = ["sample", 1]
+        template["decodeVideo"]["inputs"]["samples"] = ["crop", 2]
+        template["decodeAudio"]["inputs"]["samples"] = ["split", 1]
     nodes: dict = {}
     pending = ["71"]
     while pending:
@@ -48,13 +59,15 @@ def recipe() -> dict:
     return nodes
 
 
-def validate(payload: dict) -> dict:
-    if set(payload) != {"graph", "assets"} or payload["assets"] != {}:
-        raise ValueError("This endpoint supports only LTX text clips without inputs.")
-    graph = payload["graph"]
-    expected = recipe()
+def validate(payload: dict, input_dir: Path | None = None) -> dict:
+    if set(payload) != {"graph", "assets"} or not isinstance(payload["assets"], dict):
+        raise ValueError("Expected a frozen LTX clip with inline keys only.")
+    graph, keys = payload["graph"], payload["assets"]
+    if set(keys) not in (set(), {"88"}, {"88", "90"}):
+        raise ValueError("Only first or first and last LTX keys are supported.")
+    expected = recipe(len(keys))
     if not isinstance(graph, dict) or set(graph) != set(expected):
-        raise ValueError("Expected the LTX text-only graph.")
+        raise ValueError("Unexpected nodes in the frozen LTX clip.")
 
     def field(node: str, key: str, kind: type):
         try:
@@ -73,8 +86,24 @@ def validate(payload: dict) -> dict:
     # ShotFrame caps the longest full-size preset at 16 MP in 1536:640, rounded to 64.
     for axis in ("width", "height"):
         pixels = field("video", axis, int)
-        if not 32 <= pixels <= 3104 or pixels % 32:
+        if not 32 <= pixels <= (6208 if len(keys) == 2 else 3104) or pixels % 32:
             raise ValueError("Invalid LTX base canvas.")
+        if len(keys) == 2:
+            for node in ("resizeFirst", "resizeLast"):
+                expected[node]["inputs"]["resize_type." + axis] = pixels
+    pictures = {}
+    for node, item in keys.items():
+        if not isinstance(item, dict) or set(item) != {"data", "sha256"}:
+            raise ValueError("The LTX worker takes only inline key pictures.")
+        if not isinstance(item["data"], str):
+            raise ValueError("Expected a base64-encoded LTX key.")
+        data = base64.b64decode(item["data"], validate=True)
+        digest = hashlib.sha256(data).hexdigest()
+        if not data.startswith(b"\x89PNG\r\n\x1a\n") or digest != item["sha256"]:
+            raise ValueError("Invalid or changed LTX key.")
+        name = digest + ".png"
+        expected[node]["inputs"]["image"] = name
+        pictures[name] = data
     if (
         not field("prompt", "text", str).strip()
         or not 0 <= field("noise", "noise_seed", int) < 2**63
@@ -88,6 +117,10 @@ def validate(payload: dict) -> dict:
     # Exact JSON comparison also separates boolean flags from integer socket indices.
     if json.dumps(graph, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise ValueError("The frozen LTX graph differs from the approved recipe.")
+    if pictures and input_dir is not None:
+        input_dir.mkdir(parents=True, exist_ok=True)
+        for name, data in pictures.items():
+            (input_dir / name).write_bytes(data)
     return graph
 
 
@@ -157,7 +190,9 @@ def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> str | 
     if not re.fullmatch(re.escape(prefix) + r"_\d+_?\.mp4", relative):
         raise ValueError("Unexpected LTX take filename.")
     try:
-        return probe_movie(movie, graph["video"]["inputs"], deadline)
+        return probe_movie(
+            movie, graph["video"]["inputs"], 2 if "upscale" in graph else 1, deadline
+        )
     except (
         OSError,
         subprocess.SubprocessError,
@@ -169,7 +204,7 @@ def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> str | 
         return "Could not verify the LTX movie. Check the picture and sound before using this take."
 
 
-def probe_movie(movie: Path, size: dict, deadline: float) -> str | None:
+def probe_movie(movie: Path, size: dict, scale: int, deadline: float) -> str | None:
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(movie)],
         capture_output=True,
@@ -188,8 +223,8 @@ def probe_movie(movie: Path, size: dict, deadline: float) -> str | None:
         or len(audio) != 1
         or int(videos[0]["nb_frames"]) != size["length"]
         or Fraction(videos[0]["avg_frame_rate"]) != 24
-        or videos[0]["width"] != size["width"] * 2
-        or videos[0]["height"] != size["height"] * 2
+        or videos[0]["width"] != size["width"] * scale
+        or videos[0]["height"] != size["height"] * scale
         or not native <= Fraction(audio[0]["duration"]) <= picture + Fraction(1, 24)
     ):
         return "The LTX picture or sound differs from the requested take. Review before use."
@@ -199,10 +234,10 @@ def probe_movie(movie: Path, size: dict, deadline: float) -> str | None:
 def handler(job: dict) -> Iterator[dict]:
     start = time.monotonic()
     deadline = start + int(os.environ["RENDER_TIMEOUT_SECONDS"])
-    graph = validate(job["input"])
-    yield {"phase": "staging"}
     with tempfile.TemporaryDirectory(prefix="ltx-") as scratch:
         root = Path(scratch)
+        graph = validate(job["input"], root / "input")
+        yield {"phase": "staging"}
         link_weights(root, deadline)
         staged = time.monotonic()
         yield {"phase": "rendering", "bundles": []}
