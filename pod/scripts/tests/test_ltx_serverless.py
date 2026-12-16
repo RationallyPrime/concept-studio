@@ -33,9 +33,15 @@ def ltx(monkeypatch, tmp_path):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(file.encode())
         rows = rows.replace(digest, hashlib.sha256(file.encode()).hexdigest())
+    for source, name, digest in module.ingredients_inventory():
+        source.parent.mkdir(parents=True, exist_ok=True)
+        if not source.exists():
+            source.write_bytes(name.encode())
+        rows = rows.replace(digest, hashlib.sha256(source.read_bytes()).hexdigest())
     small = tmp_path / "weights.txt"
     small.write_text(rows)
     monkeypatch.setattr(module, "WEIGHTS", small)
+    monkeypatch.delenv("RENDER_INGREDIENTS_REVISION", raising=False)
     return module
 
 
@@ -403,3 +409,185 @@ def test_adapter_refusals_before_comfy(ltx, job, monkeypatch, fault):
     monkeypatch.setattr(ltx.worker, "render", lambda *args, **kwargs: pytest.fail("started Comfy"))
     with pytest.raises(ValueError):
         list(ltx.handler(job))
+
+
+def ingredients_job(ltx, job, *, backbone="bf16", frames=121, width=1024, height=576, strength=1.0):
+    sheet = b"\x89PNG\r\n\x1a\napproved-cast-world-sheet"
+    digest = hashlib.sha256(sheet).hexdigest()
+    graph = ltx.ingredients_recipe(backbone)
+    graph["video"]["inputs"].update(width=width, height=height, length=frames)
+    graph["audio"]["inputs"]["frames_number"] = frames
+    graph["sheetRepeat"]["inputs"]["amount"] = frames
+    graph["portrait"]["inputs"]["image"] = digest + ".png"
+    graph["ic"]["inputs"]["strength_model"] = strength
+    graph["baseReference"]["inputs"]["strength"] = strength
+    graph["prompt"]["inputs"]["text"] = (
+        "Reference sheet: Left panel shows Hero in charcoal coat; right panel shows stone courtyard.\n"
+        "Generated video: Hero crosses the courtyard in steady rain as footsteps echo."
+    )
+    graph["noise"]["inputs"]["noise_seed"] = 42
+    graph["71"]["inputs"]["filename_prefix"] = job["input"]["graph"]["71"]["inputs"][
+        "filename_prefix"
+    ]
+    return {
+        "input": {
+            "graph": graph,
+            "assets": {"portrait": {"sha256": digest, "data": base64.b64encode(sheet).decode()}},
+        }
+    }
+
+
+@pytest.mark.parametrize("backbone", ["bf16", "int8"])
+def test_f08_ingredients_links_requested_backbone_and_adapter_without_substitution(
+    ltx, job, monkeypatch, backbone
+):
+    request = ingredients_job(ltx, job, backbone=backbone)
+    graph = request["input"]["graph"]
+    encoded = b"synthetic ingredients movie" * 30
+    roots = []
+    comfy_calls = []
+    expected_transformer, expected_encoder = ltx.INGREDIENTS_BACKBONES[backbone]
+
+    @contextmanager
+    def comfy(root, **options):
+        comfy_calls.append(options)
+        assert options == {"refinement": False, "ltx_ic": True}
+        linked = sorted(str(p.relative_to(root / "models")) for p in root.rglob("*.safetensors"))
+        assert linked == sorted(
+            [
+                "diffusion_models/" + expected_transformer,
+                "loras/ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
+                "text_encoders/" + expected_encoder,
+                "vae/ltx-2.5-audio-vae-bf16.safetensors",
+                "vae/ltx-2.5-video-vae-bf16.safetensors",
+            ]
+        )
+        sheet_file = root / "input" / graph["portrait"]["inputs"]["image"]
+        assert sheet_file.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+        roots.append(root)
+        yield SimpleNamespace(poll=lambda: None)
+
+    def api(route, body=None):
+        if route == "/prompt":
+            assert body == {"prompt": graph}
+            return {"prompt_id": "ing"}
+        assert route == "/history/ing"
+        path = roots[-1] / "output" / (graph["71"]["inputs"]["filename_prefix"] + "_00001_.mp4")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(encoded)
+        return {
+            "ing": {
+                "status": {"status_str": "success"},
+                "outputs": {
+                    "71": {
+                        "images": [
+                            {"filename": path.name, "subfolder": "ConceptStudio", "type": "output"}
+                        ]
+                    }
+                },
+            }
+        }
+
+    def probe(args, **kwargs):
+        return SimpleNamespace(
+            stdout=json.dumps(
+                {
+                    "streams": [
+                        {
+                            "codec_type": "video",
+                            "avg_frame_rate": "24/1",
+                            "nb_frames": "121",
+                            "width": 1024,
+                            "height": 576,
+                        },
+                        {"codec_type": "audio", "duration": "5.01"},
+                    ]
+                }
+            )
+        )
+
+    monkeypatch.setattr(ltx.worker, "comfy", comfy)
+    monkeypatch.setattr(ltx.worker, "api", api)
+    monkeypatch.setattr(ltx.subprocess, "run", probe)
+
+    events = list(ltx.handler(request))
+    assert comfy_calls == [{"refinement": False, "ltx_ic": True}]
+    assert [event["phase"] for event in events[:2]] == ["staging", "rendering"]
+    assert "warning" not in events[-2]
+    assert events[-2]["files"][0]["sha256"] == hashlib.sha256(encoded).hexdigest()
+    assert not roots[-1].exists()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "mixed_int8_unet",
+        "mixed_int8_encoder",
+        "unknown_unet",
+        "adapter_23",
+        "model_only_lora",
+        "short_frames",
+        "repeat_mismatch",
+        "strength_mismatch",
+        "downscale_2",
+        "bad_prompt",
+        "extra_adapter",
+        "corrupt_sheet",
+        "wrong_ingredients_rev",
+        "missing_bf16_weight",
+        "missing_int8_weight",
+    ],
+)
+def test_f08_ingredients_refusals_fail_before_comfy(ltx, job, monkeypatch, fault):
+    request = ingredients_job(
+        ltx, job, backbone="int8" if fault == "missing_int8_weight" else "bf16"
+    )
+    payload = request["input"]
+    graph = payload["graph"]
+    if fault == "mixed_int8_unet":
+        graph["model"]["inputs"]["unet_name"] = (
+            "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors"
+        )
+    elif fault == "mixed_int8_encoder":
+        graph["encoder"]["inputs"]["clip_name"] = (
+            "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"
+        )
+    elif fault == "unknown_unet":
+        graph["model"]["inputs"]["unet_name"] = "ltx-2.5-22b-dev-transformer-bf16.safetensors"
+    elif fault == "adapter_23":
+        graph["ic"]["inputs"]["lora_name"] = "ltx-2.3-22b-ic-lora-ingredients.safetensors"
+    elif fault == "model_only_lora":
+        graph["ic"]["class_type"] = "LoraLoaderModelOnly"
+    elif fault == "short_frames":
+        graph["video"]["inputs"]["length"] = 97
+        graph["audio"]["inputs"]["frames_number"] = 97
+        graph["sheetRepeat"]["inputs"]["amount"] = 97
+    elif fault == "repeat_mismatch":
+        graph["sheetRepeat"]["inputs"]["amount"] = 129
+    elif fault == "strength_mismatch":
+        graph["baseReference"]["inputs"]["strength"] = 0.5
+    elif fault == "downscale_2":
+        graph["baseReference"]["inputs"]["latent_downscale_factor"] = 2.0
+    elif fault == "bad_prompt":
+        graph["prompt"]["inputs"]["text"] = "No reference sheet heading here."
+    elif fault == "extra_adapter":
+        payload["adapter"] = {
+            "url": "https://huggingface.co/a/b/resolve/" + "a" * 40 + "/x.safetensors",
+            "sha256": "a" * 64,
+            "bytes": 10,
+        }
+    elif fault == "corrupt_sheet":
+        payload["assets"]["portrait"]["sha256"] = "0" * 64
+    elif fault == "wrong_ingredients_rev":
+        monkeypatch.setenv("RENDER_INGREDIENTS_REVISION", "0" * 40)
+    elif fault == "missing_bf16_weight":
+        for source, name, _ in ltx.ingredients_inventory("bf16"):
+            if name.endswith("ltx-2.5-22b-distilled-transformer-bf16.safetensors"):
+                source.unlink()
+    elif fault == "missing_int8_weight":
+        for source, name, _ in ltx.ingredients_inventory("int8"):
+            if name.endswith("ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors"):
+                source.unlink()
+    monkeypatch.setattr(ltx.worker, "render", lambda *args, **kwargs: pytest.fail("started Comfy"))
+    with pytest.raises(ValueError):
+        list(ltx.handler(request))

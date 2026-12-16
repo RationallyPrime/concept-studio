@@ -313,10 +313,17 @@ adapter path. Compare with a managed pod before enabling the release image.
 
 The worker reads the five `ltx` entries in the image's
 [weight inventory](../../pod/images/render/weights.txt) from the same pinned
-Hub snapshot. Provision that gated revision on the volume outside the job.
+Hub snapshot for ordinary clips. For experimental F08 Ingredients 2.5 takes it
+accepts the frozen `LTXIngredients` graph on an explicitly requested matched
+backbone (`ltx-bf16` or `ltx` INT8 trial, never silently substituting one for
+the other) plus `ltx-ingredients` (`Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients`),
+and fetches the pinned `ComfyUI-LTXVideo` runtime pack via
+`start-comfy.sh --ltx-runtime-packs-only` only for IC-LoRA jobs. Provision each
+gated revision on the volume outside the job.
 The worker checks content addresses or hashes flat files. It never fetches a
 missing weight. Set `RENDER_TIMEOUT_SECONDS` for the job and, if supplied,
-`RENDER_REVISION` must match the inventory. The image runs `--check` without
+`RENDER_REVISION` (and `RENDER_INGREDIENTS_REVISION` for Ingredients) must match
+the inventory. The image runs `--check` without
 a GPU to verify the recipe and pins. Before streaming, ffprobe checks the
 output canvas, frame count, rate and audio against the submitted graph.
 After the filename and output directory are verified, a probe failure or

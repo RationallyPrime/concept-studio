@@ -25,11 +25,15 @@ def versions() -> dict[str, str]:
         if line and not line.startswith("#"):
             directory, repo, revision = line.split("|")
             result["ComfyUI" if directory == "." else repo.split("/")[-1]] = revision
-    # This pack is fetched at service start. Keep its pin distinct from installed sources.
-    for line in (RENDER / "runtime-packs.txt").read_text().splitlines():
-        if line and not line.startswith("#"):
-            _, repo, revision = line.split("|")
-            result["runtime pin " + repo.split("/")[-1]] = revision
+    # Runtime-only packs are fetched on demand at service start. Keep their pins distinct from baked sources.
+    for manifest_name in ("runtime-packs.txt", "ltx-runtime-packs.txt"):
+        manifest = RENDER / manifest_name
+        if not manifest.is_file():
+            continue
+        for line in manifest.read_text().splitlines():
+            if line and not line.startswith("#"):
+                _, repo, revision = line.split("|")
+                result["runtime pin " + repo.split("/")[-1]] = revision
     for name in ("ComfyUI-H3Forge", "ComfyUI-MMH3-ClipLoops"):
         result[name] = pack_digest(COMFY / "custom_nodes" / name)
     result["ai-toolkit"] = subprocess.check_output(

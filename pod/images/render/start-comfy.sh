@@ -7,6 +7,7 @@ comfy_root=${RENDER_COMFY_ROOT:-/opt/ComfyUI}
 slim_dir=${RENDER_SLIM_DIR:-/workspace/runpod-slim}
 venv_bin=${RENDER_VENV_BIN:-/opt/render-venv/bin}
 runtime_packs=${RENDER_RUNTIME_PACKS:-$render_root/runtime-packs.txt}
+ltx_runtime_packs=${RENDER_LTX_RUNTIME_PACKS:-$render_root/ltx-runtime-packs.txt}
 fetch_weights=${RENDER_FETCH_WEIGHTS:-$render_root/fetch-weights.sh}
 weights_manifest=${RENDER_WEIGHTS_MANIFEST:-$render_root/weights.txt}
 python_bin=${RENDER_PYTHON:-$venv_bin/python}
@@ -14,19 +15,9 @@ python_bin=${RENDER_PYTHON:-$venv_bin/python}
 export PATH="$venv_bin:$PATH"
 cd "$comfy_root"
 
-# Packs the image does not redistribute come straight from their pinned public commit.
-# Preserve H3 pack loading across every H3 selection (including base-only); skip only when strictly LTX-only.
-groups_value=${RENDER_WEIGHT_GROUPS:-base,enhance}
-ltx_only=1
-IFS=',' read -r -a requested_groups <<< "$groups_value"
-if (( ${#requested_groups[@]} == 0 )); then
-    ltx_only=0
-else
-    for group in "${requested_groups[@]}"; do
-        [[ $group == ltx ]] || { ltx_only=0; break; }
-    done
-fi
-if [[ ${1:-} == --runtime-packs-only || $ltx_only -eq 0 ]]; then
+fetch_pack_manifest() {
+    local manifest=$1
+    [[ -f $manifest ]] || return 0
     while IFS='|' read -r directory repo rev; do
         [[ -z $directory || $directory == \#* ]] && continue
         [[ -f $directory/.render-rev && $(<"$directory/.render-rev") == "$rev" ]] && continue
@@ -36,9 +27,52 @@ if [[ ${1:-} == --runtime-packs-only || $ltx_only -eq 0 ]]; then
             | tar -xz --strip-components=1 -C "$directory.partial"
         echo "$rev" > "$directory.partial/.render-rev"
         rm -rf -- "$directory" && mv -- "$directory.partial" "$directory"
-    done < "$runtime_packs"
+    done < "$manifest"
+}
+
+# Packs the image does not redistribute come straight from their pinned public commit.
+# Preserve H3 pack loading across every H3 selection (including base-only); skip only when strictly LTX-only.
+# Fetch optional LTX IC nodes only when explicitly requested via an IC weight group or --ltx-runtime-packs-only.
+groups_value=${RENDER_WEIGHT_GROUPS:-base,enhance}
+needs_h3_packs=0
+needs_ltx_ic_packs=0
+saw_group=0
+IFS=',' read -r -a requested_groups <<< "$groups_value"
+for group in "${requested_groups[@]}"; do
+    [[ -n $group ]] || continue
+    saw_group=1
+    case "$group" in
+        ltx|ltx-bf16) ;;
+        ltx-ingredients|ltx-pixel-upscale|ltx-ic)
+            needs_ltx_ic_packs=1
+            ;;
+        ltx-*) ;;
+        *)
+            needs_h3_packs=1
+            ;;
+    esac
+done
+if (( ! saw_group )); then
+    needs_h3_packs=1
 fi
-[[ ${1:-} != --runtime-packs-only ]] || exit 0
+
+case "${1:-}" in
+    --runtime-packs-only)
+        fetch_pack_manifest "$runtime_packs"
+        exit 0
+        ;;
+    --ltx-runtime-packs-only)
+        fetch_pack_manifest "$ltx_runtime_packs"
+        exit 0
+        ;;
+esac
+
+if (( needs_h3_packs )); then
+    fetch_pack_manifest "$runtime_packs"
+fi
+if (( needs_ltx_ic_packs )); then
+    fetch_pack_manifest "$ltx_runtime_packs"
+fi
 
 output=${RENDER_OUTPUT_DIRECTORY:-/outputs/output}
 mkdir -p "$slim_dir" "$output"

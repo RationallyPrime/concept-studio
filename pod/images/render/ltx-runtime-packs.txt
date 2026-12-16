@@ -1,0 +1,6 @@
+# Optional LTX-2.5 IC-LoRA node pack fetched on demand at startup when an experimental LTX IC
+# weight group (ltx-ingredients, ltx-pixel-upscale, or ltx-ic) is requested.
+# ComfyUI-LTXVideo carries the LTX-2 Community License Agreement, so the published render image
+# does not bake or redistribute it.
+# directory relative to /opt/ComfyUI|GitHub repository|commit
+custom_nodes/ComfyUI-LTXVideo|Lightricks/ComfyUI-LTXVideo|ced6bad92b82f90028e1e1fd5a37527302550fc5

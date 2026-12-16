@@ -122,6 +122,13 @@ jobs:
             --cpu --offline --listen 0.0.0.0 --port 8188
           trap 'docker logs render; docker rm -f render' EXIT
           bash .github/scripts/check-render-graph.sh
+      - name: Check optional LTX IC runtime pack registration on CPU
+        run: |
+          docker run --detach --name render-ltx-ic --publish 127.0.0.1:8189:8188 \
+            --entrypoint /bin/bash render:test -lc \
+            '/opt/render/start-comfy.sh --ltx-runtime-packs-only && exec /opt/render-venv/bin/python /opt/ComfyUI/main.py --cpu --offline --listen 0.0.0.0 --port 8188'
+          trap 'docker logs render-ltx-ic; docker rm -f render-ltx-ic' EXIT
+          COMFY_PORT=8189 CHECK_LTX_IC=1 bash .github/scripts/check-render-graph.sh
 
   production-image:
     name: combined H3 image Dockerfile checks
@@ -132,9 +139,9 @@ jobs:
         run: |
           # Bake's --check rejects target: contexts, so check the graph and each Dockerfile separately.
           docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print production > /dev/null
-          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print refpack-serverless render-serverless > /dev/null
+          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print refpack-serverless render-serverless ltx-serverless > /dev/null
           # Linting resolves each FROM; a public stand-in replaces the chain's unpublished parents.
-          for dockerfile in render base aitoolkit captioning production serverless-refpack serverless-render; do
+          for dockerfile in render base aitoolkit captioning production serverless-refpack serverless-render serverless-ltx; do
             docker build --check --platform linux/amd64 \
               --build-arg 'BUILDKIT_DOCKERFILE_CHECK=skip=FromPlatformFlagConstDisallowed;error=true' \
               --build-arg RENDER_IMAGE=ubuntu:24.04 --build-arg BASE_IMAGE=ubuntu:24.04 --build-arg TRAINER_IMAGE=ubuntu:24.04 \

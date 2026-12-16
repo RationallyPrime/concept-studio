@@ -31,7 +31,7 @@ RUN export PATH="/opt/render-venv/bin:$PATH" \
  && requirements=(-r requirements.txt) \
  && for req in custom_nodes/*/requirements.txt; do requirements+=(-r "$req"); done \
  && python -m pip install --constraint /opt/comfyui-runtime-constraints.txt \
-        "${requirements[@]}" uv==0.12.19 \
+        "${requirements[@]}" uv==0.12.19 colour-science==0.4.6 \
         'nvidia-vfx @ https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl#sha256=0252866a7b798a6f92c8543443d88f716e8c5bbc6a7ddd77a2754728dada9fa8' \
  && wheel='sageattn3-1.0.0+cu130torch2.10-cp312-cp312-manylinux_2_34_x86_64.manylinux_2_35_x86_64.whl' \
  && curl -fsSL --retry 3 "https://github.com/Comfy-Org/wheels/releases/download/sageattn3-latest/$wheel" -o "/tmp/$wheel" \
@@ -39,7 +39,7 @@ RUN export PATH="/opt/render-venv/bin:$PATH" \
  && python -m pip install --no-deps "/tmp/$wheel" \
  && rm "/tmp/$wheel" \
  && python custom_nodes/ComfyUI-Licon-H3-INT8-Backend/install.py \
- && python -c "import torch; assert torch.__version__ == '2.10.0+cu130', torch.__version__"
+ && python -c "import colour, torch; assert torch.__version__ == '2.10.0+cu130', torch.__version__"
 
 # P5 writes lossless QuickTime repairs and uses the same ffmpeg encoder as ClipLoops finishes.
 RUN ffmpeg -hide_banner -encoders > /tmp/render-encoders 2>&1 \
@@ -54,7 +54,7 @@ COPY pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/skills/ custom_nodes/ComfyUI
 
 COPY app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json /opt/render/
 COPY app/Sources/ConceptStudio/Resources/Cockpit/pod_watchdog.py app/Sources/ConceptStudio/Resources/compute_policy.py /opt/render/
-COPY pod/images/render/weights.txt pod/images/render/runtime-packs.txt /opt/render/
+COPY pod/images/render/weights.txt pod/images/render/runtime-packs.txt pod/images/render/ltx-runtime-packs.txt /opt/render/
 COPY --chmod=0755 pod/images/render/start-render.sh pod/images/render/start-comfy.sh pod/images/render/fetch-weights.sh /opt/render/
 # The standalone render image activates Comfy globally. In production only its child service does.
 FROM render-runtime
