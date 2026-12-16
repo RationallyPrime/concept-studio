@@ -142,7 +142,7 @@ extension RunPodServerlessTests {
                 .init(node: "35", input: "shots_json"): .string(#"[{"text":"A train arrives.","seconds":5}]"#),
             ]
         )
-        let route = try H3VideoVariant(graph: nodes)
+        let route = try ServerlessRenderRoute.h3(H3VideoVariant(graph: nodes))
         #expect(route == .fl2va)
         let endpoint = RunPodServerless.Endpoint(
             endpointID: "ep-c2",

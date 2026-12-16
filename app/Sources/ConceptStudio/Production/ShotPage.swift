@@ -115,14 +115,15 @@ struct ShotPage: View {
                         .disabled(job.remoteID == nil)
                     } else {
                         Spacer()
-                        if shot.model == .h3, session.shotStep != .setup, let draft {
+                        if let serverlessIssue {
+                            Text(serverlessIssue).font(.caption).foregroundStyle(.secondary)
+                        } else if shot.model == .h3, session.shotStep != .setup, let draft {
                             ShotAccountSummary(session: session, project: project, shot: shot, plan: draft)
                         }
                         Button("Render on RunPod Serverless…") { showingServerless = true }
-                            .disabled(shot.model == .ltx25 || !canRender || session.busy)
+                            .disabled(serverlessIssue != nil || !canRender || session.busy)
                             .help(
-                                shot.model == .ltx25 ? "Serverless uses H3. Use a pod with the LTX-2.5 weights." :
-                                    renderBlockedReason
+                                serverlessIssue ?? renderBlockedReason
                                     ?? "Paid RunPod Serverless render. Reviews cost, Hugging Face permissions, "
                                     + "and any RefPack upload before submitting."
                             )
@@ -136,6 +137,7 @@ struct ShotPage: View {
                 session: session,
                 project: project,
                 draft: draft,
+                model: shot.model,
                 renderRepos: $renderRepos,
                 longTake: draft?.recipe(for: shot) == .longTake,
                 onCancel: { showingServerless = false },
@@ -484,7 +486,7 @@ extension ShotPage {
                 let access: StudioSession.HubRenderAccess?
                 if let serverlessToken {
                     try session.requireServerlessAccount(account)
-                    let variant = draft.h3Variant
+                    let variant = ServerlessRenderRoute(model: shot.model, plan: draft)
                     access = try await session.preflightHubRender(
                         for: variant,
                         hasPendingRefPacks: !project.refPacksPendingPublication(for: draft.routes).isEmpty,
@@ -548,6 +550,14 @@ extension ShotPage {
 }
 
 private extension ShotPage {
+    var serverlessIssue: String? {
+        guard shot.model == .ltx25 else { return nil }
+        if let draft, draft.ltxKeyframeMode != .none || draft.routes.contains(where: { $0.method != .textOnly }) {
+            return ServerlessRenderRoute.textOnly
+        }
+        return ServerlessRenderRoute.ltxImage == nil ? ServerlessRenderRoute.unavailable : nil
+    }
+
     var canRender: Bool {
         renderBlockedReason == nil
     }

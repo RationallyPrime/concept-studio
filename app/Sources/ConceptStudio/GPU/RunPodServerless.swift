@@ -68,7 +68,7 @@ struct RunPodServerless {
 
     let key: String
     let transport: any HTTPTransport
-    var render: H3VideoVariant?
+    var render: ServerlessRenderRoute?
     private let control = URL(string: "https://api.runpod.io/v2")!
     private let graphql = URL(string: "https://api.runpod.io/graphql")!
     private let invoke = URL(string: "https://api.runpod.ai/v2")!
@@ -178,12 +178,15 @@ struct RunPodServerless {
         try await call(control.appendingPathComponent(path), accepting: [404]).status != 404
     }
 
-    func verifyRenderEndpoint(_ endpoint: Endpoint, route: H3VideoVariant) async throws {
+    func verifyRenderEndpoint(
+        _ endpoint: Endpoint, route: ServerlessRenderRoute, ltxImage: String? = ServerlessRenderRoute.ltxImage
+    ) async throws {
+        let image = try route.image(ltxImage: ltxImage)
         let reply = try await call(control.appendingPathComponent("serverless/\(endpoint.endpointID)"))
         let config = try JSONValue(parsing: reply.body).objectValue
         let workers = config?["workers"]?.objectValue
         let gpu = config?["gpu"]?.objectValue
-        guard config?["image"]?.stringValue == H3VideoVariant.renderImage,
+        guard endpoint.image == image, config?["image"]?.stringValue == image,
               route.environment.pairs.allSatisfy({ config?["env"]?.objectValue?[$0.key] == $0.value }),
               config?["timeout"]?.intValue == Int(H3VideoVariant.timeout * 1000),
               workers?["min"]?.intValue == 0, workers?["max"]?.intValue == 1,
@@ -242,7 +245,7 @@ struct RunPodServerless {
 
     func submission(_ input: JSONObject) throws -> JSONObject {
         var body: JSONObject = ["input": .object(input)]
-        if render != nil, let graph = input["graph"]?.objectValue {
+        if case .h3 = render, let graph = input["graph"]?.objectValue {
             try H3CockpitGraph.checkStockSampling(in: graph)
         }
         body["policy"] = .object([
