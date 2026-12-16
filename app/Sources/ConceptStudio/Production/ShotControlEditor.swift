@@ -1,4 +1,5 @@
 import ConceptCore
+import PrevisCore
 import SwiftUI
 
 struct ShotControlEditor: View {
@@ -171,5 +172,74 @@ struct ShotSpeedSettings: View {
                 .padding()
                 .frame(width: 350)
             }
+    }
+}
+
+extension ShotSetupStep {
+    var nagSwitch: some View {
+        HStack(spacing: 1) {
+            Text("Negative Guidance").font(.callout.weight(.semibold)).fixedSize()
+            ShotInfo(ShotStepHelp.negative)
+            branchSwitch(.nag, title: "NAG")
+        }
+    }
+
+    var nagStrength: some View {
+        HStack(spacing: 2) {
+            Text("Strength").font(.caption2).fixedSize()
+            weightField("Strength", id: ShotFieldSection.nagStrength).frame(width: 30)
+        }
+        .disabled(!plan.branches.contains(.nag) || store.isReadOnly)
+    }
+
+    private func branchSwitch(_ branch: H3CockpitGraph.Branch, title: String) -> some View {
+        Toggle(title, isOn: Binding(get: { plan.branches.contains(branch) }, set: { enabled in
+            if enabled { plan.branches.insert(branch) } else { plan.branches.remove(branch) }
+        }))
+        .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(InstantPrint.developer)
+        .disabled(store.isReadOnly)
+    }
+
+    @ViewBuilder private func weightField(_ title: String, id: String) -> some View {
+        if let field = ShotPlan.catalog?.fields.first(where: { $0.id == id }),
+           let graph = ShotAdvancedControls.graph {
+            ShotControlEditor(plan: $plan, graph: graph, field: field, title: title, inline: true)
+        }
+    }
+
+    @ViewBuilder var advancedGeneration: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 3) {
+                Text("Seed").font(.callout.weight(.semibold))
+                ShotInfo(ShotStepHelp.seed)
+            }
+            TextField("Random", text: Binding(get: { plan.fixedSeed.map(String.init) ?? "" }, set: { text in
+                if text.isEmpty {
+                    plan.fixedSeed = nil
+                } else if let value = Int(text), value >= 0 {
+                    plan.fixedSeed = value
+                }
+            }))
+            .accessibilityLabel("Seed")
+        }
+        HStack(spacing: 4) {
+            Text("FETA").font(.callout.weight(.semibold)).fixedSize()
+            ShotInfo(ShotStepHelp.feta)
+            branchSwitch(.feta, title: "FETA")
+            Spacer()
+            weightField("FETA weight", id: ShotFieldSection.fetaWeight).frame(width: 54)
+                .disabled(!plan.branches.contains(.feta))
+        }
+        .disabled(shot.model == .ltx25)
+        DisclosureGroup("Attention and precision") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(
+                    "Turn Sol and Flex off for dense attention. Check the H3 worker supports your settings."
+                )
+                .font(.caption).foregroundStyle(.secondary)
+                ShotAdvancedControls(section: .attention, plan: $plan)
+            }
+        }
+        .disabled(shot.model == .ltx25)
     }
 }
