@@ -128,4 +128,57 @@ extension ProductionProject {
             )
         }
     }
+
+    /// Resolves how each active H3 RefPack group participates in the shot's approved prompt using the exact
+    /// same RefPack numbering and window context as `freezeTake`.
+    func h3ReferenceUsage(
+        scene: PrevisScene,
+        shot: Shot,
+        plan: ShotPlan
+    ) throws -> ShotReferenceUsage.Report? {
+        guard shot.model == .h3 else { return nil }
+        let context = try renderContext(
+            scene: scene,
+            shot: shot,
+            plan: plan,
+            videoLatentLimit: FrameGrid.videoLatents(for: shot.frameCount)
+        )
+        guard let references = context.references, !references.groups.isEmpty else { return nil }
+        let prompt = plan.hasShotText(for: shot)
+            ? try? plan.renderPrompt(for: shot, sceneRevision: scene.revision)
+            : nil
+        let assignments: [ShotReferenceUsage.WardrobeAssignment] = plan.routes.compactMap { route in
+            guard route.method == .refpack,
+                  let wearerSlug = route.wornBy,
+                  let wearerAsset = assets.first(where: { $0.slug == wearerSlug }) else { return nil }
+            let wearerGroup = references.groups.first { $0.slug == wearerSlug && $0.role == wearerAsset.role }
+                ?? references.groups.first { $0.slug == wearerSlug && $0.subjectTag != nil }
+            return ShotReferenceUsage.WardrobeAssignment(
+                outfitSlug: route.slug,
+                wearerSlug: wearerSlug,
+                wearerName: wearerAsset.name,
+                wearerSubjectTag: wearerGroup?.subjectTag
+            )
+        }
+        let sharedPromptFields: [String]
+        if let graph = try? ShotPlan.graph() {
+            let overrides = plan.generationOverrides
+            sharedPromptFields = ["style", "soundscape", "music"].compactMap { input in
+                graph.value(at: .init(node: "35", input: input), overrides: overrides)?.stringValue?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }.filter { !$0.isEmpty }
+        } else {
+            sharedPromptFields = ["style", "soundscape", "music"].compactMap { input in
+                plan.controls[H3CockpitFieldAddress(node: "35", input: input).fieldID]?.stringValue?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }.filter { !$0.isEmpty }
+        }
+        return ShotPromptCompiler.referenceUsage(
+            prompt: prompt,
+            referenceMap: references,
+            wardrobeAssignments: assignments,
+            isLongTake: plan.recipe(for: shot) == .longTake,
+            extraActionTexts: sharedPromptFields
+        )
+    }
 }
