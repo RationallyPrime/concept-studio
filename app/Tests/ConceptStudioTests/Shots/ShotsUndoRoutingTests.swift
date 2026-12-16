@@ -20,16 +20,16 @@ struct ShotsUndoRoutingTests {
         studio.delegate = owner
         var current = studio
         let state = ShotsUndoCommandState(currentWindow: { current })
-        #expect(state.activeStore(for: session) === store)
+        #expect(state.activeTarget(for: session) === store)
         session.workspace = .training
-        #expect(state.activeStore(for: session) == nil)
+        #expect(state.activeTarget(for: session) == nil)
         session.workspace = .shots
         current = help
         state.refresh()
-        #expect(state.activeStore(for: session) == nil)
+        #expect(state.activeTarget(for: session) == nil)
         current = studio
         state.refresh()
-        #expect(state.activeStore(for: session) === store)
+        #expect(state.activeTarget(for: session) === store)
         #expect(studio.delegate === owner)
     }
 
