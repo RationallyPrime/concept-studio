@@ -74,6 +74,10 @@ struct ShotSetupStep: View {
             generation.disabled(store.isReadOnly)
             speed.disabled(shot.model == .ltx25)
             if shot.model == .h3 { ShotSpeedAdvice(plan: plan) }
+            // A draft stays visible outside Advanced, because it changes what Render sends.
+            if shot.model == .ltx25, session.advancedUser || plan.ltxDraftOnly == true {
+                LTXDraftSwitch(shot: shot, plan: $plan).disabled(store.isReadOnly)
+            }
             if session.advancedUser {
                 advancedGeneration.disabled(store.isReadOnly)
                 if shot.model == .ltx25 {

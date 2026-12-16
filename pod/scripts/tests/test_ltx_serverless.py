@@ -33,7 +33,9 @@ def ltx(monkeypatch, tmp_path):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(file.encode())
         rows = rows.replace(digest, hashlib.sha256(file.encode()).hexdigest())
-    for source, name, digest in module.ingredients_inventory():
+    for source, name, digest in module.ingredients_inventory(
+        "bf16"
+    ) + module.pixel_upscale_inventory("bf16"):
         source.parent.mkdir(parents=True, exist_ok=True)
         if not source.exists():
             source.write_bytes(name.encode())
@@ -42,6 +44,7 @@ def ltx(monkeypatch, tmp_path):
     small.write_text(rows)
     monkeypatch.setattr(module, "WEIGHTS", small)
     monkeypatch.delenv("RENDER_INGREDIENTS_REVISION", raising=False)
+    monkeypatch.delenv("RENDER_PIXEL_UPSCALE_REVISION", raising=False)
     return module
 
 
@@ -587,6 +590,327 @@ def test_f08_ingredients_refusals_fail_before_comfy(ltx, job, monkeypatch, fault
     elif fault == "missing_int8_weight":
         for source, name, _ in ltx.ingredients_inventory("int8"):
             if name.endswith("ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors"):
+                source.unlink()
+    monkeypatch.setattr(ltx.worker, "render", lambda *args, **kwargs: pytest.fail("started Comfy"))
+    with pytest.raises(ValueError):
+        list(ltx.handler(request))
+
+
+def draft_job(ltx, job, *, keys=0, width=512, height=288, frames=121):
+    payload = {"graph": ltx.draft_recipe(keys), "assets": {}}
+    graph = payload["graph"]
+    graph["video"]["inputs"].update(width=width, height=height, length=frames)
+    graph["audio"]["inputs"]["frames_number"] = frames
+    graph["prompt"]["inputs"]["text"] = "A blue mug slides gently across the wooden table."
+    graph["noise"]["inputs"]["noise_seed"] = 42
+    graph["71"]["inputs"]["filename_prefix"] = job["input"]["graph"]["71"]["inputs"][
+        "filename_prefix"
+    ]
+    if keys == 1:
+        data = b"\x89PNG\r\n\x1a\nfirst-draft-key"
+        digest = hashlib.sha256(data).hexdigest()
+        payload["assets"]["88"] = {"sha256": digest, "data": base64.b64encode(data).decode()}
+        graph["88"]["inputs"]["image"] = digest + ".png"
+    return {"input": payload}
+
+
+def pixel_upscale_job(
+    ltx,
+    job,
+    *,
+    backbone="int8",
+    reuses_original_audio=True,
+    inline=True,
+    ext="mp4",
+    width=1024,
+    height=576,
+    frames=121,
+):
+    movie = b"\x00\x00\x00\x18ftypmp42decoded-draft-source-bytes"
+    digest = hashlib.sha256(movie).hexdigest()
+    filename = f"{digest}.{ext}"
+    graph = ltx.pixel_upscale_recipe(backbone, reuses_original_audio=reuses_original_audio)
+    graph["video"]["inputs"].update(width=width, height=height, length=frames)
+    graph["audio"]["inputs"]["frames_number"] = frames
+    graph["source"]["inputs"]["file"] = filename
+    graph["prompt"]["inputs"]["text"] = "The patterned fabric moves gently under soft window light."
+    graph["noise"]["inputs"]["noise_seed"] = 117
+    graph["71"]["inputs"]["filename_prefix"] = job["input"]["graph"]["71"]["inputs"][
+        "filename_prefix"
+    ]
+    if inline:
+        asset = {"sha256": digest, "data": base64.b64encode(movie).decode(), "bytes": len(movie)}
+    else:
+        asset = {
+            "sha256": digest,
+            "bytes": len(movie),
+            "url": f"https://huggingface.co/datasets/owner/conceptstudio-takes/resolve/{'b' * 40}/{filename}",
+        }
+    return {"input": {"graph": graph, "assets": {"source": asset}}}, movie
+
+
+@pytest.mark.parametrize("keys", [0, 1])
+@pytest.mark.parametrize("with_adapter", [False, True])
+def test_f26_single_stage_draft_links_four_weights_without_ic_pack_or_upscaler(
+    ltx, job, monkeypatch, keys, with_adapter
+):
+    request = draft_job(ltx, job, keys=keys)
+    payload = request["input"]
+    adapter_bytes = b"draft-identity-adapter"
+    if with_adapter:
+        with_identity(payload, adapter_bytes, 0.8)
+    graph = payload["graph"]
+    assert "upscale" not in graph and "refine" not in graph and "upscaler" not in graph
+    encoded = b"synthetic single-stage draft" * 20
+    roots = []
+    comfy_calls = []
+
+    @contextmanager
+    def comfy(root, **options):
+        comfy_calls.append(options)
+        assert options == {"refinement": False}
+        linked = sorted(str(p.relative_to(root / "models")) for p in root.rglob("*.safetensors"))
+        expected_linked = [
+            "diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+            "text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+            "vae/ltx-2.5-audio-vae-bf16.safetensors",
+            "vae/ltx-2.5-video-vae-bf16.safetensors",
+        ]
+        if with_adapter:
+            expected_linked.append(f"loras/{graph['adapter0']['inputs']['lora_name']}")
+        assert linked == sorted(expected_linked)
+        if keys == 1:
+            assert (root / "input" / graph["88"]["inputs"]["image"]).is_file()
+        roots.append(root)
+        yield SimpleNamespace(poll=lambda: None)
+
+    def api(route, body=None):
+        if route == "/prompt":
+            assert body == {"prompt": graph}
+            return {"prompt_id": "draft"}
+        assert route == "/history/draft"
+        path = roots[-1] / "output" / (graph["71"]["inputs"]["filename_prefix"] + "_00001_.mp4")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(encoded)
+        return {
+            "draft": {
+                "status": {"status_str": "success"},
+                "outputs": {
+                    "71": {
+                        "images": [
+                            {"filename": path.name, "subfolder": "ConceptStudio", "type": "output"}
+                        ]
+                    }
+                },
+            }
+        }
+
+    def probe(args, **kwargs):
+        return SimpleNamespace(
+            stdout=json.dumps(
+                {
+                    "streams": [
+                        {
+                            "codec_type": "video",
+                            "avg_frame_rate": "24/1",
+                            "nb_frames": "121",
+                            "width": 512,
+                            "height": 288,
+                        },
+                        {"codec_type": "audio", "duration": "5.01"},
+                    ]
+                }
+            )
+        )
+
+    monkeypatch.setattr(
+        ltx.worker, "fetch", lambda asset, target: target.write_bytes(adapter_bytes)
+    )
+    monkeypatch.setattr(ltx.worker, "comfy", comfy)
+    monkeypatch.setattr(ltx.worker, "api", api)
+    monkeypatch.setattr(ltx.subprocess, "run", probe)
+    events = list(ltx.handler(request))
+    assert comfy_calls == [{"refinement": False}]
+    assert "warning" not in events[-2]
+    assert events[-2]["files"][0]["sha256"] == hashlib.sha256(encoded).hexdigest()
+    assert not roots[-1].exists()
+
+
+def test_f26_single_stage_draft_refuses_last_key_or_injected_upscaler(ltx, job, monkeypatch):
+    request = draft_job(ltx, job, keys=1)
+    payload = request["input"]
+    last = b"\x89PNG\r\n\x1a\nlast-frame"
+    payload["assets"]["90"] = {
+        "sha256": hashlib.sha256(last).hexdigest(),
+        "data": base64.b64encode(last).decode(),
+    }
+    monkeypatch.setattr(ltx.worker, "render", lambda *a, **k: pytest.fail("started Comfy"))
+    with pytest.raises(ValueError, match="last keyframe"):
+        list(ltx.handler(request))
+
+    injected = draft_job(ltx, job, keys=0)
+    injected["input"]["graph"]["upscale"] = {"class_type": "LTXVLatentUpsampler", "inputs": {}}
+    with pytest.raises(ValueError):
+        list(ltx.handler(injected))
+
+
+@pytest.mark.parametrize("backbone", ["int8", "bf16"])
+@pytest.mark.parametrize("reuses_audio", [True, False])
+@pytest.mark.parametrize("inline", [True, False])
+def test_f26_pixel_upscale_links_exact_backbone_adapter_and_verifies_source_and_audio(
+    ltx, job, monkeypatch, backbone, reuses_audio, inline
+):
+    request, source_movie = pixel_upscale_job(
+        ltx,
+        job,
+        backbone=backbone,
+        reuses_original_audio=reuses_audio,
+        inline=inline,
+        ext="mp4" if inline else "mov",
+    )
+    graph = request["input"]["graph"]
+    encoded = b"synthetic pixel 2x movie" * 25
+    roots = []
+    comfy_calls = []
+    fetched = []
+    expected_transformer, expected_encoder = ltx.INGREDIENTS_BACKBONES[backbone]
+
+    def fetch(asset, target):
+        fetched.append(asset["url"])
+        target.write_bytes(source_movie)
+
+    @contextmanager
+    def comfy(root, **options):
+        comfy_calls.append(options)
+        assert options == {"refinement": False, "ltx_ic": True}
+        linked = sorted(str(p.relative_to(root / "models")) for p in root.rglob("*.safetensors"))
+        assert linked == sorted(
+            [
+                "diffusion_models/" + expected_transformer,
+                "loras/ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors",
+                "text_encoders/" + expected_encoder,
+                "vae/ltx-2.5-audio-vae-bf16.safetensors",
+                "vae/ltx-2.5-video-vae-bf16.safetensors",
+            ]
+        )
+        staged_source = root / "input" / graph["source"]["inputs"]["file"]
+        assert staged_source.read_bytes() == source_movie
+        roots.append(root)
+        yield SimpleNamespace(poll=lambda: None)
+
+    def api(route, body=None):
+        if route == "/prompt":
+            assert body == {"prompt": graph}
+            return {"prompt_id": "pixel2x"}
+        assert route == "/history/pixel2x"
+        path = roots[-1] / "output" / (graph["71"]["inputs"]["filename_prefix"] + "_00001_.mp4")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(encoded)
+        return {
+            "pixel2x": {
+                "status": {"status_str": "success"},
+                "outputs": {
+                    "71": {
+                        "images": [
+                            {"filename": path.name, "subfolder": "ConceptStudio", "type": "output"}
+                        ]
+                    }
+                },
+            }
+        }
+
+    def probe(args, **kwargs):
+        streams = [
+            {
+                "codec_type": "video",
+                "avg_frame_rate": "24/1",
+                "nb_frames": "121",
+                "width": 1024,
+                "height": 576,
+            }
+        ]
+        if reuses_audio:
+            streams.append({"codec_type": "audio", "duration": "5.01"})
+        return SimpleNamespace(stdout=json.dumps({"streams": streams}))
+
+    monkeypatch.setattr(ltx.worker, "fetch", fetch)
+    monkeypatch.setattr(ltx.worker, "comfy", comfy)
+    monkeypatch.setattr(ltx.worker, "api", api)
+    monkeypatch.setattr(ltx.subprocess, "run", probe)
+    events = list(ltx.handler(request))
+    assert comfy_calls == [{"refinement": False, "ltx_ic": True}]
+    assert bool(fetched) == (not inline)
+    assert "warning" not in events[-2]
+    assert events[-2]["files"][0]["sha256"] == hashlib.sha256(encoded).hexdigest()
+    assert not roots[-1].exists()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "mixed_backbone",
+        "wrong_adapter",
+        "downscale_1",
+        "non_mod64_target",
+        "extra_adapter",
+        "extra_key",
+        "bad_source_ext",
+        "tampered_inline_digest",
+        "unpinned_hub_url",
+        "hub_url_query",
+        "fetched_digest_mismatch",
+        "wrong_pixel_rev",
+        "missing_pixel_weight",
+        "missing_bf16_weight",
+    ],
+)
+def test_f26_pixel_upscale_refusals_fail_before_comfy(ltx, job, monkeypatch, fault):
+    use_url = fault in {"unpinned_hub_url", "hub_url_query", "fetched_digest_mismatch"}
+    backbone = "bf16" if fault == "missing_bf16_weight" else "int8"
+    request, source_movie = pixel_upscale_job(ltx, job, backbone=backbone, inline=not use_url)
+    payload = request["input"]
+    graph = payload["graph"]
+    if fault == "mixed_backbone":
+        graph["model"]["inputs"]["unet_name"] = "ltx-2.5-22b-distilled-transformer-bf16.safetensors"
+    elif fault == "wrong_adapter":
+        graph["ic"]["inputs"]["lora_name"] = ltx.INGREDIENTS_ADAPTER
+    elif fault == "downscale_1":
+        graph["baseReference"]["inputs"]["latent_downscale_factor"] = 1.0
+    elif fault == "non_mod64_target":
+        graph["video"]["inputs"]["width"] = 1056
+    elif fault == "extra_adapter":
+        payload["adapter"] = {
+            "url": "https://huggingface.co/a/b/resolve/" + "a" * 40 + "/x.safetensors",
+            "sha256": "a" * 64,
+            "bytes": 10,
+        }
+    elif fault == "extra_key":
+        payload["assets"]["88"] = {"sha256": "a" * 64, "data": ""}
+    elif fault == "bad_source_ext":
+        digest = payload["assets"]["source"]["sha256"]
+        graph["source"]["inputs"]["file"] = digest + ".png"
+    elif fault == "tampered_inline_digest":
+        payload["assets"]["source"]["sha256"] = "0" * 64
+        graph["source"]["inputs"]["file"] = "0" * 64 + ".mp4"
+    elif fault == "unpinned_hub_url":
+        payload["assets"]["source"]["url"] = payload["assets"]["source"]["url"].replace(
+            "b" * 40, "main"
+        )
+    elif fault == "hub_url_query":
+        payload["assets"]["source"]["url"] += "?download=true"
+    elif fault == "fetched_digest_mismatch":
+        monkeypatch.setattr(
+            ltx.worker, "fetch", lambda asset, target: target.write_bytes(source_movie + b"!")
+        )
+    elif fault == "wrong_pixel_rev":
+        monkeypatch.setenv("RENDER_PIXEL_UPSCALE_REVISION", "0" * 40)
+    elif fault == "missing_pixel_weight":
+        for source, name, _ in ltx.pixel_upscale_inventory("int8"):
+            if name.endswith(ltx.PIXEL_UPSCALE_ADAPTER):
+                source.unlink()
+    elif fault == "missing_bf16_weight":
+        for source, name, _ in ltx.pixel_upscale_inventory("bf16"):
+            if name.endswith("ltx-2.5-22b-distilled-transformer-bf16.safetensors"):
                 source.unlink()
     monkeypatch.setattr(ltx.worker, "render", lambda *args, **kwargs: pytest.fail("started Comfy"))
     with pytest.raises(ValueError):

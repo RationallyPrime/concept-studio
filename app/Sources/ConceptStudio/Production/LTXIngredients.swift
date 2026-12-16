@@ -107,23 +107,19 @@ enum LTXIngredients {
 
     /// Everything Ingredients needs that this server does not list. Empty means ready.
     static func missing(in info: JSONObject, for backbone: LTXIngredientsRecipe.Backbone) -> [String] {
-        let nodes = [
-            "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "RepeatImageBatch", "LTXVCropGuides", "CFGGuider",
-        ].filter { info[$0]?.objectValue == nil }
-        let files: [(kind: String, input: String, file: String)] = [
-            ("UNETLoader", "unet_name", backbone.transformerFile),
-            ("CLIPLoader", "clip_name", backbone.encoderFile),
-            ("VAELoader", "vae_name", LTXIngredientsRecipe.videoVAEFile),
-            ("VAELoader", "vae_name", LTXIngredientsRecipe.audioVAEFile),
-            ("LTXICLoRALoaderModelOnly", "lora_name", LTXIngredientsRecipe.adapterFile),
-        ]
-        return nodes + files.filter { item in
-            let input = info[item.kind]?.objectValue?["input"]?.objectValue
-            let field = (input?["required"]?.objectValue?[item.input] ?? input?["optional"]?.objectValue?[item.input])?
-                .arrayValue
-            let choices = field?.first?.arrayValue ?? field?.dropFirst().first?.objectValue?["options"]?.arrayValue
-            return choices?.contains(.string(item.file)) != true
-        }.map(\.file)
+        ProductionGraphCapabilities.missing(
+            nodes: [
+                "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "RepeatImageBatch", "LTXVCropGuides", "CFGGuider",
+            ],
+            files: [
+                .init(kind: "UNETLoader", input: "unet_name", name: backbone.transformerFile),
+                .init(kind: "CLIPLoader", input: "clip_name", name: backbone.encoderFile),
+                .init(kind: "VAELoader", input: "vae_name", name: LTXIngredientsRecipe.videoVAEFile),
+                .init(kind: "VAELoader", input: "vae_name", name: LTXIngredientsRecipe.audioVAEFile),
+                .init(kind: "LTXICLoRALoaderModelOnly", input: "lora_name", name: LTXIngredientsRecipe.adapterFile),
+            ],
+            in: info
+        )
     }
 
     /// Structured panel map passed to the prompt writer or inspection view (not prose).

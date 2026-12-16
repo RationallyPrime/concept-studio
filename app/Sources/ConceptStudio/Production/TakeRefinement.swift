@@ -25,6 +25,7 @@ extension TakeRecord {
     /// A failed take that ordinary Render would not repeat, and where to start it again.
     var retryAdvice: String? {
         if isRefinement { return "Choose the original take in Takes and review H3 latent refinement again." }
+        if pixelPromotion != nil { return "Choose the draft in Takes and review Pixel 2× again." }
         return ingredients == nil ? nil : "Review Render with Ingredients again on Setup."
     }
 

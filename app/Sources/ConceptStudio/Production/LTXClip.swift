@@ -6,6 +6,7 @@ import ShotsMedia
 /// Native ComfyUI LTX-2.5 distilled recipes. Text and first-frame shots use the
 /// two-stage spatial upscaler. First + last condition one full-size AV pass.
 enum LTXClip {
+    static let draftHasNoLast = "An LTX draft cannot use a last frame. Remove it in Staging or turn off Draft in Setup."
     static let lastNeedsFirst = "LTX-2.5 needs a first frame when you supply a last frame."
 
     static func template() throws -> JSONObject {
@@ -26,7 +27,7 @@ enum LTXClip {
         let last = inputs.contains { $0.role == H3CockpitGraph.Branch.endFrame.rawValue }
         guard !last || first else { throw StudioError.message(lastNeedsFirst) }
         guard !(singleStage && last) else {
-            throw StudioError.message("Single-stage LTX draft mode cannot be combined with a last frame.")
+            throw StudioError.message(draftHasNoLast)
         }
         let divisor = (last || singleStage) ? 1 : 2
         guard ShotRenderModel.ltx25.isValid(frames), frames <= ShotRenderModel.ltx25.maxFrames,
@@ -169,7 +170,7 @@ extension ShotPlan {
         }
         let singleStage = ltxDraftOnly == true
         guard !(singleStage && source(for: .last) != .none) else {
-            throw StudioError.message("Single-stage LTX draft mode cannot be combined with a last frame.")
+            throw StudioError.message(LTXClip.draftHasNoLast)
         }
         let graph = try LTXClip.graph(
             id: id, prompt: reviewed, seed: seed, frames: shot.frameCount,

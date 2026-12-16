@@ -8,11 +8,6 @@ import ShotsMedia
 /// from a chosen single-stage LTX draft. Pins the decoded source movie digest, 2× reference
 /// downscale factor, exact target canvas, original-audio reuse, and pinned IC-LoRA weights.
 struct LTXPixelPromotion: Codable, Equatable {
-    // Set to the reviewed render worker digest only after L17 cost-per-accepted-take and visual screening pass.
-    static let screenedWorkerImage: String? = nil
-    static let needsL17Evidence =
-        "Single-stage LTX drafts and Pixel 2× promotion stay gated until L17 cost-per-accepted-take "
-            + "and visual screening evidence approves them."
     static let adapterRepo = "Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler"
     static let adapterRevision = "0d85601add8298d431507144d370c9aa00ac7863"
     static let adapterFile = "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
@@ -41,12 +36,6 @@ struct LTXPixelPromotion: Codable, Equatable {
 
     var targetCanvas: ShotCanvas {
         ShotCanvas(width: targetWidth, height: targetHeight)
-    }
-
-    static func requireScreenedEvidence() throws {
-        guard screenedWorkerImage != nil else {
-            throw StudioError.message(needsL17Evidence)
-        }
     }
 
     func accepts(_ media: TakeMedia) -> Bool {
@@ -83,6 +72,27 @@ struct LTXPixelPromotion: Codable, Equatable {
 /// Native ComfyUI LTX-2.5 single-stage Pixel Spatial Upscaler 2× workflow builder.
 /// Reuses `LTXClip.template()` for the shared LTX backbone and wires only the IC-LoRA guide nodes.
 enum LTXPixelUpscale {
+    /// The ordinary LTX files, as the shared template names them, and the Pixel adapter.
+    static let transformerFile = LTXIngredientsRecipe.Backbone.int8.transformerFile
+    static let encoderFile = LTXIngredientsRecipe.Backbone.int8.encoderFile
+
+    static func missing(in info: JSONObject) -> [String] {
+        ProductionGraphCapabilities.missing(
+            nodes: [
+                "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "LTXVCropGuides", "CFGGuider", "LoadVideo",
+                "GetVideoComponents",
+            ],
+            files: [
+                .init(kind: "UNETLoader", input: "unet_name", name: transformerFile),
+                .init(kind: "CLIPLoader", input: "clip_name", name: encoderFile),
+                .init(kind: "VAELoader", input: "vae_name", name: LTXIngredientsRecipe.videoVAEFile),
+                .init(kind: "VAELoader", input: "vae_name", name: LTXIngredientsRecipe.audioVAEFile),
+                .init(kind: "LTXICLoRALoaderModelOnly", input: "lora_name", name: LTXPixelPromotion.adapterFile),
+            ],
+            in: info
+        )
+    }
+
     static func validateSourceCanvas(_ sourceSize: ShotCanvas) throws -> ShotCanvas {
         guard sourceSize.width > 0, sourceSize.height > 0,
               sourceSize.width.isMultiple(of: 32), sourceSize.height.isMultiple(of: 32) else {

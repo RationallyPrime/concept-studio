@@ -10,6 +10,7 @@ enum ProductionGraphCapabilities {
             throw missing(kind)
         }
         try validateIngredients(take, info: info)
+        try validatePixel(take, info: info)
         for (id, node) in take.request.graph.pairs where !take.hasTimedGuide || id == "71" || id.hasPrefix("anchor-") {
             // Managed H3 already checks its engine separately. Check the extension and its actual loaders here.
             guard let kind = node.objectValue?["class_type"]?.stringValue,
@@ -56,6 +57,32 @@ enum ProductionGraphCapabilities {
                     throw StudioError.message("The selected pod does not offer the requested \(kind) \(key).")
                 }
             }
+        }
+    }
+
+    /// A model file and the menu that has to offer it.
+    struct File {
+        let kind: String
+        let input: String
+        let name: String
+    }
+
+    /// The nodes and files this server does not list. Empty means ready.
+    static func missing(nodes: [String], files: [File], in info: JSONObject) -> [String] {
+        nodes.filter { info[$0]?.objectValue == nil } + files.filter { file in
+            let input = info[file.kind]?.objectValue?["input"]?.objectValue
+            let field = (input?["required"]?.objectValue?[file.input] ?? input?["optional"]?.objectValue?[file.input])?
+                .arrayValue
+            let choices = field?.first?.arrayValue ?? field?.dropFirst().first?.objectValue?["options"]?.arrayValue
+            return choices?.contains(.string(file.name)) != true
+        }.map(\.name)
+    }
+
+    private static func validatePixel(_ take: TakeRecord, info: JSONObject) throws {
+        guard take.pixelPromotion != nil else { return }
+        let absent = LTXPixelUpscale.missing(in: info)
+        guard absent.isEmpty else {
+            throw StudioError.message("This pod cannot run Pixel 2×. Missing: " + absent.joined(separator: ", "))
         }
     }
 
