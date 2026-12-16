@@ -5,7 +5,48 @@ struct CockpitRentalApproval {
     let spendingLimit: Double
     let idleMinutes: Int
     var keepsRunningWhenIdle = false
-    var includeLTX = false
+    var profile: CockpitRentalProfile = .h3Only
+
+    var includeLTX: Bool {
+        get { profile.includesLTX }
+        set {
+            if newValue {
+                if profile == .h3Only { profile = .h3AndLTX }
+            } else {
+                profile = .h3Only
+            }
+        }
+    }
+
+    init(
+        offer: GPUOffer,
+        spendingLimit: Double,
+        idleMinutes: Int,
+        keepsRunningWhenIdle: Bool = false,
+        profile: CockpitRentalProfile = .h3Only
+    ) {
+        self.offer = offer
+        self.spendingLimit = spendingLimit
+        self.idleMinutes = idleMinutes
+        self.keepsRunningWhenIdle = keepsRunningWhenIdle
+        self.profile = profile
+    }
+
+    init(
+        offer: GPUOffer,
+        spendingLimit: Double,
+        idleMinutes: Int,
+        keepsRunningWhenIdle: Bool = false,
+        includeLTX: Bool
+    ) {
+        self.init(
+            offer: offer,
+            spendingLimit: spendingLimit,
+            idleMinutes: idleMinutes,
+            keepsRunningWhenIdle: keepsRunningWhenIdle,
+            profile: includeLTX ? .h3AndLTX : .h3Only
+        )
+    }
 }
 
 extension CockpitPodRental {
@@ -26,6 +67,16 @@ extension CockpitPodRental {
         var stopAwaitingReadback: Bool?
         var lastProviderAt: Date?
         var lastAgentAt: Date?
+        var templateID: String?
+        var expectedImage: String?
+
+        var resolvedProfile: CockpitRentalProfile {
+            protection?.resolvedProfile ?? .h3Only
+        }
+
+        var resolvedTemplateID: String {
+            templateID ?? CockpitPodInventory.templateID
+        }
     }
 }
 
@@ -58,21 +109,33 @@ extension CockpitPodRental {
 
     var status: String {
         guard let receipt else { return "" }
+        let profile = receipt.resolvedProfile
         if receipt.id == nil { return "Waiting for RunPod to confirm the rental" }
-        if pod?.status == "ERROR" { return "H3 Lab failed to start · Output storage retained" }
+        if pod?.status == "ERROR" { return "\(profile.podTitle) failed to start · Output storage retained" }
         if receipt.stopped { return "Stopped · Output storage retained" }
         if readyURL != nil {
-            return receipt.protection?.includeLTX == true ? "Running · H3 and LTX-2.5 ready" : "Running · H3 ready"
+            switch profile {
+            case .h3Only: return "Running · H3 ready"
+            case .h3AndLTX: return "Running · H3 and LTX-2.5 ready"
+            case .ltxOnly: return "Running · LTX-2.5 ready"
+            }
         }
-        return pod?.status == "RUNNING" ? "Starting H3 Lab" : "Waiting for the cloud GPU"
+        return pod?.status == "RUNNING" ? "Starting \(profile.podTitle)" : "Waiting for the cloud GPU"
     }
 
     func quote(_ offer: GPUOffer) -> CockpitRentalApproval {
-        CockpitRentalApproval(
+        let selectedProfile: CockpitRentalProfile = if let receipt, receipt.stopped,
+                                                       receipt.resolvedProfile == .ltxOnly {
+            .ltxOnly
+        } else {
+            rentalProfile
+        }
+        return CockpitRentalApproval(
             offer: offer,
             spendingLimit: spendingLimit,
             idleMinutes: idleMinutes,
-            keepsRunningWhenIdle: compute?.gpu.keepsRunningWhenIdle ?? false, includeLTX: includeLTX
+            keepsRunningWhenIdle: compute?.gpu.keepsRunningWhenIdle ?? false,
+            profile: selectedProfile
         )
     }
 
@@ -90,8 +153,11 @@ extension CockpitPodRental {
             hourlyRateUSD: rate,
             idleMinutes: idleMinutes,
             startsAt: clock(),
-            minimumSpentUSD: spent, controlNonce: UUID(), keepsRunningWhenIdle: approval.keepsRunningWhenIdle,
-            includeLTX: approval.includeLTX ? true : nil
+            minimumSpentUSD: spent,
+            controlNonce: UUID(),
+            keepsRunningWhenIdle: approval.keepsRunningWhenIdle,
+            includeLTX: approval.profile == .h3AndLTX ? true : nil,
+            profile: approval.profile == .h3Only ? nil : approval.profile
         )
     }
 
@@ -128,7 +194,8 @@ extension CockpitPodRental {
     }
 
     func connectWhenReady(_ run: H3CockpitRun, retryAfter: Duration = .seconds(5)) async {
-        guard let endpoint = readyURL?.absoluteString, let initialName = receipt?.name else { return }
+        guard receipt?.resolvedProfile.includesH3 != false,
+              let endpoint = readyURL?.absoluteString, let initialName = receipt?.name else { return }
         while !Task.isCancelled, readyURL?.absoluteString == endpoint, receipt?.name == initialName, !stopRequested,
               receipt?.connectOnReady == true || ((run.server.isEmpty || run.server == endpoint)
                   && run.connectedServer != endpoint) {
@@ -141,7 +208,8 @@ extension CockpitPodRental {
     }
 
     func connect(_ run: H3CockpitRun) async {
-        guard !stopRequested, let address = readyURL?.absoluteString, let name = receipt?.name,
+        guard receipt?.resolvedProfile.includesH3 != false,
+              !stopRequested, let address = readyURL?.absoluteString, let name = receipt?.name,
               !run.working, !run.loadingServer,
               run.pendingServer == nil || run.pendingServer == address else { return }
         run.server = address

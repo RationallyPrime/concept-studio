@@ -10,6 +10,7 @@ struct ShotSetupStep: View {
     let shot: Shot
     let takes: [TakeRecord]
     @Binding var plan: ShotPlan
+    let requirements: ShotRequirements
     let changeFrame: (ShotAspect?, Double?) -> Void
     @State private var triggers: [String] = []
     @State private var proposedName = ""
@@ -448,13 +449,15 @@ private extension ShotSetupStep {
         Picker("Render model", selection: Binding(get: { shot.model }, set: { model in
             do {
                 try store.perform(.setRenderModel(shot.id, model))
-                plan.requestedSeconds = nil
+                cancelLTXPromptWrite()
             } catch { session.errorMessage = StudioSession.describe(error) }
         })) {
             ForEach(ShotRenderModel.allCases, id: \.self) { Text($0.title).tag($0) }
         }
+        ShotRequirementsView(
+            session: session, project: project, shot: shot, plan: plan, requirements: requirements
+        )
         if shot.model == .ltx25 {
-            Text("LTX-2.5 distilled · Clip with sound · \(shot.frameCount) frames at 24 fps")
             Text("Long takes, Speed presets, FETA and negative guidance use H3 nodes. LTX uses a fixed recipe.")
                 .font(.callout).foregroundStyle(.secondary)
             LTXRenderAccess()

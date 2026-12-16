@@ -9,7 +9,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPTS = REPO / "pod/scripts"
-SERVERLESS_WORKERS = ("refpack_serverless.py", "render_serverless.py")
+SERVERLESS_WORKERS = ("refpack_serverless.py", "render_serverless.py", "ltx_serverless.py")
 
 
 def test_every_dockerfile_base_script_answers_isolated_help(tmp_path: Path) -> None:

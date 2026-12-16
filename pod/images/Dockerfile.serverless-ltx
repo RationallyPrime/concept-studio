@@ -1,0 +1,12 @@
+# Local build only. No weight or account credentials are copied into the worker.
+ARG RENDER_IMAGE=render-runtime
+FROM ${RENDER_IMAGE}
+LABEL org.opencontainers.image.title="concept-studio-ltx-serverless"
+RUN /usr/bin/python3.12 -m venv /opt/worker \
+ && /opt/worker/bin/python -m pip install runpod==2.4.1
+COPY pod/scripts/render_serverless.py pod/scripts/ltx_serverless.py /opt/render/
+COPY app/Sources/ConceptStudio/Resources/Cockpit/ltx-clip.json /opt/render/
+RUN /opt/worker/bin/python /opt/render/ltx_serverless.py --check
+ENV PYTHONUNBUFFERED=1
+WORKDIR /tmp
+ENTRYPOINT ["/opt/worker/bin/python", "/opt/render/ltx_serverless.py"]

@@ -167,11 +167,15 @@ struct TakeRecord: Codable, Identifiable {
     var refinementSourceCanvas: ShotCanvas?
     var repair: TakeRepair?
     var reveal: RevealChoice?
+    /// The blocking's timed moments when this take was frozen.
+    var cues: [TakeCue]?
     let jobID: UUID
     var request: TakeRequest
     var inputs: [TakeInput]
     var execution: TakeExecution
     var cost = TakeCost()
+    /// What the director had set when this take was frozen. Absent on older takes.
+    var setup: TakeSetup?
     var outputs: [TakeOutput] = []
     var id: UUID {
         takeID
