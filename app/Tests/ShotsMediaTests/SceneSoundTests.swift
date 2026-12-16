@@ -9,10 +9,11 @@ struct SceneSoundTests {
     private static let frames = 9
 
     /// Nine numbered frames starting one second into the file, with a steady tone underneath.
-    private func movie(rate: Double, in folder: URL) async throws -> SceneCut.Source {
-        let sound = folder.appendingPathComponent("\(UUID()).caf")
+    private func movie(rate: Double, compressed: Bool = false, in folder: URL) async throws -> SceneCut.Source {
+        let sound = folder.appendingPathComponent(UUID().uuidString + (compressed ? ".m4a" : ".caf"))
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
-        let count = Int((Double(Self.frames) / 24 * rate).rounded())
+        // Copying AAC into a movie counts its padding as sound, so a compressed take needs a little more to start with.
+        let count = Int((Double(Self.frames) / 24 * rate).rounded()) * (compressed ? 2 : 1)
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)))
         buffer.frameLength = AVAudioFrameCount(count)
         for index in 0 ..< count {
@@ -21,7 +22,10 @@ struct SceneSoundTests {
             buffer.floatChannelData?[1][index] = -value
         }
         do {
-            let file = try AVAudioFile(forWriting: sound, settings: [
+            let file = try AVAudioFile(forWriting: sound, settings: compressed ? [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 128_000,
+            ] : [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 2,
                 AVLinearPCMBitDepthKey: 24, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
             ])
@@ -36,7 +40,9 @@ struct SceneSoundTests {
             let track = try #require(composition.addMutableTrack(
                 withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid
             ))
-            try await track.insertTimeRange(source.load(.timeRange), of: source, at: start)
+            let range = try await source.load(.timeRange)
+            let length = SceneMovieFixture.time(Self.frames + (compressed && type == .audio ? 2 : 0))
+            try track.insertTimeRange(CMTimeRange(start: range.start, duration: length), of: source, at: start)
         }
         let session = try #require(AVAssetExportSession(
             asset: composition, presetName: AVAssetExportPresetPassthrough
@@ -91,6 +97,21 @@ struct SceneSoundTests {
         #expect(furthest(trimmed, from: 3) < 0.002)
         // Two parts that meet in the source play as one.
         #expect(try await left(cut(source, [0 ..< 4, 4 ..< 9]), in: folder) == whole)
+    }
+
+    /// Delivered H3 takes are 32 kHz AAC, which starts with padding that must not be heard or counted.
+    @Test func compressedSoundKeepsItsPlaceAndLength() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try await movie(rate: 32000, compressed: true, in: folder)
+        let film = try await left(cut(source, [2 ..< 5, 5 ..< 8, 1 ..< 4]), in: folder)
+        #expect(film.count == 18000)
+        for (index, value) in film.enumerated() where index % 6000 > 64 && index % 6000 < 5936 {
+            let start = [2, 5, 1][index / 6000]
+            let wanted = 0.5 * sin(Self.pitch * (Double(index % 6000) / 48000 + Double(start) / 24))
+            try #require(abs(Double(value) - wanted) < 0.03, "sample \(index)")
+        }
     }
 
     /// Reading at another rate used to lose a different piece from one export to the next.
