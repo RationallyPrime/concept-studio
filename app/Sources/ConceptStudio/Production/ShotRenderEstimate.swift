@@ -53,7 +53,9 @@ struct ShotRenderEstimate {
         wardrobe: [ShotWardrobe] = [], referenceMap: ShotReferenceMap? = nil
     ) -> Self? {
         let intervals = takes.compactMap { take -> Double? in
-            let written = take.request.promptRewriteFailed == false ? take.request.beats.map(\.text) : nil
+            let written = take.request.promptRewriteFailed == false ? ShotPromptWriter.Written(
+                prompts: take.request.beats.map(\.text), sections: take.request.referenceSections
+            ) : nil
             guard take.execution.state == .done, take.execution.podID == podID,
                   take.sceneRevision == sceneRevision, take.request.routes == plan.routes,
                   written == nil || take.request.reviewedPrompt == plan.shotText(for: shot),
@@ -66,8 +68,7 @@ struct ShotRenderEstimate {
                       inputs: take.inputs,
                       graph: graph,
                       wardrobe: wardrobe,
-                      writtenPrompts: written,
-                      writtenSections: take.request.referenceSections,
+                      written: written,
                       referenceMap: referenceMap
                   ),
                   draft.branches == take.request.branches, draft.expectedFrameCount == take.request.expectedFrameCount

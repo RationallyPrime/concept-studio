@@ -65,8 +65,7 @@ extension ProductionProject {
             )
             var built = try plan.request(
                 for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph,
-                wardrobe: wardrobe, writtenPrompts: draft.written?.prompts,
-                writtenSections: draft.written?.sections ?? [:], referenceMap: context.references,
+                wardrobe: wardrobe, written: draft.written, referenceMap: context.references,
                 windowTiming: draft.timing, refPackWindows: draft.refPackWindows
             )
             built.promptRewriteFailed = writePrompts.map { _ in draft.written == nil }

@@ -77,8 +77,7 @@ extension ShotPlan {
         inputs: [TakeInput],
         graph: H3CockpitGraph,
         wardrobe: [ShotWardrobe] = [],
-        writtenPrompts: [String]? = nil,
-        writtenSections: [String: String] = [:],
+        written: ShotPromptWriter.Written? = nil,
         referenceMap: ShotReferenceMap? = nil,
         windowTiming: ShotWindowTiming? = nil,
         refPackWindows: [TakeRefPackWindow]? = nil
@@ -88,10 +87,10 @@ extension ShotPlan {
         let recipe = recipe(for: shot)
         let lengths = try (windowTiming ?? promptTiming(for: shot)).beatFrames
         let compiled = manualPrompt(prompt, wardrobe: wardrobe)
-        guard recipe == .clip || writtenPrompts?.count == lengths.count else {
+        guard recipe == .clip || written?.prompts.count == lengths.count else {
             throw StudioError.message(ShotPromptWriter.longTakeFailure)
         }
-        let texts = writtenPrompts ?? [compiled.beat]
+        let texts = written?.prompts ?? [compiled.beat]
         let beats = zip(texts, lengths).map { TakeBeat(text: $0, frameCount: $1) }
         var effective = generationOverrides
         var active = renderBranches.intersection(Self.allowedBranches)
@@ -115,7 +114,7 @@ extension ShotPlan {
         }
         effective[.init(node: "35", input: "shots_json")] = .string(JSONValue.array(boxes).pythonDumps())
         let autoSections: [String]
-        if let clipSections = try clipSections(prompt, written: writtenSections, references: referenceMap) {
+        if let clipSections = try clipSections(prompt, written: written?.sections ?? [:], references: referenceMap) {
             autoSections = clipSections
         } else if let referenceMap, !referenceMap.isEmpty {
             let derived = ShotPromptCompiler.sharedReferenceSections(for: referenceMap)
