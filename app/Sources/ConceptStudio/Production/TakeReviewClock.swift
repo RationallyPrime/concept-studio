@@ -129,6 +129,8 @@ final class TakeReviewClock {
     private(set) var marked = 0 ..< 1
     private(set) var playing = false
     var mode = TakeReviewMode.sideBySide
+    /// The blocking moment being checked. The readout counts frames from it.
+    private(set) var cue: TakeCue?
     var selected: UUID?
     var displayedReels: [Reel] {
         mode == .sideBySide ? reels : reels.filter { $0.id == selected }
@@ -202,6 +204,19 @@ final class TakeReviewClock {
         // The item may still be loading. toggle() reapplies the selection after awaiting its initial seek.
         let singleStream = reel.audioTracks == 1 && selection == 0
         reel.player.isMuted = !singleStream && !streams.indices.contains(selection)
+    }
+
+    func check(_ cue: TakeCue?) {
+        self.cue = cue
+        if let cue { scrub(to: cue.frame) }
+    }
+
+    /// How far the playhead is from the cue, in shot frames.
+    var cueOffset: String? {
+        guard let cue else { return nil }
+        let delta = frame - cue.frame
+        guard delta != 0 else { return "on \(cue.label)" }
+        return "\(abs(delta)) \(abs(delta) == 1 ? "frame" : "frames") \(delta > 0 ? "after" : "before") \(cue.label)"
     }
 
     func markIn(at target: Int) {

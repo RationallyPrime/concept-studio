@@ -87,6 +87,7 @@ extension ProductionProject {
             request: request,
             inputs: inputs + guides
         )
+        take.cues = shot.cues(in: scene)
         take.execution.modelRevisions = revisions
         if let name = plan.runName, !name.isEmpty {
             take.runName = name
@@ -222,6 +223,7 @@ extension ProductionProject {
         )
         take.execution.modelRevisions = original.execution.modelRevisions
         take.origin = "replay"
+        take.cues = original.cues
         take.parentTakeID = original.takeID
         return take
     }

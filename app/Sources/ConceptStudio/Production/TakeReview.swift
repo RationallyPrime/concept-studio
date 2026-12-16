@@ -22,6 +22,10 @@ struct TakeReview: View {
     @State private var bID: UUID?
     @State private var chosen: UUID?
     @State private var choosing: UUID?
+    @State private var rehearsal: TakeRehearsal?
+    @State private var rehearsedID: UUID?
+    @State private var rehearsing: Task<Void, Never>?
+    @State private var rehearsalFolder: URL?
     @State private var operation = TakeRepair.Operation.span
     @FocusState private var focused: Bool
     @FocusState private var repairFocused: Bool
@@ -43,7 +47,10 @@ struct TakeReview: View {
                     Text("Take review").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                     Spacer()
                     takePicker("A", selection: $aID, other: bID)
-                    if playable.count > 1 { takePicker("B", selection: $bID, other: aID) }
+                    if playable.count > 1 || canRehearse {
+                        takePicker("B", selection: $bID, other: aID, rehearsal: canRehearse)
+                    }
+                    if rehearsing != nil { ProgressView().controlSize(.small).help("Opening the rehearsal") }
                     Picker("Compare mode", selection: $clock.mode) {
                         ForEach(TakeReviewMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(bID == nil)
@@ -58,14 +65,14 @@ struct TakeReview: View {
                 }
                 HStack(spacing: 18) {
                     ForEach(clock.displayedReels, id: \.id) { reel in
-                        if let take = playable.first(where: { $0.takeID == reel.id }) {
-                            printView(take, reel: reel)
-                        }
+                        printView(playable.first { $0.takeID == reel.id }, reel: reel)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: clock.displayedReels.count == 2)
-                transport
-                TakeReviewMarks(clock: clock)
+                TakeReviewTransport(
+                    clock: clock, cues: cues, title: title, comparesRehearsal: bID == Self.rehearsalID
+                )
+                TakeReviewMarks(clock: clock, cues: cues)
                 Divider()
                 HStack(alignment: .top, spacing: 20) {
                     VStack(alignment: .leading) {
@@ -90,13 +97,13 @@ struct TakeReview: View {
                 Spacer(minLength: 4)
                 ComputeFooterLine(session: session, didOpen: onClose)
                 ComputeStopButton(session: session)
-                Button(chosen == clock.selected ? "Chosen" : "Choose \(title(clock.selected).lowercased())") {
+                Button(chosen == target ? "Chosen" : "Choose \(title(target).lowercased())") {
                     clock.pause()
-                    choosing = clock.selected
+                    choosing = target
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(PrintButtonStyle(kind: .primary)).fixedSize()
-                .disabled(readOnly || current == nil || clock.selected == chosen || choosing != nil)
+                .disabled(readOnly || current == nil || target == chosen || choosing != nil)
             }.padding(.horizontal, 22).frame(height: 64)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -141,7 +148,11 @@ struct TakeReview: View {
         .onChange(of: [aID, bID]) {
             if clock.reels.map(\.id) != [aID, bID].compactMap(\.self) { rebuildPair() }
         }
-        .onDisappear { clock.pause() }
+        .onDisappear {
+            clock.pause()
+            rehearsing?.cancel()
+            if let rehearsalFolder { try? FileManager.default.removeItem(at: rehearsalFolder) }
+        }
         .modifier(TakeChoiceModifier(
             project: project,
             sceneID: scene.id,
@@ -160,8 +171,9 @@ struct TakeReview: View {
 
     private var repairPanel: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("Repair \(title(clock.selected).lowercased()) instead of rendering again").font(.headline)
-            let start = timecode(clock.marked.lowerBound), end = timecode(clock.marked.upperBound)
+            Text("Repair \(title(target).lowercased()) instead of rendering again").font(.headline)
+            let start = TakeReviewTransport.timecode(clock.marked.lowerBound),
+                end = TakeReviewTransport.timecode(clock.marked.upperBound)
             Text("A repair creates another take from the span between \(start) and \(end).")
                 .font(.callout).foregroundStyle(InstantPrint.frameMuted)
             Picker("What to repair", selection: $operation) {
@@ -194,34 +206,64 @@ struct TakeReview: View {
         }
     }
 
-    private func timecode(_ frame: Int) -> String {
-        let seconds = frame / FrameGrid.fps
-        return String(format: "%d:%02d.%02d", seconds / 60, seconds % 60, frame % FrameGrid.fps)
-    }
-
     private var playable: [TakeRecord] {
         (refreshedTakes ?? takes).filter {
             $0.shotID == shot.id && $0.completedMovie != nil
         }
     }
 
+    /// The B choice that shows the blocking instead of another take.
+    private static let rehearsalID = UUID()
+
+    /// Choosing and repairing act on the take, also while the rehearsal is the picture in view.
+    private var target: UUID? {
+        clock.selected == Self.rehearsalID ? aID : clock.selected
+    }
+
+    private var canRehearse: Bool {
+        shot.hasBlocking(in: scene) || sentGuide
+    }
+
+    private var sentGuide: Bool {
+        source?.inputs.contains { $0.slot == H3CockpitGraph.Branch.controlVideo.rawValue } == true
+    }
+
+    /// The take behind A that was rendered from the blocking.
+    private var source: TakeRecord? {
+        playable.first { $0.id == aID }.map {
+            ProductionProject.rehearsedTake(for: $0, among: refreshedTakes ?? takes)
+        }
+    }
+
+    private var cues: [TakeCue] {
+        if bID == Self.rehearsalID, let rehearsal { return rehearsal.cues }
+        return current.map {
+            let made = ProductionProject.rehearsedTake(for: $0, among: refreshedTakes ?? takes)
+            return ProductionProject.submittedCues(for: made, scene: scene, shot: shot)
+        } ?? []
+    }
+
     private var current: TakeRecord? {
-        playable.first { $0.takeID == clock.selected }
+        playable.first { $0.takeID == target }
     }
 
     private func title(_ id: UUID?) -> String {
-        (refreshedTakes ?? takes).firstIndex(where: { $0.takeID == id }).map { "Take \($0 + 1)" } ?? "take"
+        if id == Self.rehearsalID { return "Rehearsal" }
+        return (refreshedTakes ?? takes).firstIndex(where: { $0.takeID == id }).map { "Take \($0 + 1)" } ?? "take"
     }
 
-    private func takePicker(_ slot: String, selection: Binding<UUID?>, other: UUID?) -> some View {
+    private func takePicker(
+        _ slot: String, selection: Binding<UUID?>, other: UUID?, rehearsal: Bool = false
+    ) -> some View {
         Picker(slot, selection: selection) {
             ForEach(playable.filter { $0.takeID != other }, id: \.takeID) { take in
                 Text(title(take.takeID)).tag(Optional(take.takeID))
             }
+            if rehearsal { Text("Rehearsal").tag(Optional(Self.rehearsalID)) }
         }.fixedSize().accessibilityLabel("Take \(slot)")
     }
 
-    private func printView(_ take: TakeRecord, reel: TakeReviewClock.Reel) -> some View {
+    private func printView(_ take: TakeRecord?, reel: TakeReviewClock.Reel) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.black
                 .aspectRatio(16 / 9, contentMode: .fit)
@@ -229,7 +271,8 @@ struct TakeReview: View {
                 .background(.black)
                 .overlay {
                     if reel.timing.sourceTime(at: clock.frame) == nil {
-                        Text("Outside this take").foregroundStyle(.white).accessibilityAddTraits(.isStaticText)
+                        Text(take == nil ? "Outside this rehearsal" : "Outside this take").foregroundStyle(.white)
+                            .accessibilityAddTraits(.isStaticText)
                     } else {
                         TakeReviewPicture(player: reel.player).allowsHitTesting(false)
                             .accessibilityLabel("\(title(reel.id)), shot frame \(clock.frame)")
@@ -237,8 +280,12 @@ struct TakeReview: View {
                 }
             HStack(spacing: 6) {
                 Text(title(reel.id)).bold()
-                Text("· \(take.displayRecipe)").lineLimit(1)
-                if session.advancedUser { Text("· seed \(String(take.request.seed))").lineLimit(1) }
+                if let take {
+                    Text("· \(take.displayRecipe)").lineLimit(1)
+                    if session.advancedUser { Text("· seed \(String(take.request.seed))").lineLimit(1) }
+                } else if let rehearsal {
+                    Text("· \(rehearsal.source.label)").lineLimit(1).help(rehearsal.source.label)
+                }
                 Spacer(minLength: chosen == reel.id ? 64 : 0)
             }.foregroundStyle(InstantPrint.ink).font(.subheadline)
                 .padding(.horizontal, 3).padding(.vertical, 9)
@@ -249,38 +296,6 @@ struct TakeReview: View {
         .contentShape(Rectangle()).onTapGesture { clock.selected = reel.id; focused = true }
         .accessibilityAddTraits(clock.selected == reel.id ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { clock.selected = reel.id }
-    }
-
-    private var transport: some View {
-        HStack(spacing: 12) {
-            Button { clock.toggle() } label: {
-                Image(systemName: clock.playing ? "pause.fill" : "play.fill")
-            }.keyboardShortcut(.space, modifiers: []).accessibilityLabel(clock.playing ? "Pause" : "Play takes")
-            Button { clock.step(-1) } label: { Image(systemName: "backward.frame") }
-                .keyboardShortcut(.leftArrow, modifiers: []).accessibilityLabel("Previous frame")
-            Button { clock.step(1) } label: { Image(systemName: "forward.frame") }
-                .keyboardShortcut(.rightArrow, modifiers: []).accessibilityLabel("Next frame")
-            Text(timecode(clock.frame)).bold().monospacedDigit()
-            let lock = clock.reels.count > 1 ? "both takes locked to shot time" : "shot time"
-            Text("frame \(clock.frame) of \(clock.frameCount) · \(lock)")
-                .foregroundStyle(InstantPrint.frameMuted).font(.caption)
-            Spacer()
-            Text("space plays · ← → one frame · I and O mark a span").font(.caption)
-                .foregroundStyle(InstantPrint.frameMuted)
-            Menu("Marks") {
-                Button("Mark in") { clock.markIn(at: clock.frame) }.keyboardShortcut("i", modifiers: [])
-                Button("Mark out") { clock.markOut(at: clock.frame) }.keyboardShortcut("o", modifiers: [])
-            }.fixedSize().controlSize(.small)
-            Picker("Listen", selection: Binding(get: { clock.audible }, set: { clock.listen(to: $0) })) {
-                Text("Mute").tag(nil as TakeReviewClock.AudioTrack?)
-                ForEach(clock.reels, id: \.id) { reel in
-                    ForEach(0 ..< reel.audioTracks, id: \.self) { index in
-                        Text(reel.audioTracks > 1 ? "\(title(reel.id)) · track \(index + 1)" : title(reel.id))
-                            .tag(Optional(TakeReviewClock.AudioTrack(reel: reel.id, index: index)))
-                    }
-                }
-            }.fixedSize()
-        }
     }
 
     private func open() {
@@ -312,6 +327,8 @@ struct TakeReview: View {
         clock.selected = ids.contains(selectedTakeID) ? selectedTakeID : ids.first
         aID = ids.first(where: { $0 == chosen }) ?? ids.first
         bID = clock.selected != aID ? clock.selected : ids.first(where: { $0 != aID })
+        // A lone take opens beside the guide it was sent. Redrawing one waits to be asked for.
+        if bID == nil, sentGuide { bID = Self.rehearsalID }
         rebuildPair()
     }
 
@@ -342,6 +359,11 @@ struct TakeReview: View {
     }
 
     private func reel(_ id: UUID?) -> TakeReviewClock.Reel? {
+        if id == Self.rehearsalID {
+            guard let rehearsal, rehearsedID == aID, let timing = TakeReviewTiming(media: rehearsal.media)
+            else { return nil }
+            return .init(id: Self.rehearsalID, url: rehearsal.url, timing: timing)
+        }
         guard let id, let take = playable.first(where: { $0.takeID == id }),
               let output = take.playableOutput, let media = output.media,
               let timing = TakeReviewTiming(media: media) else { return nil }
@@ -352,6 +374,35 @@ struct TakeReview: View {
     }
 
     private func rebuildPair() {
+        clock.check(nil)
+        rehearsing?.cancel()
+        rehearsing = nil
+        if bID == Self.rehearsalID, rehearsedID != aID { openRehearsal() }
+        // One picture alone set the view to One. Show both again once there are two.
+        if clock.reels.count == 1, bID != nil { clock.mode = .sideBySide }
         clock.configure([aID, bID].compactMap { reel($0) }, plannedFrames: shot.frameCount)
+    }
+
+    private func openRehearsal() {
+        rehearsal = nil
+        rehearsedID = nil
+        guard let source, let take = aID else { return }
+        let folder = rehearsalFolder ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("rehearsal-\(UUID().uuidString)")
+        rehearsalFolder = folder
+        rehearsing = Task {
+            do {
+                let opened = try await project.rehearsal(for: source, scene: scene, shot: shot, temporary: folder)
+                try Task.checkCancellation()
+                rehearsal = opened
+                rehearsedID = take
+                rebuildPair()
+            } catch {
+                guard !Task.isCancelled else { return }
+                rehearsing = nil
+                session.errorMessage = StudioSession.describe(error)
+                bID = playable.first { $0.id != aID }?.id
+            }
+        }
     }
 }
