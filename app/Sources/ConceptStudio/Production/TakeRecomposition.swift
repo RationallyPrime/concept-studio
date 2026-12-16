@@ -25,6 +25,7 @@ struct TakeRecomposition: Codable, Equatable {
     let setName: String
     let setDigest: String
 
+    static let changedSet = "The set has changed since you previewed it. Choose it again to see what will be used."
     static let needsWholeMask = "Mark this take from its first frame to its last, "
         + "then use Track a mask to approve every frame."
 }
@@ -64,6 +65,7 @@ extension ProductionProject {
                     + "\(media.height). Choose a movie with the same shape."
             )
         }
+        try await PerformanceComposite.checkColour(of: set)
         return .movie(set)
     }
 
@@ -75,6 +77,7 @@ extension ProductionProject {
         guard let output = take.completedMovie, let media = output.media,
               let pixels = try repairMaskPixels(mask, at: frame, for: take, sceneID: sceneID) else { return nil }
         let movie = try reviewMovieURL(output, sceneID: sceneID, shotID: take.shotID, takeID: take.id)
+        try await PerformanceComposite.checkColour(of: movie)
         let picture = try await MediaEditor.frame(url: movie, at: media.time(ofSourceFrame: frame), pixels: 0).image
         let below: CGImage = switch backdrop {
         case let .still(image): image
@@ -94,13 +97,15 @@ extension ProductionProject {
         }.value
     }
 
-    private static func digest(_ file: URL) async throws -> String {
+    static func digest(_ file: URL) async throws -> String {
         try await Task.detached { try RunArtifacts.sha256(of: file) }.value
     }
 
-    /// Makes a new take. The take it came from, its mask and the edit stay as they are.
+    /// Makes a new take from the set with this digest, the one that was previewed. The take it came from, its mask and
+    /// the edit stay as they are.
     @MainActor func recompose(
-        takeID: UUID, sceneID: String, shotID: String, over set: URL, kept: TakeRecomposition.Kept,
+        takeID: UUID, sceneID: String, shotID: String, over set: URL, digest: String,
+        kept: TakeRecomposition.Kept,
         progress: ((Int) -> Void)? = nil
     ) async throws -> TakeRecord {
         try requireWritableScene(sceneID)
@@ -111,9 +116,10 @@ extension ProductionProject {
         }
         let access = set.startAccessingSecurityScopedResource()
         defer { if access { set.stopAccessingSecurityScopedResource() } }
-        _ = try await backdrop(set, for: media)
+        guard try await Self.digest(set) == digest else { throw StudioError.message(TakeRecomposition.changedSet) }
         // Work from the kept copies, so the files the receipt names are the ones in the picture.
         let setInput = try retainTakeInput(set, role: "set", slot: "New set", sourceID: nil, socket: nil)
+        guard setInput.digest == digest else { throw StudioError.message(TakeRecomposition.changedSet) }
         let maskInput = try await retainMovingMask(approval, for: parent, sceneID: sceneID)
         let retained = directory.appendingPathComponent(setInput.retainedPath)
         let movie = try reviewMovieURL(output, sceneID: sceneID, shotID: shotID, takeID: takeID)

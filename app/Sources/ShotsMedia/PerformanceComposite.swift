@@ -43,6 +43,23 @@ public enum PerformanceComposite {
         return UInt8((min(max(signal, 0), 1) * 255).rounded())
     }
 
+    /// Movie frames are mixed as BT.709 and are never converted to it, so HDR and wide colour are refused. A movie
+    /// without colour tags is read as BT.709. Stills are converted when they are drawn.
+    public static func checkColour(of movie: URL) async throws {
+        let asset = AVURLAsset(url: movie)
+        for track in try await asset.loadTracks(withMediaType: .video) {
+            for format in try await track.load(.formatDescriptions) {
+                let curve = format.extensions[.transferFunction], gamut = format.extensions[.colorPrimaries]
+                guard curve == nil || curve == .transferFunction(.itu_R_709_2),
+                      gamut == nil || gamut == .colorPrimaries(.itu_R_709_2) else {
+                    throw ShotsMediaError(
+                        "“\(movie.lastPathComponent)” uses HDR or wide colour. Use a standard Rec. 709 copy."
+                    )
+                }
+            }
+        }
+    }
+
     /// Fills the frame from the middle of a picture of any shape. A transparent picture would leave a hole.
     public static func pixels(of image: CGImage, width: Int, height: Int) throws -> Data {
         var bytes = Data(count: width * height * 4)
@@ -176,6 +193,7 @@ private actor MovieFrames {
         asset = AVURLAsset(url: movie)
         self.width = width
         self.height = height
+        try await PerformanceComposite.checkColour(of: movie)
         let tracks = try await asset.loadTracks(withMediaType: .video)
         guard tracks.count == 1, let track = tracks.first, try await track.load(.preferredTransform).isIdentity else {
             throw ShotsMediaError("Choose a movie with one upright picture track.")

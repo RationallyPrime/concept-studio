@@ -105,7 +105,8 @@ struct TakeRecompositionTests {
         let before = try await bands(f.movie)
         let edit = try f.project.edit(for: f.sceneID)
         let made = try await f.project.recompose(
-            takeID: f.take.id, sceneID: f.sceneID, shotID: f.take.shotID, over: set, kept: .rest
+            takeID: f.take.id, sceneID: f.sceneID, shotID: f.take.shotID, over: set,
+            digest: RunArtifacts.sha256(of: set), kept: .rest
         )
 
         let reopened = try ProductionProject.open(at: root)
@@ -152,7 +153,8 @@ struct TakeRecompositionTests {
         try ProductionMovieFixture.copy("take-2x", ext: "mov", to: set)
         #expect(try await TakeMedia.measure(set).width == 128)
         let made = try await f.project.recompose(
-            takeID: f.take.id, sceneID: f.sceneID, shotID: f.take.shotID, over: set, kept: .marked
+            takeID: f.take.id, sceneID: f.sceneID, shotID: f.take.shotID, over: set,
+            digest: RunArtifacts.sha256(of: set), kept: .marked
         )
         let output = try #require(made.completedMovie)
         let result = try await bands(f.project.reviewMovieURL(
@@ -183,7 +185,8 @@ struct TakeRecompositionTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let f = try await fixture(root, sound: true)
         let made = try await f.project.recompose(
-            takeID: f.take.id, sceneID: f.sceneID, shotID: f.take.shotID, over: white(root), kept: .rest
+            takeID: f.take.id, sceneID: f.sceneID, shotID: f.take.shotID, over: white(root),
+            digest: RunArtifacts.sha256(of: white(root)), kept: .rest
         )
         try await f.project.commitChoice(
             f.project.prepareChoice(sceneID: f.sceneID, shotID: f.take.shotID, takeID: made.id)
@@ -207,6 +210,99 @@ struct TakeRecompositionTests {
         #expect(placement.references.first { $0.role == "set" }?.verified == false)
     }
 
+    /// The file behind a chosen set can change on disk while the sheet is open.
+    @Test func onlyThePreviewedSetIsUsedAndTheSameFileCanBeChosenAgain() async throws {
+        let root = temporaryTestDirectory("new-set-replaced")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root, sound: true)
+        let set = try white(root)
+        let mask = try f.project.wholeMask(for: f.take, sceneID: f.sceneID)
+        var made: TakeRecord?
+        let controls = ShotControls(content: NewSetSheet(
+            project: f.project, sceneID: f.sceneID, take: f.take, takeName: "Take 1", mask: mask, frame: 0,
+            pick: { set }, made: { made = $0 }
+        ))
+        defer { controls.close() }
+        func makeTake() async throws {
+            try #require(await eventually(within: 10) { controls.isEnabled("Make take") })
+            try await controls.press("Make take")
+        }
+        #expect(!controls.isEnabled("Make take"))
+        try await controls.press("Choose a set…")
+        try #require(await eventually(within: 10) { controls.isEnabled("Make take") })
+        try picture(64, 32) { _ in 90 }.write(to: set)
+        try await makeTake()
+        try await controls.requireText(TakeRecomposition.changedSet)
+        #expect(made == nil)
+        #expect(try f.project.takeIDs(sceneID: f.sceneID, shotID: f.take.shotID) == [f.take.id])
+
+        try await controls.press("Choose another…")
+        try await makeTake()
+        try #require(await eventually(within: 10) { made != nil })
+        #expect(try made?.recomposition?.setDigest == RunArtifacts.sha256(of: set))
+    }
+
+    @Test func hdrAndWideColourMoviesAreRefused() async throws {
+        let root = temporaryTestDirectory("new-set-colour")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root, sound: false)
+        let media = try #require(f.take.completedMovie?.media)
+        let wide = [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
+        ]
+        let standard = [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ]
+        let movies = [
+            "hlg": wide.merging([AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG]) { $1 },
+            "pq": wide.merging([AVVideoTransferFunctionKey: AVVideoTransferFunction_SMPTE_ST_2084_PQ]) { $1 },
+            "p3": standard.merging([AVVideoColorPrimariesKey: AVVideoColorPrimaries_P3_D65]) { $1 },
+            "standard": standard,
+        ]
+        for (name, colour) in movies {
+            let set = root.appendingPathComponent(name + ".mov")
+            try await tagged(set, colour)
+            if name == "standard" {
+                _ = try await f.project.backdrop(set, for: media)
+            } else {
+                await #expect(throws: ShotsMediaError.self) { try await f.project.backdrop(set, for: media) }
+                // The take itself goes through the same check.
+                await #expect(throws: ShotsMediaError.self) {
+                    try await PerformanceComposite.write(
+                        set, over: .movie(f.movie), width: 64, height: 32, frameCount: 4,
+                        to: root.appendingPathComponent("out.mov"), coverage: { _ in Data(count: 64 * 32) }
+                    )
+                }
+            }
+        }
+    }
+
+    /// Four black frames with the given colour tags.
+    private func tagged(_ url: URL, _ colour: [String: String]) async throws {
+        let writer = try AVAssetWriter(url: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.proRes422HQ, AVVideoWidthKey: 64, AVVideoHeightKey: 32,
+            AVVideoColorPropertiesKey: colour,
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        try #require(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        for frame in 0 ..< 4 {
+            var buffer: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 64, 32, kCVPixelFormatType_32BGRA, nil, &buffer)
+            try #require(await eventually(within: 10) { input.isReadyForMoreMediaData })
+            try #require(try adaptor.append(#require(buffer), withPresentationTime: TakeReviewTiming.shotTime(frame)))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: TakeReviewTiming.shotTime(4))
+        await writer.finishWriting()
+        try #require(writer.status == .completed)
+    }
+
     @Test func stoppingPartwayLeavesNoTake() async throws {
         let root = temporaryTestDirectory("new-set-stopped")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -216,7 +312,8 @@ struct TakeRecompositionTests {
         var reached = 0
         work = Task {
             try await f.project.recompose(
-                takeID: f.take.id, sceneID: f.sceneID, shotID: f.take.shotID, over: set, kept: .rest,
+                takeID: f.take.id, sceneID: f.sceneID, shotID: f.take.shotID, over: set,
+                digest: RunArtifacts.sha256(of: set), kept: .rest,
                 progress: { reached = $0; if $0 == 3 { work?.cancel() } }
             )
         }
@@ -232,7 +329,8 @@ struct TakeRecompositionTests {
         func refused(_ set: URL) async throws {
             await #expect(throws: (any Error).self) {
                 try await f.project.recompose(
-                    takeID: f.take.id, sceneID: f.sceneID, shotID: f.take.shotID, over: set, kept: .rest
+                    takeID: f.take.id, sceneID: f.sceneID, shotID: f.take.shotID, over: set,
+                    digest: RunArtifacts.sha256(of: set), kept: .rest
                 )
             }
             #expect(try f.project.takeIDs(sceneID: f.sceneID, shotID: f.take.shotID) == [f.take.id])
@@ -254,5 +352,12 @@ struct TakeRecompositionTests {
         try f.project.saveRepairMask(whole, for: f.take, sceneID: f.sceneID)
         try (Data(contentsOf: f.movie) + Data([0, 0, 0, 8]) + Data("free".utf8)).write(to: f.movie)
         try await refused(set)
+    }
+}
+
+extension ShotControls {
+    func isEnabled(_ label: String) -> Bool {
+        let enabled: Bool? = find(label, control: true)?.isAccessibilityEnabled?()
+        return enabled == true
     }
 }
