@@ -105,80 +105,106 @@ struct SceneSplitTests {
             == f.take.completedMovie?.digest)
     }
 
-    /// Parts of one take of `count` frames at `rate`, as Edit resolves them, followed by another shot.
-    private func cut(_ parts: [(UUID, Range<Int>)], of count: Int, rate: Double) -> SceneCut {
-        func time(_ frame: Int) -> CMTime {
-            CMTime(seconds: Double(frame) / rate, preferredTimescale: 600_000)
-        }
+    /// When each frame starts at an even rate, then when the last one ends.
+    private func times(_ count: Int, rate: Double) -> [CMTime] {
+        (0 ... count).map { CMTime(seconds: Double($0) / rate, preferredTimescale: 600_000) }
+    }
+
+    /// Parts of one take, as Edit resolves them, followed by another use of it.
+    private func cut(_ parts: [(UUID, Range<Int>)], at times: [CMTime]) -> SceneCut {
+        let count = times.count - 1
         let source = SceneCut.Source(
-            url: URL(fileURLWithPath: "/take.mov"), span: .init(start: .zero, end: time(count)),
-            size: CGSize(width: 64, height: 32), frameDuration: time(1), hasAudio: false
+            url: URL(fileURLWithPath: "/take.mov"), span: .init(start: times[0], end: times[count]),
+            size: CGSize(width: 64, height: 32), frameDuration: times[1] - times[0], hasAudio: false
         )
-        let after = (UUID(), 0 ..< count)
         return SceneCut(
             name: "Scene", size: source.size, frameDuration: TakeReviewTiming.shotTime(1),
-            placements: (parts + [after]).map { id, frames in
-                .init(
+            placements: (parts + [(UUID(), 0 ..< count)]).map { id, frames in
+                var item = SceneCut.Placement(
                     id: id, name: "Shot", source: source,
-                    range: .init(start: time(frames.lowerBound), end: time(frames.upperBound)), frameCount: count,
+                    range: .init(start: times[frames.lowerBound], end: times[frames.upperBound]), frameCount: count,
                     inFrame: frames.lowerBound, outFrameExclusive: frames.upperBound
                 )
+                item.frameTimes = times
+                return item
             }
         )
+    }
+
+    /// Splits at every edit frame, tries every cut position, and returns the edit frames that can be split.
+    private func everyCutKeepsTheNextShotInPlace(_ times: [CMTime]) throws -> [Int] {
+        let id = UUID(), other = UUID(), count = times.count - 1
+        let whole = cut([(id, 0 ..< count)], at: times)
+        let length = Int((whole.placements[0].duration.seconds * 24).rounded())
+        return try (0 ..< length).filter { tick in
+            guard let target = whole.split(at: TakeReviewTiming.shotTime(tick)) else { return false }
+            var edit = SceneEdit(placements: [.init(placementID: id, shotID: "shot")])
+            _ = try edit.split(target.item, at: target.frame)
+            let parts = cut([(id, 0 ..< target.frame), (other, target.frame ..< count)], at: times)
+            #expect(parts.placements[1].offset == TakeReviewTiming.shotTime(tick))
+            let positions = parts.positions(between: parts.placements[0], and: parts.placements[1])
+            #expect(positions.contains(target.frame))
+            for frame in 1 ..< count {
+                let moved = cut([(id, 0 ..< frame), (other, frame ..< count)], at: times)
+                #expect((moved.placements[2].offset == whole.placements[1].offset) == positions.contains(frame))
+            }
+            return true
+        }
     }
 
     /// Edit rounds each part to 24 fps on its own, so a careless cut in a 30 or 48 fps take makes the scene longer.
     @Test(arguments: [12, 24, 25, 30000.0 / 1001, 30, 48, 60])
     func noCutEverMovesWhatFollows(rate: Double) throws {
         for count in 1 ... 30 {
-            let id = UUID(), other = UUID()
-            let whole = cut([(id, 0 ..< count)], of: count, rate: rate)
-            let length = Int((whole.placements[0].duration.seconds * 24).rounded())
-            for tick in 0 ..< length {
-                guard let target = whole.split(at: TakeReviewTiming.shotTime(tick)) else {
-                    // At 24 fps and its multiples every edit frame starts on a source frame.
-                    #expect(tick == 0 || ![24, 48].contains(rate))
-                    continue
-                }
-                var edit = SceneEdit(placements: [.init(placementID: id, shotID: "shot")])
-                _ = try edit.split(target.item, at: target.frame)
-                let parts = cut([(id, 0 ..< target.frame), (other, target.frame ..< count)], of: count, rate: rate)
-                #expect(parts.placements[1].offset == TakeReviewTiming.shotTime(tick))
-                #expect(parts.placements[2].offset == whole.placements[1].offset)
-
-                let positions = parts.positions(between: parts.placements[0], and: parts.placements[1])
-                #expect(positions.contains(target.frame))
-                for frame in positions {
-                    let moved = cut([(id, 0 ..< frame), (other, frame ..< count)], of: count, rate: rate)
-                    #expect(moved.placements[2].offset == whole.placements[1].offset)
-                }
-            }
+            let ticks = try everyCutKeepsTheNextShotInPlace(times(count, rate: rate))
+            if rate == 24 { #expect(ticks == Array(1 ..< count)) }
+            if rate == 48, count.isMultiple(of: 2) { #expect(ticks == Array(1 ..< count / 2)) }
         }
+    }
+
+    @Test func unevenFramesAreDividedByTheirOwnTimes() throws {
+        // Frames last 1.512, 0.888, 0.6 and 1 edit frames. An average would offer a first part of one.
+        let short = [0, 0.063, 0.1, 0.125, 1.0 / 6].map { CMTime(seconds: $0, preferredTimescale: 600_000) }
+        #expect(try everyCutKeepsTheNextShotInPlace(short) == [2, 3])
+        for step in 1 ... 40 {
+            var clock = 0.5
+            let uneven = (0 ... 20).map { frame in
+                defer { clock += 0.012 + Double((frame * step * 7) % 11) * 0.009 }
+                return CMTime(seconds: clock, preferredTimescale: 600_000)
+            }
+            _ = try everyCutKeepsTheNextShotInPlace(uneven)
+        }
+    }
+
+    /// Opening an existing edit must not change its length. 620 frames at 29.97 fps last 496.496 edit frames.
+    @Test func existingEditsKeepTheirRounding() {
+        #expect(cut([], at: times(620, rate: 30000.0 / 1001)).duration == TakeReviewTiming.shotTime(496))
     }
 
     @Test func aCutMovesWithinItsTwoPartsAndNoFurther() throws {
         let id = UUID()
         var edit = SceneEdit(placements: [.init(placementID: id, shotID: "shot", bypassSceneFinish: true)])
-        let whole = cut([(id, 0 ..< 209)], of: 209, rate: 24)
+        let frames = times(209, rate: 24)
+        let whole = cut([(id, 0 ..< 209)], at: frames)
         let second = try edit.split(whole.placements[0], at: 96)
         #expect(edit.placements.allSatisfy { $0.shotID == "shot" && $0.bypassSceneFinish == true })
         func move(_ parts: SceneCut, to frame: Int) throws {
             try edit.moveCut(between: parts.placements[0], and: parts.placements[1], to: frame, in: parts)
         }
-        try move(cut([(id, 0 ..< 96), (second, 96 ..< 209)], of: 209, rate: 24), to: 101)
+        try move(cut([(id, 0 ..< 96), (second, 96 ..< 209)], at: frames), to: 101)
         #expect(edit.placements[0].outFrameExclusive == 101 && edit.placements[1].inFrame == 101)
         #expect(edit.placements[0].inFrame == nil && edit.placements[1].outFrameExclusive == nil)
 
         let settled = edit
         for frame in [0, 209, -1] {
             #expect(throws: StudioError.self) {
-                try move(cut([(id, 0 ..< 101), (second, 101 ..< 209)], of: 209, rate: 24), to: frame)
+                try move(cut([(id, 0 ..< 101), (second, 101 ..< 209)], at: frames), to: frame)
             }
             #expect(throws: StudioError.self) { try edit.split(whole.placements[0], at: frame) }
         }
         // Parts that no longer meet have no shared cut to move.
         #expect(throws: StudioError.self) {
-            try move(cut([(id, 0 ..< 90), (second, 101 ..< 209)], of: 209, rate: 24), to: 95)
+            try move(cut([(id, 0 ..< 90), (second, 101 ..< 209)], at: frames), to: 95)
         }
         #expect(edit == settled)
     }
@@ -190,7 +216,9 @@ struct SceneSplitTests {
         let preferences = IsolatedDefaults()
         defer { preferences.remove(); try? FileManager.default.removeItem(at: root) }
         var f = try await fixture(root)
-        let take = try await deliver48(in: f)
+        let take = try await deliver(in: f) {
+            try ProductionMovieFixture.copy("finished-1-5-48fps", ext: "mov", to: $0)
+        }
         f = Fixture(project: f.project, scene: f.scene, take: take)
         try await f.project.commitChoice(
             f.project.prepareChoice(sceneID: f.scene.id, shotID: take.shotID, takeID: take.id)
@@ -229,13 +257,66 @@ struct SceneSplitTests {
         #expect(try f.project.edit(for: f.scene.id) == start)
     }
 
-    private func deliver48(in f: Fixture) async throws -> TakeRecord {
+    @Test func aMovieWithUnevenFramesResolvesToTheLengthsSplitPromised() async throws {
+        let root = temporaryTestDirectory("scene-split-uneven")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var f = try await fixture(root)
+        let take = try await deliver(in: f) { try await uneven([0, 0.063, 0.1, 0.125], end: 1.0 / 6, to: $0) }
+        f = Fixture(project: f.project, scene: f.scene, take: take)
+        try await f.project.commitChoice(
+            f.project.prepareChoice(sceneID: f.scene.id, shotID: take.shotID, takeID: take.id)
+        )
+        try f.change { $0.placements = (0 ..< 2).map { _ in .init(placementID: UUID(), shotID: take.shotID) } }
+        let whole = try await f.cut()
+        #expect(whole.placements[0].frameCount == 4 && whole.duration == TakeReviewTiming.shotTime(8))
+        #expect(whole.split(at: TakeReviewTiming.shotTime(1)) == nil)
+        let target = try #require(whole.split(at: TakeReviewTiming.shotTime(2)))
+        #expect(target.frame == 2)
+        try f.change { _ = try $0.split(target.item, at: target.frame) }
+        var cut = try await f.cut()
+        #expect(cut.placements[1].offset == TakeReviewTiming.shotTime(2) && cut.duration == whole.duration)
+        for frame in cut.positions(between: cut.placements[0], and: cut.placements[1]) {
+            try f.change { [cut] in
+                try $0.moveCut(between: cut.placements[0], and: cut.placements[1], to: frame, in: cut)
+            }
+            cut = try await f.cut()
+            #expect(cut.placements[1].inFrame == frame && cut.duration == whole.duration)
+        }
+    }
+
+    private func uneven(_ times: [Double], end: Double, to url: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        writer.movieTimeScale = 6000
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.proRes422, AVVideoWidthKey: 64, AVVideoHeightKey: 32,
+        ])
+        input.mediaTimeScale = 6000
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        #expect(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        for time in times {
+            while !input.isReadyForMoreMediaData {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 64, 32, kCVPixelFormatType_32BGRA, nil, &buffer)
+            let frame = try #require(buffer)
+            #expect(adaptor.append(frame, withPresentationTime: CMTime(seconds: time, preferredTimescale: 6000)))
+        }
+        writer.endSession(atSourceTime: CMTime(seconds: end, preferredTimescale: 6000))
+        input.markAsFinished()
+        await writer.finishWriting()
+        #expect(writer.status == .completed)
+    }
+
+    private func deliver(in f: Fixture, write: (URL) async throws -> Void) async throws -> TakeRecord {
         let shot = f.take.shotID, id = UUID()
         let folder = try f.project.takeFolder(sceneID: f.scene.id, shotID: shot, id: id)
             .appendingPathComponent("outputs")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let movie = folder.appendingPathComponent("movie.mov")
-        try ProductionMovieFixture.copy("finished-1-5-48fps", ext: "mov", to: movie)
+        try await write(movie)
         var take = TakeRecord(takeID: id, shotID: shot, sceneRevision: 1, request: f.take.request, inputs: [])
         take.outputs = try await [TakeOutput(
             server: .init(filename: "movie.mov", subfolder: "", type: "output"), role: .playable,

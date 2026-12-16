@@ -141,6 +141,7 @@ extension ProductionProject {
                 outFrameExclusive: original.outFrameExclusive
             )
             result.originalSize = original.originalSize
+            result.frameTimes = original.frameTimes
             result.finishStatus = "\(settings.title) · Collected · \(url.lastPathComponent)" + finishCost(attempt)
             return result
         }
@@ -226,7 +227,7 @@ private struct EditSource {
         if !valid {
             problem = [problem, "Trim outside the available \(count) frames."].compactMap(\.self).joined(separator: " ")
         }
-        return .init(
+        var item = SceneCut.Placement(
             id: placement.placementID,
             name: name,
             source: valid ? source : nil,
@@ -236,6 +237,8 @@ private struct EditSource {
             inFrame: first,
             outFrameExclusive: end
         )
+        if valid, let timeline { item.frameTimes = timeline.times + [timeline.end] }
+        return item
     }
 }
 
