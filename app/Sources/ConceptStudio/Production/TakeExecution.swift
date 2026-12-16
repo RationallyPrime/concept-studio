@@ -245,7 +245,9 @@ struct TakeRenderer {
         try jobs.update(
             take.id,
             state: take.execution.state,
-            detail: failure ?? "Take saved in the project.",
+            detail: failure ?? project.savedTakeNotice(
+                take, sceneID: sceneID, otherwise: "Take saved in the project."
+            ),
             executionCost: take.cost.gpuCost
         )
     }

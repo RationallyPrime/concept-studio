@@ -209,18 +209,34 @@ struct TakeRecord: Codable, Identifiable {
 extension ProductionProject {
     func takeFolder(sceneID: String, shotID: String, id: UUID) throws -> URL {
         let path = "scenes/\(sceneID)/shots/\(shotID)/takes/\(id.uuidString)"
-        guard scenes.contains(where: { $0.id == sceneID && $0.shots.contains(where: { $0.id == shotID }) }),
-              let folder = ReferenceAssetPaths.confinedURL(relativePath: path, in: directory, requireExisting: false)
+        guard let folder = ReferenceAssetPaths.confinedURL(relativePath: path, in: directory, requireExisting: false),
+              scenes.contains(where: { $0.id == sceneID && $0.shots.contains(where: { $0.id == shotID }) })
+              || ownsReceipt(folder.appendingPathComponent("take.json"), inBroken: sceneID)
         else { throw StudioError.message("Restore the scene and shot that own this take.") }
         return folder
     }
 
     func finishFolder(sceneID: String, id: UUID) throws -> URL {
         let path = "scenes/\(sceneID)/finishes/\(id.uuidString)"
-        guard scenes.contains(where: { $0.id == sceneID }),
-              let folder = ReferenceAssetPaths.confinedURL(relativePath: path, in: directory, requireExisting: false)
+        guard let folder = ReferenceAssetPaths.confinedURL(relativePath: path, in: directory, requireExisting: false),
+              scenes.contains(where: { $0.id == sceneID })
+              || ownsReceipt(folder.appendingPathComponent("finish.json"), inBroken: sceneID)
         else { throw StudioError.message("Restore the scene that owns this finish.") }
         return folder
+    }
+
+    /// A paid result must still reach its own folder when the scene's planning files cannot be read.
+    /// Only a take saved before the damage qualifies; a broken scene never gains a new one.
+    private func ownsReceipt(_ receipt: URL, inBroken sceneID: String) -> Bool {
+        brokenScenes.contains { $0.id == sceneID } && FileManager.default.fileExists(atPath: receipt.path)
+    }
+
+    /// Where a collected take went. A broken scene cannot show it, so name the folder instead.
+    func savedTakeNotice(_ take: TakeRecord, sceneID: String, otherwise notice: String) -> String {
+        guard brokenScenes.contains(where: { $0.id == sceneID }),
+              let folder = try? attemptFolder(take, sceneID: sceneID),
+              let path = try? ComputeJobRequest.relative(folder, within: directory) else { return notice }
+        return "Take saved in \(path)/outputs. Its scene cannot be opened, so the take is not listed there yet."
     }
 
     func attempt(_ saved: TakeRecord, sceneID: String) throws -> TakeRecord {
