@@ -85,6 +85,14 @@ struct TakeReview: View {
                         takes: [aID, bID].compactMap { id in playable.first { $0.id == id } },
                         title: { title($0) }, advanced: session.advancedUser, projectDirectory: project.directory
                     )
+                    // The table's empty corner. A row of its own does not fit the smallest window.
+                    .overlay(alignment: .topLeading) {
+                        TakeExcerptButton(
+                            session: session, project: project, sceneID: scene.id,
+                            take: clock.selected == Self.rehearsalID ? nil : current,
+                            shotName: shot.name, takeName: title(target), clock: clock
+                        ).disabled(readOnly).controlSize(.small).fixedSize().offset(y: -3)
+                    }
                 }.padding(.bottom, 10)
                 Spacer(minLength: 0)
             }
