@@ -1,5 +1,6 @@
 import ConceptCore
 import Foundation
+import PrevisCore
 
 /// The two H3 queues keep their existing names, model pins and saved endpoint keys.
 /// LTX uses a separate worker. Its release pin stays empty until cold acceptance.
@@ -13,19 +14,19 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     static let ltxImage: String? = nil
     static let textOnly = "For LTX serverless use one text clip without frames, adapters or a retained latent."
     static let unavailable = "The LTX-2.5 worker is awaiting GPU verification. Use an LTX pod for now."
-    private static let ltx = ModelTable.shared.row(id: "ltx-2.5")
+    private static let ltx = ModelTable.shared.row(id: ShotRenderModel.ltx25.rawValue)
 
     var rawValue: String {
         switch self {
         case let .h3(variant): variant.rawValue
-        case .ltx25: "ltx-2.5"
+        case .ltx25: ShotRenderModel.ltx25.rawValue
         }
     }
 
     var title: String {
         switch self {
         case let .h3(variant): variant.title
-        case .ltx25: "LTX-2.5"
+        case .ltx25: ShotRenderModel.ltx25.title
         }
     }
 
@@ -53,14 +54,17 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     var environment: JSONObject {
-        switch self {
-        case let .h3(variant): variant.environment
-        case .ltx25:
-            [
-                "RENDER_REVISION": .string(revision),
-                "RENDER_TIMEOUT_SECONDS": .string(String(Int(H3VideoVariant.timeout) - 80)),
-            ]
+        var values: JSONObject = [
+            "RENDER_REVISION": .string(revision),
+            "RENDER_TIMEOUT_SECONDS": .string(String(Int(H3VideoVariant.timeout) - 80)),
+        ]
+        if case let .h3(variant) = self {
+            values["RENDER_INVENTORY_SHA256"] = .string(variant == .fl2va
+                ? "189b04087306fb098a6fcc6a4336ccea6c659f705f426a16fa7b2534c5202951"
+                : "d856fa4ec17526c96b51cbddf656247388eff09011ecd836d3be374eeea6a042")
+            values["HF_TOKEN"] = .string(PodSecrets.reference(H3VideoVariant.secret))
         }
+        return values
     }
 
     func image(ltxImage: String? = Self.ltxImage) throws -> String {
@@ -90,17 +94,6 @@ extension H3VideoVariant {
         case .fl2va: "41cacf3a1e5d340a1d5a5667f1e5e72c1fbff0b9"
         case .ref2va: "3c8cbd87412df3c81a6b46fd942b52e6279395d9"
         }
-    }
-
-    var environment: JSONObject {
-        [
-            "RENDER_REVISION": .string(revision),
-            "RENDER_INVENTORY_SHA256": .string(self == .fl2va
-                ? "189b04087306fb098a6fcc6a4336ccea6c659f705f426a16fa7b2534c5202951"
-                : "d856fa4ec17526c96b51cbddf656247388eff09011ecd836d3be374eeea6a042"),
-            "RENDER_TIMEOUT_SECONDS": .string(String(Int(Self.timeout) - 80)),
-            "HF_TOKEN": .string(PodSecrets.reference(Self.secret)),
-        ]
     }
 
     init(graph: JSONObject) throws {
@@ -226,8 +219,7 @@ struct RenderHub {
     func checkModel(_ route: ServerlessRenderRoute) async throws {
         let asset: String
         if route == .ltx25 {
-            guard let file = Bundle.module.url(forResource: "ltx-clip", withExtension: "json", subdirectory: "Cockpit"),
-                  let model = try JSONValue(parsing: Data(contentsOf: file)).objectValue?["model"]?.objectValue,
+            guard let model = try LTXClip.template()["model"]?.objectValue,
                   let name = model["inputs"]?.objectValue?["unet_name"]?.stringValue, !route.revision.isEmpty else {
                 throw StudioError.message(ServerlessRenderRoute.unavailable)
             }

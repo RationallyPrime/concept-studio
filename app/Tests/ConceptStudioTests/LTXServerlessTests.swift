@@ -76,6 +76,28 @@ extension RunPodServerlessTests {
         return session
     }
 
+    @Test func incompatibleLTXMovieStaysAccessibleOutsideTheEdit() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        try project.saveDefaultRenderModel(.ltx25)
+        let scene = try project.createScene(named: "Kitchen")
+        let shot = try #require(scene.shots.first)
+        let plan = ShotPlan(writtenShot: "A blue cube slides across the table. A single knock.")
+        let take = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
+            throw CancellationError()
+        }
+        let clip = root.appendingPathComponent("wrong.mp4")
+        try ProductionMovieFixture.copy(frames: 124, to: clip)
+        let bytes = try Data(contentsOf: clip)
+        let output = try project.attemptFolder(take, sceneID: scene.id).appendingPathComponent("outputs")
+        var pages = try ServerlessMovie(output: output)
+        try pages.save(movieStream(bytes))
+        await #expect(throws: StudioError.self) { try await pages.collect(take, in: project, output: output) }
+        #expect(try Data(contentsOf: output.appendingPathComponent("unmatched-\(sha256(bytes)).mp4")) == bytes)
+        #expect(!FileManager.default.fileExists(atPath: output.appendingPathComponent("take.mp4").path))
+    }
+
     @Test(arguments: ["recover", "cancel", "lostID", "wrongRevision", "gated"])
     func ltxUsesItsOwnQueueAndNeverResubmits(_ scenario: String) async throws {
         let root = temporaryTestDirectory()

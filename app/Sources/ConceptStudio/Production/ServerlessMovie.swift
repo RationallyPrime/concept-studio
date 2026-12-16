@@ -174,7 +174,18 @@ struct ServerlessMovie {
             try assemble(to: movie, latent: latent)
         }.value
         let media = try await TakeMedia.measure(movie)
-        guard take.accepts(media) else { throw StudioError.message("The returned movie has the wrong timing.") }
+        guard take.accepts(media) else {
+            guard take.request.renderModel == .ltx25 else {
+                throw StudioError.message("The returned movie has the wrong timing.")
+            }
+            // Verified bytes can be useful even when the movie cannot be put on the edit clock.
+            let saved = output.appendingPathComponent("unmatched-\(files.movie.sha256).mp4")
+            if !FileManager.default.fileExists(atPath: saved.path) {
+                try FileManager.default.moveItem(at: movie, to: saved)
+            }
+            let path = try ComputeJobRequest.relative(saved, within: project.directory)
+            throw StudioError.message("The LTX picture or sound did not match. Saved for inspection at \(path).")
+        }
         // Verify both files and any interrupted delivery before publishing either one.
         var items = [(files.movie, movie)]
         if let file = files.latent, let latent { items.append((file, latent)) }
