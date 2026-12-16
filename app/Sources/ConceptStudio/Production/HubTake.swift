@@ -9,7 +9,7 @@ extension TakeRecord {
               request.routes.allSatisfy({ $0.method == .textOnly }),
               execution.retainLatent != true, request.batchCount == 1, request.seed >= 0,
               !request.reviewedPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let canvas = ShotFrame.resolution(for: request), max(canvas.width, canvas.height) <= 6208 else {
+              let canvas = ShotFrame.resolution(for: request) else {
             throw StudioError.message(ServerlessRenderRoute.unsupportedLTX)
         }
         let route = ServerlessRenderRoute.ltx25

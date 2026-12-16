@@ -2,6 +2,7 @@ import ConceptCore
 @testable import ConceptStudio
 import CoreGraphics
 import Foundation
+import PrevisCore
 import ShotsMedia
 import Testing
 
@@ -254,6 +255,15 @@ extension RunPodServerlessTests {
         #expect(try replay.ltxPayload(in: root)["assets"] == input["assets"])
         #expect(replay.inputs.map(\.digest) == frozen.inputs.map(\.digest))
         if paired {
+            var wide = take
+            let canvas = ShotCanvas(width: 6208, height: 2592)
+            wide.request.graph = try LTXClip.graph(
+                id: take.id, prompt: take.request.reviewedPrompt, seed: take.request.seed,
+                frames: take.request.expectedFrameCount, canvas: canvas, inputs: take.inputs
+            )
+            #expect(ShotFrame.resolution(for: wide.request) == canvas)
+            let submission = try client.submission(wide.ltxPayload(in: root))
+            try validateWithWorker(JSONValue.object(submission).pythonDumpsData(), in: root)
             var swapped = take
             swapped.inputs.reverse()
             #expect(throws: StudioError.self) { try swapped.ltxPayload(in: root) }
