@@ -181,7 +181,7 @@ Ship the finished short beside an editable production. Start with a script, stor
 
 > “The cup is also an actor.”
 
-**Move the cue, keep the camera rolling** · [Advanced Beat timing](app/Sources/ConceptStudio/Production/ShotBeatTiming.swift) shifts H3 prompt boundaries without changing the shot length or sampling windows. A 36 s fixture requests frames 270 and 601. The app shows where H3 switches prompts, at 268 and 600 in ClipLoops. The optional frozen hand-over repeats early steps for abrupt joins. It stays off by default. H12 still needs playback with sound and a cost comparison. Independently sized windows need a separate check.
+**Move the cue, keep the camera rolling** · [Advanced beat cues](app/Sources/ConceptStudio/Production/ShotBeatTiming.swift) guide the prompt writer without changing the shot length or sampling windows. A 36 s fixture requests frames 270 and 601. All 22 stagger phases keep the same prompt assignments and video spans as even spacing. Frame-accurate hand-overs remain unproven. The optional frozen hand-over repeats early steps for abrupt joins. It stays off by default. H12 still needs playback with sound and a cost and timeout comparison. Independently sized windows need a separate check.
 
 **F36 · Inside the shot.** Pick a still, movement, sound or paired span from Cast & World for one managed H3 window. The reviewed source and start frame survive reopening. A 209-frame fixture places 22 frames at 96 and CPU checks cover picture and audio offsets. Reject overflow, unsupported nodes, serverless and long windows before submission. Still owed — H05/H06 on a matching worker and X03 across a seam before enabling longer takes.
 

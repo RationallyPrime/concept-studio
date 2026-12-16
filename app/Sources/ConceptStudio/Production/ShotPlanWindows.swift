@@ -43,7 +43,7 @@ extension ShotPlan {
             if window > Self.windowCapLatents { continue }
             var beats = (0 ..< count).map { (shot.frameCount * ($0 + 1)) / count - (shot.frameCount * $0) / count }
             if Self.windowsCoverBeats(beats, latents: latents, window: window, overlap: overlap) {
-                // Preserve the same sampling windows. Only the prompt boundaries move.
+                // Preserve the same sampling windows. Only the writer’s cues move.
                 if let starts = h3BeatStarts {
                     let cuts = [0] + starts + [shot.frameCount]
                     guard starts.count == count - 1, zip(cuts, cuts.dropFirst()).allSatisfy({ $0 < $1 }) else {

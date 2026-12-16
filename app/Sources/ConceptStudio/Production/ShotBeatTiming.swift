@@ -1,4 +1,3 @@
-import ConceptCore
 import PrevisCore
 import SwiftUI
 
@@ -10,25 +9,19 @@ struct ShotBeatTiming: View {
 
     var body: some View {
         if advanced, let timing = try? plan.promptTiming(for: shot) {
-            DisclosureGroup("Beat timing") {
+            DisclosureGroup("Beat cues for the prompt writer") {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(
-                        "Set the first frame of each later beat. Frame zero starts the take. The camera keeps rolling."
+                        "Guide the writer. H3 keeps its overlapping windows, so action can shift in time."
                     )
                     let starts = timing.beatFrames.dropLast().reduce(into: [Int]()) { result, count in
                         result.append((result.last ?? 0) + count)
                     }
-                    let grid = ShotPlan.latentCuts(
-                        for: timing.beatFrames, latents: FrameGrid.videoLatents(for: shot.frameCount)
-                    ).map(FrameGrid.decodedFrame)
                     ForEach(starts.indices, id: \.self) { index in
                         Stepper("Beat \(index + 2) · frame \(starts[index])") {
                             shift(starts, index, by: 1)
                         } onDecrement: {
                             shift(starts, index, by: -1)
-                        }
-                        if starts[index] != grid[index + 1] {
-                            Text("H3 switches prompts at frame \(grid[index + 1]).").foregroundStyle(.secondary)
                         }
                     }
                     Text(
