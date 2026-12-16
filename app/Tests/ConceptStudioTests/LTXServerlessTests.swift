@@ -78,7 +78,7 @@ private actor LTXWire: HTTPTransport {
 
 extension RunPodServerlessTests {
     /// Exercise the bytes sent to /run, including the worker's strict JSON number checks.
-    private func validateWithWorker(_ body: Data, in folder: URL) throws {
+    nonisolated static func validateWithWorker(_ body: Data, in folder: URL) throws {
         let file = folder.appendingPathComponent("submission.json")
         try body.write(to: file)
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -171,7 +171,7 @@ extension RunPodServerlessTests {
         #expect(await api.runRequests == 1)
         let sent = try #require(await wire.body)
         #expect(try JSONValue(parsing: sent).objectValue?["input"]?.objectValue == take.ltxPayload(in: root))
-        if scenario == "recover" { try validateWithWorker(sent, in: root) }
+        if scenario == "recover" { try Self.validateWithWorker(sent, in: root) }
         let reopened = openLTX(wire, root, preferences, secrets)
         let row = try #require(reopened.compute.jobs.records.first)
         #expect(row.state == .unknown)
@@ -250,7 +250,7 @@ extension RunPodServerlessTests {
         let client = RunPodServerless(key: "", transport: LTXWire(), render: .ltx25)
         let input = try take.ltxPayload(in: root)
         let submission = try client.submission(input)
-        try validateWithWorker(JSONValue.object(submission).pythonDumpsData(), in: root)
+        try Self.validateWithWorker(JSONValue.object(submission).pythonDumpsData(), in: root)
         let replay = try opened.replay(take)
         #expect(try replay.ltxPayload(in: root)["assets"] == input["assets"])
         #expect(replay.inputs.map(\.digest) == frozen.inputs.map(\.digest))
@@ -263,7 +263,7 @@ extension RunPodServerlessTests {
             )
             #expect(ShotFrame.resolution(for: wide.request) == canvas)
             let submission = try client.submission(wide.ltxPayload(in: root))
-            try validateWithWorker(JSONValue.object(submission).pythonDumpsData(), in: root)
+            try Self.validateWithWorker(JSONValue.object(submission).pythonDumpsData(), in: root)
             var swapped = take
             swapped.inputs.reverse()
             #expect(throws: StudioError.self) { try swapped.ltxPayload(in: root) }

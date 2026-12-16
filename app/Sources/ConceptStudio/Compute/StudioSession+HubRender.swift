@@ -130,7 +130,9 @@ extension StudioSession {
         }
         let rate = try await runpod.renderRate()
         try requireServerlessAccount(account)
-        let payload: JSONObject = if let ltxPayload { ltxPayload } else {
+        let payload: JSONObject = if let ltxPayload {
+            try await take.pinLTXIdentity(ltxPayload, hub: hub)
+        } else {
             try await serverlessPayload(
                 for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
                 post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil),
