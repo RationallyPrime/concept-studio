@@ -55,6 +55,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     var environment: JSONObject {
         var values: JSONObject = [
+            "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
             "RENDER_REVISION": .string(revision),
             "RENDER_TIMEOUT_SECONDS": .string(String(Int(H3VideoVariant.timeout) - 80)),
         ]
@@ -62,7 +63,6 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
             values["RENDER_INVENTORY_SHA256"] = .string(variant == .fl2va
                 ? "189b04087306fb098a6fcc6a4336ccea6c659f705f426a16fa7b2534c5202951"
                 : "d856fa4ec17526c96b51cbddf656247388eff09011ecd836d3be374eeea6a042")
-            values["HF_TOKEN"] = .string(PodSecrets.reference(H3VideoVariant.secret))
         }
         return values
     }

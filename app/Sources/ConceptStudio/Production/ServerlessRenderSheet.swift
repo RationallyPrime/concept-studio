@@ -44,7 +44,8 @@ struct ServerlessRenderSheet: View {
             Text("Render one take on RunPod").font(.title2)
             Text(FilmSetupView.price)
             if variant == .ltx25 {
-                Text("One LTX-2.5 text clip with sound. Studio checks model access and sends the text recipe only.")
+                Text("One LTX-2.5 text clip with sound. Rendering stores your Hugging Face read token "
+                    + "as a RunPod secret to cache the model.")
             } else {
                 Text("Your \(variant.title) worker reads the model and this shot’s assets with your saved "
                     + "Hugging Face read token. Rendering stores the token as a secret on your RunPod account.")
