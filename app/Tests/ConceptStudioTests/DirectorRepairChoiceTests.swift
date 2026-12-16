@@ -2,6 +2,7 @@ import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
+import ShotsMedia
 import Testing
 
 /// A repair accepted from a note, then the pause the same note asked for.
@@ -95,6 +96,22 @@ extension DirectorNoteTests {
         try f.project.saveEdit(moved, replacing: f.edit, for: f.scene.id)
         try await refused()
         #expect(try f.project.edit(for: f.scene.id) == moved)
+    }
+
+    /// The trims stay equal, so only the whole edit shows that something else changed during the check.
+    @Test func anEditMadeWhileTheRepairIsCheckedIsKept() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root)
+        let note = try await f.note()
+        let child = try await deliverRepair(of: note.current.take, in: f, next: nil)
+        let choosing = Task { try await note.choose(child.id, scene: f.scene, cut: f.cut, in: f.project) }
+        await Task.yield()
+        var louder = f.edit
+        louder.loudness = LoudnessTarget.allCases.first { $0 != f.edit.loudness }
+        try f.project.saveEdit(louder, replacing: f.edit, for: f.scene.id)
+        await #expect(throws: StudioError.self) { _ = try await choosing.value }
+        #expect(try f.project.edit(for: f.scene.id) == louder)
     }
 
     @Test func theSheetTakesTheRepairThenOffersTheWaitingPause() async throws {

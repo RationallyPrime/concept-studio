@@ -40,6 +40,10 @@ extension DirectorNote {
         let choice = try await project.prepareChoice(
             sceneID: sceneID, shotID: current.take.shotID, takeID: repairID
         )
+        // The choice read the edit after loading the movie. Undo restores the one read before it.
+        guard choice.original == original else {
+            throw StudioError.message("The edit changed while the repair was checked. Use it again.")
+        }
         guard try RunArtifacts.sha256(of: choice.output) == output.digest else {
             throw StudioError.message("Restore the delivered repair before using it.")
         }
