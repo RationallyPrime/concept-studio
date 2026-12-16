@@ -86,13 +86,38 @@ struct RepairMaskTests {
         #expect(f.media.presentationTimes[1] == 0.042)
         for frame in 0 ..< 20 {
             let picture = try await RepairMaskTracker.picture(of: frame, in: f.movie, media: f.media)
-            let colours = NSBitmapImageRep(cgImage: picture)
-            let left = 60 + frame * 2
-            let inside = try #require(colours.colorAt(x: left + 1, y: 120)?.usingColorSpace(.sRGB))
-            let outside = try #require(colours.colorAt(x: left - 2, y: 120)?.usingColorSpace(.sRGB))
-            #expect(inside.redComponent - inside.greenComponent > 0.4, "frame \(frame)")
-            #expect(outside.redComponent - outside.greenComponent < 0.3, "frame \(frame)")
+            try expect(NSBitmapImageRep(cgImage: picture), shows: frame)
         }
+    }
+
+    /// The director marks a frame in the note. The model has to be shown that frame, not the one before.
+    @Test func theDirectorsNoteSendsTheFrameThatWasMarked() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root)
+        let source = DirectorNote.Source(
+            title: "Crossing",
+            take: f.take,
+            media: f.media,
+            url: f.movie,
+            frames: 0 ..< 20
+        )
+        for frame in 0 ..< 20 {
+            guard case let .image(data, _) = try await source.picture(at: frame) else {
+                Issue.record("The note sent no picture.")
+                return
+            }
+            try expect(#require(NSBitmapImageRep(data: data)), shows: frame)
+        }
+    }
+
+    /// The garment moves two pixels a frame, so its left edge tells one frame from the next.
+    private func expect(_ picture: NSBitmapImageRep, shows frame: Int) throws {
+        let left = 60 + frame * 2
+        let inside = try #require(picture.colorAt(x: left + 1, y: 120)?.usingColorSpace(.sRGB))
+        let outside = try #require(picture.colorAt(x: left - 2, y: 120)?.usingColorSpace(.sRGB))
+        #expect(inside.redComponent - inside.greenComponent > 0.4, "frame \(frame)")
+        #expect(outside.redComponent - outside.greenComponent < 0.3, "frame \(frame)")
     }
 
     @Test func theHandStaysOutAndTheApprovedMaskReopens() async throws {
