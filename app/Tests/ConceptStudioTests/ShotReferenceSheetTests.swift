@@ -315,7 +315,7 @@ extension ShotPlanTests {
     }
 }
 
-private struct ReferenceSheetFixture {
+struct ReferenceSheetFixture {
     var project: ProductionProject
     var scene: PrevisScene
     var shot: Shot

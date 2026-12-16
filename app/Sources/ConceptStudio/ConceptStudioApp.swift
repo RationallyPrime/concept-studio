@@ -17,6 +17,15 @@ enum ConceptStudioLaunch {
                 exit(1)
             }
         }
+        if arguments.first == "caption" {
+            do {
+                try await print(CaptionCommand.run(Array(arguments.dropFirst())))
+                return
+            } catch {
+                FileHandle.standardError.write(Data((StudioSession.describe(error) + "\n").utf8))
+                exit(1)
+            }
+        }
         if arguments.first == "--shots-commands" {
             exit(ShotsCommandFile.run(Array(arguments.dropFirst())))
         }
