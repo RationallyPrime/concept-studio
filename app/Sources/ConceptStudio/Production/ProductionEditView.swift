@@ -25,6 +25,7 @@ private struct SceneEditView: View {
     @State private var time = CMTime.zero
     @State private var playing = false
     @State private var takeNumbers: [UUID: Int] = [:]
+    @State private var boards: [UUID: SceneBoard] = [:]
     @State private var shotTakes: [ShotID: Int] = [:]
     @State private var showingPlacement = false
     @State private var showingNote = false
@@ -42,7 +43,10 @@ private struct SceneEditView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 24) {
-                    SceneCutViewer(cut: cut, player: player, takeNumbers: takeNumbers, time: $time, playing: $playing)
+                    SceneCutViewer(
+                        cut: cut, player: player, takeNumbers: takeNumbers, boards: boards, time: $time,
+                        playing: $playing
+                    )
                     exportSettings.frame(idealWidth: 236, maxWidth: 240)
                 }
                 .foregroundStyle(InstantPrint.frameText)
@@ -65,6 +69,12 @@ private struct SceneEditView: View {
                                 } catch { session.errorMessage = StudioSession.describe(error) }
                             }
                         }
+                        Button("Open shot") {
+                            if let item = cut?.placements.first(where: { $0.id == selection }) {
+                                player.pause()
+                                session.openShot(of: item, at: time, in: scene, edit: edit)
+                            }
+                        }.disabled(selection == nil || cut == nil || edit == nil)
                         Button("Director’s note…") { player.pause(); showingNote = true }
                             .disabled(selection == nil || cut == nil || edit == nil)
                         Menu("Add shot") {
@@ -97,6 +107,9 @@ private struct SceneEditView: View {
         }
         .instantPrintGround()
         .task(id: revision) { await reload() }
+        .modifier(SceneBoards(
+            project: project, scene: scene, edit: edit, cut: cut, store: session.sceneShots, boards: $boards
+        ))
         .onChange(of: session.compute.jobs.records.filter {
             if case let .productionFinish(sceneID, _) = $0.request { return sceneID == scene.id }
             return false
@@ -239,7 +252,8 @@ private struct SceneEditView: View {
                 width: width - 6,
                 planned: shot?.prompt != nil,
                 playing: playing && current,
-                takeCount: shot.flatMap { shotTakes[$0.id] }
+                takeCount: shot.flatMap { shotTakes[$0.id] },
+                board: boards[item.id]
             )
         }.buttonStyle(.plain).frame(width: width)
             .draggable(item.id.uuidString)
