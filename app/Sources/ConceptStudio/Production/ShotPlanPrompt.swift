@@ -128,4 +128,43 @@ extension ProductionProject {
             )
         }
     }
+
+    /// Resolves how each active H3 RefPack group participates in the shot's approved prompt using the exact
+    /// same RefPack numbering and window context as `freezeTake`.
+    func h3ReferenceUsage(
+        scene: PrevisScene,
+        shot: Shot,
+        plan: ShotPlan
+    ) throws -> ShotReferenceUsage.Report? {
+        guard shot.model == .h3 else { return nil }
+        let context = try renderContext(
+            scene: scene,
+            shot: shot,
+            plan: plan,
+            videoLatentLimit: FrameGrid.videoLatents(for: shot.frameCount)
+        )
+        guard let references = context.references, !references.groups.isEmpty else { return nil }
+        let prompt = plan.hasShotText(for: shot)
+            ? try? plan.renderPrompt(for: shot, sceneRevision: scene.revision)
+            : nil
+        let assignments: [ShotReferenceUsage.WardrobeAssignment] = plan.routes.compactMap { route in
+            guard route.method == .refpack,
+                  let wearerSlug = route.wornBy,
+                  let wearerAsset = assets.first(where: { $0.slug == wearerSlug }) else { return nil }
+            let wearerGroup = references.groups.first { $0.slug == wearerSlug && $0.role == wearerAsset.role }
+                ?? references.groups.first { $0.slug == wearerSlug && $0.subjectTag != nil }
+            return ShotReferenceUsage.WardrobeAssignment(
+                outfitSlug: route.slug,
+                wearerSlug: wearerSlug,
+                wearerName: wearerAsset.name,
+                wearerSubjectTag: wearerGroup?.subjectTag
+            )
+        }
+        return ShotPromptCompiler.referenceUsage(
+            prompt: prompt,
+            referenceMap: references,
+            wardrobeAssignments: assignments,
+            isLongTake: plan.recipe(for: shot) == .longTake
+        )
+    }
 }
