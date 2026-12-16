@@ -174,9 +174,10 @@ extension LTXClipTests {
             actionPrompt: "The traveller steps into the archway carrying the lantern."
         )
         let inputsDir = root.appendingPathComponent("inputs")
+        let initialEntries = Set((try? FileManager.default.contentsOfDirectory(atPath: inputsDir.path)) ?? [])
         func assertNoRetainedSheet() {
-            let count = (try? FileManager.default.contentsOfDirectory(atPath: inputsDir.path).count) ?? 0
-            #expect(count == 0)
+            let entries = Set((try? FileManager.default.contentsOfDirectory(atPath: inputsDir.path)) ?? [])
+            #expect(entries == initialEntries)
         }
 
         // 1. First or last keyframe source rejected before retaining.
