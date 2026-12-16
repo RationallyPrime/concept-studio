@@ -238,7 +238,7 @@ extension RunPodServerlessTests {
         let frozen = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
             throw CancellationError()
         }
-        let review = try LTXKeyReview(take: frozen, plan: plan, directory: root)
+        let review = try LTXKeyReview(take: frozen, sceneID: scene.id, plan: plan, directory: root)
         #expect(review.images.count == (paired ? 2 : 1))
         var changed = plan
         changed.setSource(.none, for: .first)

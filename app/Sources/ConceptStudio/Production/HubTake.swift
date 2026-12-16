@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 
 extension TakeRecord {
-    /// Rebuild from the frozen facts so a different graph cannot incur a charge on the text worker.
+    /// Rebuild from the frozen facts so a different graph cannot incur a charge on the LTX worker.
     func ltxPayload(in directory: URL) throws -> JSONObject {
         guard request.renderModel == .ltx25, request.recipeID == .clip, !isServerlessPost,
               request.routes.allSatisfy({ $0.method == .textOnly }),

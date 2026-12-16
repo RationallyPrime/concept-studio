@@ -491,7 +491,7 @@ extension ShotPage {
                 scene: scene, shot: shot, plan: draft, catalog: store.catalog,
                 adapterFolder: session.adapterLibrary.resolve
             )
-            preparedKeys = try LTXKeyReview(take: take, plan: draft, directory: project.directory)
+            preparedKeys = try LTXKeyReview(take: take, sceneID: scene.id, plan: draft, directory: project.directory)
             showingServerless = true
         }
     }

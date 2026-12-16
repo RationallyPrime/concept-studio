@@ -1,4 +1,4 @@
-"""One app-frozen LTX text clip on an isolated RunPod queue. No runtime weight downloads."""
+"""One app-frozen LTX clip on an isolated RunPod queue. No runtime weight downloads."""
 
 from __future__ import annotations
 
@@ -263,6 +263,6 @@ if __name__ == "__main__":
     if args.check:
         inventory()
         assert recipe()["71"]["class_type"] == "SaveVideo"
-        print("LTX text worker ready", runpod.__version__)
+        print("LTX worker ready", runpod.__version__)
     else:
         runpod.serverless.start({"handler": handler, "return_aggregate_stream": False})
