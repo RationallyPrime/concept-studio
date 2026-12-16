@@ -58,6 +58,7 @@ struct ShotSetupStep: View {
             ShotColumnHeading("Generation", help: ShotStepHelp.generation)
             generation.disabled(store.isReadOnly)
             speed.disabled(shot.model == .ltx25)
+            if shot.model == .h3 { ShotSpeedAdvice(plan: plan) }
             if session.advancedUser {
                 advancedGeneration.disabled(store.isReadOnly)
             }
