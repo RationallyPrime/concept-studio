@@ -118,9 +118,7 @@ extension ShotPlan {
         if let clipSections = try clipSections(prompt, written: written?.sections ?? [:], references: referenceMap) {
             autoSections = clipSections
         } else if let referenceMap, !referenceMap.isEmpty {
-            let derived = ShotPromptCompiler.sharedReferenceSections(
-                for: referenceMap, action: texts.joined(separator: "\n")
-            )
+            let derived = ShotPromptCompiler.sharedReferenceSections(for: referenceMap)
             if let summary = compiled.shared.first(where: { $0.hasPrefix("summary:") }), derived.count == 3 {
                 autoSections = [derived[0], summary, derived[2]]
             } else {

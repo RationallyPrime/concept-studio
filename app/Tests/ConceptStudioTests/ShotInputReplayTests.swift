@@ -167,21 +167,25 @@ struct ShotInputReplayTests {
         #expect(sections.components(separatedBy: cast.description).count == 2)
         #expect(sections.contains("<Subject 1> is the person shown in <Picture 1>."))
         #expect(sections.contains("<Audio 1> supplies an audio reference for <Subject 1>."))
-        #expect(sections.contains("summary: [reference generation] One continuous shot of <Subject 1>."))
+        #expect(sections.contains("summary: [reference generation] <Subject 1>."))
         #expect(!sections.contains("Stale conflicting definition."))
         #expect(sections.contains("retention_analysis:"))
 
-        // The summary must not deny a cut the director wrote into the same prompt.
-        shot.prompt = ShotPrompt(
-            text: "[Shot 1] The reader enters. [Shot 2] At 00:02.500, the camera cuts to the open book.",
-            sceneRevision: scene.revision, writtenBy: "test"
-        )
-        let cut = try plan.request(
-            for: shot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled(), referenceMap: context.references
-        )
-        let cutSections = try #require(cut.controls["35.reference_sections"]?.stringValue)
-        #expect(cutSections.contains("summary: [reference generation] A sequence of connected shots of <Subject 1>."))
-        #expect(!cutSections.contains("One continuous shot"))
+        // A cut in the action changes nothing here, and a summary someone wrote is sent as it is.
+        let action = "[Shot 1] The reader enters. [Shot 2] At 00:02.500, the camera cuts to the open book."
+        let own = "[reference generation] Two shots: <Subject 1> enters, then reads."
+        for (text, summary) in [
+            (action, "[reference generation] <Subject 1>."),
+            ("summary: \(own)\n\ndetailed_description: \(action)", own),
+        ] {
+            let edited = ShotPlan(writtenShot: text, routes: [route])
+            let sent = try edited.request(
+                for: shot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled(), referenceMap: context.references
+            )
+            let fields = try #require(sent.controls["35.reference_sections"]?.stringValue)
+            #expect(fields.contains("summary: \(summary)\n"))
+            #expect(!fields.contains("continuous shot"))
+        }
 
         let plain = try ShotPlan().request(for: shot, id: UUID(), seed: 2, inputs: [], graph: .bundled())
         #expect(plain.controls["41.unet_name"]?.stringValue == "minimax_h3_fl2va_pruned_bf16.safetensors")
