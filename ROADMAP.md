@@ -164,6 +164,8 @@ The [Python captioner retired](https://github.com/RationallyPrime/concept-studio
 
 > “I liked the film. Can I have a go at directing it?”
 
+**Boards in the cut.** In Edit, a shot without a take now shows [its storyboard](app/Sources/ConceptStudio/Production/SceneBoards.swift) in the strip and the viewer: the chosen opening picture, or the blocking at the first frame the cut uses. It is a still for now. Exporting a movie or clips still requires a take for every shot. Fixture tests and one offscreen picture of the screen. **Open shot** goes from a board to its staging at the frame on screen, or from a take to the shot’s takes. Still to do: play a mixed cut by hand, and let the board move with the cut.
+
 Ship the finished short beside an editable production. Start with a script, storyboard, named cast, wardrobes, items, places, performances, sound and cleared examples of each supported reference type. Carry the chosen look from the art tests into the boards. Follow a panel into blocking, camera, prompt, raw takes, repairs and the cut. Keep the kitchen as the smaller directing exercise.
 
 **It travels.** A production can be handed over as one folder. [A test](app/Tests/ConceptStudioTests/PortableProductionTests.swift) moves one with cast pictures, a location photo, an approved reference sheet, two takes and a trimmed edit, with nothing left at the old place. It reopens, switches takes, recuts and exports, and no file inside holds the old path. Adapters trained on another Mac are not in the folder. Still to do: the film itself, and the same test by hand on a clean Mac.

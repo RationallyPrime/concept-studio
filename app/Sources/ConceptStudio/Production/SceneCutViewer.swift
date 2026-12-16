@@ -6,6 +6,7 @@ struct SceneCutViewer: View {
     let cut: SceneCut?
     let player: AVPlayer
     let takeNumbers: [UUID: Int]
+    var boards: [UUID: SceneBoard] = [:]
     @Binding var time: CMTime
     @Binding var playing: Bool
     @State private var observer: Any?
@@ -18,11 +19,21 @@ struct SceneCutViewer: View {
                     Color.black
                     VideoPlayer(player: player)
                     if let item = current, let issue = item.issue {
-                        VStack(spacing: 5) {
-                            Label("Storyboard", systemImage: "rectangle.dashed").font(.caption)
-                            Text(item.name).font(.headline)
-                            Text(issue).font(.caption).lineLimit(3)
-                        }.multilineTextAlignment(.center).padding(8)
+                        if let board = boards[item.id] {
+                            Color.black
+                            Image(decorative: board.image, scale: 1).resizable().scaledToFit().pictureMark(board.file)
+                            Label("Storyboard · " + issue, systemImage: "rectangle.dashed")
+                                .font(.caption).lineLimit(2).padding(.horizontal, 8).padding(.vertical, 5)
+                                .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                                .padding(8)
+                        } else {
+                            VStack(spacing: 5) {
+                                Label("Storyboard", systemImage: "rectangle.dashed").font(.caption)
+                                Text(item.name).font(.headline)
+                                Text(issue).font(.caption).lineLimit(3)
+                            }.multilineTextAlignment(.center).padding(8)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity).aspectRatio(2.1, contentMode: .fit)
