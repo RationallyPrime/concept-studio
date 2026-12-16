@@ -356,7 +356,7 @@ extension StudioSession {
             take.execution.observedCompletionAt = Date()
             try project.saveTake(take, sceneID: sceneID)
             delivered = true
-            message = "Serverless take saved."
+            message = project.savedTakeNotice(take, sceneID: sceneID, otherwise: "Serverless take saved.")
             try compute.jobs.update(take.id, state: .done, detail: message, executionCost: take.cost.gpuCost)
             try? FileManager.default.removeItem(at: output.appendingPathComponent(".stream"))
         } catch {

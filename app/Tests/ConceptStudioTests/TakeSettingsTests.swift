@@ -164,17 +164,20 @@ struct TakeSettingsTests {
 
     /// Older takes kept only their request. Named, custom and LTX sizes all come back as they were sent.
     @Test(arguments: [
-        ["18": ["aspect_ratio": JSONValue.string("16:9"), "megapixels": .double(0.9)]],
-        ["18": ["aspect_ratio": .string("21:9"), "megapixels": .double(0.5)]],
+        ["18": ["aspect_ratio": JSONValue.string("16:9"), "aspect_ratio.megapixels": .double(0.9)]],
+        ["18": ["aspect_ratio": .string("21:9"), "aspect_ratio.megapixels": .double(0.5)]],
         ["18": ["aspect_ratio": .string("custom"), "aspect_ratio.width": .int(1120), "aspect_ratio.height": .int(608)]],
         ["video": ["width": .int(640), "height": .int(352)], "upscale": [:]],
     ]) func anOlderTakesFrameIsRestoredExactly(_ nodes: [String: [String: JSONValue]]) throws {
         defer { clean() }
-        let graph = OrderedJSONObject(nodes.map { node, inputs in
-            (node, .object(OrderedJSONObject([
-                ("inputs", .object(OrderedJSONObject(inputs.map { ($0.key, $0.value) }))),
-            ])))
-        })
+        var graph: JSONObject = [:]
+        for (node, values) in nodes {
+            var inputs: JSONObject = [:]
+            for (name, value) in values {
+                inputs[name] = value
+            }
+            graph[node] = .object(["inputs": .object(inputs)])
+        }
         var request = TakeRequest(recipeID: .clip, seed: 1, expectedFrameCount: 22, graph: graph)
         request.renderModel = nodes["video"] == nil ? .h3 : .ltx25
         var shot = scene.shots[0], plan = ShotPlan()
