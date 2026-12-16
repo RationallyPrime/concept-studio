@@ -207,6 +207,26 @@ struct SceneBoardsTests {
         #expect(try pixels(#require(playback.shown).image) == pixels(expected[1]))
     }
 
+    /// Edit keeps its playback while it is open. What a drawing needed from the project must go when it ends.
+    @Test(arguments: [false, true])
+    func aFinishedOrAbandonedDrawingHoldsNothing(abandoned: Bool) async {
+        final class Project {}
+        let playback = SceneBoardPlayback()
+        weak var held: Project?
+        do {
+            let project = Project()
+            held = project
+            playback.show(.init(placement: UUID(), shot: "shot", sceneRevision: 1, index: 3)) { [project] _ in
+                _ = project
+                return nil
+            }
+        }
+        #expect(held != nil)
+        if abandoned { playback.show(nil) { _ in nil } } else { await playback.settle() }
+        #expect(held == nil)
+        await playback.settle()
+    }
+
     @Test func openingAPlacementGoesToItsStagingAtTheFrameOnScreenOrToItsTakes() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

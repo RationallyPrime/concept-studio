@@ -25,7 +25,8 @@ final class SceneBoardPlayback {
 
     private(set) var shown: (frame: Frame, image: CGImage)?
     @ObservationIgnored private var wanted: Frame?
-    /// Makes the drawer for the frame wanted now. Kept with it, so a changed scene is never drawn by an older one.
+    /// Makes the drawer for the frame wanted now, so a changed scene is never drawn by an older one. Held only while
+    /// drawing, because it can reach the open project.
     @ObservationIgnored private var makeDrawer: ((ShotID) -> StoryboardFrames.Drawer?)?
     @ObservationIgnored private var drawing: Task<Void, Never>?
     @ObservationIgnored private var drawer: (shot: ShotID, sceneRevision: Int, draws: StoryboardFrames.Drawer?)?
@@ -33,7 +34,12 @@ final class SceneBoardPlayback {
     /// The frame to show, or nil when a take or a still is on screen.
     func show(_ frame: Frame?, making makeDrawer: @escaping @MainActor (ShotID) -> StoryboardFrames.Drawer?) {
         wanted = frame
-        self.makeDrawer = makeDrawer
+        if frame == nil {
+            self.makeDrawer = nil
+            drawer = nil
+        } else {
+            self.makeDrawer = makeDrawer
+        }
         if shown?.frame.placement != frame?.placement || shown?.frame.sceneRevision != frame?.sceneRevision {
             shown = nil
         }
@@ -50,6 +56,7 @@ final class SceneBoardPlayback {
                 shown = (next, image)
             }
             drawing = nil
+            self.makeDrawer = nil
         }
     }
 

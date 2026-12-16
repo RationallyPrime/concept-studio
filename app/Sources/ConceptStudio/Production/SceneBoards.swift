@@ -44,7 +44,7 @@ struct SceneBoards: ViewModifier {
             sceneRevision: scene.revision
         )) { _, frame in
             guard let store else { return }
-            playback.show(frame) { id in
+            playback.show(frame) { [scene, store] id in
                 guard let shot = scene.shots.first(where: { $0.id == id }), ShotFrameRenderer.isAvailable,
                       let renderer = try? ShotFrameRenderer() else { return nil }
                 return StoryboardFrames.Drawer(
