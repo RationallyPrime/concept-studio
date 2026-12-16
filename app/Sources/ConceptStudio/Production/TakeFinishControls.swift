@@ -12,6 +12,7 @@ struct TakeFinishControls: View {
     @State private var upscale = false
     @State private var interpolate = false
     @State private var confirming = false
+    @State private var cleanTake: UUID?
     @State private var presentedQuote: ProductionOperationQuote?
     @State private var submitting = false
 
@@ -55,8 +56,19 @@ struct TakeFinishControls: View {
         .disabled(readOnly || media == nil || submitting)
 
         if !readOnly, let take, take.completedMovie != nil, take.outputs.contains(where: { $0.role == .latent }) {
+            if take.hasSpeedAdapter {
+                Toggle("Refine without the speed adapter", isOn: Binding(
+                    get: { cleanTake == take.id }, set: { cleanTake = $0 ? take.id : nil }
+                ))
+                .disabled(TakeRecord.cleanRefinementImage != H3VideoVariant.renderImage || submitting || pending)
+                if TakeRecord.cleanRefinementImage != H3VideoVariant.renderImage {
+                    Text(TakeRecord.needsCleanWorker).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             ServerlessPostButton(session: session, project: project, sceneID: sceneID, freeze: {
-                try project.freezeRefinement(sceneID: sceneID, shotID: take.shotID, takeID: take.id)
+                try project.freezeRefinement(
+                    sceneID: sceneID, shotID: take.shotID, takeID: take.id, withoutSpeed: cleanTake == take.id
+                )
             }, title: "Review H3 latent refinement…")
                 .disabled(submitting || pending)
         }
