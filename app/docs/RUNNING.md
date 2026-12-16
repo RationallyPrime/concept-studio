@@ -545,6 +545,29 @@ are restored from the pinned revision. Direct-upload runs require their original
 saved captions and job settings; use Repeat to train changed inputs as a new run.
 GPU cost records cover compute; storage is billed separately.
 
+## Inspect and export a saved cut in Terminal
+
+Save the edit and close the project in Studio. From the repository root, set
+`PROJECT` to the production folder containing `production.json`. The first
+command lists scene IDs, shots, chosen takes and every placement in order.
+Use the scene ID, including its original capitalisation, for the export.
+
+```bash
+PROJECT="$HOME/Movies/My Production"
+swift run --package-path app ConceptStudio production inspect "$PROJECT"
+printf 'Scene ID from the inspection  '
+read -r SCENE_ID
+swift run --package-path app ConceptStudio production export "$PROJECT" --scene "$SCENE_ID" --out "$HOME/Movies" --codec h264
+```
+
+Frame numbers start at zero and the out frame is excluded. The command
+uses the saved loudness target, trims and current finishes. Missing or
+unreadable media appears as an issue in the JSON and prevents export.
+The output folder must already exist. Omit `--codec h264` for ProRes 422.
+The command prints the new movie path. Errors go to standard error with a
+nonzero exit status. Neither command opens the studio window, requests a
+render, or changes a selection.
+
 ## Building and distribution
 
 Build your own copy from the repository root with Xcode installed:

@@ -131,9 +131,11 @@ The assistant reads the project's cast, locations, approved takes, rehearsal, ca
 **Screening test** · Rehearse all four for free. Approve two. Get exactly two new takes and keep the original scene intact. A question about the scene must never start a render.
 
 ### 09 · Who Called Action?
-*Native ConceptStudio CLI · Planned*
+*Native ConceptStudio CLI · Saved cuts*
 
 > “I picked take four on the Mac. Have the agent export my cut while I make coffee.”
+
+[Inspect a production and export its saved movie](app/docs/RUNNING.md#inspect-and-export-a-saved-cut-in-terminal) from the same executable as the app. A local development build exported a four-placement cut from a copy of the kitchen project, including two uses of the same doorway take. All 336 frames matched their source trims after re-encoding (minimum frame SSIM 0.985). Inspection returned the same edit before and after export. The test used the source movies and their own audio, without a repair or a new render. Repeat on the signed build with a freshly chosen take.
 
 Give filmmakers and agents a native Swift command line for the production the director opens on the Mac. The app and CLI share one implementation of project edits, validation, execution and billing. Both enforce the director’s limits on dedicated rentals and track serverless costs.
 
