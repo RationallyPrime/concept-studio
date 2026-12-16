@@ -15,7 +15,7 @@ extension StudioSession {
                 guard let id = compute.rental.renderLease?.id else { return }
                 grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
             }
-        case .productionTake, .productionFinish, .stills:
+        case .productionTake, .productionFinish, .stills, .fittingExamPair:
             guard let id = compute.rental.renderLease?.id else { return }
             grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
         case .training, .upscale, .reference:
@@ -78,6 +78,8 @@ extension StudioSession {
             )
         case .stills:
             try await runStills(job, in: ProductionProject.open(at: origin))
+        case .fittingExamPair:
+            try await runFittingExamPair(job, in: origin)
         case let .productionTake(sceneID, _), let .productionFinish(sceneID, _):
             try await runProductionTake(job, sceneID: sceneID, origin: origin)
         case let .render(_, _, external, _):

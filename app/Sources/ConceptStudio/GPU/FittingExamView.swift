@@ -3,26 +3,19 @@ import ConceptCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Blind review and tally sheet for a saved pruned Ref2VA fitting adapter (`KRA-1594 · F51`).
-/// Keeps real dressed target photographs for human judging only, displays held-out and seen tallies
-/// separately, never labels appearance results as sizing predictions, and never starts paid runs
-/// or publishes checkpoints automatically.
+/// End-to-end blind fitting exam sheet for a saved pruned Ref2VA fitting adapter (`KRA-1594 · F51`).
+/// Starts cleanly from the empty state: plans exams with verified training evidence, reviews and
+/// quotes matched off/on Ref2VA requests on the approved H3 pod path, retains partial progress,
+/// enforces media-before-scoring and identical-output inconclusive guards, records separate blind
+/// criteria, and displays held-out vs seen tallies without ever auto-running or auto-publishing.
 struct FittingExamSheet: View {
-    let run: TrainingRun
-    let checkpointPath: String
-    let projectFolder: URL
+    @State private var model: FittingExamModel
     @Environment(\.dismiss) private var dismiss
 
-    @State private var exams: [FittingExam] = []
-    @State private var selectedID: UUID?
-    @State private var report: FittingExam.TallyReport?
-    @State private var revealed: [FittingExam.RevealedPair]?
-    @State private var mutating = false
-    @State private var statusMessage: String?
-    @State private var errorMessage: String?
-
-    private var selectedExam: FittingExam? {
-        exams.first { $0.id == selectedID }
+    init(session: StudioSession, run: TrainingRun, checkpointPath: String, projectFolder: URL) {
+        _model = State(initialValue: FittingExamModel(
+            session: session, run: run, checkpointPath: checkpointPath, projectFolder: projectFolder
+        ))
     }
 
     var body: some View {
@@ -30,45 +23,146 @@ struct FittingExamSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Blind fitting exam").font(.title2.bold())
-                    Text("\(run.runID) · \(checkpointPath)")
+                    Text("\(model.run.runID) · \(model.checkpointPath)")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             StudioNotice(FittingExam.limitsNotice, symbol: "info.circle")
-            if let errorMessage { StudioNotice(errorMessage, symbol: "exclamationmark.triangle") }
-            if let statusMessage {
-                Text(statusMessage).font(.callout).foregroundStyle(StudioStyle.supportingText)
+            if let error = model.errorMessage { StudioNotice(error, symbol: "exclamationmark.triangle") }
+            if let status = model.statusMessage {
+                Text(status).font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if exams.isEmpty {
-                        Text(
-                            "No saved fitting exam yet for this run. Saved partial exams reopen here with "
-                                + "blind left/right pairs and optional human-judging targets."
-                        )
-                        .foregroundStyle(StudioStyle.supportingText)
-                    } else {
-                        Picker("Saved exam", selection: $selectedID) {
-                            ForEach(exams.reversed()) { item in
-                                Text("\(item.kind.rawValue.capitalized) · \(item.billableTakeCount) takes")
-                                    .tag(Optional(item.id))
-                            }
-                        }
-                        .onChange(of: selectedID) { syncSelection() }
-                        if let exam = selectedExam {
-                            examDetail(exam)
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 18) {
+                    planSection
+                    Divider()
+                    savedExamsSection
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(22)
-        .frame(width: 780, height: 640)
+        .frame(width: 820, height: 680)
         .instantPrintGround()
-        .task { reloadExams() }
+        .task { model.load() }
+        .sheet(item: $model.activeReview) { review in
+            FittingExamPairReviewSheet(review: review, busy: model.mutating) {
+                model.activeReview = nil
+            } onQueue: {
+                Task { await model.queueReviewedPair(review) }
+            }
+        }
+    }
+
+    private var planSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Plan a blind fitting exam").font(.headline)
+            if let evidence = model.trainingEvidence {
+                Text(
+                    "Verified training set (\(evidence.trainingRole.displayName) · \(evidence.trainingPairCount) "
+                        + "pair(s) · \(evidence.inputDigest.prefix(12))…). Role is locked to training."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                if !evidence.seenPeople.isEmpty || !evidence.seenThings.isEmpty {
+                    Text(
+                        "Guarded seen training identities: "
+                            + "\(evidence.seenPeople.sorted().joined(separator: ", ")) · "
+                            + "\(model.kind.secondaryRole.displayName.lowercased())s: "
+                            + "\(evidence.seenThings.sorted().joined(separator: ", "))"
+                    )
+                    .font(.caption).foregroundStyle(StudioStyle.supportingText)
+                }
+            } else if let issue = model.trainingEvidenceError {
+                StudioNotice(issue, symbol: "exclamationmark.triangle")
+            }
+            Form {
+                TextField("Additional seen training people (comma separated)", text: $model.extraSeenPeopleText)
+                TextField(
+                    "Additional seen training \(model.kind.secondaryRole.displayName.lowercased())s (comma separated)",
+                    text: $model.extraSeenThingsText
+                )
+                TextField("Matched seeds (comma separated)", text: $model.seedText)
+                Picker("Clip length (24 fps)", selection: $model.frames) {
+                    ForEach(FittingExam.defaultFrameChoices, id: \.self) { count in
+                        Text("\(count) frames").tag(count)
+                    }
+                }
+                HStack {
+                    Text("Adapter strength")
+                    Slider(value: $model.adapterStrength, in: 0.2 ... 1.5, step: 0.05)
+                    Text(String(format: "%.2f", model.adapterStrength)).monospacedDigit()
+                }
+            }.formStyle(.columns)
+            ForEach($model.drafts) { $draft in
+                draftRow($draft)
+            }
+            HStack(spacing: 10) {
+                Button("Add pair", systemImage: "plus") { model.addDraft() }
+                Spacer()
+                Text("\(model.plannedBillableTakes) Ref2VA control takes · nothing renders automatically")
+                    .font(.caption).foregroundStyle(StudioStyle.supportingText)
+                Button("Freeze blind exam plan") { _ = model.freezeExam() }
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                    .disabled(!model.canPlan)
+            }
+        }
+    }
+
+    private func draftRow(_ draft: Binding<FittingExamModel.CaseDraft>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Toggle("Held-out (unseen)", isOn: draft.isHeldOut)
+                Spacer()
+                if model.drafts.count > 1 {
+                    Button("Remove") { model.removeDraft(id: draft.wrappedValue.id) }.controlSize(.small)
+                }
+            }
+            HStack(spacing: 8) {
+                TextField("Customer name", text: draft.customer)
+                if model.kind == .outfit { TextField("Catalogue wearer", text: draft.wearer) }
+                TextField(model.kind == .outfit ? "Outfit name" : "Prop name", text: draft.thing)
+                TextField("Pose", text: draft.pose)
+            }
+            TextField("Reviewed Ref2VA prompt", text: draft.prompt, axis: .vertical).lineLimit(2 ... 3)
+            HStack(spacing: 8) {
+                Button(draft.wrappedValue.personPhoto?.lastPathComponent ?? "Person · Picture 1…") {
+                    if let url = chooseFile(imagesOnly: true) { draft.wrappedValue.personPhoto = url }
+                }.controlSize(.small)
+                Button(
+                    draft.wrappedValue.referencePhoto?.lastPathComponent
+                        ?? "\(model.kind.secondaryRole.displayName) · Picture 2…"
+                ) {
+                    if let url = chooseFile(imagesOnly: true) { draft.wrappedValue.referencePhoto = url }
+                }.controlSize(.small)
+                Button(draft.wrappedValue.targetPhoto?.lastPathComponent ?? "Optional real target (judging only)…") {
+                    if let url = chooseFile(imagesOnly: true) { draft.wrappedValue.targetPhoto = url }
+                }.controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    @ViewBuilder private var savedExamsSection: some View {
+        Text("Saved blind exams").font(.headline)
+        if model.exams.isEmpty {
+            Text(
+                "No saved fitting exam yet for this run. Freeze a plan above to quote and run matched off/on "
+                    + "Ref2VA pairs or reopen partial progress here."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+        } else {
+            Picker("Exam", selection: $model.selectedID) {
+                ForEach(model.exams.reversed()) { item in
+                    Text("\(item.kind.displayName) · \(item.billableTakeCount) takes · \(item.examDigest.prefix(8))")
+                        .tag(Optional(item.id))
+                }
+            }
+            .onChange(of: model.selectedID) { model.syncSelection() }
+            if let exam = model.selectedExam { examDetail(exam) }
+        }
     }
 
     private func examDetail(_ exam: FittingExam) -> some View {
@@ -77,21 +171,31 @@ struct FittingExamSheet: View {
             Text(exam.billableSummary).font(.callout)
             Text("Reference order: \(exam.referenceOrder.joined(separator: " → ")) · Targets stay human-judging only.")
                 .font(.caption).foregroundStyle(StudioStyle.supportingText)
+            Text(FittingExam.routeLimitsNotice).font(.caption).foregroundStyle(StudioStyle.supportingText)
+            if !model.evidenceStatus.isComplete {
+                StudioNotice(
+                    "Inconclusive until complete: " + model.evidenceStatus.reasons.joined(separator: " "),
+                    symbol: "exclamationmark.triangle"
+                )
+            }
             ForEach(sheet.pairs) { pair in
                 pairCard(pair, exam: exam)
                 Divider()
             }
             HStack(spacing: 12) {
-                Button("Reveal and tally") { revealExam(exam) }
+                Button("Reveal and tally") { model.revealExam() }
                     .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                    .disabled(mutating || !exam.allOutputsVerified(in: projectFolder))
-                Text("Revealing requires every control output and blind choice. Nothing is published automatically.")
-                    .font(.caption).foregroundStyle(StudioStyle.supportingText)
+                    .disabled(
+                        model.mutating || !model.evidenceStatus.isComplete
+                            || exam.pairChoices.count < sheet.pairs.count
+                    )
+                Button("Export fitting_exam.py JSON…") {
+                    if let folder = chooseFolder() { model.exportBundle(to: folder) }
+                }
+                .disabled(model.mutating)
             }
-            if let report {
-                reportSummary(report)
-            }
-            if let revealed {
+            if let report = model.report { reportSummary(report) }
+            if let revealed = model.revealed {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Revealed pairs").font(.subheadline.bold())
                     ForEach(revealed) { item in
@@ -110,173 +214,219 @@ struct FittingExamSheet: View {
 
     private func pairCard(_ pair: FittingExam.BlindPair, exam: FittingExam) -> some View {
         let currentChoice = exam.pairChoices.first { $0.left == pair.left && $0.right == pair.right }
+        let bothReady = exam.pairHasVerifiedOutputs(pair, in: model.projectFolder)
+        let identical = exam.pairHasIdenticalOutputs(pair, in: model.projectFolder)
         return VStack(alignment: .leading, spacing: 8) {
-            Text("Pair \(pair.pair)").font(.subheadline.bold())
+            HStack {
+                Text("Pair \(pair.pair)").font(.subheadline.bold())
+                Spacer()
+                if exam.revealedAt == nil {
+                    Button("Review & quote Ref2VA pair…") { model.openPairReview(pair: pair.pair) }
+                        .controlSize(.small)
+                        .disabled(model.mutating)
+                }
+            }
+            if identical {
+                StudioNotice(
+                    "Both outputs are byte-identical (same SHA-256). Identical outputs are inconclusive and "
+                        + "cannot choose a winner.",
+                    symbol: "exclamationmark.triangle"
+                )
+            }
             HStack(alignment: .top, spacing: 12) {
-                outputColumn(code: pair.left, exam: exam)
-                outputColumn(code: pair.right, exam: exam)
+                outputColumn(code: pair.left, hasTarget: pair.judgingTargetPath != nil, exam: exam)
+                outputColumn(code: pair.right, hasTarget: pair.judgingTargetPath != nil, exam: exam)
                 if let targetPath = pair.judgingTargetPath,
                    let targetURL = ReferenceAssetPaths.confinedURL(
-                       relativePath: targetPath, in: projectFolder, requireExisting: true
+                       relativePath: targetPath, in: model.projectFolder, requireExisting: true
                    ) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Real target (judging only)").font(.caption.bold())
-                        PhotoView(url: targetURL, fill: false)
-                            .frame(width: 180, height: 120)
+                        PhotoView(url: targetURL, fill: false).frame(width: 170, height: 120)
                     }
                 }
             }
             HStack(spacing: 8) {
-                Button("Prefer \(pair.left)") { pick(pair: pair, chosen: pair.left, in: exam) }
+                Button("Prefer \(pair.left)") { model.recordChoice(pair: pair, chosen: pair.left) }
                     .buttonStyle(InkSegmentStyle(selected: currentChoice?.chosen == pair.left))
-                Button("Prefer \(pair.right)") { pick(pair: pair, chosen: pair.right, in: exam) }
+                    .disabled(!bothReady || identical)
+                Button("Prefer \(pair.right)") { model.recordChoice(pair: pair, chosen: pair.right) }
                     .buttonStyle(InkSegmentStyle(selected: currentChoice?.chosen == pair.right))
-                Button("Neither") { pick(pair: pair, chosen: nil, in: exam) }
+                    .disabled(!bothReady || identical)
+                Button("Neither") { model.recordChoice(pair: pair, chosen: nil) }
                     .buttonStyle(InkSegmentStyle(selected: currentChoice != nil && currentChoice?.chosen == nil))
+                    .disabled(!bothReady)
             }
-            .disabled(exam.revealedAt != nil || mutating)
+            .disabled(exam.revealedAt != nil || model.mutating)
+            if !bothReady {
+                Text("Render or attach both outputs before choosing a preference or scoring criteria.")
+                    .font(.caption).foregroundStyle(StudioStyle.supportingText)
+            }
         }
     }
 
-    private func outputColumn(code: String, exam: FittingExam) -> some View {
-        let output = exam.takeLocation(forCode: code).flatMap {
-            exam.transfers[$0.transferIndex].takes[$0.takeIndex].recordedOutput
+    private func outputColumn(code: String, hasTarget: Bool, exam: FittingExam) -> some View {
+        let output = exam.take(forCode: code)?.recordedOutput
+        let verified = exam.isOutputVerified(forCode: code, in: model.projectFolder)
+        let mediaURL = output.flatMap {
+            ReferenceAssetPaths.confinedURL(
+                relativePath: $0.relativePath,
+                in: model.projectFolder,
+                requireExisting: true
+            )
         }
-        return VStack(alignment: .leading, spacing: 4) {
+        let isVideo = mediaURL.map { Sources.isVideo(Sources.suffix(of: $0.lastPathComponent)) } ?? false
+        let assessment = exam.assessments.first { $0.code == code }
+        return VStack(alignment: .leading, spacing: 6) {
             Text(code).font(.caption.monospaced().bold())
-            if let output,
-               let url = ReferenceAssetPaths.confinedURL(
-                   relativePath: output.relativePath, in: projectFolder, requireExisting: true
-               ) {
-                if Sources.isVideo(Sources.suffix(of: url.lastPathComponent)) {
-                    GeneratedVideo(url: url)
-                        .id("\(code):\(output.sha256):\(output.relativePath)")
-                        .frame(width: 180, height: 120)
+            if let output, let url = mediaURL, verified {
+                if isVideo {
+                    GeneratedVideo(url: url).id("\(code):\(output.sha256):\(output.relativePath)")
+                        .frame(width: 220, height: 125)
                 } else {
-                    PhotoView(url: url, fill: false)
-                        .id("\(code):\(output.sha256):\(output.relativePath)")
-                        .frame(width: 180, height: 120)
+                    PhotoView(url: url, fill: false).id("\(code):\(output.sha256):\(output.relativePath)")
+                        .frame(width: 220, height: 125)
                 }
             } else {
-                Text("Output not attached")
+                Text("Not rendered or attached")
                     .font(.caption).foregroundStyle(StudioStyle.supportingText)
-                    .frame(width: 180, height: 120)
-                    .border(Color(nsColor: .separatorColor))
+                    .frame(width: 220, height: 125).border(Color(nsColor: .separatorColor))
             }
             Button(output == nil ? "Attach output…" : "Replace output…") {
-                attachOutput(forCode: code, in: exam)
+                if let file = chooseFile(imagesOnly: false) {
+                    Task { await model.attachOutput(forCode: code, from: file) }
+                }
             }
             .controlSize(.small)
-            .disabled(exam.revealedAt != nil || mutating)
+            .disabled(exam.revealedAt != nil || model.mutating)
+            if verified, exam.revealedAt == nil {
+                criteriaControls(code: code, hasTarget: hasTarget, isVideo: isVideo, assessment: assessment)
+            }
+        }
+        .frame(width: 230, alignment: .leading)
+    }
+
+    private func criteriaControls(
+        code: String, hasTarget: Bool, isVideo: Bool, assessment: FittingExam.TakeAssessment?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField("Reject reason (optional)", text: Binding(
+                get: { assessment?.rejectedReason ?? "" },
+                set: { model.setRejectedReason(code: code, reason: $0) }
+            ))
+            .font(.caption)
+            if hasTarget {
+                ForEach(FittingExam.Check.allCases, id: \.self) { check in
+                    let disabled = check == .motion && !isVideo
+                    HStack(spacing: 4) {
+                        Text(check.label).font(.caption).frame(width: 62, alignment: .leading)
+                        Button("Pass") { model.setCheck(code: code, check: check, passed: true) }
+                            .buttonStyle(InkSegmentStyle(selected: assessment?.checks[check] == true))
+                            .controlSize(.mini).disabled(disabled)
+                        Button("Fail") { model.setCheck(code: code, check: check, passed: false) }
+                            .buttonStyle(InkSegmentStyle(selected: assessment?.checks[check] == false))
+                            .controlSize(.mini).disabled(disabled)
+                    }
+                }
+            }
         }
     }
 
     private func reportSummary(_ report: FittingExam.TallyReport) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Tally (\(report.pairsChosen)/\(report.pairsPlanned) pairs)").font(.headline)
-            Text(
-                "Held-out: adapter on \(report.heldOut.preferredOn), off \(report.heldOut.preferredOff), "
-                    + "neither \(report.heldOut.neither) (rejected on \(report.heldOut.rejectedOn), "
-                    + "off \(report.heldOut.rejectedOff))"
-            )
-            .font(.callout.monospacedDigit())
-            Text(
-                "Trained (separate): adapter on \(report.trained.preferredOn), off \(report.trained.preferredOff), "
-                    + "neither \(report.trained.neither) (rejected on \(report.trained.rejectedOn), "
-                    + "off \(report.trained.rejectedOff))"
-            )
-            .font(.callout.monospacedDigit())
+            tallyLine("Held-out", group: report.heldOut)
+            tallyLine("Trained (separate)", group: report.trained)
             Text(report.limits).font(.caption).foregroundStyle(StudioStyle.supportingText)
         }
     }
-}
 
-private extension FittingExamSheet {
-    func reloadExams() {
-        do {
-            exams = try FittingExam.loadAll(in: projectFolder).filter { $0.runID == run.runID }
-            if selectedID == nil { selectedID = exams.last?.id }
-            syncSelection()
-        } catch {
-            errorMessage = StudioSession.describe(error)
-        }
-    }
-
-    func syncSelection() {
-        guard let exam = selectedExam else {
-            report = nil
-            revealed = nil
-            return
-        }
-        if exam.revealedAt != nil {
-            revealed = try? exam.revealedPairs()
-            report = try? exam.tally(in: projectFolder, requireComplete: false)
-        } else {
-            revealed = nil
-            report = nil
-        }
-    }
-
-    func attachOutput(forCode code: String, in exam: FittingExam) {
-        guard !mutating, exam.revealedAt == nil else { return }
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.image, .movie, .mpeg4Movie, .quickTimeMovie]
-        guard panel.runModal() == .OK, let file = panel.url else { return }
-        mutating = true
-        errorMessage = nil
-        statusMessage = nil
-        Task {
-            defer { mutating = false }
-            do {
-                let stateFile = try exam.storageDirectory(in: projectFolder)
-                    .appendingPathComponent("exam-state.json")
-                var updated = try FittingExam.load(from: stateFile)
-                try await updated.importOutput(forCode: code, from: file, in: projectFolder)
-                try updated.save(in: projectFolder)
-                reloadExams()
-                selectedID = updated.id
-                statusMessage = "Recorded output for \(code)."
-            } catch {
-                errorMessage = StudioSession.describe(error)
+    private func tallyLine(_ label: String, group: FittingExam.GroupTally) -> some View {
+        let checks = FittingExam.Check.allCases.compactMap { check -> String? in
+            let on = group.checksOn[check], off = group.checksOff[check]
+            guard (on?.total ?? 0) + (off?.total ?? 0) > 0 else { return nil }
+            let onText = "\(on?.passed ?? 0)/\(on?.total ?? 0)"
+            let offText = "\(off?.passed ?? 0)/\(off?.total ?? 0)"
+            return "\(check.label) on \(onText) vs off \(offText)"
+        }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(
+                "\(label): adapter on \(group.preferredOn), off \(group.preferredOff), "
+                    + "neither \(group.neither) (rejected on \(group.rejectedOn), off \(group.rejectedOff))"
+            )
+            .font(.callout.monospacedDigit())
+            if !checks.isEmpty {
+                Text("Checks vs real target: \(checks)").font(.caption.monospacedDigit())
+                    .foregroundStyle(StudioStyle.supportingText)
             }
         }
     }
 
-    func pick(pair: FittingExam.BlindPair, chosen: String?, in exam: FittingExam) {
-        guard !mutating, exam.revealedAt == nil else { return }
-        mutating = true
-        errorMessage = nil
-        defer { mutating = false }
-        do {
-            let stateFile = try exam.storageDirectory(in: projectFolder).appendingPathComponent("exam-state.json")
-            var updated = try FittingExam.load(from: stateFile)
-            try updated.recordChoice(left: pair.left, right: pair.right, chosen: chosen)
-            try updated.save(in: projectFolder)
-            reloadExams()
-            selectedID = updated.id
-        } catch {
-            errorMessage = StudioSession.describe(error)
-        }
+    private func chooseFile(imagesOnly: Bool) -> URL? {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = imagesOnly
+            ? [.png, .jpeg, .webP]
+            : [.image, .movie, .mpeg4Movie, .quickTimeMovie]
+        return panel.runModal() == .OK ? panel.url : nil
     }
 
-    func revealExam(_ exam: FittingExam) {
-        guard !mutating else { return }
-        mutating = true
-        errorMessage = nil
-        defer { mutating = false }
-        do {
-            let stateFile = try exam.storageDirectory(in: projectFolder).appendingPathComponent("exam-state.json")
-            var updated = try FittingExam.load(from: stateFile)
-            let result = try updated.reveal(in: projectFolder)
-            try updated.save(in: projectFolder)
-            reloadExams()
-            selectedID = updated.id
-            revealed = result.pairs
-            report = result.report
-        } catch {
-            errorMessage = StudioSession.describe(error)
+    private func chooseFolder() -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+}
+
+private struct FittingExamPairReviewSheet: View {
+    let review: FittingExam.PairRenderReview
+    let busy: Bool
+    let onCancel: () -> Void
+    let onQueue: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Review & quote Ref2VA pair #\(review.pair)").font(.title2.bold())
+            Text("Blind codes \(review.leftCode) and \(review.rightCode) stay hidden until reveal.")
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            GroupBox("Matched Ref2VA requests (off vs on)") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Off arm: \(review.offRequestSummary)").font(.caption)
+                    Text("On arm: \(review.onRequestSummary)").font(.caption)
+                    Text("Target excluded from model inputs: \(review.targetExcludedFromModel ? "Yes" : "No")")
+                        .font(.caption.bold())
+                    Text("Prompt: \(review.prompt)").font(.caption).foregroundStyle(StudioStyle.supportingText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let quote = review.quote {
+                StudioNotice(
+                    "\(review.pendingTakeCount) Ref2VA take(s) remaining on pod \(quote.podID). " + quote.description,
+                    symbol: "dollarsign.circle"
+                )
+            } else {
+                StudioNotice(
+                    "No approved H3 ComfyUI render pod is active. Open Compute to approve one first. "
+                        + FittingExam.routeLimitsNotice,
+                    symbol: "exclamationmark.triangle"
+                )
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
+                Button(
+                    "Queue matched pair (\(review.pendingTakeCount) take\(review.pendingTakeCount == 1 ? "" : "s"))"
+                ) {
+                    onQueue()
+                }
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                .disabled(busy || review.quote == nil || review.pendingTakeCount == 0)
+            }
         }
+        .padding(22)
+        .frame(width: 560)
     }
 }

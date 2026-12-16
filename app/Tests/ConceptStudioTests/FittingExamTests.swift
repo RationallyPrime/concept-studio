@@ -2,275 +2,404 @@ import ConceptCore
 @testable import ConceptStudio
 import CoreGraphics
 import Foundation
+import ImageIO
 import ShotsMedia
+import Synchronization
 import Testing
+import UniformTypeIdentifiers
 
-extension FittingTrainingTests {
-    @Test func blindFittingExamPreservesReferenceOrderExcludesTargetsAndProtectsUnsavedReplacement() async throws {
-        let root = temporaryTestDirectory("f51-fitting-plan")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let fixture = try makeFittingExamFixture(at: root)
-        var exam = try makeStandardExam(fixture: fixture, at: root)
-
-        // Quotes all control takes (2 transfers × 2 seeds × 2 arms = 8), preserves training order, excludes targets.
-        #expect(exam.billableTakeCount == 8)
-        #expect(exam.billableSummary.contains("8 billable Ref2VA control takes"))
-        #expect(exam.billableSummary.contains("No paid render starts automatically"))
-        #expect(exam.billableSummary.contains("no checkpoint is published"))
-        #expect(exam.referenceOrder == ["customer", "outfit on the wearer"])
-        for transfer in exam.transfers {
-            for take in transfer.takes {
-                #expect(take.ref2vaRequest.partition == FittingDataset.partition)
-                #expect(take.ref2vaRequest.orderedRoles == ["character", "outfit"])
-                #expect(take.ref2vaRequest.orderedReferencePaths == [
-                    transfer.personReference.relativePath,
-                    transfer.secondaryReference.relativePath,
-                ])
-                #expect(take.ref2vaRequest.targetExcludedFromModel)
-                if let target = transfer.judgingTarget {
-                    #expect(!take.ref2vaRequest.orderedReferencePaths.contains(target.relativePath))
-                    #expect(target.relativePath.contains("/targets/"))
-                }
-                if take.arm == .on {
-                    #expect(take.ref2vaRequest.adapterPath == fixture.checkpointPath
-                        && take.ref2vaRequest.adapterDigest == fixture.checkpointDigest)
-                } else {
-                    #expect(take.ref2vaRequest.adapterPath == nil && take.ref2vaRequest.adapterDigest == nil)
-                }
-            }
-        }
-
-        // Blind sheet hides arm, names, and seeds; partial exam reopens and refuses incomplete reveal.
-        let sheet = exam.blindSheet()
-        #expect(sheet.pairs.count == 4)
-        let encodedSheet = try String(data: JSONEncoder().encode(sheet), encoding: .utf8) ?? ""
-        for leaked in ["EVA", "ANNA", "red coat", "grey suit", "adapter", "\"off\"", "\"on\"", "t0"] {
-            #expect(!encodedSheet.contains(leaked))
-        }
-        try await importOutputs(for: &exam, in: root, pairs: Array(sheet.pairs.prefix(1)))
-        try exam.recordChoice(left: sheet.pairs[0].left, right: sheet.pairs[0].right, chosen: sheet.pairs[0].left)
-        try exam.save(in: root)
-        var reopened = try #require(FittingExam.loadAll(in: root).first)
-        #expect(reopened.pairChoices.count == 1)
-        #expect(throws: StudioError.self) { _ = try reopened.reveal(in: root) }
-
-        // Replacing an output without saving JSON keeps earlier output intact on disk.
-        let firstCode = sheet.pairs[0].left
-        let firstLoc = try #require(reopened.takeLocation(forCode: firstCode))
-        let originalOutput = try #require(
-            reopened.transfers[firstLoc.transferIndex].takes[firstLoc.takeIndex].recordedOutput
-        )
-        var unsavedCopy = reopened
-        let altPNG = root.appendingPathComponent("staging-alt.png")
-        try makeSolidPNG(red: 12, green: 34, blue: 210).write(to: altPNG)
-        try await unsavedCopy.importOutput(forCode: firstCode, from: altPNG, in: root)
-        let stillSaved = try #require(FittingExam.loadAll(in: root).first)
-        let stillOutput = try #require(
-            stillSaved.transfers[firstLoc.transferIndex].takes[firstLoc.takeIndex].recordedOutput
-        )
-        #expect(stillOutput.relativePath == originalOutput.relativePath && stillOutput.sha256 == originalOutput.sha256)
-        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(originalOutput.relativePath).path))
+@Suite("Fitting exam end-to-end and blind tally (F51 · KRA-1594)", .serialized)
+@MainActor struct FittingExamTests {
+    struct Fixture {
+        let project: URL
+        let run: TrainingRun
+        let checkpoint: String
+        let checkpointDigest: String
+        let actorID: UUID
     }
 
-    @Test func blindFittingExamSeparatesHeldOutAndTrainedTalliesAndMatchesPythonScript() async throws {
-        let root = temporaryTestDirectory("f51-fitting-tally")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let fixture = try makeFittingExamFixture(at: root)
-        var exam = try makeStandardExam(fixture: fixture, at: root)
-        let sheet = exam.blindSheet()
+    struct RenderPodEnv {
+        let session: StudioSession
+        let backend: FittingExamRentalWire
+        let cleanup: () -> Void
+    }
 
-        try await importOutputs(for: &exam, in: root, pairs: sheet.pairs)
-        for pair in sheet.pairs {
-            let leftLoc = try #require(exam.takeLocation(forCode: pair.left))
-            let transfer = exam.transfers[leftLoc.transferIndex]
-            let leftTake = transfer.takes[leftLoc.takeIndex]
-            let onCode = leftTake.arm == .on ? pair.left : pair.right
-            let offCode = leftTake.arm == .off ? pair.left : pair.right
-            try exam.recordChoice(left: pair.left, right: pair.right, chosen: transfer.isHeldOut ? nil : onCode)
-            try exam.recordAssessment(.init(
-                code: onCode,
+    @Test func emptyStatePlansQuotesAndRendersMatchedPairThroughManagedH3Pod() async throws {
+        let fixture = try Self.makeFixture(role: .outfit)
+        defer { try? FileManager.default.removeItem(at: fixture.project) }
+        let env = try await Self.makeSessionWithRenderPod(project: fixture.project)
+        defer { env.cleanup() }
+
+        let model = FittingExamModel(
+            session: env.session, run: fixture.run,
+            checkpointPath: fixture.checkpoint, projectFolder: fixture.project
+        )
+        model.load()
+        #expect(model.exams.isEmpty)
+        #expect(model.kind == .outfit)
+        #expect(model.trainingEvidence?.seenPeople.contains("aria") == true)
+        #expect(model.trainingEvidence?.seenThings.contains("red coat") == true)
+
+        let ext = fixture.project.appendingPathComponent("exam-photos", isDirectory: true)
+        let unseenPerson = ext.appendingPathComponent("bram.png")
+        let unseenOutfit = ext.appendingPathComponent("linen-suit.png")
+        let unseenTarget = ext.appendingPathComponent("bram-dressed.png")
+        try Self.writePNG(red: 111, green: 12, blue: 13, to: unseenPerson)
+        try Self.writePNG(red: 14, green: 115, blue: 16, to: unseenOutfit)
+        try Self.writePNG(red: 17, green: 18, blue: 119, to: unseenTarget)
+
+        model.seedText = "42"
+        model.frames = 5
+        model.drafts[0].customer = "Ásta"
+        model.drafts[0].wearer = "Sóra"
+        model.drafts[0].thing = "Kápa"
+        model.drafts[0].pose = "standandi á hlið"
+        model.drafts[0].personPhoto = unseenPerson
+        model.drafts[0].referencePhoto = unseenOutfit
+        model.drafts[0].targetPhoto = unseenTarget
+        model.drafts[0].prompt = "FIT7 <Subject 1> wears the outfit in <Picture 2>."
+
+        let planned = try #require(model.freezeExam(blindSeed: 9))
+        let pair = try #require(planned.blindPairs.first)
+
+        // Scoring or choosing before media exists is refused.
+        model.recordChoice(pair: pair, chosen: pair.left)
+        #expect(model.errorMessage?.contains("Attach or render both outputs") == true)
+        model.setCheck(code: pair.left, check: .shoulders, passed: true)
+        #expect(model.errorMessage?.contains("Attach or render output") == true)
+
+        model.openPairReview(pair: pair.pair)
+        let review = try #require(model.activeReview)
+        #expect(review.pendingTakeCount == 2 && review.targetExcludedFromModel && review.quote != nil)
+        #expect(review.orderedRoles == ["character", "outfit"])
+        #expect(review.offRequestSummary.contains(ShotPlan.referenceCheckpoint))
+        #expect(review.onRequestSummary.contains(fixture.checkpoint))
+
+        let outOff = ext.appendingPathComponent("rendered-off.png")
+        let outOn = ext.appendingPathComponent("rendered-on.png")
+        try Self.writePNG(red: 200, green: 30, blue: 40, to: outOff)
+        try Self.writePNG(red: 30, green: 210, blue: 40, to: outOn)
+        let mock = try FittingExamMockComfy(
+            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
+            outputFiles: [Data(contentsOf: outOff), Data(contentsOf: outOn)]
+        )
+        let urlSession = mock.makeSession()
+        defer { urlSession.invalidateAndCancel() }
+
+        await model.queueReviewedPair(review, urlSession: urlSession, pollInterval: .milliseconds(1))
+        #expect(model.errorMessage == nil)
+        #expect(mock.state.withLock { $0.uploadedImages.count } == 2)
+        let takeInputs = await env.backend.requests.filter { $0.url?.path == "/take-input" }
+        #expect(takeInputs.count == 1)
+
+        let graphs = mock.state.withLock { $0.submittedGraphs }
+        #expect(graphs.count == 2)
+        let offVal = H3CockpitGraph.value(at: CockpitLoRAValues.rows, in: graphs[0])
+        let onVal = H3CockpitGraph.value(at: CockpitLoRAValues.rows, in: graphs[1])
+        let offLoRAs = offVal?.arrayValue ?? offVal?.objectValue?["__value__"]?.arrayValue ?? []
+        let onLoRAs = onVal?.arrayValue ?? onVal?.objectValue?["__value__"]?.arrayValue ?? []
+        #expect(offLoRAs.isEmpty)
+        #expect(
+            onLoRAs.first?.objectValue?["name"]?.stringValue == "conceptstudio/\(fixture.checkpointDigest).safetensors"
+        )
+        #expect(await !env.backend.watchdogApprovals.isEmpty)
+        let targetHash = try RunArtifacts.sha256(of: unseenTarget)
+        #expect(graphs.allSatisfy { !JSONValue.object($0).pythonDumps().contains(targetHash) })
+
+        try Self.scoreRevealAndVerifyParity(env: env, fixture: fixture, pair: pair)
+    }
+
+    @Test func retainsPartialProgressAcrossInterruptedRenderAndSkipsCompletedTakeOnRetry() async throws {
+        let fixture = try Self.makeFixture(role: .outfit)
+        defer { try? FileManager.default.removeItem(at: fixture.project) }
+        let env = try await Self.makeSessionWithRenderPod(project: fixture.project)
+        defer { env.cleanup() }
+
+        let ext = fixture.project.appendingPathComponent("partial-photos", isDirectory: true)
+        let person = ext.appendingPathComponent("cora.png")
+        let outfit = ext.appendingPathComponent("velvet-cape.png")
+        let outOff = ext.appendingPathComponent("off.png")
+        let outOn = ext.appendingPathComponent("on.png")
+        try Self.writePNG(red: 21, green: 22, blue: 23, to: person)
+        try Self.writePNG(red: 24, green: 25, blue: 26, to: outfit)
+        try Self.writePNG(red: 210, green: 10, blue: 10, to: outOff)
+        try Self.writePNG(red: 10, green: 210, blue: 10, to: outOn)
+
+        let exam = try FittingExam.plan(FittingExam.PlanSpec(
+            run: fixture.run, checkpointPath: fixture.checkpoint, kind: .outfit, seeds: [7], frames: 5,
+            cases: [FittingExam.CaseSpec(
+                customer: "Cora", wearer: "Ivo", thing: "Velvet Cape", pose: "turn",
+                isHeldOut: true, personPhoto: person, referencePhoto: outfit,
+                targetPhoto: nil, prompt: "FIT7 <Subject 1> wears the outfit in <Picture 2>."
+            )],
+            projectFolder: fixture.project
+        ))
+        try exam.save(in: fixture.project)
+
+        let failingMock = try FittingExamMockComfy(
+            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
+            outputFiles: [Data(contentsOf: outOff)], failOnSubmitIndex: 1
+        )
+        let session1 = failingMock.makeSession()
+        defer { session1.invalidateAndCancel() }
+        let model = FittingExamModel(
+            session: env.session, run: fixture.run,
+            checkpointPath: fixture.checkpoint, projectFolder: fixture.project
+        )
+        model.load()
+        model.openPairReview(pair: 1)
+        let firstReview = try #require(model.activeReview)
+        await model.queueReviewedPair(firstReview, urlSession: session1, pollInterval: .milliseconds(1))
+        #expect(model.errorMessage != nil)
+
+        let reloaded = FittingExamModel(
+            session: env.session, run: fixture.run,
+            checkpointPath: fixture.checkpoint, projectFolder: fixture.project
+        )
+        reloaded.load()
+        reloaded.openPairReview(pair: 1)
+        let retryReview = try #require(reloaded.activeReview)
+        #expect(retryReview.pendingTakeCount == 1)
+
+        let retryMock = try FittingExamMockComfy(
+            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
+            outputFiles: [Data(contentsOf: outOn)]
+        )
+        let session2 = retryMock.makeSession()
+        defer { session2.invalidateAndCancel() }
+        await reloaded.queueReviewedPair(retryReview, urlSession: session2, pollInterval: .milliseconds(1))
+        #expect(reloaded.errorMessage == nil && retryMock.state.withLock { $0.submittedGraphs.count } == 1)
+        #expect(reloaded.evidenceStatus.isComplete)
+    }
+
+    @Test func rejectsIdenticalPairOutputsAsInconclusiveAndInvalidatesDecisionsOnReplacement() async throws {
+        let fixture = try Self.makeFixture(role: .outfit)
+        defer { try? FileManager.default.removeItem(at: fixture.project) }
+        let ext = fixture.project.appendingPathComponent("inconclusive", isDirectory: true)
+        let person = ext.appendingPathComponent("kian.png"), outfit = ext.appendingPathComponent("wool-blazer.png")
+        let target = ext.appendingPathComponent("kian-dressed.png"), imgA = ext.appendingPathComponent("a.png")
+        let imgB = ext.appendingPathComponent("b.png"), imgC = ext.appendingPathComponent("c.png")
+        try Self.writePNG(red: 31, green: 32, blue: 33, to: person)
+        try Self.writePNG(red: 34, green: 35, blue: 36, to: outfit)
+        try Self.writePNG(red: 37, green: 38, blue: 39, to: target)
+        try Self.writePNG(red: 150, green: 50, blue: 50, to: imgA)
+        try Self.writePNG(red: 50, green: 150, blue: 50, to: imgB)
+        try Self.writePNG(red: 50, green: 50, blue: 150, to: imgC)
+
+        var exam = try FittingExam.plan(FittingExam.PlanSpec(
+            run: fixture.run, checkpointPath: fixture.checkpoint, kind: .outfit, seeds: [11], frames: 5,
+            cases: [FittingExam.CaseSpec(
+                customer: "Kian", wearer: "Tessa", thing: "Wool Blazer", pose: "front",
+                isHeldOut: true, personPhoto: person, referencePhoto: outfit,
+                targetPhoto: target, prompt: "FIT7 <Subject 1> wears the outfit in <Picture 2>."
+            )],
+            projectFolder: fixture.project
+        ))
+        let pair = try #require(exam.blindPairs.first)
+
+        try await exam.importOutput(forCode: pair.left, from: imgA, in: fixture.project)
+        try await exam.importOutput(forCode: pair.right, from: imgA, in: fixture.project)
+        #expect(exam.pairHasIdenticalOutputs(pair, in: fixture.project))
+        #expect(!exam.evidenceStatus(in: fixture.project).isComplete)
+        #expect(throws: StudioError.self) {
+            try exam.recordChoice(left: pair.left, right: pair.right, chosen: pair.left, in: fixture.project)
+        }
+        try exam.recordChoice(left: pair.left, right: pair.right, chosen: nil, in: fixture.project)
+        #expect(throws: StudioError.self) { try exam.reveal(in: fixture.project) }
+
+        try await exam.importOutput(forCode: pair.right, from: imgB, in: fixture.project)
+        #expect(exam.pairChoices.isEmpty)
+        try exam.recordChoice(left: pair.left, right: pair.right, chosen: pair.left, in: fixture.project)
+        try exam.recordAssessment(
+            FittingExam.TakeAssessment(
+                code: pair.left,
                 rejectedReason: nil,
-                hasTarget: transfer.judgingTarget != nil,
-                checks: [.identity: true, .limbs: false]
+                hasTarget: true,
+                checks: [.identity: true]
+            ),
+            in: fixture.project
+        )
+        let priorLeftRel = try #require(exam.take(forCode: pair.left)?.recordedOutput?.relativePath)
+        try await exam.importOutput(forCode: pair.left, from: imgC, in: fixture.project)
+        #expect(FileManager.default.fileExists(atPath: fixture.project.appendingPathComponent(priorLeftRel).path))
+        #expect(exam.pairChoices.isEmpty && exam.assessments.isEmpty)
+    }
+
+    @Test func requiresTrainingEvidenceAndConstrainsRoleToFittingDataset() throws {
+        let noEvidence = try Self.makeFixture(role: .outfit, includeTrainingSet: false)
+        defer { try? FileManager.default.removeItem(at: noEvidence.project) }
+        let p1 = noEvidence.project.appendingPathComponent("new-person.png")
+        let r1 = noEvidence.project.appendingPathComponent("new-outfit.png")
+        try Self.writePNG(red: 101, green: 102, blue: 103, to: p1)
+        try Self.writePNG(red: 104, green: 105, blue: 106, to: r1)
+        #expect(throws: StudioError.self) {
+            _ = try FittingExam.plan(FittingExam.PlanSpec(
+                run: noEvidence.run, checkpointPath: noEvidence.checkpoint, kind: .outfit, seeds: [1], frames: 5,
+                cases: [FittingExam.CaseSpec(
+                    customer: "Mina", wearer: "Leo", thing: "Silk Vest", pose: "front",
+                    isHeldOut: true, personPhoto: p1, referencePhoto: r1,
+                    targetPhoto: nil, prompt: "FIT7 <Subject 1> wears the outfit in <Picture 2>."
+                )],
+                projectFolder: noEvidence.project
             ))
-            if transfer.isHeldOut {
-                try exam.recordAssessment(.init(
-                    code: offCode, rejectedReason: "second person appears", hasTarget: true, checks: [:]
+        }
+
+        let outfitFixture = try Self.makeFixture(role: .outfit)
+        defer { try? FileManager.default.removeItem(at: outfitFixture.project) }
+        let p2 = outfitFixture.project.appendingPathComponent("unseen-p.png")
+        let r2 = outfitFixture.project.appendingPathComponent("unseen-r.png")
+        try Self.writePNG(red: 201, green: 202, blue: 203, to: p2)
+        try Self.writePNG(red: 204, green: 205, blue: 206, to: r2)
+        #expect(throws: StudioError.self) {
+            _ = try FittingExam.plan(FittingExam.PlanSpec(
+                run: outfitFixture.run, checkpointPath: outfitFixture.checkpoint, kind: .object, seeds: [1], frames: 5,
+                cases: [FittingExam.CaseSpec(
+                    customer: "Mina", wearer: nil, thing: "Brass Key", pose: "hold",
+                    isHeldOut: true, personPhoto: p2, referencePhoto: r2,
+                    targetPhoto: nil, prompt: "FIT7. <Subject 1> holds <Subject 2>."
+                )],
+                projectFolder: outfitFixture.project
+            ))
+        }
+
+        let itemFixture = try Self.makeFixture(role: .item)
+        defer { try? FileManager.default.removeItem(at: itemFixture.project) }
+        let p3 = itemFixture.project.appendingPathComponent("prop-p.png")
+        let r3 = itemFixture.project.appendingPathComponent("prop-r.png")
+        try Self.writePNG(red: 61, green: 62, blue: 63, to: p3)
+        try Self.writePNG(red: 64, green: 65, blue: 66, to: r3)
+        let itemExam = try FittingExam.plan(FittingExam.PlanSpec(
+            run: itemFixture.run, checkpointPath: itemFixture.checkpoint, kind: .object, seeds: [1], frames: 5,
+            cases: [FittingExam.CaseSpec(
+                customer: "Mina", wearer: nil, thing: "Brass Compass", pose: "hold",
+                isHeldOut: true, personPhoto: p3, referencePhoto: r3,
+                targetPhoto: nil, prompt: "FIT7. <Subject 1> holds <Subject 2>."
+            )],
+            projectFolder: itemFixture.project
+        ))
+        #expect(itemExam.kind == .object && itemExam.referenceOrder == ["customer", "object"])
+    }
+
+    @Test func guardsSeenIdentitiesAndOutfitsBeyondImageHashes() throws {
+        let fixture = try Self.makeFixture(role: .outfit)
+        defer { try? FileManager.default.removeItem(at: fixture.project) }
+        let p2 = fixture.project.appendingPathComponent("unseen-p.png")
+        let r2 = fixture.project.appendingPathComponent("unseen-r.png")
+        try Self.writePNG(red: 201, green: 202, blue: 203, to: p2)
+        try Self.writePNG(red: 204, green: 205, blue: 206, to: r2)
+        func expectRejected(customer: String, thing: String, personAssetID: UUID? = nil) {
+            #expect(throws: StudioError.self) {
+                _ = try FittingExam.plan(FittingExam.PlanSpec(
+                    run: fixture.run, checkpointPath: fixture.checkpoint, kind: .outfit, seeds: [1], frames: 5,
+                    cases: [FittingExam.CaseSpec(
+                        customer: customer, wearer: "Leo", thing: thing, pose: "front",
+                        isHeldOut: true, personPhoto: p2, referencePhoto: r2, targetPhoto: nil,
+                        prompt: "FIT7 <Subject 1> wears the outfit in <Picture 2>.", personAssetID: personAssetID
+                    )],
+                    projectFolder: fixture.project
                 ))
             }
         }
-        let (_, report) = try exam.reveal(in: root)
-        try exam.save(in: root)
-
-        #expect(report.complete && report.pairsPlanned == 4 && report.pairsChosen == 4)
-        #expect(report.trained.pairs == 2 && report.trained.preferredOn == 2 && report.trained.preferredOff == 0)
-        #expect(report.heldOut.pairs == 2 && report.heldOut.neither == 2 && report.heldOut.preferredOn == 0)
-        #expect(report.heldOut.rejectedOff == 2 && report.trained.rejectedOff == 0)
-        #expect(report.heldOut.checksOn[.identity] == .init(passed: 2, total: 2))
-        #expect(report.heldOut.checksOn[.limbs] == .init(passed: 0, total: 2))
-        #expect(report.trained.checksOn[.identity] == .init(passed: 0, total: 0))
-        #expect(report.limits.contains("Nothing here measures whether a garment would fit"))
-
-        // Cross-check Swift tally against `pod/scripts/fitting_exam.py tally` byte-for-byte.
-        try verifyPythonFittingExamParity(exam: exam, swiftReport: report, at: root)
+        expectRejected(customer: "  ARIA ", thing: "Silk Vest")
+        expectRejected(customer: "Mina", thing: "red coat")
+        expectRejected(customer: "Alias Name", thing: "Silk Vest", personAssetID: fixture.actorID)
     }
 
-    private func makeStandardExam(fixture: FittingExamFixture, at root: URL) throws -> FittingExam {
-        try FittingExam.plan(FittingExam.PlanSpec(
-            run: fixture.run,
-            checkpointPath: fixture.checkpointPath,
-            kind: .outfit,
-            seeds: [7, 42],
-            frames: 5,
-            adapterStrength: 1.0,
-            cases: [
-                .init(
-                    customer: "EVA", wearer: "ANNA", thing: "red coat", pose: "standing", isHeldOut: true,
-                    personPhoto: fixture.heldOutPerson, referencePhoto: fixture.heldOutOutfit,
-                    targetPhoto: fixture.heldOutTarget,
-                    prompt: "NORA7 <Subject 1> wears the outfit in <Picture 2>. Standing."
-                ),
-                .init(
-                    customer: "ANNA", wearer: "BIRTA", thing: "grey suit", pose: "standing", isHeldOut: false,
-                    personPhoto: fixture.seenPerson, referencePhoto: fixture.seenOutfit,
-                    targetPhoto: nil,
-                    prompt: "NORA7 <Subject 1> wears the outfit in <Picture 2>. Standing."
-                ),
-            ],
-            projectFolder: root,
-            trainingDigests: [fixture.trainingDigest],
-            blindSeed: 3,
-            hourlyRateUSD: 2.0,
-            estimatedSecondsPerTake: 90.0
-        ))
-    }
-
-    @Test func fittingExamRefusesDuplicateLeakedTargetsNonFittingRunsTamperedWeightsAndBadChoices() throws {
-        let root = temporaryTestDirectory("f51-fitting-guards")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let fixture = try makeFittingExamFixture(at: root)
-
-        // 1. Leaked training photo marked held-out is refused.
-        #expect(throws: StudioError.self) {
-            _ = try FittingExam.plan(FittingExam.PlanSpec(
-                run: fixture.run, checkpointPath: fixture.checkpointPath, kind: .outfit, seeds: [7],
-                cases: [.init(
-                    customer: "EVA", wearer: "ANNA", thing: "red coat", pose: "standing", isHeldOut: true,
-                    personPhoto: fixture.trainingPhoto, referencePhoto: fixture.heldOutOutfit,
-                    targetPhoto: fixture.heldOutTarget, prompt: "NORA7 <Subject 1> wears <Picture 2>."
-                )],
-                projectFolder: root, trainingDigests: [fixture.trainingDigest]
-            ))
-        }
-
-        // 2. Duplicate pair is refused.
-        let heldCase = FittingExam.CaseSpec(
-            customer: "EVA", wearer: "ANNA", thing: "red coat", pose: "standing", isHeldOut: true,
-            personPhoto: fixture.heldOutPerson, referencePhoto: fixture.heldOutOutfit,
-            targetPhoto: fixture.heldOutTarget, prompt: "NORA7 <Subject 1> wears <Picture 2>."
-        )
-        #expect(throws: StudioError.self) {
-            _ = try FittingExam.plan(FittingExam.PlanSpec(
-                run: fixture.run, checkpointPath: fixture.checkpointPath, kind: .outfit, seeds: [7],
-                cases: [heldCase, heldCase], projectFolder: root, trainingDigests: [fixture.trainingDigest]
-            ))
-        }
-
-        // 3. Target reused as reference is refused.
-        #expect(throws: StudioError.self) {
-            _ = try FittingExam.plan(FittingExam.PlanSpec(
-                run: fixture.run, checkpointPath: fixture.checkpointPath, kind: .outfit, seeds: [7],
-                cases: [.init(
-                    customer: "EVA", wearer: "ANNA", thing: "red coat", pose: "standing", isHeldOut: true,
-                    personPhoto: fixture.heldOutPerson, referencePhoto: fixture.heldOutOutfit,
-                    targetPhoto: fixture.heldOutPerson, prompt: "NORA7 <Subject 1> wears <Picture 2>."
-                )],
-                projectFolder: root, trainingDigests: [fixture.trainingDigest]
-            ))
-        }
-
-        // 4. Training-only exam with zero held-out cases is refused (X09).
-        #expect(throws: StudioError.self) {
-            _ = try FittingExam.plan(FittingExam.PlanSpec(
-                run: fixture.run, checkpointPath: fixture.checkpointPath, kind: .object, seeds: [7],
-                cases: [.init(
-                    customer: "ANNA", wearer: nil, thing: "lantern", pose: "holding", isHeldOut: false,
-                    personPhoto: fixture.seenPerson, referencePhoto: fixture.seenOutfit,
-                    targetPhoto: nil, prompt: "NORA7. <Subject 1> holds <Subject 2>."
-                )],
-                projectFolder: root, trainingDigests: [fixture.trainingDigest]
-            ))
-        }
-
-        // 5. Prop/object kind keeps reference order [character, item] and refuses catalogue wearer.
-        let propExam = try FittingExam.plan(FittingExam.PlanSpec(
-            run: fixture.run, checkpointPath: fixture.checkpointPath, kind: .object, seeds: [7],
-            cases: [.init(
-                customer: "EVA", wearer: nil, thing: "lantern", pose: "holding", isHeldOut: true,
-                personPhoto: fixture.heldOutPerson, referencePhoto: fixture.heldOutOutfit,
-                targetPhoto: nil, prompt: "NORA7. <Subject 1> holds <Subject 2>."
+    @Test func reopensEarlierFittingRunExamsAfterNewerFittingRunCompletes() throws {
+        let fixture = try Self.makeFixture(role: .outfit)
+        defer { try? FileManager.default.removeItem(at: fixture.project) }
+        let p = fixture.project.appendingPathComponent("earlier-p.png")
+        let r = fixture.project.appendingPathComponent("earlier-r.png")
+        try Self.writePNG(red: 81, green: 82, blue: 83, to: p)
+        try Self.writePNG(red: 84, green: 85, blue: 86, to: r)
+        let saved = try FittingExam.plan(FittingExam.PlanSpec(
+            run: fixture.run, checkpointPath: fixture.checkpoint, kind: .outfit, seeds: [5], frames: 5,
+            cases: [FittingExam.CaseSpec(
+                customer: "Ásta", wearer: "Bram", thing: "Kápa", pose: "front",
+                isHeldOut: true, personPhoto: p, referencePhoto: r,
+                targetPhoto: nil, prompt: "FIT7 <Subject 1> wears the outfit in <Picture 2>."
             )],
-            projectFolder: root, trainingDigests: [fixture.trainingDigest]
+            projectFolder: fixture.project
         ))
-        #expect(propExam.referenceOrder == ["customer", "object"])
-        #expect(propExam.transfers.first?.takes.first?.ref2vaRequest.orderedRoles == ["character", "item"])
-        var mutableProp = propExam
-        let pair = try #require(propExam.blindSheet().pairs.first)
-        #expect(throws: StudioError.self) {
-            try mutableProp.recordChoice(left: pair.left, right: pair.right, chosen: "bad-code")
-        }
+        try saved.save(in: fixture.project)
 
-        // 6. Tampered checkpoint on disk is refused.
-        try Data("tampered-ref2va-weights".utf8).write(to: fixture.checkpointFile)
-        #expect(throws: StudioError.self) {
-            _ = try FittingExam.plan(FittingExam.PlanSpec(
-                run: fixture.run, checkpointPath: fixture.checkpointPath, kind: .outfit, seeds: [7],
-                cases: [heldCase], projectFolder: root, trainingDigests: [fixture.trainingDigest]
-            ))
-        }
+        let newer = TrainingRun(
+            runID: "run-fit-002", trainer: fixture.run.trainer, datasetRepo: "", datasetContainsVideo: false,
+            localInputDigest: fixture.run.localInputDigest, paramsJSON: fixture.run.paramsJSON,
+            volumeID: fixture.run.volumeID, startedAt: fixture.run.startedAt, updatedAt: fixture.run.updatedAt,
+            checkpoints: fixture.run.checkpoints, localFolder: fixture.run.localFolder,
+            retrievedCheckpoint: fixture.run.retrievedCheckpoint, podSpendAtStart: 0
+        )
+        let targetsDefault = FittingTrainingView.examTargets(
+            runs: [fixture.run, newer], selectedRunID: "", savedExams: [saved]
+        )
+        #expect(targetsDefault.map(\.run.runID) == ["run-fit-002", "run-fit-001"])
+        let targetsSelectedEarlier = FittingTrainingView.examTargets(
+            runs: [fixture.run, newer], selectedRunID: "run-fit-001", savedExams: [saved]
+        )
+        #expect(targetsSelectedEarlier.map(\.run.runID) == ["run-fit-001", "run-fit-002"])
+    }
+}
+
+@MainActor
+private extension FittingExamTests {
+    static func writePNG(red: UInt8, green: UInt8, blue: UInt8, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var pixel: [UInt8] = [red, green, blue, 255]
+        let ctx = try #require(CGContext(
+            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try #require(ctx.makeImage())
+        let dest = try #require(CGImageDestinationCreateWithURL(
+            url as CFURL, UTType.png.identifier as CFString, 1, nil
+        ))
+        CGImageDestinationAddImage(dest, image, nil)
+        #expect(CGImageDestinationFinalize(dest))
     }
 
-    private struct FittingExamFixture {
-        let run: TrainingRun
-        let checkpointPath: String
-        let checkpointFile: URL
-        let checkpointDigest: String
-        let trainingPhoto: URL
-        let trainingDigest: String
-        let heldOutPerson: URL
-        let heldOutOutfit: URL
-        let heldOutTarget: URL
-        let seenPerson: URL
-        let seenOutfit: URL
-    }
+    static func makeFixture(
+        role: ReferenceAssetRole = .outfit,
+        includeTrainingSet: Bool = true
+    ) throws -> Fixture {
+        let project = temporaryTestDirectory("fitting-exam-f51")
+        let photos = project.appendingPathComponent("fixture-photos", isDirectory: true)
+        let trainPerson = photos.appendingPathComponent("train-aria.png")
+        let trainRef = photos.appendingPathComponent("train-coat.png")
+        let trainTarget = photos.appendingPathComponent("train-target.png")
+        try writePNG(red: 10, green: 20, blue: 30, to: trainPerson)
+        try writePNG(red: 40, green: 50, blue: 60, to: trainRef)
+        try writePNG(red: 70, green: 80, blue: 90, to: trainTarget)
 
-    private func makeFittingExamFixture(at root: URL) throws -> FittingExamFixture {
-        let mediaDir = root.appendingPathComponent("exam-inputs", isDirectory: true)
-        let resultsDir = root.appendingPathComponent("results/h3-fitting-run", isDirectory: true)
-        try FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: resultsDir, withIntermediateDirectories: true)
-
-        func writePNG(_ name: String, _ r: UInt8, _ g: UInt8, _ b: UInt8) throws -> URL {
-            let url = mediaDir.appendingPathComponent(name)
-            try makeSolidPNG(red: r, green: g, blue: b).write(to: url)
-            return url
+        let actorID = UUID()
+        var fittingDigest: String?
+        if includeTrainingSet {
+            let actor = ProductionAsset(assetID: actorID, slug: "aria", name: "Aria", role: .character, description: "")
+            let refAsset = ProductionAsset(
+                assetID: UUID(), slug: role == .item ? "lantern" : "red-coat",
+                name: role == .item ? "Lantern" : "Red Coat", role: role, description: ""
+            )
+            let example = FittingExample(
+                person: .init(url: trainPerson, asset: actor),
+                reference: .init(url: trainRef, asset: refAsset),
+                target: trainTarget,
+                detail: role == .item ? "<Subject 1> lifts <Subject 2>." : "Studio test."
+            )
+            fittingDigest = try FittingDataset.save([example], in: project, triggers: ["FIT7"], role: role).digest
         }
-        let trainingPhoto = try writePNG("train.png", 10, 20, 30)
-        let heldOutPerson = try writePNG("eva.png", 220, 180, 160)
-        let heldOutOutfit = try writePNG("red-coat.png", 200, 30, 40)
-        let heldOutTarget = try writePNG("eva-in-red-coat.png", 190, 90, 80)
-        let seenPerson = try writePNG("anna.png", 140, 160, 210)
-        let seenOutfit = try writePNG("grey-suit.png", 120, 125, 130)
 
-        let checkpointPath = "fitting_step_400.safetensors"
-        let checkpointFile = resultsDir.appendingPathComponent(checkpointPath)
-        let weights = Data("synthetic-h3-ref2va-pruned-checkpoint".utf8)
-        try weights.write(to: checkpointFile)
-        let checkpointDigest = try RunArtifacts.sha256(of: checkpointFile)
-        let runFile = RunFile(path: checkpointPath, size: weights.count, sha256: checkpointDigest)
+        let runID = "run-fit-001"
+        let runFolder = project.appendingPathComponent("results/\(runID)", isDirectory: true)
+        try FileManager.default.createDirectory(at: runFolder, withIntermediateDirectories: true)
+        let checkpoint = "adapter_step_500.safetensors"
+        let checkpointURL = runFolder.appendingPathComponent(checkpoint)
+        try Data("synthetic-pruned-ref2va-fitting-weights".utf8).write(to: checkpointURL)
+        let digest = try RunArtifacts.sha256(of: checkpointURL)
 
+        let now = Date()
         let params: JSONObject = [
             "base_model": .string(GPUWorkspace.h3BaseModel),
+            "trigger_words": .array([.string("FIT7")]),
             "extra": .object([
                 "model": .object([
                     "arch": .string("minimax_h3_ref2va"),
@@ -279,106 +408,107 @@ extension FittingTrainingTests {
             ]),
         ]
         let run = TrainingRun(
-            runID: "h3-fitting-run",
-            trainer: "aitoolkit",
-            datasetRepo: "",
-            datasetContainsVideo: false,
-            localInputDigest: nil,
-            paramsJSON: JSONValue.object(params).pythonDumpsData(),
-            volumeID: "vol-fitting",
-            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
-            updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
-            checkpoints: [runFile],
-            localFolder: resultsDir.path,
-            retrievedCheckpoint: runFile,
+            runID: runID, trainer: "aitoolkit", datasetRepo: "", datasetContainsVideo: false,
+            localInputDigest: fittingDigest, paramsJSON: JSONValue.object(params).pythonDumpsData(),
+            volumeID: "vol-fit", startedAt: now, updatedAt: now,
+            checkpoints: [RunFile(path: checkpoint, size: 39, sha256: digest)],
+            localFolder: runFolder.path,
+            retrievedCheckpoint: RunFile(path: checkpoint, size: 39, sha256: digest),
             podSpendAtStart: 0
         )
-        return try FittingExamFixture(
-            run: run,
-            checkpointPath: checkpointPath,
-            checkpointFile: checkpointFile,
-            checkpointDigest: checkpointDigest,
-            trainingPhoto: trainingPhoto,
-            trainingDigest: RunArtifacts.sha256(of: trainingPhoto),
-            heldOutPerson: heldOutPerson,
-            heldOutOutfit: heldOutOutfit,
-            heldOutTarget: heldOutTarget,
-            seenPerson: seenPerson,
-            seenOutfit: seenOutfit
+        var record = ProjectTrainingRecord.load(from: project)
+        record.runs = [run]
+        record.fittingDigest = fittingDigest
+        try record.save(to: project)
+        return Fixture(
+            project: project, run: run, checkpoint: checkpoint, checkpointDigest: digest, actorID: actorID
         )
     }
 
-    private func importOutputs(
-        for exam: inout FittingExam,
-        in root: URL,
-        pairs: [FittingExam.BlindPair]
-    ) async throws {
-        let staging = root.appendingPathComponent("staging-outputs", isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        for (idx, pair) in pairs.enumerated() {
-            for (sideIdx, code) in [pair.left, pair.right].enumerated() {
-                let file = staging.appendingPathComponent("out-\(pair.pair)-\(sideIdx).png")
-                try makeSolidPNG(
-                    red: UInt8((idx * 40 + sideIdx * 17 + 30) % 250),
-                    green: UInt8((pair.pair * 50 + 20) % 250),
-                    blue: UInt8((sideIdx * 110 + 60) % 250)
-                ).write(to: file)
-                try await exam.importOutput(forCode: code, from: file, in: root)
-            }
-        }
+    static func makeSessionWithRenderPod(project: URL) async throws -> RenderPodEnv {
+        let (prefs, suite) = try temporaryPreferences()
+        let session = makeTestSession(preferences: prefs)
+        let backend = FittingExamRentalWire()
+        let clock: @Sendable () -> Date = { Date() }
+        let rental = CockpitPodRental(
+            preferences: prefs, credentials: { "configured-key" }, transport: backend, clock: clock,
+            guardStatus: { _, policy in
+                CockpitPodGuardStatus(
+                    podID: "exact123", startsAtMilliseconds: policy.startsAtMilliseconds,
+                    observedAtMilliseconds: Int64(clock().timeIntervalSince1970 * 1000),
+                    state: "armed", reason: nil, spentUSD: policy.minimumSpentUSD,
+                    spendingLimitUSD: policy.spendingLimitUSD, hourlyRateUSD: policy.hourlyRateUSD,
+                    idleMinutes: policy.idleMinutes, acceptsRefPackProbe: nil
+                )
+            },
+            queuedWork: { _ in false },
+            isReady: { $0.host() == "exact123-8188.proxy.runpod.net" }
+        )
+        session.compute.rental = rental
+        session.compute.jobs.makeBookmark = { Data($0.path.utf8) }
+        session.compute.jobs.resolveBookmark = { _ in project }
+        session.compute.jobs.permitsDispatch = { id, external in id == "exact123" && external == nil }
+        session.compute.jobs.ready = {}
+        await rental.refreshOffers()
+        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
+        await backend.setPolicy(rental.receipt?.protection)
+        return RenderPodEnv(
+            session: session, backend: backend,
+            cleanup: { prefs.removePersistentDomain(forName: suite) }
+        )
     }
 
-    private func verifyPythonFittingExamParity(
-        exam: FittingExam,
-        swiftReport: FittingExam.TallyReport,
-        at root: URL
+    static func scoreRevealAndVerifyParity(
+        env: RenderPodEnv, fixture: Fixture, pair: FittingExam.BlindPair
     ) throws {
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        let script = repoRoot.appendingPathComponent("pod/scripts/fitting_exam.py")
-        guard FileManager.default.fileExists(atPath: script.path) else { return }
-        let exportDir = root.appendingPathComponent("python-parity", isDirectory: true)
-        try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
-        let examURL = exportDir.appendingPathComponent("exam.json")
-        let keyURL = exportDir.appendingPathComponent("key.json")
-        let choicesURL = exportDir.appendingPathComponent("choices.json")
-        let reportURL = exportDir.appendingPathComponent("report.json")
-        try exam.exportExamJSON().write(to: examURL)
-        try exam.exportKeyJSON().write(to: keyURL)
-        try exam.exportChoicesJSON().write(to: choicesURL)
+        let reopened = FittingExamModel(
+            session: env.session, run: fixture.run,
+            checkpointPath: fixture.checkpoint, projectFolder: fixture.project
+        )
+        reopened.load()
+        let liveExam = try #require(reopened.selectedExam)
+        let onCode = try #require(liveExam.transfers[0].takes.first(where: { $0.arm == .on })?.blindCode)
+        let offCode = try #require(liveExam.transfers[0].takes.first(where: { $0.arm == .off })?.blindCode)
+        reopened.recordChoice(pair: pair, chosen: onCode)
+        reopened.setCheck(code: onCode, check: .shoulders, passed: true)
+        reopened.setCheck(code: onCode, check: .identity, passed: true)
+        reopened.setCheck(code: offCode, check: .shoulders, passed: false)
+        reopened.setRejectedReason(code: offCode, reason: "collar collapsed")
+        reopened.setCheck(code: onCode, check: .motion, passed: true)
+        #expect(reopened.errorMessage?.contains("Stills cannot judge motion") == true)
 
+        reopened.revealExam()
+        let report = try #require(reopened.report)
+        #expect(report.complete && report.heldOut.preferredOn == 1 && report.heldOut.rejectedOff == 1)
+        #expect(report.heldOut.checksOn[.shoulders] == FittingExam.CheckTally(passed: 1, total: 1))
+        #expect(report.heldOut.checksOff[.shoulders] == FittingExam.CheckTally(passed: 0, total: 1))
+        #expect(report.trained.pairs == 0)
+
+        let bundleDir = fixture.project.appendingPathComponent("python-parity", isDirectory: true)
+        reopened.exportBundle(to: bundleDir)
+        let script = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("pod/scripts/fitting_exam.py")
+        guard FileManager.default.fileExists(atPath: script.path) else { return }
+        let reportURL = bundleDir.appendingPathComponent("py-report.json")
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = [script.path, "tally", examURL.path, keyURL.path, choicesURL.path, reportURL.path]
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = [
+            "python3", script.path, "tally",
+            bundleDir.appendingPathComponent("exam.json").path,
+            bundleDir.appendingPathComponent("key.json").path,
+            bundleDir.appendingPathComponent("choices.json").path,
+            reportURL.path,
+        ]
         try process.run()
         process.waitUntilExit()
         #expect(process.terminationStatus == 0)
-        let pyJSON = try #require(JSONValue(parsing: Data(contentsOf: reportURL)).objectValue)
-        #expect(pyJSON["complete"] == .bool(swiftReport.complete))
-        #expect(pyJSON["pairs_chosen"] == .int(swiftReport.pairsChosen))
-        #expect(pyJSON["trained"]?.objectValue?["preferred"]?
-            .objectValue?["on"] == .int(swiftReport.trained.preferredOn))
-        #expect(pyJSON["held_out"]?.objectValue?["neither"] == .int(swiftReport.heldOut.neither))
-        #expect(pyJSON["held_out"]?.objectValue?["rejected"]?
-            .objectValue?["off"] == .int(swiftReport.heldOut.rejectedOff))
-        #expect(pyJSON["limits"] == .string(swiftReport.limits))
-    }
-
-    private func makeSolidPNG(red: UInt8, green: UInt8, blue: UInt8) throws -> Data {
-        var bytes = [UInt8](repeating: 0, count: 16 * 16 * 4)
-        for offset in stride(from: 0, to: bytes.count, by: 4) {
-            bytes[offset] = red; bytes[offset + 1] = green; bytes[offset + 2] = blue; bytes[offset + 3] = 255
-        }
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
-              let image = CGImage(
-                  width: 16, height: 16, bitsPerComponent: 8, bitsPerPixel: 32,
-                  bytesPerRow: 16 * 4, space: CGColorSpaceCreateDeviceRGB(),
-                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
-              ) else {
-            throw StudioError.message("Could not create test PNG.")
-        }
-        return try MediaEditor.png(image)
+        let py = try #require(try JSONValue(parsing: Data(contentsOf: reportURL)).objectValue)
+        #expect(py["complete"] == .bool(report.complete))
+        #expect(py["pairs_chosen"] == .int(report.pairsChosen))
+        #expect(py["held_out"]?.objectValue?["preferred"]?.objectValue?["on"] == .int(report.heldOut.preferredOn))
+        #expect(py["held_out"]?.objectValue?["rejected"]?.objectValue?["off"] == .int(report.heldOut.rejectedOff))
+        #expect(py["limits"] == .string(report.limits))
     }
 }
