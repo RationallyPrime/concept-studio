@@ -98,6 +98,17 @@ dataset lets a render reuse it. That does not increase the input limit for a bui
 The Mac submits with `/run`, reads `/stream` for progress and compressed file chunks,
 then checks the decoded size and SHA-256 before saving. Cancellation requests `/cancel`.
 
+**If Studio closes mid-build**, look in Compute. The Mac records the attempt before sending
+it and adds the RunPod job ID when it arrives. With the original account connected, **Check job**
+can check that ID. **Stop everything** can request cancellation. An unconfirmed stop can still
+cost money. If there is no job ID or the account has changed, inspect the original queue in
+RunPod before acknowledging the warning. Reopening never submits a replacement.
+
+The worker streams the pack only once. A complete saved pack can still be reused. An interrupted
+stream cannot be collected from the middle, even when RunPod says the job finished. Check for
+a saved pack before deliberately starting a new build. Without an execution record the cost
+remains unknown.
+
 ## Measured (2026-12-11)
 
 Image `refpack-serverless-20261211-8b2f592`, synthetic media, one endpoint per pool. Times are

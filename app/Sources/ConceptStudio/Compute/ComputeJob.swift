@@ -53,6 +53,10 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var stopRequested: Bool?
     var serverlessExpiry: Date?
 
+    var isPendingRefPack: Bool {
+        kind == .referenceBuild && externalEndpoint?.host == "api.runpod.ai" && state.occupiesGPU
+    }
+
     var isServerlessRender: Bool {
         kind == .render && request?.productionScene != nil && externalEndpoint?.host == "api.runpod.ai"
     }
@@ -133,9 +137,20 @@ final class ComputeJobList {
         records = updated
     }
 
-    /// A direct build has no queue row until it finishes. A queued build keeps its existing identity.
+    /// Record the attempt before POST, even for a build started outside the queue.
+    func beginReferenceBuild(_ build: inout ComputeJob) throws {
+        guard !records.contains(where: \.isPendingRefPack) else {
+            throw StudioError.message("Check the previous RefPack build in Compute.")
+        }
+        build.detail = "No RefPack job ID. The job may still be running. Check RunPod before retrying."
+        var row = build
+        row.state = .unknown
+        try store(row)
+    }
+
+    /// A queued build keeps its existing identity.
     func finishReferenceBuild(_ build: ComputeJob, state: ComputeJob.State, detail: String) throws {
-        let wasQueued = records.contains { $0.id == build.id && $0.state == .waiting }
+        let wasQueued = records.contains { $0.id == build.id && ($0.state == .waiting || $0.isPendingRefPack) }
         var row = build
         row.state = state
         row.finishedAt = Date()

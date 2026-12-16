@@ -571,6 +571,7 @@ extension RunPodServerlessTests {
         try #require(await signal.next() != nil)
         #expect(session.hasStoppableCloudWork)
         #expect(!session.runningWork(for: .quit).offerKeepRunning)
+        try await verifyInterruptedStream(session, preferences, wire)
         session.gpu.provider = nil
         await session.stopEverything()
         #expect(await wire.cancelRequests == 1)
