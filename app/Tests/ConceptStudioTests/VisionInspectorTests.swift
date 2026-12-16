@@ -5,6 +5,28 @@ import Testing
 
 @Suite("on-device image suggestions")
 struct VisionInspectorTests {
+    @MainActor @Test func distinguishesLetteringFromTexturedBackgrounds() async throws {
+        let project = try await makeDemoProject()
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let portraits = project.images.filter { ["bed.jpg", "brick-wall.jpg"].contains($0.id) }
+        try #require(portraits.count == 2)
+        let sign = NSImage(size: NSSize(width: 960, height: 540), flipped: false) { bounds in
+            NSColor.white.setFill()
+            bounds.fill()
+            ("CITY LIGHTS" as NSString).draw(at: CGPoint(x: 90, y: 200), withAttributes: [
+                .font: NSFont.boldSystemFont(ofSize: 100), .foregroundColor: NSColor.black,
+            ])
+            return true
+        }
+        let file = project.directory.appendingPathComponent("sign.tiff")
+        try #require(sign.tiffRepresentation).write(to: file)
+        let results = try await VisionInspector().analyze(portraits.map(\.url) + [file])
+        for url in portraits.map(\.url) + [file] {
+            let analysis = try #require(results[url.lastPathComponent])
+            #expect(analysis.warnings.contains { $0.contains("Possible text") } == (url == file))
+        }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func separateInspectorsCompleteConcurrentNativeRequestsWithoutStarvingAsyncWork() async throws {
         let directory = temporaryTestDirectory("concurrent-vision")
