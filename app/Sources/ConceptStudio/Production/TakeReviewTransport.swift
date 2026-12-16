@@ -1,0 +1,58 @@
+import PrevisCore
+import SwiftUI
+
+/// The one set of playback controls in Take review. Both pictures follow its shot clock.
+struct TakeReviewTransport: View {
+    let clock: TakeReviewClock
+    let cues: [TakeCue]
+    let title: (UUID?) -> String
+    let comparesRehearsal: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { clock.toggle() } label: {
+                Image(systemName: clock.playing ? "pause.fill" : "play.fill")
+            }.keyboardShortcut(.space, modifiers: []).accessibilityLabel(clock.playing ? "Pause" : "Play takes")
+            Button { clock.step(-1) } label: { Image(systemName: "backward.frame") }
+                .keyboardShortcut(.leftArrow, modifiers: []).accessibilityLabel("Previous frame")
+            Button { clock.step(1) } label: { Image(systemName: "forward.frame") }
+                .keyboardShortcut(.rightArrow, modifiers: []).accessibilityLabel("Next frame")
+            Text(Self.timecode(clock.frame)).bold().monospacedDigit()
+            let lock = clock.reels.count < 2 ? "shot time" : comparesRehearsal
+                ? "take and rehearsal locked to shot time" : "both takes locked to shot time"
+            Text("frame \(clock.frame) of \(clock.frameCount) · \(clock.cueOffset ?? lock)")
+                .foregroundStyle(InstantPrint.frameMuted).font(.caption)
+            Spacer()
+            Text("space plays · ← → one frame · I and O mark a span").font(.caption)
+                .foregroundStyle(InstantPrint.frameMuted)
+            Menu("Cues") {
+                ForEach(cues, id: \.self) { cue in
+                    Button("\(Self.timecode(cue.frame))  \(cue.label)") { clock.check(cue) }
+                }
+                if clock.cue != nil {
+                    Divider()
+                    Button("Stop counting from this cue") { clock.check(nil) }
+                }
+            }.fixedSize().controlSize(.small).disabled(cues.isEmpty && clock.cue == nil)
+                .help("Go to a moment marked in Blockout and count frames from it")
+            Menu("Marks") {
+                Button("Mark in") { clock.markIn(at: clock.frame) }.keyboardShortcut("i", modifiers: [])
+                Button("Mark out") { clock.markOut(at: clock.frame) }.keyboardShortcut("o", modifiers: [])
+            }.fixedSize().controlSize(.small)
+            Picker("Listen", selection: Binding(get: { clock.audible }, set: { clock.listen(to: $0) })) {
+                Text("Mute").tag(nil as TakeReviewClock.AudioTrack?)
+                ForEach(clock.reels, id: \.id) { reel in
+                    ForEach(0 ..< reel.audioTracks, id: \.self) { index in
+                        Text(reel.audioTracks > 1 ? "\(title(reel.id)) · track \(index + 1)" : title(reel.id))
+                            .tag(Optional(TakeReviewClock.AudioTrack(reel: reel.id, index: index)))
+                    }
+                }
+            }.fixedSize()
+        }
+    }
+
+    static func timecode(_ frame: Int) -> String {
+        let seconds = frame / FrameGrid.fps
+        return String(format: "%d:%02d.%02d", seconds / 60, seconds % 60, frame % FrameGrid.fps)
+    }
+}
