@@ -87,6 +87,28 @@ Runpod account):
 `RunPodServerless.releasedWorkerImage` pins the measured image; a development build can name
 another with `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
 
+### Oversized inputs
+
+On 16 December a local comparison used a synthetic 48 kHz stereo WAV. The normal
+[`stage_job`](../../pod/scripts/refpack_serverless.py) accepted its base64 bytes when called
+directly. That bypasses the network size limit. The [render worker’s
+`download`](../../pod/scripts/render_serverless.py) read the same bytes from a simulated
+private dataset at an immutable commit. The download matched the staged file byte for
+byte, reused its digest cache on the second read and refused a one-byte change.
+
+| Source | WAV bytes | Inline JSON bytes | JSON with a file reference |
+| --- | ---: | ---: | ---: |
+| 1 second | 192,044 | 256,184 | 393 |
+| 48 seconds | 9,216,044 | 12,288,184 | 394 |
+
+These are transport fixtures with a minimal manifest. The larger request exceeds Studio’s
+9 MiB limit. No media was uploaded and no VAE ran. The build worker rejected a file
+reference in place of inline bytes, as expected. It still needs a compatible reader and
+an explicit transfer choice before this route can run. A director must see which prepared
+files would leave the Mac and the private destination. Keep the publishing credential,
+unused originals and project files on the Mac. An existing upload of a finished pack
+does not count as permission to upload its source media.
+
 ### Job transport
 
 The [Mac build path](../Sources/ConceptStudio/GPU/GPUWorkspace+ServerlessReferenceBuild.swift)
@@ -97,6 +119,17 @@ dataset lets a render reuse it. That does not increase the input limit for a bui
 
 The Mac submits with `/run`, reads `/stream` for progress and compressed file chunks,
 then checks the decoded size and SHA-256 before saving. Cancellation requests `/cancel`.
+
+**If Studio closes mid-build**, look in Compute. The Mac records the attempt before sending
+it and adds the RunPod job ID when it arrives. With the original account connected, **Check job**
+can check that ID. **Stop everything** can request cancellation. An unconfirmed stop can still
+cost money. If there is no job ID or the account has changed, inspect the original queue in
+RunPod before acknowledging the warning. Reopening never submits a replacement.
+
+The worker streams the pack only once. A complete saved pack can still be reused. An interrupted
+stream cannot be collected from the middle, even when RunPod says the job finished. Check for
+a saved pack before deliberately starting a new build. Without an execution record the cost
+remains unknown.
 
 ## Measured (2026-12-11)
 

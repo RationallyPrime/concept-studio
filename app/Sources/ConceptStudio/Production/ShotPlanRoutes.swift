@@ -255,6 +255,13 @@ extension ProductionProject {
         if let prompt = try? plan.renderPrompt(for: shot, sceneRevision: scene.revision),
            let context = try? renderContext(scene: scene, shot: shot, plan: plan) {
             issues += ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: context.references)
+            let chosen = plan.routes.filter { $0.method == .refpack }.compactMap { route in
+                route.videoUse.map { (route.slug, $0) }
+            }
+            issues += ShotPromptCompiler.videoUseProblems(
+                prompt, references: context.references, chosen: Dictionary(chosen) { first, _ in first },
+                frameCount: shot.frameCount
+            )
         }
         return issues
     }

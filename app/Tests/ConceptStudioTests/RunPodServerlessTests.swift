@@ -529,12 +529,14 @@ extension RunPodServerlessTests {
             _ = try await session.gpu.buildReferenceAsset(request, in: root, runID: "build") { _ in }
         }
         #expect(await wire.runRequests == 1)
-        #expect(wakes == 1)
+        let unresolved = device == "lost" || device == "dropped"
+        #expect(wakes == (unresolved ? 0 : 1))
         #expect(jobs.records.count == 1)
         let row = try #require(jobs.records.first)
-        #expect(row.state == .failed && row.id == queued.id)
+        #expect(row.state == (unresolved ? .unknown : .failed) && row.id == queued.id)
+        try await verifyReopenedBuild(session, preferences, row, wire, request, root, device)
         if device == "dropped" {
-            #expect(await wire.cancelRequests == 1)
+            #expect(await wire.cancelRequests == 2)
             #expect(session.needsCloseConfirmation && row.cost == nil)
             #expect(row.detail.contains("did not confirm"))
         } else if device == "lost" {

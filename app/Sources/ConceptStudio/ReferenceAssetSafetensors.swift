@@ -40,9 +40,18 @@ struct SceneReferenceGroupMap: Codable, Equatable, Sendable, Identifiable {
     let mediaTags: [String]
     let entryKinds: [RefPackMediaKind]
     let tokens: Int
+    /// One per clip, in tag order. Nil when the group has none.
+    var clips: [Clip]?
+
+    struct Clip: Codable, Equatable, Sendable {
+        let tag: String
+        /// At 24 fps: the clip itself, and what the pack holds after it was fitted to H3's frame grid.
+        let sourceFrames: Int?
+        let frames: Int?
+    }
 
     enum CodingKeys: String, CodingKey {
-        case role, name, slug, description, tokens
+        case role, name, slug, description, tokens, clips
         case roleID = "role_id"
         case subjectID = "subject_id"
         case sourceFile = "source_file"
@@ -437,7 +446,14 @@ private extension ReferenceAssetSafetensors {
         for group in ordered {
             let mediaTags = group.number.tags
             var groupTokens = 0
-            for (entry, kind) in zip(group.pack.entries, group.pack.entryKinds) {
+            var clips: [SceneReferenceGroupMap.Clip] = []
+            for (index, (entry, kind)) in zip(group.pack.entries, group.pack.entryKinds).enumerated() {
+                if kind == .video, mediaTags.indices.contains(index) {
+                    clips.append(.init(
+                        tag: mediaTags[index], sourceFrames: entry["original_resampled_frames"]?.intValue,
+                        frames: entry["frame_count"]?.intValue
+                    ))
+                }
                 let tokens = entryTokenCount(
                     entry: entry, kind: kind, tensorShapes: group.pack.tensorShapes, videoLatentLimit: videoLatentLimit
                 )
@@ -451,7 +467,8 @@ private extension ReferenceAssetSafetensors {
                 slug: group.pack.input.slug, description: group.pack.input.description,
                 sourceFile: group.pack.input.sourceFile ?? group.pack.input.fileURL.lastPathComponent,
                 primaryTag: labels.primary, roleAlias: labels.alias, mediaTags: mediaTags,
-                entryKinds: group.pack.entryKinds, tokens: groupTokens
+                entryKinds: group.pack.entryKinds, tokens: groupTokens,
+                clips: clips.isEmpty ? nil : clips
             ))
         }
         let hasAudio = assigned.contains { $0.pack.entryKinds.contains(.audio) }
