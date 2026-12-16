@@ -60,6 +60,9 @@ struct LTXIdentityComparison: Codable, Equatable, Identifiable {
         let relativePath: String
         let sha256: String
         let recordedAt: Date
+        var frameCount: Int?
+        var width: Int?
+        var height: Int?
     }
 
     struct PlannedClip: Codable, Equatable, Identifiable {
@@ -286,7 +289,7 @@ extension LTXIdentityComparison {
 
     mutating func recordOutput(
         forCode code: String, fileURL: URL, in projectFolder: URL, recordedAt: Date = Date()
-    ) throws {
+    ) async throws {
         guard let index = clips.firstIndex(where: { $0.presentationCode == code }) else {
             throw StudioError.message("Unknown blind presentation code “\(code)”.")
         }
@@ -296,15 +299,19 @@ extension LTXIdentityComparison {
         ) else {
             throw StudioError.message("Recorded clip must reside inside the project folder.")
         }
+        let media = try await verifyReadableVideo(at: confined)
         let digest = try RunArtifacts.sha256(of: confined)
         let wholeSecond = Date(timeIntervalSince1970: recordedAt.timeIntervalSince1970.rounded(.towardZero))
-        clips[index].recordedOutput = RecordedClip(relativePath: relative, sha256: digest, recordedAt: wholeSecond)
+        clips[index].recordedOutput = RecordedClip(
+            relativePath: relative, sha256: digest, recordedAt: wholeSecond,
+            frameCount: media.frameCount, width: media.width, height: media.height
+        )
     }
 
     /// Copies a rendered clip under the opaque presentation code so source filenames cannot disclose treatments.
     mutating func importOutput(
         forCode code: String, from sourceURL: URL, in projectFolder: URL, recordedAt: Date = Date()
-    ) throws {
+    ) async throws {
         guard clips.contains(where: { $0.presentationCode == code }) else {
             throw StudioError.message("Unknown blind presentation code “\(code)”.")
         }
@@ -312,6 +319,7 @@ extension LTXIdentityComparison {
         guard FileManager.default.fileExists(atPath: resolvedSource.path) else {
             throw StudioError.message("The selected clip file could not be found.")
         }
+        _ = try await verifyReadableVideo(at: resolvedSource)
         let clipsFolder = try storageDirectory(in: projectFolder).appendingPathComponent("clips", isDirectory: true)
         try FileManager.default.createDirectory(at: clipsFolder, withIntermediateDirectories: true)
         let rawExt = resolvedSource.pathExtension.lowercased()
@@ -319,7 +327,21 @@ extension LTXIdentityComparison {
         let destination = clipsFolder.appendingPathComponent("\(code).\(ext)")
         let data = try Data(contentsOf: resolvedSource)
         try AtomicFile.write(data, to: destination)
-        try recordOutput(forCode: code, fileURL: destination, in: projectFolder, recordedAt: recordedAt)
+        try await recordOutput(forCode: code, fileURL: destination, in: projectFolder, recordedAt: recordedAt)
+    }
+
+    private func verifyReadableVideo(at url: URL) async throws -> TakeMedia {
+        do {
+            let media = try await TakeMedia.measure(url)
+            guard media.frameCount > 0, media.width > 0, media.height > 0 else {
+                throw StudioError.message("Attached file must contain a readable video track.")
+            }
+            return media
+        } catch let error as StudioError {
+            throw error
+        } catch {
+            throw StudioError.message("Attached file must contain a readable video track.")
+        }
     }
 
     mutating func recordHumanVerdict(_ verdict: HumanVerdict, in projectFolder: URL) throws {
@@ -421,6 +443,8 @@ extension LTXIdentityComparison {
         if !hasCompleteControlGroup {
             reasons.append("The control group is incomplete.")
         }
+        var digestsByHash: [String: [String]] = [:]
+        var digestOrder: [String] = []
         for seed in seeds {
             let seedClips = clips
                 .filter { $0.seed == seed }
@@ -436,12 +460,24 @@ extension LTXIdentityComparison {
                 guard let url = ReferenceAssetPaths.confinedURL(
                           relativePath: recorded.relativePath, in: projectFolder, requireExisting: true
                       ),
-                      (try? RunArtifacts.sha256(of: url)) == recorded.sha256
+                      (try? RunArtifacts.sha256(of: url)) == recorded.sha256,
+                      (recorded.frameCount ?? 0) > 0, (recorded.width ?? 0) > 0, (recorded.height ?? 0) > 0
                 else {
-                    reasons.append("Clip \(clip.presentationCode) (seed \(seed)) is missing or changed on disk.")
+                    reasons.append(
+                        "Clip \(clip.presentationCode) (seed \(seed)) is missing, unreadable, or changed on disk."
+                    )
                     continue
                 }
+                if digestsByHash[recorded.sha256] == nil { digestOrder.append(recorded.sha256) }
+                digestsByHash[recorded.sha256, default: []].append(clip.presentationCode)
             }
+        }
+        for hash in digestOrder {
+            guard let codes = digestsByHash[hash], codes.count > 1 else { continue }
+            reasons.append(
+                "Clips \(codes.joined(separator: ", ")) share an identical file digest; preserved for inspection, "
+                    + "but repeated outputs cannot establish independent evidence."
+            )
         }
         return reasons.isEmpty ? .complete : .inconclusive(reasons: reasons)
     }

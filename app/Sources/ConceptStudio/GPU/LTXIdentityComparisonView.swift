@@ -196,6 +196,11 @@ struct LTXIdentityComparisonSheet: View {
                     }
                 }
             }
+            Text(
+                "Human verdict applies only to these recorded clips and the frozen checkpoint; "
+                    + "it does not certify unverified live renders."
+            )
+            .font(.caption).foregroundStyle(StudioStyle.supportingText)
             Picker("Human verdict", selection: $overallDecision) {
                 ForEach(LTXIdentityComparison.OverallDecision.allCases, id: \.self) { choice in
                     Text(choice.rawValue).tag(choice)
@@ -310,15 +315,17 @@ private extension LTXIdentityComparisonSheet {
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
         guard panel.runModal() == .OK, let file = panel.url else { return }
-        var updated = comparison
-        do {
-            try updated.importOutput(forCode: code, from: file, in: projectFolder)
-            try updated.save(in: projectFolder)
-            reloadComparisons()
-            selectedID = updated.id
-            statusMessage = "Recorded clip \(code) into blind review."
-        } catch {
-            errorMessage = StudioSession.describe(error)
+        Task {
+            var updated = comparison
+            do {
+                try await updated.importOutput(forCode: code, from: file, in: projectFolder)
+                try updated.save(in: projectFolder)
+                reloadComparisons()
+                selectedID = updated.id
+                statusMessage = "Recorded clip \(code) into blind review."
+            } catch {
+                errorMessage = StudioSession.describe(error)
+            }
         }
     }
 

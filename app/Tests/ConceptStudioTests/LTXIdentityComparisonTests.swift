@@ -6,7 +6,7 @@ import ShotsMedia
 import Testing
 
 extension LTXAdapterTests {
-    @Test func heldOutLTXComparisonBlindsControlsSeparatesHumanVerdictAndReopensRepeatableReveal() throws {
+    @Test func heldOutLTXComparisonBlindsControlsSeparatesHumanVerdictAndReopensRepeatableReveal() async throws {
         let root = temporaryTestDirectory("f44-complete-review")
         defer { try? FileManager.default.removeItem(at: root) }
         let fixture = try makeHeldOutFixture(at: root, localInputDigest: "verified-local-digest-001")
@@ -52,13 +52,14 @@ extension LTXAdapterTests {
         let prematureVerdict = makeHumanVerdict(from: sheet)
         #expect(throws: StudioError.self) { try comparison.recordHumanVerdict(prematureVerdict, in: root) }
 
-        // Import clips with treatment-revealing filenames via the app's importOutput path; blind paths stay opaque.
-        try importSyntheticOutputs(for: &comparison, in: root)
+        // Import real video clips with treatment-revealing filenames via importOutput; blind paths stay opaque.
+        try await importSyntheticOutputs(for: &comparison, in: root)
         #expect(comparison.evidenceStatus(in: root) == .complete)
         for entry in comparison.blindSheet().groups.flatMap(\.entries) {
             let rel = try #require(entry.recordedOutput?.relativePath)
-            #expect(rel.hasSuffix("/\(entry.presentationCode).mp4"))
+            #expect(rel.contains("/\(entry.presentationCode)."))
             #expect(!rel.contains("adapter") && !rel.contains("noTrigger") && !rel.contains("baseline"))
+            #expect((entry.recordedOutput?.frameCount ?? 0) > 0)
         }
 
         // Automated scores stay strictly separate and never populate or unlock human verdict/reveal.
@@ -98,17 +99,30 @@ extension LTXAdapterTests {
         #expect(reopenedReveal.allSatisfy { $0.checkpointDigest == fixture.checkpointDigest })
     }
 
+    private static let distinctFixtureMovies = [
+        "clip-20.mp4", "clip-30.mp4", "clip-124.mp4",
+        "dialogue-9.mov", "finished-1-5-48fps.mov", "numbered-0-9.mov",
+        "numbered-8-4.mov", "take-2x.mov", "take-2x-48fps.mov",
+    ]
+
+    private func productionFixtureURL(_ name: String) -> URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Fixtures/Production/\(name)")
+    }
+
     private func importSyntheticOutputs(
         for comparison: inout LTXIdentityComparison,
         in root: URL
-    ) throws {
+    ) async throws {
         let externalStaging = root.appendingPathComponent("external-staging", isDirectory: true)
         try FileManager.default.createDirectory(at: externalStaging, withIntermediateDirectories: true)
-        for clip in comparison.clips {
-            let revealingName = "seed\(clip.seed)-adapter-\(clip.arm.rawValue)-baseline.mp4"
+        for (index, clip) in comparison.clips.enumerated() {
+            let fixtureName = Self.distinctFixtureMovies[index]
+            let ext = (fixtureName as NSString).pathExtension
+            let revealingName = "seed\(clip.seed)-adapter-\(clip.arm.rawValue)-baseline.\(ext)"
             let source = externalStaging.appendingPathComponent(revealingName)
-            try Data("synthetic-ltx-clip-\(clip.presentationCode)".utf8).write(to: source)
-            try comparison.importOutput(forCode: clip.presentationCode, from: source, in: root)
+            try FileManager.default.copyItem(at: productionFixtureURL(fixtureName), to: source)
+            try await comparison.importOutput(forCode: clip.presentationCode, from: source, in: root)
         }
     }
 
@@ -200,13 +214,12 @@ extension LTXAdapterTests {
         }
     }
 
-    @Test func flagsUnknownTrainingProvenanceMissingArmsAndAlteredOutputAsInconclusive() throws {
-        let root = temporaryTestDirectory("f44-inconclusive")
+    @Test func flagsUnknownTrainingProvenanceAsInconclusiveEvenWhenAllClipsAreRecorded() async throws {
+        let root = temporaryTestDirectory("f44-unknown-provenance")
         defer { try? FileManager.default.removeItem(at: root) }
         let clipsDir = root.appendingPathComponent("results/recorded-clips", isDirectory: true)
         try FileManager.default.createDirectory(at: clipsDir, withIntermediateDirectories: true)
 
-        // Case A: Remote Hub dataset (localInputDigest == nil) -> unknown provenance -> inconclusive even if full.
         let remoteFixture = try makeHeldOutFixture(at: root, localInputDigest: nil)
         var remoteComparison = try LTXIdentityComparison.plan(LTXIdentityComparison.PlanSpec(
             run: remoteFixture.run,
@@ -220,9 +233,10 @@ extension LTXAdapterTests {
         ))
         #expect(!remoteComparison.trainingProvenance.isVerified)
         for (index, clip) in remoteComparison.clips.enumerated() {
-            let file = clipsDir.appendingPathComponent("remote-\(index).mp4")
-            try Data("clip-\(clip.presentationCode)".utf8).write(to: file)
-            try remoteComparison.recordOutput(forCode: clip.presentationCode, fileURL: file, in: root)
+            let fixtureName = Self.distinctFixtureMovies[index]
+            let file = clipsDir.appendingPathComponent("remote-\(index).\((fixtureName as NSString).pathExtension)")
+            try FileManager.default.copyItem(at: productionFixtureURL(fixtureName), to: file)
+            try await remoteComparison.recordOutput(forCode: clip.presentationCode, fileURL: file, in: root)
         }
         let remoteStatus = remoteComparison.evidenceStatus(in: root)
         #expect(!remoteStatus.isComplete)
@@ -234,8 +248,9 @@ extension LTXAdapterTests {
                 in: root
             )
         }
+    }
 
-        // Case B: Verified local provenance, but no-trigger arm is missing -> blind reason hides arm/filename.
+    @Test func refusesNonVideoBytesFlagsRepeatedDigestsAndInvalidatesTamperedVerdictOnReopen() async throws {
         let localRoot = temporaryTestDirectory("f44-missing-arm")
         defer { try? FileManager.default.removeItem(at: localRoot) }
         let localFixture = try makeHeldOutFixture(at: localRoot, localInputDigest: "verified-local-digest-003")
@@ -253,11 +268,22 @@ extension LTXAdapterTests {
         ))
         let localClips = localRoot.appendingPathComponent("results/recorded-clips", isDirectory: true)
         try FileManager.default.createDirectory(at: localClips, withIntermediateDirectories: true)
+
+        // Renamed non-video bytes must be refused before counting as a recorded movie.
+        let bogusMovie = localClips.appendingPathComponent("bogus.mp4")
+        try Data("not-a-real-video".utf8).write(to: bogusMovie)
+        let firstCode = try #require(partial.clips.first?.presentationCode)
+        await #expect(throws: StudioError.self) {
+            try await partial.importOutput(forCode: firstCode, from: bogusMovie, in: localRoot)
+        }
+
         var recordedFileByArm: [LTXIdentityComparison.Arm: URL] = [:]
-        for clip in partial.clips where clip.arm != .noTrigger {
-            let file = localClips.appendingPathComponent("\(clip.arm.rawValue).mp4")
-            try Data("clip-\(clip.presentationCode)".utf8).write(to: file)
-            try partial.recordOutput(forCode: clip.presentationCode, fileURL: file, in: localRoot)
+        for (index, clip) in partial.clips.enumerated() where clip.arm != .noTrigger {
+            let fixtureName = Self.distinctFixtureMovies[index]
+            let file = localClips
+                .appendingPathComponent("\(clip.arm.rawValue).\((fixtureName as NSString).pathExtension)")
+            try FileManager.default.copyItem(at: productionFixtureURL(fixtureName), to: file)
+            try await partial.recordOutput(forCode: clip.presentationCode, fileURL: file, in: localRoot)
             recordedFileByArm[clip.arm] = file
         }
         let noTriggerClip = try #require(partial.clips.first { $0.arm == .noTrigger })
@@ -268,12 +294,26 @@ extension LTXAdapterTests {
         #expect(!combinedMissing.contains("No-trigger") && !combinedMissing.contains("Adapter")
             && !combinedMissing.contains("noTrigger") && !combinedMissing.contains(".mp4"))
 
-        // Completing the third arm allows a conclusive verdict; mutating bytes on disk invalidates it on reopen.
-        let noTriggerFile = localClips.appendingPathComponent("noTrigger.mp4")
-        try Data("clip-\(noTriggerClip.presentationCode)".utf8).write(to: noTriggerFile)
-        try partial.recordOutput(forCode: noTriggerClip.presentationCode, fileURL: noTriggerFile, in: localRoot)
-        #expect(partial.evidenceStatus(in: localRoot) == .complete)
+        // Reusing an identical file across controls preserves it for inspection but flags inconclusive & blocks
+        // adoption.
+        let duplicateFile = try #require(recordedFileByArm[.off])
+        try await partial.recordOutput(forCode: noTriggerClip.presentationCode, fileURL: duplicateFile, in: localRoot)
+        #expect(partial.clips.first { $0.arm == .noTrigger }?.recordedOutput != nil)
+        let dupStatus = partial.evidenceStatus(in: localRoot)
+        #expect(!dupStatus.isComplete)
+        #expect(dupStatus.reasons.contains { $0.contains("identical file digest") })
         let pickedCode = try #require(partial.blindSheet().groups.first?.entries.first?.presentationCode)
+        #expect(throws: StudioError.self) {
+            try partial.recordHumanVerdict(
+                .init(seedChoices: [42: .preferred(code: pickedCode)], decision: .adoptForCast), in: localRoot
+            )
+        }
+
+        // Replacing with a distinct real movie unlocks conclusive verdict; tampering invalidates it on reopen.
+        let uniqueMovie = localClips.appendingPathComponent("noTrigger.mov")
+        try FileManager.default.copyItem(at: productionFixtureURL("take-2x.mov"), to: uniqueMovie)
+        try await partial.recordOutput(forCode: noTriggerClip.presentationCode, fileURL: uniqueMovie, in: localRoot)
+        #expect(partial.evidenceStatus(in: localRoot) == .complete)
         try partial.recordHumanVerdict(
             .init(seedChoices: [42: .preferred(code: pickedCode)], decision: .adoptForCast), in: localRoot
         )
