@@ -69,6 +69,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         public var tags: [String]
         public var description: String
         public var entityIDs: [EntityID]
+        public var videos: [ShotVideoReference]?
 
         public init(
             slug: String,
@@ -79,7 +80,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
             subjectTag: String? = nil,
             tags: [String] = [],
             description: String = "",
-            entityIDs: [EntityID] = []
+            entityIDs: [EntityID] = [],
+            videos: [ShotVideoReference]? = nil
         ) {
             self.slug = slug
             self.name = name
@@ -90,6 +92,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
             self.tags = tags
             self.description = description
             self.entityIDs = entityIDs
+            self.videos = videos
         }
     }
 
@@ -357,7 +360,8 @@ public enum ShotPromptCompiler {
                 subjectTag: group.subjectTag,
                 tags: group.tags,
                 description: group.description,
-                entityIDs: group.entityIDs
+                entityIDs: group.entityIDs,
+                videos: group.videos
             )
         }
     }

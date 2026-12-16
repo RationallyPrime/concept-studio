@@ -61,14 +61,14 @@ extension ProductionProject {
             let draft = try await plan.writeTakePrompts(
                 for: shot, scene: context.scene, catalog: catalog, graph: graph, references: context.references,
                 sceneText: plan.withCast(prompt.text, prompt: prompt, wardrobe: wardrobe).joined(separator: "\n"),
-                write: writePrompts
+                write: writePrompts, sections: plan.unwrittenClipSections(prompt, references: context.references)
             )
             var built = try plan.request(
                 for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph,
-                wardrobe: wardrobe, writtenPrompts: draft.prompts, referenceMap: context.references,
+                wardrobe: wardrobe, written: draft.written, referenceMap: context.references,
                 windowTiming: draft.timing, refPackWindows: draft.refPackWindows
             )
-            built.promptRewriteFailed = writePrompts.map { _ in draft.prompts == nil }
+            built.promptRewriteFailed = writePrompts.map { _ in draft.written == nil }
             request = built
             func field(_ input: String) -> String {
                 let address = H3CockpitFieldAddress(node: "35", input: input)
@@ -248,8 +248,10 @@ private extension ShotPlan {
         graph: H3CockpitGraph,
         references: ShotReferenceMap?,
         sceneText: String,
-        write: ShotPromptWriter.Write?
-    ) async throws -> (timing: ShotWindowTiming, prompts: [String]?, refPackWindows: [TakeRefPackWindow]?) {
+        write: ShotPromptWriter.Write?,
+        sections: [String]
+    ) async throws
+        -> (timing: ShotWindowTiming, written: ShotPromptWriter.Written?, refPackWindows: [TakeRefPackWindow]?) {
         let timing = try promptTiming(for: shot)
         func field(_ node: String, _ input: String) -> JSONValue? {
             graph.value(at: .init(node: node, input: input), overrides: overrides)
@@ -260,7 +262,11 @@ private extension ShotPlan {
         let commonTags = [style, soundscape, music].filter { !$0.isEmpty }.joined(separator: "\n")
         let stagger = field("27", "continuity.stagger")?.boolValue ?? true
         let structuredReferences = (references?.groups ?? []).map {
-            ShotPromptWriter.Reference(role: $0.role, name: $0.name, tags: $0.windowLabels)
+            // A description belongs in the definitions, so it goes along only when the writer is asked for those.
+            ShotPromptWriter.Reference(
+                role: $0.role, name: $0.name, tags: $0.windowLabels,
+                description: sections.isEmpty ? "" : $0.description, videos: $0.videos
+            )
         }
         var promptFacts: PromptFacts?
         let hasSceneFacts = shot.hasBlocking(in: scene) || !shot.dialogue.isEmpty
@@ -286,32 +292,34 @@ private extension ShotPlan {
             soundscape: soundscape,
             music: music,
             references: structuredReferences,
-            facts: promptFacts
+            facts: promptFacts,
+            sections: sections
         )
-        let prompts: [String]?
+        let written: ShotPromptWriter.Written?
         var promptError: (any Error)?
         do {
-            prompts = try await write?(input)
+            written = try await write?(input)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             try Task.checkCancellation()
             promptError = error
-            prompts = nil
+            written = nil
         }
-        guard isClip || prompts?.count == timing.beatFrames.count else {
+        let failure = sections.isEmpty ? ShotPromptWriter.longTakeFailure : ShotPromptWriter.clipFailure
+        guard isClip && sections.isEmpty || written?.prompts.count == timing.beatFrames.count else {
             if let promptError {
                 let cause = StudioSession.describePromptError(promptError)
-                throw StudioError.message("\(ShotPromptWriter.longTakeFailure) \(cause)")
+                throw StudioError.message("\(failure) \(cause)")
             }
-            throw StudioError.message(ShotPromptWriter.longTakeFailure)
+            throw StudioError.message(failure)
         }
-        guard let references else { return (timing, prompts, nil) }
+        guard let references else { return (timing, written, nil) }
         let canvas = try ShotFrame(shot: shot, plan: self).resolution()
         let windows = Self.refPackWindows(
-            references, prompts: isClip ? [""] : (prompts ?? []).map { $0 + "\n" + commonTags },
+            references, prompts: isClip ? [""] : (written?.prompts ?? []).map { $0 + "\n" + commonTags },
             timing: timing, canvas: canvas, stagger: stagger
         )
-        return (timing, prompts, windows)
+        return (timing, written, windows)
     }
 }

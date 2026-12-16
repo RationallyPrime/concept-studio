@@ -28,6 +28,8 @@ enum ShotStepHelp {
         + "influences the result."
     static let referencePack = "Choose the built RefPack that guides this participant’s appearance. Its RefPack text "
         + "is reused automatically."
+    static let clipUse = "Choose what this shot takes from the clip. The same clip can be used another way in "
+        + "another shot. Its description in Cast & World stays the same."
     static let referenceLabels = "RefPack text is carried automatically by each RefPack."
     static let wears = "Assign an outfit to this character so the prompt tells the model who wears it."
     static let frameSource = "Choose what guides the selected frame, or leave it open. Starting from the previous "

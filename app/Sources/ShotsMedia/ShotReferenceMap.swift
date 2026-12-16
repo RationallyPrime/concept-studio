@@ -23,6 +23,13 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
         public var entityIDs: [EntityID]
         public var packagePath: String?
         public var windowTokens: Int?
+        /// How the shot uses each clip in this group. Nil when the group has none.
+        public var videos: [ShotVideoReference]?
+
+        /// The shot edits or continues a clip in this group, so its wording has to come from a writer.
+        public var isSourceClip: Bool {
+            videos?.contains { $0.use != .movement } == true
+        }
 
         public init(
             slug: String,
@@ -37,7 +44,8 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
             description: String = "",
             entityIDs: [EntityID] = [],
             packagePath: String? = nil,
-            windowTokens: Int? = nil
+            windowTokens: Int? = nil,
+            videos: [ShotVideoReference]? = nil
         ) {
             self.slug = slug
             self.name = name
@@ -52,6 +60,7 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
             self.entityIDs = entityIDs
             self.packagePath = packagePath
             self.windowTokens = windowTokens
+            self.videos = videos
         }
     }
 
