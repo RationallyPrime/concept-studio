@@ -212,6 +212,8 @@ extension StudioSession {
             draft.plan.runNumberOffset = nil
             draft.plan.frameHistory = nil
             draft.plan.timedGuide = nil
+            draft.plan.h3BeatStarts = nil
+            draft.plan.controls["27.frozen_steps"] = nil
             draft.plan.branches.remove(.controlVideo)
             draft.plan.setSource(.none, for: .last)
             if draft.plan.source(for: .first) == .previousShot {

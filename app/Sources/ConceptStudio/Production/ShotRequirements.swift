@@ -46,6 +46,9 @@ extension ProductionProject {
         do { _ = try ShotFrame(shot: shot, plan: plan).resolution() } catch {
             result.setup.append(error.localizedDescription)
         }
+        if plan.h3BeatStarts != nil, plan.hasValidDuration(for: shot), plan.recipe(for: shot) == .longTake {
+            do { _ = try plan.promptTiming(for: shot) } catch { result.setup.append(error.localizedDescription) }
+        }
         if plan.hasShotText(for: shot), shot.model == .ltx25 {
             result.setup += ShotPromptCompiler.ltxProblems(in: plan.shotText(for: shot))
         }

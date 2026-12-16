@@ -211,7 +211,7 @@ extension LongTakeCoverage {
             "\(range.lowerBound)–\(range.upperBound)"
         }
         var lines = [
-            "Writes frames \(frames(window.beat)), reaches \(frames(window.reach))",
+            "Writer’s beat covers frames \(frames(window.beat)), reaches \(frames(window.reach))",
             "Overlaps window\(window.overlaps.count == 1 ? "" : "s") \(numbers(window.overlaps))",
         ]
         if !window.keys.isEmpty {

@@ -97,6 +97,8 @@ struct ShotWardrobePromptTests {
         }
         let original = scene.shots[0]
         plan.requestedSeconds = 36
+        plan.h3BeatStarts = [270, 601]
+        plan.controls["27.frozen_steps"] = .int(-1)
         plan.setSource(.previousShot, for: .first)
         plan.setSource(.blockout, for: .last)
         plan.fixedSeed = 72
@@ -138,6 +140,7 @@ struct ShotWardrobePromptTests {
         #expect(test.recipe(for: draft) == .clip && test.duration(for: draft) == 5)
         #expect(test.source(for: .first) == .none && test.source(for: .last) == .none)
         #expect(test.routes == plan.routes && test.fixedSeed == plan.fixedSeed)
+        #expect(test.h3BeatStarts == nil && test.controls["27.frozen_steps"] == nil)
         #expect(test.writtenShot == plan.shotText(for: original))
         let take = try await saved.freezeTake(scene: current, shot: draft, plan: test, catalog: .bundled()) { _ in
             throw CancellationError()

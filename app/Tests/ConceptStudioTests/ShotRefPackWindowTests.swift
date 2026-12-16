@@ -58,7 +58,9 @@ struct ShotRefPackWindowTests {
                 id: "scene", name: "Hall", takeID: "walk", shotID: "wide", cameraMarkID: "camera"
             ).shots[0]
             shot.frameCount = ShotPlan.frameCount(seconds: row.seconds)
-            let timing = try ShotPlan(requestedSeconds: row.seconds).promptTiming(for: shot)
+            var plan = ShotPlan(requestedSeconds: row.seconds)
+            plan.h3BeatStarts = row.cueFrames
+            let timing = try plan.promptTiming(for: shot)
             #expect(shot.frameCount == row.frames)
             #expect(FrameGrid.videoLatents(for: shot.frameCount) == row.latents)
             #expect(timing.beatFrames == row.beatFrames)
@@ -127,6 +129,7 @@ private struct WindowFixture: Decodable {
         let seconds: Double
         let frames, latents, windowLatents, overlapLatents: Int
         let beatFrames, frameCuts, starts: [Int]
+        let cueFrames: [Int]?
         let stagger: Bool
         let prompts: [String]?
         let windows: [TakeRefPackWindow]?
