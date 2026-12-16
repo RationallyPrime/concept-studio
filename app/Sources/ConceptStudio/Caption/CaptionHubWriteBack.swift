@@ -35,7 +35,9 @@ struct EnvironmentKeyStore: KeyStore {
 }
 
 /// Shared `ConceptCore` Hub dataset pull, job transfer, and private Hub caption write-back helpers.
-/// Always enforces private dataset repositories before uploading jobs or captions.
+/// Always enforces private dataset repositories before uploading jobs or captions, preserves
+/// repo-relative sidecar paths, rejects colliding stems or nested metadata layouts that root-only
+/// commits cannot update safely, and confines reads/writes against symlink escapes.
 enum CaptionHubTransfer {
     static let jobPath = "concept-captioner/job.yaml"
 
@@ -44,6 +46,7 @@ enum CaptionHubTransfer {
         let revision: String
         let destination: String
         let downloadedMedia: [String]
+        let skippedExistingMedia: [String]
         let writtenSidecars: [String]
         let skippedHumanFinal: [String]
     }
@@ -74,8 +77,9 @@ enum CaptionHubTransfer {
         return nil
     }
 
-    /// Downloads media and any existing captions/records from an imagefolder Hub dataset into `destination`.
-    /// Rejects path traversal and never overwrites local sidecars marked `"source": "human"`.
+    /// Downloads media and matching repo-relative sidecars from an imagefolder Hub dataset into `destination`.
+    /// Rejects colliding stems, path traversal, and intermediate symlink escapes. Never overwrites existing
+    /// local media or sidecars unless `overwrite == true`, and never overwrites `"source": "human"` pairs.
     static func pull(
         client: HubClient,
         repo: RepoID,
@@ -87,28 +91,60 @@ enum CaptionHubTransfer {
         let source = try await HubFolderSource.open(
             client: client, repo: repo, revision: revision, captionColumn: captionColumn
         )
+        try rejectCollidingStems(in: source.files.map(\.path), flattenDirectories: false)
         let root = destination.standardizedFileURL
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let rowsByPath = Dictionary(uniqueKeysWithValues: source.rows.map { ($0.fileName, $0) })
 
         var downloaded: [String] = []
-        var pulledPaths: Set<String> = []
-        for file in source.files {
-            let target = try confinedURL(relativePath: file.path, within: root)
-            let bytes = try await client.download(repo: repo, path: file.path, revision: revision)
-            try AtomicFile.write(bytes, to: target)
-            downloaded.append(file.path)
-            pulledPaths.insert(file.path)
-        }
+        var skippedExisting: [String] = []
+        var writtenSidecars: [String] = []
+        var skippedHuman: [String] = []
 
-        let (written, skippedHuman) = try writePulledSidecars(
-            rows: source.rows, pulledPaths: pulledPaths, within: root, overwrite: overwrite
-        )
+        for file in source.files {
+            let mediaURL = try confinedURL(relativePath: file.path, within: root)
+            let captionURL = try confinedURL(
+                relativePath: sidecarRelativePath(for: file.path, ext: "txt"),
+                within: root
+            )
+            let recordURL = try confinedURL(
+                relativePath: sidecarRelativePath(for: file.path, ext: "json"),
+                within: root
+            )
+
+            if isHumanFinalRecord(at: recordURL, sampleID: file.path) {
+                skippedHuman.append(file.path)
+                continue
+            }
+            if !overwrite, FileManager.default.fileExists(atPath: mediaURL.path) {
+                skippedExisting.append(file.path)
+                continue
+            }
+
+            let bytes = try await client.download(repo: repo, path: file.path, revision: revision)
+            try AtomicFile.write(bytes, to: mediaURL)
+            downloaded.append(file.path)
+
+            if let row = rowsByPath[file.path], row.caption != nil || row.record != nil {
+                if !overwrite, FileManager.default.fileExists(atPath: captionURL.path) {
+                    continue
+                }
+                if let record = row.record {
+                    try AtomicFile.write(record.jsonValue.pythonDumpsData(indent: 1), to: recordURL)
+                }
+                if let caption = row.caption {
+                    try AtomicFile.write(text: caption, to: captionURL)
+                }
+                writtenSidecars.append(file.path)
+            }
+        }
         return PullResult(
             repo: repo.id,
             revision: revision,
             destination: root.path,
             downloadedMedia: downloaded,
-            writtenSidecars: written,
+            skippedExistingMedia: skippedExisting,
+            writtenSidecars: writtenSidecars,
             skippedHumanFinal: skippedHuman
         )
     }
@@ -154,10 +190,9 @@ enum CaptionHubTransfer {
         )
     }
 
-    /// Writes local project sidecar captions and response records back to a private Hub imagefolder dataset
-    /// through `HubFolderSink` (defaulting to private verification). Commits only `metadata.jsonl` when
-    /// targeting the origin dataset, preserves untouched remote rows, and never replaces a remote human-final
-    /// record with a non-human record.
+    /// Writes local repo-relative sidecar captions and response records back to a private Hub imagefolder
+    /// dataset through `HubFolderSink`. Rejects nested `metadata.jsonl` layouts, colliding stems, symlink
+    /// escapes, and public destinations. Makes zero Hub commits when no local sidecars differ from remote rows.
     static func writeBackProjectCaptions(
         imagesDirectory: URL,
         client: HubClient,
@@ -167,9 +202,13 @@ enum CaptionHubTransfer {
         message: String = "Add captions (concept-captioner)",
         push: Bool = true
     ) async throws -> JSONObject {
+        try await rejectNestedMetadata(client: client, repo: repo, revision: revision)
         let origin = try await HubFolderSource.open(
             client: client, repo: repo, revision: revision, captionColumn: captionColumn
         )
+        try rejectCollidingStems(in: origin.files.map(\.path), flattenDirectories: false)
+        let root = imagesDirectory.standardizedFileURL
+        let rowsByPath = Dictionary(uniqueKeysWithValues: origin.rows.map { ($0.fileName, $0) })
         let sink = try HubFolderSink(
             client: client,
             repo: repo,
@@ -180,12 +219,21 @@ enum CaptionHubTransfer {
             commitMessage: message,
             push: push
         )
-        let sidecars = try SidecarSink(directory: imagesDirectory)
+
+        var updatedCount = 0
         for sampleID in try await origin.sampleIDs() {
-            let localCaption = try? String(contentsOf: sidecars.captionURL(for: sampleID), encoding: .utf8)
-            let trimmedCaption = localCaption?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let localRecord = try await sidecars.record(sampleID)
-            guard trimmedCaption?.isEmpty == false || localRecord != nil else { continue }
+            let captionURL = try confinedURL(
+                relativePath: sidecarRelativePath(for: sampleID, ext: "txt"), within: root
+            )
+            let recordURL = try confinedURL(
+                relativePath: sidecarRelativePath(for: sampleID, ext: "json"), within: root
+            )
+            let localCaption = readRegularUTF8(at: captionURL)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveCaption = localCaption?.isEmpty == false ? localCaption : nil
+            let localRecord = readRegularRecord(at: recordURL, sampleID: sampleID)
+            guard effectiveCaption != nil || localRecord != nil else { continue }
+
+            let remoteRow = rowsByPath[sampleID]
             if let existing = try await sink.record(sampleID), existing.isHumanFinal,
                localRecord?.isHumanFinal != true {
                 continue
@@ -199,99 +247,139 @@ enum CaptionHubTransfer {
                 captioner: ModelNames(requested: ""),
                 critic: nil
             )
-            try await sink.write(
-                sampleID,
-                caption: trimmedCaption?.isEmpty == false ? trimmedCaption : nil,
-                record: effectiveRecord
+            if remoteRow?.caption == effectiveCaption, remoteRow?.record == effectiveRecord {
+                continue
+            }
+            try await sink.write(sampleID, caption: effectiveCaption, record: effectiveRecord)
+            updatedCount += 1
+        }
+
+        if updatedCount == 0 {
+            let materialized = await sink.materialize()
+            let captionCount = materialized.rows.count { $0.caption?.isEmpty == false }
+            return [
+                "repo_id": .string(repo.id),
+                "rows": .int(materialized.rows.count),
+                "captions": .int(captionCount),
+                "updated": .int(0),
+                "pushed": .bool(false),
+            ]
+        }
+        var summary = try await sink.finalize()
+        summary["updated"] = .int(updatedCount)
+        return summary
+    }
+
+    /// Rejects any nested `*/metadata.jsonl` because `HubFolderSource` gives nested metadata precedence
+    /// over root `metadata.jsonl`, so a root-only commit would silently fail to take effect.
+    static func rejectNestedMetadata(client: HubClient, repo: RepoID, revision: String) async throws {
+        let files = try await client.listFiles(repo: repo, revision: revision)
+        let nested = files.map(\.path).filter {
+            $0 != ImageFolderMetadata.fileName && $0.hasSuffix("/" + ImageFolderMetadata.fileName)
+        }
+        guard nested.isEmpty else {
+            throw ConfigurationError(
+                "Dataset '\(repo.id)' contains nested metadata (\(nested[0])). "
+                    + "Root-only Hub write-back is refused because nested metadata.jsonl overrides root rows."
             )
         }
-        return try await sink.finalize()
     }
 
-    private static func writePulledSidecars(
-        rows: [MetadataRow],
-        pulledPaths: Set<String>,
-        within root: URL,
-        overwrite: Bool
-    ) throws -> (written: [String], skippedHumanFinal: [String]) {
-        var written: [String] = []
-        var skippedHuman: [String] = []
-        for row in rows where pulledPaths.contains(row.fileName) {
-            guard row.caption != nil || row.record != nil else { continue }
-            let mediaURL = try confinedURL(relativePath: row.fileName, within: root)
-            let stem = Sources.stem(of: mediaURL.lastPathComponent)
-            let folder = mediaURL.deletingLastPathComponent()
-            let captionURL = folder.appendingPathComponent("\(stem).txt")
-            let recordURL = folder.appendingPathComponent("\(stem).json")
-            if let existingData = try? Data(contentsOf: recordURL),
-               let existingJSON = try? JSONValue(parsing: existingData),
-               let existingRecord = try? ResponseRecord(json: existingJSON, sampleID: row.fileName),
-               existingRecord.isHumanFinal {
-                skippedHuman.append(row.fileName)
-                continue
-            }
-            if !overwrite, FileManager.default.fileExists(atPath: captionURL.path) {
-                continue
-            }
-            if let record = row.record {
-                try AtomicFile.write(record.jsonValue.pythonDumpsData(indent: 1), to: recordURL)
-            }
-            if let caption = row.caption {
-                try AtomicFile.write(text: caption, to: captionURL)
-            }
-            written.append(row.fileName)
+    /// Ensures `--to-repo` only writes to a new or empty dataset so unrelated images or human captions
+    /// in an existing repository can never be replaced or misattributed.
+    static func verifyTargetRepoIsNewOrEmpty(client: HubClient, repo: RepoID, revision: String) async throws {
+        let files: [HubFile]
+        do {
+            files = try await client.listFiles(repo: repo, revision: revision)
+        } catch let HubError.http(status, _) where status == 404 {
+            return
         }
-        return (written, skippedHuman)
+        let conflicting = files.map(\.path).filter { path in
+            let name = path.split(separator: "/").last.map(String.init) ?? path
+            return name == ImageFolderMetadata.fileName
+                || Sources.mediaSuffixes.contains(Sources.suffix(of: name).lowercased())
+        }
+        guard conflicting.isEmpty else {
+            throw ConfigurationError(
+                "Target dataset '\(repo.id)' already contains media or metadata.jsonl (\(conflicting[0])). "
+                    + "Use a new or empty private dataset for --to-repo to avoid replacing existing captions."
+            )
+        }
     }
 
-    private static func confinedURL(relativePath: String, within root: URL) throws -> URL {
-        guard !relativePath.isEmpty,
-              !relativePath.hasPrefix("/"),
-              !relativePath.contains("\0") else {
+    /// Rejects ambiguous stems (including different extensions like `a.png` + `a.jpg`, and across folders
+    /// when `flattenDirectories` is true for flat `SidecarSink` output).
+    static func rejectCollidingStems(in paths: [String], flattenDirectories: Bool) throws {
+        var seen: [String: String] = [:]
+        for path in paths {
+            let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            let fileName = parts.last ?? path
+            let stem = Sources.stem(of: fileName).lowercased()
+            let folder = flattenDirectories ? "" : parts.dropLast().joined(separator: "/")
+            let key = "\(folder)\u{0}\(stem)"
+            if let existing = seen[key] {
+                let scope = flattenDirectories ? "flat sidecar output" : "directory '\(folder.isEmpty ? "." : folder)'"
+                throw ConfigurationError(
+                    "Colliding sidecar stems in \(scope): '\(existing)' and '\(path)' would share the same sidecar."
+                )
+            }
+            seen[key] = path
+        }
+    }
+
+    static func sidecarRelativePath(for samplePath: String, ext: String) -> String {
+        let parts = samplePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let stem = Sources.stem(of: parts.last ?? samplePath)
+        let sidecarName = "\(stem).\(ext)"
+        let folder = parts.dropLast()
+        return folder.isEmpty ? sidecarName : (folder + [sidecarName]).joined(separator: "/")
+    }
+
+    /// Confines `relativePath` within `root`, rejecting traversal components and any existing symlink
+    /// component (intermediate directory or leaf) that could escape the chosen root.
+    static func confinedURL(relativePath: String, within root: URL) throws -> URL {
+        guard !relativePath.isEmpty, !relativePath.hasPrefix("/"), !relativePath.contains("\0") else {
             throw ConfigurationError("Unsafe dataset file path '\(relativePath)'.")
         }
-        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard !parts.contains(".."), !parts.contains("."), !parts.contains("") else {
             throw ConfigurationError("Unsafe dataset file path '\(relativePath)'.")
         }
-        let target = root.appendingPathComponent(relativePath).standardizedFileURL
-        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        guard target.path.hasPrefix(rootPrefix) else {
-            throw ConfigurationError("Dataset file path '\(relativePath)' escapes destination folder.")
+        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        let rootPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+        var cursor = canonicalRoot
+        for part in parts {
+            cursor = cursor.appendingPathComponent(part)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: cursor.path),
+               let fileType = attrs[.type] as? FileAttributeType,
+               fileType == .typeSymbolicLink {
+                throw ConfigurationError("Refusing symlink component '\(part)' in path '\(relativePath)'.")
+            }
+            let resolved = cursor.resolvingSymlinksInPath().standardizedFileURL
+            guard resolved.path.hasPrefix(rootPrefix) else {
+                throw ConfigurationError("Dataset file path '\(relativePath)' escapes destination folder.")
+            }
         }
-        return target
+        return cursor.standardizedFileURL
     }
-}
 
-extension StudioSession {
-    /// Shares the CLI's private Hub caption write-back (`HubFolderSink` metadata-only commit)
-    /// for the currently open training project without starting any upload automatically.
-    func writeBackCaptionsToPrivateHub(
-        repoID: String,
-        revision: String = "main",
-        captionColumn: String = "caption",
-        message: String = "Add captions (concept-captioner)",
-        push: Bool = true
-    ) async throws -> JSONObject {
-        guard !demoMode else {
-            throw StudioError
-                .message("The demo has no private Hub dataset. Open your own project to write captions back.")
+    private static func isHumanFinalRecord(at url: URL, sampleID: String) -> Bool {
+        readRegularRecord(at: url, sampleID: sampleID)?.isHumanFinal == true
+    }
+
+    private static func readRegularUTF8(at url: URL) -> String? {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
+            return nil
         }
-        guard let project else {
-            throw StudioError.message("Open a training project before writing captions back to Hugging Face.")
-        }
-        try project.job.requireConcepts()
-        if push {
-            _ = try await huggingFace.accessToken()
-        }
-        return try await CaptionHubTransfer.writeBackProjectCaptions(
-            imagesDirectory: project.imagesDirectory,
-            client: hubClient(),
-            repo: RepoID(repoID),
-            revision: revision,
-            captionColumn: captionColumn,
-            message: message,
-            push: push
-        )
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    private static func readRegularRecord(at url: URL, sampleID: String) -> ResponseRecord? {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue,
+              let data = try? Data(contentsOf: url),
+              let json = try? JSONValue(parsing: data) else { return nil }
+        return try? ResponseRecord(json: json, sampleID: sampleID)
     }
 }

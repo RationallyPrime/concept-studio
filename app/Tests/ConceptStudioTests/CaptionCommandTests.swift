@@ -348,7 +348,7 @@ struct CaptionCommandTests {
 
     // MARK: - Test helpers
 
-    private func offlineRuntime(
+    func offlineRuntime(
         environment: [String: String] = [:],
         hubTransport: any HTTPTransport = MockHubTransport(isPrivate: true, files: [:]),
         model: ScriptedCaptionModel? = nil,
@@ -372,7 +372,7 @@ struct CaptionCommandTests {
         )
     }
 
-    private func writeSampleJob(
+    func writeSampleJob(
         at root: URL,
         profile: String,
         samples: [String: [String: String]?] = [
@@ -407,12 +407,12 @@ struct CaptionCommandTests {
         return url
     }
 
-    private func parseObject(_ text: String) throws -> JSONObject {
+    func parseObject(_ text: String) throws -> JSONObject {
         try #require(JSONValue(parsing: Data(text.utf8)).objectValue)
     }
 
-    private func makePNGBytes() throws -> Data {
-        let bytes = [UInt8](repeating: 200, count: 16 * 16 * 4)
+    func makePNGBytes(red: UInt8 = 200) throws -> Data {
+        let bytes = [UInt8](repeating: red, count: 16 * 16 * 4)
         guard let provider = CGDataProvider(data: Data(bytes) as CFData),
               let image = CGImage(
                   width: 16, height: 16, bitsPerComponent: 8, bitsPerPixel: 32,
@@ -426,7 +426,7 @@ struct CaptionCommandTests {
     }
 }
 
-private actor ScriptedCaptionModel: ModelClient {
+actor ScriptedCaptionModel: ModelClient {
     nonisolated let requestedModel = "fake-model"
     private var replies: [String]
     private(set) var callCount = 0
@@ -450,21 +450,28 @@ private actor ScriptedCaptionModel: ModelClient {
     }
 }
 
-private actor MockHubTransport: HTTPTransport {
+actor MockHubTransport: HTTPTransport {
     let isPrivate: Bool
     var files: [String: Data]
+    var treeMissing = false
     private(set) var committedPaths: [String] = []
     private(set) var committedFileBytes: [String: Data] = [:]
 
-    init(isPrivate: Bool, files: [String: Data]) {
+    init(isPrivate: Bool, files: [String: Data], treeMissing: Bool = false) {
         self.isPrivate = isPrivate
         self.files = files
+        self.treeMissing = treeMissing
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let method = request.httpMethod ?? "GET"
         let path = request.url?.path(percentEncoded: false) ?? ""
+        if method == "POST", path == "/api/repos/create" {
+            treeMissing = false
+            return HTTPResponse(status: 200, headers: ["content-type": "application/json"], body: Data("{}".utf8))
+        }
         if method == "GET", path.hasPrefix("/api/datasets/"), path.contains("/tree/") {
+            if treeMissing { return HTTPResponse(status: 404) }
             let entries: [[String: Any]] = files.keys.sorted().map { name in
                 ["type": "file", "path": name, "size": files[name]?.count ?? 0, "oid": "oid-\(name)"]
             }

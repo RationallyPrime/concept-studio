@@ -243,6 +243,9 @@ enum CaptionCommand {
         runtime: Runtime
     ) async throws -> RunSummary {
         if let outPath = options.outPath {
+            if case let .hub(hub) = origin {
+                try CaptionHubTransfer.rejectCollidingStems(in: hub.files.map(\.path), flattenDirectories: true)
+            }
             let sink = try SidecarSink(directory: URL(fileURLWithPath: outPath, isDirectory: true))
             switch origin {
             case let .folder(folder):
@@ -255,6 +258,16 @@ enum CaptionCommand {
             ? makeHubClient(runtime: runtime)
             : try requireWriteHubClient(runtime: runtime)
         let targetRepo = try options.toRepoID.map(RepoID.init)
+        if let targetRepo {
+            try await CaptionHubTransfer.verifyTargetRepoIsNewOrEmpty(
+                client: client, repo: targetRepo, revision: options.revision
+            )
+        } else if case let .hub(hub) = origin {
+            try await CaptionHubTransfer.rejectNestedMetadata(
+                client: client, repo: hub.repo, revision: options.revision
+            )
+            try CaptionHubTransfer.rejectCollidingStems(in: hub.files.map(\.path), flattenDirectories: false)
+        }
         let sink = try HubFolderSink(
             client: client,
             repo: targetRepo,
