@@ -230,11 +230,26 @@ extension ProductionProject {
 
     func saveReferenceSheet(_ sheet: ShotReferenceSheet, sceneID: String, shotID: String) throws {
         try requireWritableScene(sceneID)
+        // Refuse to overwrite an existing corrupted or unsupported-version reference-sheet.json.
+        _ = try referenceSheet(sceneID: sceneID, shotID: shotID)
         let url = try referenceSheetURL(sceneID: sceneID, shotID: shotID)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try AtomicFile.write(encoder.encode(sheet), to: url)
+    }
+
+    /// Saves draft edits beside the shot while preserving any existing approved snapshot untouched.
+    @discardableResult
+    func saveReferenceSheetDraft(
+        _ draft: ShotReferenceSheet.Draft,
+        sceneID: String,
+        shotID: String
+    ) throws -> ShotReferenceSheet {
+        let existing = try referenceSheet(sceneID: sceneID, shotID: shotID)
+        let updated = ShotReferenceSheet(draft: draft, approved: existing?.approved)
+        try saveReferenceSheet(updated, sceneID: sceneID, shotID: shotID)
+        return updated
     }
 
     /// Builds a default ordered draft from the shot's Cast & World bindings and attached plate:

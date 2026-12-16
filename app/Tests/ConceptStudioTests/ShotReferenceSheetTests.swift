@@ -235,6 +235,84 @@ extension ShotPlanTests {
         )
         #expect(ShotReferenceSheetComposer.positionDescription(for: heroNorm, totalPanels: 4) == "left")
     }
+
+    @Test func refusesApprovalWhenSourceChangesAfterPreviewAndPreservesDraftAndCorruptedFiles() throws {
+        let root = temporaryTestDirectory("f07-approval-race-and-draft")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try ReferenceSheetFixture.makeTwoPeopleOutfitAndPlate(at: root)
+        var draft = fixture.project.suggestedReferenceSheetDraft(
+            scene: fixture.scene, shot: fixture.shot, plan: fixture.plan
+        )
+
+        // Initial approval establishes a baseline approved snapshot.
+        let initialPreview = try fixture.project.previewReferenceSheet(
+            scene: fixture.scene, shot: fixture.shot, plan: fixture.plan, draft: draft
+        )
+        let firstApproved = try fixture.project.approveReferenceSheet(
+            scene: fixture.scene, shot: fixture.shot, plan: fixture.plan, draft: draft,
+            reviewedPreview: initialPreview
+        )
+
+        // Saving unapproved draft edits persists the draft across reopen while leaving approved untouched.
+        draft.panels.swapAt(0, 1)
+        draft.panels[0].crop = .portraitHead
+        let savedDraft = try fixture.project.saveReferenceSheetDraft(
+            draft, sceneID: fixture.scene.id, shotID: fixture.shot.id
+        )
+        #expect(savedDraft.approved == firstApproved.approved)
+        let reopenedDraft = try #require(
+            try ProductionProject.open(at: root).referenceSheet(sceneID: fixture.scene.id, shotID: fixture.shot.id)
+        )
+        #expect(reopenedDraft.draft == draft)
+        #expect(reopenedDraft.approved == firstApproved.approved)
+
+        // Replace a source file on disk between preview and approve -> MUST refuse drift without saving.
+        let reviewed = try fixture.project.previewReferenceSheet(
+            scene: fixture.scene, shot: fixture.shot, plan: fixture.plan, draft: draft
+        )
+        let plateURL = try PlateImages.url(of: fixture.plate, in: PlateImages.folder(inProject: root))
+        try ReferenceSheetFixture.writeSolidPNG(rgb: (20, 200, 220), size: (96, 64), to: plateURL)
+        #expect(throws: StudioError.self) {
+            _ = try fixture.project.approveReferenceSheet(
+                scene: fixture.scene, shot: fixture.shot, plan: fixture.plan, draft: draft,
+                reviewedPreview: reviewed
+            )
+        }
+        let unchangedAfterRace = try #require(
+            try fixture.project.referenceSheet(sceneID: fixture.scene.id, shotID: fixture.shot.id)
+        )
+        #expect(unchangedAfterRace.approved == firstApproved.approved)
+
+        // Refreshing the preview after the file change succeeds on the next explicit approval.
+        let refreshed = try fixture.project.previewReferenceSheet(
+            scene: fixture.scene, shot: fixture.shot, plan: fixture.plan, draft: draft
+        )
+        #expect(refreshed.imageDigest != reviewed.imageDigest)
+        let updated = try fixture.project.approveReferenceSheet(
+            scene: fixture.scene, shot: fixture.shot, plan: fixture.plan, draft: draft,
+            reviewedPreview: refreshed
+        )
+        #expect(updated.approved?.imageDigest == refreshed.imageDigest)
+
+        // Corrupted or future-version reference-sheet.json must throw and remain untouched on disk.
+        let sheetJSON = root
+            .appendingPathComponent("scenes/\(fixture.scene.id)/shots/\(fixture.shot.id)/reference-sheet.json")
+        let futureBytes = Data(#"{"version":99,"draft":{"panels":[]}}"#.utf8)
+        try futureBytes.write(to: sheetJSON)
+        #expect(throws: StudioError.self) {
+            _ = try fixture.project.referenceSheet(sceneID: fixture.scene.id, shotID: fixture.shot.id)
+        }
+        #expect(throws: StudioError.self) {
+            _ = try fixture.project.saveReferenceSheetDraft(draft, sceneID: fixture.scene.id, shotID: fixture.shot.id)
+        }
+        #expect(throws: StudioError.self) {
+            _ = try fixture.project.approveReferenceSheet(
+                scene: fixture.scene, shot: fixture.shot, plan: fixture.plan, draft: draft,
+                reviewedPreview: refreshed
+            )
+        }
+        #expect(try Data(contentsOf: sheetJSON) == futureBytes)
+    }
 }
 
 private struct ReferenceSheetFixture {

@@ -1,8 +1,11 @@
 import ConceptCore
 import CoreGraphics
+import CryptoKit
 import Foundation
+import ImageIO
 import PrevisCore
 import ShotsMedia
+import UniformTypeIdentifiers
 
 /// Offline deterministic Cast & World reference sheet layout and PNG composer.
 /// Draws clean sRGB panels with deterministic crops, larger allocation for priority subjects,
@@ -10,6 +13,8 @@ import ShotsMedia
 enum ShotReferenceSheetComposer {
     struct Preview: Sendable {
         let image: CGImage
+        let pngData: Data
+        let imageDigest: String
         let pixelSize: PixelSize
         let panels: [ShotReferenceSheet.ApprovedPanel]
         let wearerMap: [String: String]
@@ -209,13 +214,31 @@ enum ShotReferenceSheetComposer {
         }
 
         guard let sheetImage = context.makeImage() else { throw renderError }
+        let pngData = try encodePNG(sheetImage)
+        let imageDigest = SHA256.hash(data: pngData).map { String(format: "%02x", $0) }.joined()
         return Preview(
             image: sheetImage,
+            pngData: pngData,
+            imageDigest: imageDigest,
             pixelSize: canvas,
             panels: approvedPanels,
             wearerMap: wearerMap,
             sourceDigests: sourceDigests
         )
+    }
+
+    private static func encodePNG(_ image: CGImage) throws -> Data {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data, UTType.png.identifier as CFString, 1, nil
+        ) else {
+            throw StudioError.message("Could not encode the reference sheet PNG.")
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            throw StudioError.message("Could not finalize the reference sheet PNG.")
+        }
+        return data as Data
     }
 
     private static func croppedImage(_ image: CGImage, crop: ShotReferenceSheet.NormalizedRect) throws -> CGImage {
@@ -278,20 +301,31 @@ extension ProductionProject {
     }
 
     /// Composes, persists an immutable content-addressed PNG, and records the approved sheet + panel map
-    /// with the shot. Leaves H3 RefPack bundles completely untouched.
+    /// with the shot. When `reviewedPreview` is supplied, verifies live sources still produce the exact
+    /// reviewed sheet digest, panel map, wearer map, and source digests before approving.
+    /// Leaves H3 RefPack bundles completely untouched.
     func approveReferenceSheet(
         scene: PrevisScene,
         shot: Shot,
         plan: ShotPlan,
-        draft: ShotReferenceSheet.Draft
+        draft: ShotReferenceSheet.Draft,
+        reviewedPreview: ShotReferenceSheetComposer.Preview? = nil
     ) throws -> ShotReferenceSheet {
         try requireWritableScene(scene.id)
+        _ = try referenceSheet(sceneID: scene.id, shotID: shot.id)
         let preview = try previewReferenceSheet(scene: scene, shot: shot, plan: plan, draft: draft)
-        let temporary = FileManager.default.temporaryDirectory
-            .appendingPathComponent("reference-sheet-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        try StillWriter.writePNG(preview.image, to: temporary)
-        let digest = try RunArtifacts.sha256(of: temporary)
+        if let reviewedPreview {
+            guard preview.imageDigest == reviewedPreview.imageDigest,
+                  preview.sourceDigests == reviewedPreview.sourceDigests,
+                  preview.wearerMap == reviewedPreview.wearerMap,
+                  preview.panels == reviewedPreview.panels else {
+                throw StudioError.message(
+                    "Source imagery or shot bindings changed after this preview was drawn. "
+                        + "Review the refreshed preview before approving."
+                )
+            }
+        }
+        let digest = preview.imageDigest
         let relativePath = "inputs/\(digest)/reference-sheet.png"
         guard let target = ReferenceAssetPaths.confinedURL(
             relativePath: relativePath, in: directory, requireExisting: false
@@ -305,7 +339,7 @@ extension ProductionProject {
             try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             let pending = target.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).partial")
             defer { try? files.removeItem(at: pending) }
-            try files.copyItem(at: temporary, to: pending)
+            try preview.pngData.write(to: pending, options: .atomic)
             if files.fileExists(atPath: target.path) {
                 _ = try files.replaceItemAt(target, withItemAt: pending)
             } else {

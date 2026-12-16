@@ -12,6 +12,7 @@ struct ShotReferenceSheetStatusRow: View {
     let plan: ShotPlan
     let isReadOnly: Bool
     @State private var sheet: ShotReferenceSheet?
+    @State private var loadError: String?
     @State private var presenting = false
 
     private var issues: [ShotReferenceSheet.ValidationIssue] {
@@ -20,6 +21,7 @@ struct ShotReferenceSheetStatusRow: View {
     }
 
     private var summaryText: String {
+        if loadError != nil { return "Unreadable reference sheet" }
         guard let approved = sheet?.approved else { return "Not approved yet" }
         if !issues.isEmpty {
             return "Needs fresh approval (\(issues.count) \(issues.count == 1 ? "issue" : "issues"))"
@@ -41,7 +43,7 @@ struct ShotReferenceSheetStatusRow: View {
             Text("Reference sheet").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
             Text(summaryText)
                 .font(.caption)
-                .foregroundStyle(issues.isEmpty ? .secondary : InstantPrint.attentionText)
+                .foregroundStyle(loadError != nil || !issues.isEmpty ? InstantPrint.attentionText : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button(sheet?.approved == nil ? "Assemble reference sheet…" : "Inspect reference sheet…") {
                 presenting = true
@@ -50,12 +52,8 @@ struct ShotReferenceSheetStatusRow: View {
         }
         .task(id: ReloadKey(
             sceneID: scene.id, shotID: shot.id, revision: scene.revision, routes: plan.routes, assets: project.assets
-        )) {
-            sheet = try? project.referenceSheet(sceneID: scene.id, shotID: shot.id)
-        }
-        .sheet(isPresented: $presenting, onDismiss: {
-            sheet = try? project.referenceSheet(sceneID: scene.id, shotID: shot.id)
-        }, content: {
+        )) { reloadSheet() }
+        .sheet(isPresented: $presenting, onDismiss: { reloadSheet() }, content: {
             ShotReferenceSheetEditor(
                 project: project,
                 scene: scene,
@@ -64,6 +62,16 @@ struct ShotReferenceSheetStatusRow: View {
                 isReadOnly: isReadOnly
             )
         })
+    }
+
+    private func reloadSheet() {
+        do {
+            sheet = try project.referenceSheet(sceneID: scene.id, shotID: shot.id)
+            loadError = nil
+        } catch {
+            sheet = nil
+            loadError = StudioSession.describe(error)
+        }
     }
 }
 
@@ -87,12 +95,18 @@ struct ShotReferenceSheetEditor: View {
 
     @State private var storedSheet: ShotReferenceSheet?
     @State private var draft = ShotReferenceSheet.Draft()
+    @State private var persistedDraft: ShotReferenceSheet.Draft?
+    @State private var loadError: String?
     @State private var displayMode: DisplayMode = .draft
     @State private var preview: ShotReferenceSheetComposer.Preview?
     @State private var previewError: String?
     @State private var approvedImage: CGImage?
     @State private var validationIssues: [ShotReferenceSheet.ValidationIssue] = []
     @State private var actionError: String?
+
+    private var canEdit: Bool {
+        !isReadOnly && loadError == nil
+    }
 
     private var canvasSize: PixelSize {
         draft.canvasSize(defaultingTo: shot.canvas.pixelSize)
@@ -120,6 +134,7 @@ struct ShotReferenceSheetEditor: View {
         .instantPrintGround()
         .task { loadInitialState() }
         .onChange(of: draft) { refreshPreview() }
+        .onDisappear { persistDraftIfEdited() }
     }
 
     private var header: some View {
@@ -148,6 +163,20 @@ struct ShotReferenceSheetEditor: View {
 
     private var previewColumn: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let loadError {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Reference sheet could not be opened")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(InstantPrint.attentionText)
+                    Text(loadError)
+                        .font(.caption)
+                        .foregroundStyle(InstantPrint.attentionText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(InstantPrint.chip, in: RoundedRectangle(cornerRadius: 8))
+            }
             if !validationIssues.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Approved sheet needs fresh approval")
@@ -217,7 +246,7 @@ struct ShotReferenceSheetEditor: View {
             HStack {
                 Text("Panels (\(draft.panels.count))").font(.subheadline.weight(.semibold))
                 Spacer()
-                addPanelMenu.disabled(isReadOnly)
+                addPanelMenu.disabled(!canEdit)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
@@ -279,7 +308,7 @@ struct ShotReferenceSheetEditor: View {
                     }
                 }
                 .labelsHidden().controlSize(.small).frame(width: 94)
-                .disabled(isReadOnly)
+                .disabled(!canEdit)
 
                 Menu(panel.crop == .full ? "Crop: Full" : "Crop: Custom") {
                     Button("Full frame") { setCrop(.full, at: index) }
@@ -287,17 +316,17 @@ struct ShotReferenceSheetEditor: View {
                     Button("Portrait head") { setCrop(.portraitHead, at: index) }
                     Button("Center square") { setCrop(.centerSquare, at: index) }
                 }
-                .controlSize(.small).disabled(isReadOnly)
+                .controlSize(.small).disabled(!canEdit)
 
                 Spacer()
                 Button { movePanel(from: index, offset: -1) } label: { Image(systemName: "arrow.up") }
-                    .buttonStyle(.borderless).disabled(isReadOnly || index == 0)
+                    .buttonStyle(.borderless).disabled(!canEdit || index == 0)
                     .accessibilityLabel("Move panel earlier")
                 Button { movePanel(from: index, offset: 1) } label: { Image(systemName: "arrow.down") }
-                    .buttonStyle(.borderless).disabled(isReadOnly || index + 1 >= draft.panels.count)
+                    .buttonStyle(.borderless).disabled(!canEdit || index + 1 >= draft.panels.count)
                     .accessibilityLabel("Move panel later")
                 Button { removePanel(at: index) } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless).disabled(isReadOnly)
+                    .buttonStyle(.borderless).disabled(!canEdit)
                     .accessibilityLabel("Remove panel")
             }
         }
@@ -326,6 +355,7 @@ struct ShotReferenceSheetEditor: View {
                 ForEach(scene.plates, id: \.id) { plate in
                     Button("Plate: \(plate.name)") {
                         draft.panels.append(.init(source: .locationPlate(plateID: plate.id), priority: .supporting))
+                        displayMode = .draft
                     }
                 }
             }
@@ -341,30 +371,63 @@ struct ShotReferenceSheetEditor: View {
                 draft = project.suggestedReferenceSheetDraft(scene: scene, shot: shot, plan: plan)
                 displayMode = .draft
             }
-            .disabled(isReadOnly)
+            .disabled(!canEdit)
             if let actionError {
                 Text(actionError).font(.caption).foregroundStyle(InstantPrint.attentionText).lineLimit(2)
+            } else if displayMode == .approved, storedSheet?.approved != nil {
+                Text("Switch to Draft preview to approve a new sheet.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Done") { dismiss() }
+            Button("Done") {
+                persistDraftIfEdited()
+                dismiss()
+            }
             Button(storedSheet?.approved == nil ? "Approve sheet" : "Approve updated sheet") {
                 approveCurrentDraft()
             }
             .buttonStyle(.borderedProminent)
-            .disabled(isReadOnly || preview == nil || draft.panels.isEmpty)
+            .disabled(!canEdit || displayMode != .draft || preview == nil || draft.panels.isEmpty)
+        }
+    }
+}
+
+private extension ShotReferenceSheetEditor {
+    func loadInitialState() {
+        do {
+            let existing = try project.referenceSheet(sceneID: scene.id, shotID: shot.id)
+            loadError = nil
+            storedSheet = existing
+            let initial = existing?.draft ?? project.suggestedReferenceSheetDraft(scene: scene, shot: shot, plan: plan)
+            draft = initial
+            persistedDraft = initial
+            displayMode = existing?.approved != nil ? .approved : .draft
+            refreshApprovedState()
+            refreshPreview()
+        } catch {
+            loadError = StudioSession.describe(error)
+            storedSheet = nil
+            draft = ShotReferenceSheet.Draft()
+            persistedDraft = nil
+            preview = nil
+            previewError = nil
+            approvedImage = nil
+            validationIssues = []
         }
     }
 
-    private func loadInitialState() {
-        let existing = try? project.referenceSheet(sceneID: scene.id, shotID: shot.id)
-        storedSheet = existing
-        draft = existing?.draft ?? project.suggestedReferenceSheetDraft(scene: scene, shot: shot, plan: plan)
-        displayMode = existing?.approved != nil ? .approved : .draft
-        refreshApprovedState()
-        refreshPreview()
+    func persistDraftIfEdited() {
+        guard canEdit, let baseline = persistedDraft, draft != baseline else { return }
+        do {
+            let saved = try project.saveReferenceSheetDraft(draft, sceneID: scene.id, shotID: shot.id)
+            storedSheet = saved
+            persistedDraft = draft
+        } catch {
+            actionError = StudioSession.describe(error)
+        }
     }
 
-    private func refreshApprovedState() {
+    func refreshApprovedState() {
         guard let approved = storedSheet?.approved else {
             approvedImage = nil
             validationIssues = []
@@ -380,8 +443,13 @@ struct ShotReferenceSheetEditor: View {
         }
     }
 
-    private func refreshPreview() {
-        actionError = nil
+    func refreshPreview(clearActionError: Bool = true) {
+        guard loadError == nil else {
+            preview = nil
+            previewError = nil
+            return
+        }
+        if clearActionError { actionError = nil }
         guard !draft.panels.isEmpty else {
             preview = nil
             previewError = nil
@@ -396,19 +464,25 @@ struct ShotReferenceSheetEditor: View {
         }
     }
 
-    private func approveCurrentDraft() {
+    func approveCurrentDraft() {
+        guard canEdit, displayMode == .draft, let reviewed = preview else { return }
         actionError = nil
         do {
-            let saved = try project.approveReferenceSheet(scene: scene, shot: shot, plan: plan, draft: draft)
+            let saved = try project.approveReferenceSheet(
+                scene: scene, shot: shot, plan: plan, draft: draft, reviewedPreview: reviewed
+            )
             storedSheet = saved
+            persistedDraft = draft
             displayMode = .approved
             refreshApprovedState()
         } catch {
             actionError = StudioSession.describe(error)
+            refreshPreview(clearActionError: false)
+            refreshApprovedState()
         }
     }
 
-    private func addAssetPanel(asset: ProductionAsset, picture: ProductionPicture) {
+    func addAssetPanel(asset: ProductionAsset, picture: ProductionPicture) {
         let priority: ShotReferenceSheet.Priority = asset.role == .character ? .priority : .supporting
         draft.panels.append(.init(
             source: .assetPicture(assetSlug: asset.slug, pictureID: picture.id),
@@ -417,7 +491,7 @@ struct ShotReferenceSheetEditor: View {
         displayMode = .draft
     }
 
-    private func priorityBinding(for index: Int) -> Binding<ShotReferenceSheet.Priority> {
+    func priorityBinding(for index: Int) -> Binding<ShotReferenceSheet.Priority> {
         Binding(
             get: { draft.panels.indices.contains(index) ? draft.panels[index].priority : .supporting },
             set: { newValue in
@@ -428,26 +502,26 @@ struct ShotReferenceSheetEditor: View {
         )
     }
 
-    private func setCrop(_ crop: ShotReferenceSheet.NormalizedRect, at index: Int) {
+    func setCrop(_ crop: ShotReferenceSheet.NormalizedRect, at index: Int) {
         guard draft.panels.indices.contains(index) else { return }
         draft.panels[index].crop = crop
         displayMode = .draft
     }
 
-    private func movePanel(from index: Int, offset: Int) {
+    func movePanel(from index: Int, offset: Int) {
         let destination = index + offset
         guard draft.panels.indices.contains(index), draft.panels.indices.contains(destination) else { return }
         draft.panels.swapAt(index, destination)
         displayMode = .draft
     }
 
-    private func removePanel(at index: Int) {
+    func removePanel(at index: Int) {
         guard draft.panels.indices.contains(index) else { return }
         draft.panels.remove(at: index)
         displayMode = .draft
     }
 
-    private func describePanel(
+    func describePanel(
         _ panel: ShotReferenceSheet.DraftPanel
     ) -> (title: String, subtitle: String, hasError: Bool) {
         switch panel.source {
