@@ -47,9 +47,11 @@ struct PortableProductionTests {
         #expect(moved.brokenScenes.isEmpty && moved.assets == fixture.project.assets)
         let movedScene = try #require(moved.scenes.first { $0.id == scene.id })
         let movedShot = try #require(movedScene.shots.first { $0.id == shot.id })
+        let movedPlan = try moved.plan(sceneID: scene.id, shot: movedShot)
+        #expect(movedPlan == fixture.plan)
         let sheet = try #require(try moved.referenceSheet(sceneID: scene.id, shotID: shot.id)?.approved)
         #expect(moved.validateApprovedReferenceSheet(
-            sheet, scene: movedScene, shot: movedShot, plan: fixture.plan
+            sheet, scene: movedScene, shot: movedShot, plan: movedPlan
         ).isEmpty)
         #expect(try moved.takes(sceneID: scene.id, shotID: shot.id).count { $0.completedMovie != nil } == 2)
 
