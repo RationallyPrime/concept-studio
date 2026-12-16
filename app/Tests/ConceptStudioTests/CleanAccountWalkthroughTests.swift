@@ -77,34 +77,35 @@ struct CleanAccountWalkthroughTests {
             )
         )
 
-        var opened: [URL] = []
-        let pods = ShotControls(
-            content: GPUJourneyView(session: session, step: .pods)
-                .environment(\.openURL, OpenURLAction { url in
-                    opened.append(url)
-                    return .handled
-                }),
-            size: CGSize(width: 960, height: 960)
-        )
+        let size = CGSize(width: 960, height: 960)
+        let pods = ShotControls(content: GPUJourneyView(session: session, step: .pods), size: size)
         defer { pods.close() }
-        try await pods.requireText("Open FLUX.1-dev on Hugging Face")
-        try await pods.requireText("Sign in with Hugging Face")
+        try await pods.requireText("Set up training…")
         try await pods.requireText("Choose a cloud GPU first")
-        try await pods.press("Open FLUX.1-dev on Hugging Face")
+        let training = ShotControls(content: GPUJourneyView(session: session, step: .training), size: size)
+        defer { training.close() }
+        try await training.requireText("Set up training…")
+
+        // Exercise the shared sheet separately because ShotControls hosts one view without opening a window.
+        var opened: [URL] = []
+        let setup = ShotControls(
+            content: FilmSetupView(
+                session: session, operation: session.gpu.trainingOperation, route: .fl2va,
+                transport: FilmAccountFixture()
+            ).environment(\.openURL, OpenURLAction { url in
+                opened.append(url)
+                return .handled
+            })
+        )
+        defer { setup.close() }
+        try await setup.press("Hugging Face · Training account")
+        try await setup.requireText("Sign in with Hugging Face")
+        try await setup.press("Hugging Face · Unlock the training model")
+        try await setup.press("Open FLUX.1-dev on Hugging Face")
         let fluxURL = try #require(URL(string: "https://huggingface.co/black-forest-labs/FLUX.1-dev"))
         #expect(opened == [fluxURL])
-
-        // Even after signing in to Hugging Face, the model page link remains visible before renting.
         session.gpu.hubToken = "hf_signed_in_no_gate"
-        try await pods.requireText("Open FLUX.1-dev on Hugging Face")
-
-        let training = ShotControls(
-            content: GPUJourneyView(session: session, step: .training),
-            size: CGSize(width: 960, height: 960)
-        )
-        defer { training.close() }
-        try await training.requireText("Open FLUX.1-dev on Hugging Face")
-        try await training.requireText("Sign in with Hugging Face")
+        try await setup.requireText("Open FLUX.1-dev on Hugging Face")
     }
 
     // MARK: - Pod rendering

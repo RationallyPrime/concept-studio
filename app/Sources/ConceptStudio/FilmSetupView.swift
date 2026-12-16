@@ -29,13 +29,19 @@ struct FilmSetupView: View {
     @State private var revision = 0
     @State private var failure: String?
     @State private var imageProvider = "openai"
+    @State private var training = FilmSetup()
+
+    private var forTraining: Bool {
+        if case .training = operation { return true }
+        return false
+    }
 
     var body: some View {
-        let setup = session.filmSetup(for: route)
+        let setup = forTraining ? training : session.filmSetup(for: route)
         let required = setup.requirements(for: operation)
         let remaining = setup.outstanding(for: operation)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Set up filmmaking").font(.title.bold())
+            Text(forTraining ? "Set up training" : "Set up filmmaking").font(.title.bold())
             Text("Connect your own accounts. You can leave here at any time and return to the same setup.")
                 .foregroundStyle(.secondary)
             ScrollView {
@@ -45,9 +51,18 @@ struct FilmSetupView: View {
                     if case .take = operation {
                         Text(Self.price).font(.callout).foregroundStyle(.secondary)
                     }
-                    Text("When you need them").font(.headline).padding(.top, 10)
-                    ForEach(FilmSetup.Requirement.allCases.filter { !required.contains($0) }, id: \.self) {
-                        row($0, setup: setup)
+                    if forTraining {
+                        Text("Checking accounts does not rent a GPU. Review your dataset and rental before starting.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        if !required.contains(.publishing) {
+                            Text("Optional for local training data").font(.headline)
+                            row(.publishing, setup: setup)
+                        }
+                    } else {
+                        Text("When you need them").font(.headline).padding(.top, 10)
+                        ForEach(FilmSetup.Requirement.allCases.filter { !required.contains($0) }, id: \.self) {
+                            row($0, setup: setup)
+                        }
                     }
                 }.padding(3)
             }
@@ -62,13 +77,25 @@ struct FilmSetupView: View {
             }
         }
         .frame(width: 600, height: 572).padding(24)
-        .task { await session.loadFilmConnections(operation, all: true) }
+        .task {
+            if forTraining { await session.loadHuggingFace() } else { await session.loadFilmConnections(
+                operation,
+                all: true
+            ) }
+        }
         .onDisappear {
+            guard !forTraining else { return }
             session.chatGPT.cancelSignIn()
             session.openRouter.cancel()
         }
         .task(id: revision) {
-            await session.filmAccounts.refresh(session, route: route, transport: transport, recheck: revision > 0)
+            if forTraining {
+                training = session.gpu.trainingAccountChecks
+                let checked = await session.gpu.checkTrainingAccounts(transport: transport)
+                if !Task.isCancelled { training = checked }
+            } else {
+                await session.filmAccounts.refresh(session, route: route, transport: transport, recheck: revision > 0)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             revision += 1
@@ -77,12 +104,16 @@ struct FilmSetupView: View {
         .chatGPTPlanNotice(session)
         .onChange(of: session.gpu.runpodKeyFingerprint) { revision += 1 }
         .onChange(of: session.providerCredentialRevision) { revision += 1 }
+        .onChange(of: session.huggingFace.status) { if forTraining { revision += 1 } }
+        .onChange(of: session.gpu.baseModel) { if forTraining { revision += 1 } }
+        .onChange(of: operation) { if forTraining { revision += 1 } }
         .onChange(of: session.promptKeyAccount) { session.filmAccounts.readLocalKeys(session) }
         .onChange(of: session.openRouter.isConnected) { session.filmAccounts.readLocalKeys(session) }
     }
 
     private var heading: String {
         switch operation {
+        case .training: "Before renting a training GPU"
         case .take: "For your serverless take"
         case .refPack: "For your RefPack"
         case .prompt: "For writing prompts"
@@ -100,6 +131,7 @@ struct FilmSetupView: View {
 
     private func row(_ item: FilmSetup.Requirement, setup: FilmSetup) -> some View {
         let state = setup.states[item] ?? .missing
+        let title = forTraining ? item.trainingTitle : item.title
         return VStack(alignment: .leading, spacing: 8) {
             Button {
                 expanded = expanded == item ? nil : item
@@ -108,13 +140,13 @@ struct FilmSetupView: View {
                 HStack {
                     Image(systemName: state == .met ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(state == .met ? Color.green : Color.secondary)
-                    Text(item.title).fontWeight(.medium)
+                    Text(title).fontWeight(.medium)
                     Spacer()
                     Text(state.label).foregroundStyle(.secondary)
                     Image(systemName: expanded == item ? "chevron.up" : "chevron.down")
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
-                .accessibilityLabel(item.title)
+                .accessibilityLabel(title)
                 .accessibilityValue(state.label)
             if case let .unknown(reason) = state {
                 Text(reason).font(.callout).foregroundStyle(.secondary)
@@ -128,7 +160,7 @@ struct FilmSetupView: View {
     @ViewBuilder private func controls(_ item: FilmSetup.Requirement) -> some View {
         switch item {
         case .runPod:
-            Text("RunPod supplies the GPU for takes and RefPacks. You pay RunPod directly. "
+            Text("You pay RunPod directly for GPU use. "
                 + "We may earn a referral fee at no extra cost to you.")
             HStack {
                 RunPodSignUpLink()
@@ -148,11 +180,23 @@ struct FilmSetupView: View {
                 Button("Connect RunPod first") { expanded = .runPod }
             }
         case .modelAccess:
-            Text("Use the same Hugging Face account that created the read token. "
-                + "Request access to the \(route.title) weights and return here to recheck.")
-            Link("Render model access", destination: route.modelPageURL)
+            if forTraining {
+                Text("Use the training account to request access. Choose Secure Cloud for gated weights.")
+                if let model = session.gpu.exactModelRow, let url = model.huggingFaceURL {
+                    Link("Open \(model.displayName) on Hugging Face", destination: url)
+                }
+            } else {
+                Text("Use the same Hugging Face account that created the read token. "
+                    + "Request access to the \(route.title) weights and return here to recheck.")
+                Link("Render model access", destination: route.modelPageURL)
+            }
         case .publishing:
-            Text("Only needed to publish local assets, including RefPacks for a serverless take.")
+            if forTraining {
+                Text("Secure Cloud uses this account for training downloads and publishing. "
+                    + "Community Cloud receives no token. The render worker’s read token stays separate.")
+            } else {
+                Text("Only needed to publish local assets, including RefPacks for a serverless take.")
+            }
             HuggingFaceAccountView(session: session)
         case .prompt:
             Text("Use your own words for a short take. Long takes need a model to write each beat.")
