@@ -17,14 +17,15 @@ enum LTXClip {
     }
 
     static func graph(
-        id: UUID, prompt: String, seed: Int, frames: Int, canvas: ShotCanvas, inputs: [TakeInput]
+        id: UUID, prompt: String, seed: Int, frames: Int, canvas: ShotCanvas, inputs: [TakeInput],
+        draft singleStage: Bool = false
     ) throws -> JSONObject {
         let nodes = try template()
         var draft = H3CockpitGraph.Draft(nodes)
         let first = inputs.contains { $0.role == H3CockpitGraph.Branch.startFrame.rawValue }
         let last = inputs.contains { $0.role == H3CockpitGraph.Branch.endFrame.rawValue }
         guard !last || first else { throw StudioError.message(lastNeedsFirst) }
-        let divisor = last ? 1 : 2
+        let divisor = (last || singleStage) ? 1 : 2
         guard ShotRenderModel.ltx25.isValid(frames), frames <= ShotRenderModel.ltx25.maxFrames,
               [canvas.width, canvas.height].allSatisfy({ $0 > 0 && $0.isMultiple(of: 32 * divisor) }) else {
             throw StudioError.message("Choose a valid size and duration for the LTX-2.5 Clip.")
@@ -47,6 +48,12 @@ enum LTXClip {
             draft.connect("sample", "sampler", from: "keySampler")
             draft.connect("split", "av_latent", from: "sample", output: 1)
             draft.connect("decodeVideo", "samples", from: "crop", output: 2)
+            draft.connect("decodeAudio", "samples", from: "split", output: 1)
+        } else if singleStage {
+            if first {
+                draft.connect("av", "video_latent", from: "firstInPlace")
+            }
+            draft.connect("decodeVideo", "samples", from: "split", output: 0)
             draft.connect("decodeAudio", "samples", from: "split", output: 1)
         } else if first {
             draft.connect("av", "video_latent", from: "firstInPlace")
@@ -98,16 +105,19 @@ extension ShotPlan {
         guard problems.isEmpty else {
             throw StudioError.message(problems.joined(separator: "\n"))
         }
+        let singleStage = ltxDraftOnly == true && source(for: .last) == .none
         let graph = try LTXClip.graph(
             id: id, prompt: reviewed, seed: seed, frames: shot.frameCount,
-            canvas: ShotFrame(shot: shot, plan: self).resolution(), inputs: inputs
+            canvas: ShotFrame(shot: shot, plan: self).resolution(), inputs: inputs, draft: singleStage
         )
-        return TakeRequest(
+        var request = TakeRequest(
             recipeID: .clip, seed: seed, expectedFrameCount: shot.frameCount, graph: graph, renderModel: .ltx25,
             branches: renderBranches.intersection([.startFrame, .endFrame]), routes: routes,
             beats: [.init(text: reviewed, frameCount: shot.frameCount)], reviewedPrompt: reviewed,
             requestedSeconds: duration(for: shot), automaticVRAMProfile: false
         )
+        if singleStage { request.ltxSingleStageDraft = true }
+        return request
     }
 }
 

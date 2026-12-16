@@ -367,7 +367,7 @@ The **F** numbers identify the proposed changes. **KRA** numbers are the corresp
 | F57 | KRA-1599 | Show actual H3 speed preset fit alongside cast adapter warnings | H03, H15 | — |
 | F43 | KRA-1586 | Keep acceleration off the H3 refinement pass independently | H15 | — |
 | F15 | KRA-1557 | Offer the LTX fidelity decoder on an approved clip | L02 | — |
-| F26 | KRA-1569 | Render a cheap draft and promote it through pixel 2x | L17 | — |
+| F26 | KRA-1569 | Render a cheap draft and promote it through pixel 2x — single-stage LTX draft (`ltxDraftOnly`, no reachable second sampler or upscaler) in [LTXClip.swift](app/Sources/ConceptStudio/Production/LTXClip.swift) plus managed 2× Pixel Spatial Upscaler contract in [LTXPixelUpscale.swift](app/Sources/ConceptStudio/Production/LTXPixelUpscale.swift) and [ltx-pixel-upscale.json](app/Sources/ConceptStudio/Resources/Cockpit/ltx-pixel-upscale.json) (pins decoded draft SHA-256, 2× reference downscale, original audio reuse, pre-promotion cost quote, distinct child take, and L17 ladder cost tally). Promotion queueing stays gated behind `LTXPixelPromotion.screenedWorkerImage` with no unscreened UI controls exposed and the existing serverless recipe unchanged. Offline checks in [LTXDraftAndPixelUpscaleTests.swift](app/Tests/ConceptStudioTests/LTXDraftAndPixelUpscaleTests.swift) pass; live L17 cost-per-accepted-take and visual screening remain owed. | L17 | — |
 | F27 | KRA-1570 | Finish a decoded take with tiled detail refinement | L18 | — |
 | F47 | KRA-1590 | Review actual production costs across drafts, repairs and final takes | X08 | — |
 

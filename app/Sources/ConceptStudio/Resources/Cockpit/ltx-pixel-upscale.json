@@ -1,0 +1,196 @@
+{
+  "movie": {
+    "class_type": "CreateVideo",
+    "inputs": {
+      "fps": 24,
+      "bit_depth": 8,
+      "color_space": "sRGB",
+      "images": ["decodeVideo", 0],
+      "audio": ["sourceFrames", 1]
+    }
+  },
+  "sampler": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+      "sampler_name": "euler_ancestral"
+    }
+  },
+  "split": {
+    "class_type": "LTXVSeparateAVLatent",
+    "inputs": {
+      "av_latent": ["sample", 0]
+    }
+  },
+  "decodeVideo": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": {
+      "tile_size": 512,
+      "overlap": 64,
+      "temporal_size": 64,
+      "temporal_overlap": 16,
+      "samples": ["baseTrim", 2],
+      "vae": ["videoVAE", 0]
+    }
+  },
+  "sample": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": ["noise", 0],
+      "guider": ["baseCFG", 0],
+      "sampler": ["sampler", 0],
+      "sigmas": ["sigmas", 0],
+      "latent_image": ["av", 0]
+    }
+  },
+  "sigmas": {
+    "class_type": "ManualSigmas",
+    "inputs": {
+      "sigmas": "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
+    }
+  },
+  "noise": {
+    "class_type": "RandomNoise",
+    "inputs": {
+      "noise_seed": 42
+    }
+  },
+  "conditioning": {
+    "class_type": "LTXVConditioning",
+    "inputs": {
+      "frame_rate": 24,
+      "positive": ["prompt", 0],
+      "negative": ["negative", 0]
+    }
+  },
+  "av": {
+    "class_type": "LTXVConcatAVLatent",
+    "inputs": {
+      "video_latent": ["baseReference", 2],
+      "audio_latent": ["audio", 0]
+    }
+  },
+  "prompt": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "",
+      "clip": ["encoder", 0]
+    }
+  },
+  "negative": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "pc game, console game, video game, cartoon, childish, ugly",
+      "clip": ["encoder", 0]
+    }
+  },
+  "video": {
+    "class_type": "EmptyLTXVLatentVideo",
+    "inputs": {
+      "width": 0,
+      "height": 0,
+      "length": 0,
+      "batch_size": 1
+    }
+  },
+  "audio": {
+    "class_type": "LTXVEmptyLatentAudio",
+    "inputs": {
+      "frames_number": 0,
+      "frame_rate": 24,
+      "batch_size": 1,
+      "audio_vae": ["audioVAE", 0]
+    }
+  },
+  "model": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "videoVAE": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "ltx-2.5-video-vae-bf16.safetensors"
+    }
+  },
+  "audioVAE": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "ltx-2.5-audio-vae-bf16.safetensors"
+    }
+  },
+  "encoder": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+      "type": "ltxv",
+      "device": "default"
+    }
+  },
+  "71": {
+    "class_type": "SaveVideo",
+    "inputs": {
+      "video": ["movie", 0],
+      "filename_prefix": "",
+      "format": "mp4",
+      "format.codec": "auto"
+    }
+  },
+  "ic": {
+    "class_type": "LTXICLoRALoaderModelOnly",
+    "inputs": {
+      "model": ["model", 0],
+      "lora_name": "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors",
+      "strength_model": 1.0
+    }
+  },
+  "source": {
+    "class_type": "LoadVideo",
+    "inputs": {
+      "file": ""
+    }
+  },
+  "sourceFrames": {
+    "class_type": "GetVideoComponents",
+    "inputs": {
+      "video": ["source", 0]
+    }
+  },
+  "baseReference": {
+    "class_type": "LTXAddVideoICLoRAGuide",
+    "inputs": {
+      "positive": ["conditioning", 0],
+      "negative": ["conditioning", 1],
+      "latent": ["video", 0],
+      "vae": ["videoVAE", 0],
+      "image": ["sourceFrames", 0],
+      "frame_idx": 0,
+      "strength": 1.0,
+      "latent_downscale_factor": 2.0,
+      "crop": "disabled",
+      "use_tiled_encode": false,
+      "tile_size": 256,
+      "tile_overlap": 64,
+      "use_streaming": false,
+      "tile_frames": 97
+    }
+  },
+  "baseCFG": {
+    "class_type": "CFGGuider",
+    "inputs": {
+      "model": ["ic", 0],
+      "positive": ["baseReference", 0],
+      "negative": ["baseReference", 1],
+      "cfg": 1.0
+    }
+  },
+  "baseTrim": {
+    "class_type": "LTXVCropGuides",
+    "inputs": {
+      "positive": ["baseReference", 0],
+      "negative": ["baseReference", 1],
+      "latent": ["split", 0]
+    }
+  }
+}

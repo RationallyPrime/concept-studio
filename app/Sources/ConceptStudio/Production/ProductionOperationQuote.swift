@@ -47,6 +47,7 @@ extension ProductionOperationQuote {
 
 extension TakeRecord {
     var operationTitle: String? {
+        if let pixelPromotion { return pixelPromotion.title }
         if isRefinement { return "Upscale and refine the original H3 latent" }
         return repair?.title ?? finish?.title ?? reveal.map { "Reveal at frame \($0.selected)" }
     }
@@ -63,6 +64,7 @@ extension TakeRecord {
     func accepts(_ media: TakeMedia) -> Bool {
         if let repair { return repair.accepts(media) }
         if let finish { return finish.accepts(media) }
+        if let pixelPromotion { return pixelPromotion.accepts(media) }
         if request.renderModel == .ltx25 {
             guard let canvas = ShotFrame.resolution(for: request) else { return false }
             return media.audioTracks == 1 && media.width == canvas.width && media.height == canvas.height
