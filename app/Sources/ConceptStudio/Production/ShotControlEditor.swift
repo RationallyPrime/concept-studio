@@ -47,8 +47,9 @@ struct ShotControlEditor: View {
             Text(label).font(.callout.weight(.semibold))
             Picker(label, selection: string) {
                 let current = string.wrappedValue
-                let options = field.options ?? []
-                if !options.contains(current) { Text(current).tag(current) }
+                let sage = field.address == H3CockpitGraph.sageMode
+                let options = sage ? H3CockpitGraph.stockSageModes : field.options ?? []
+                if !options.contains(current) { Text(current).tag(current).disabled(sage) }
                 ForEach(options, id: \.self) { Text(field.optionTitle($0)).tag($0) }
             }.labelsHidden()
         default:

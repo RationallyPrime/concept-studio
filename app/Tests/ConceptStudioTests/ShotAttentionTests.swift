@@ -7,6 +7,44 @@ import Testing
 
 @MainActor
 struct ShotAttentionTests {
+    @Test func savedSageTwoCannotStartManagedWorkWhileExternalServersKeepTheirOwnOptions() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Room")
+        let shot = scene.shots[0]
+        var plan = ShotPlan(writtenShot: "The door opens.")
+        plan.branches.insert(.sageAttention)
+        plan.controls["215:205.sage_attention"] = .string("auto")
+        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        let saved = try project.plan(sceneID: scene.id, shot: shot)
+        await #expect(throws: StudioError.self) {
+            try await project.freezeTake(
+                scene: scene, shot: shot, plan: saved, catalog: .bundled(),
+                adapterFolder: { _ in throw CancellationError() }
+            )
+        }
+        let graph = try ShotPlan.graph()
+        let field = try #require(ShotPlan.catalog?.fields.first { $0.address == H3CockpitGraph.sageMode })
+        let options = try #require(field.options)
+        #expect(options.contains("auto"))
+        for option in options {
+            let nodes = try graph.prompt(
+                for: graph.defaults, stage: .generateOnly, branches: [.sageAttention],
+                overrides: [H3CockpitGraph.sageMode: .string(option)]
+            )
+            if ["disabled", "sageattn3", "sageattn3_per_block_mean"].contains(option) {
+                try H3CockpitGraph.checkStockSampling(in: nodes)
+            } else {
+                #expect(throws: StudioError.self) { try H3CockpitGraph.checkStockSampling(in: nodes) }
+            }
+        }
+        plan.branches.remove(.sageAttention)
+        _ = try await project.freezeTake(
+            scene: scene, shot: shot, plan: plan, catalog: .bundled(), adapterFolder: { _ in throw CancellationError() }
+        )
+    }
+
     @Test func attentionSelectionSurvivesReopenAndReachesTheGenerationGraph() async throws {
         let scene = PrevisScene.make(id: "scene", name: "Door", takeID: "take", shotID: "shot", cameraMarkID: "mark")
         var shot = try #require(scene.shots.first)
