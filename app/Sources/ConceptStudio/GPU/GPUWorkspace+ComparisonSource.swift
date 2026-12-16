@@ -43,7 +43,8 @@ extension GPUWorkspace {
     }
 
     func portableComparisonSource(
-        _ run: TrainingRun, checkpoint: RunFile, agent: any PodAgent, uploadID: String
+        _ run: TrainingRun, checkpoint: RunFile, agent: any PodAgent, uploadID: String,
+        allowPublishedFallback: Bool = true
     ) async throws -> JSONObject? {
         if currentVolumeID == run.volumeID, checkpoint.path != "published.safetensors",
            let files = try? await agent.runFiles(runID: run.runID),
@@ -78,17 +79,25 @@ extension GPUWorkspace {
             } else if let row = run.modelRow(in: modelTable),
                       row.hooks.generator == .aitoolkitArchImage || row.hooks.generator == .minimaxH3 {
                 // Older saved copies may lack the effective native recipe, which publication retains as config.yaml.
-                if let repo = publishedComparisonRepo(run) { return ["config": .object(config), "repo": .string(repo)] }
+                if allowPublishedFallback, let repo = publishedComparisonRepo(run) {
+                    return ["config": .object(config), "repo": .string(repo)]
+                }
                 throw StudioError.message("This saved LoRA needs its native-config.json recipe. "
-                    + "Retrieve the run again from its original storage or use its published repository.")
+                    + (allowPublishedFallback
+                        ? "Retrieve the run again from its original storage or use its published repository."
+                        : "Keep the checkpoint on the warm training pod or retrieve its native-config.json first."))
             }
             return ["config": .object(config), "upload": .string(uploadID)]
         }
-        if let repo = publishedComparisonRepo(run) { return ["config": .object(config), "repo": .string(repo)] }
-        throw StudioError
-            .message(
-                "The selected checkpoint is unavailable. Use a LoRA saved on this Mac or published to Hugging Face."
-            )
+        if allowPublishedFallback, let repo = publishedComparisonRepo(run) {
+            return ["config": .object(config), "repo": .string(repo)]
+        }
+        throw StudioError.message(
+            allowPublishedFallback
+                ? "The selected checkpoint is unavailable. Use a LoRA saved on this Mac or published to Hugging Face."
+                : "The selected checkpoint is no longer on this warm training pod or saved locally on this Mac. "
+                + "Keep a checkpoint while it is still listed on the sample sheet."
+        )
     }
 
     private func localComparisonFolder(_ run: TrainingRun) -> URL? {

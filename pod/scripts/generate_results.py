@@ -543,6 +543,10 @@ def arch_generate(
     # The trainer sets the model's dtype to the train dtype before building it. ModelConfig's own
     # default is float16, which loads Krea 2's VAE in half while its latents arrive in bf16.
     model_values = {**process["model"], "dtype": dtype}
+    # Frozen training adapters (e.g. Ostris's H3 Image training adapter) stay out of inference on
+    # both sides, matching h3_generate; never leak them into base or LoRA comparison arms.
+    for key in ("assistant_lora_path", "inference_lora_path", "lora_path"):
+        model_values.pop(key, None)
     model_kwargs = dict(model_values.get("model_kwargs") or {})
     sample_model = model_kwargs.pop("sample_model", None)
     model_values["model_kwargs"] = model_kwargs

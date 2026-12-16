@@ -28,6 +28,10 @@ extension StudioSession {
             try await recoverStills(job, in: ProductionProject.open(at: origin))
             return
         }
+        if case .fittingExamPair = job.request {
+            try await recoverFittingExamPair(job, in: origin)
+            return
+        }
         if let request = job.request, let sceneID = request.productionScene {
             let project = try ProductionProject.open(at: origin)
             var take = try request.productionAttempt(job.id, in: project)
