@@ -54,21 +54,35 @@ public extension ShotPromptCompiler {
                 problems.append(problem)
             }
         }
-        // Only a summary the director kept in the prompt can disagree. Otherwise it is written from the same choice.
+        // Only a summary the director kept in the prompt can disagree here. The writer's own is checked as it arrives.
         guard !chosen.isEmpty, let summary = prompt.sections.first(where: { $0.key == "summary" })?.text
         else { return problems }
+        let clips = (references?.groups ?? []).filter { chosen[$0.slug] != nil }.flatMap { $0.videos ?? [] }
+        return problems + clipSummaryProblems(summary, clips: clips)
+    }
+
+    /// Whether a summary names the task and the clip the shot chose. It is never rewritten.
+    static func clipSummaryProblems(_ summary: String, clips: [ShotVideoReference]) -> [String] {
         let types = summary.prefixMatch(of: /\s*\[([^\]]+)\]/)?.output.1
             .split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? []
-        for use in [ShotVideoReference.Use.edit, .continuation]
-            where types.contains(use.rawValue) != chosen.values.contains(use) {
-            problems.append(
-                types.contains(use.rawValue)
-                    ? "The prompt's summary asks for \(use.rawValue), but no clip in this shot is set to that."
-                    : "A clip in this shot is set to \(use.rawValue), but the prompt's summary does not say so. "
-                    + "Begin the summary with [\(use.rawValue)] or remove it."
-            )
+        return [ShotVideoReference.Use.edit, .continuation].flatMap { use -> [String] in
+            let labels = clips.filter { $0.use == use }.map(\.label)
+            guard !labels.isEmpty else {
+                return types.contains(use.rawValue)
+                    ? ["The prompt's summary asks for \(use.rawValue), but no clip in this shot is set to that."] : []
+            }
+            var problems: [String] = []
+            if !types.contains(use.rawValue) {
+                problems.append(
+                    "A clip in this shot is set to \(use.rawValue), but the prompt's summary does not say so. "
+                        + "Begin the summary with [\(use.rawValue)] or remove it."
+                )
+            }
+            for label in labels where !summary.contains(label) {
+                problems.append("The prompt's summary does not name \(label), the clip set to \(use.rawValue).")
+            }
+            return problems
         }
-        return problems
     }
 
     /// H3 gets a clip from its start. The ending can be lost when the pack is built or when the take is shorter.

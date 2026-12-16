@@ -77,14 +77,29 @@ import Testing
         )
     }
 
+    private func take(_ f: Fixture, _ plan: ShotPlan, model: ShotPromptModelStub?) async throws -> TakeRecord {
+        var writer: ShotPromptWriter.Write?
+        if let model {
+            writer = { input in try await ShotPromptWriter.write(
+                input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
+            ) }
+        }
+        return try await f.project.freezeTake(
+            scene: f.scene, shot: f.scene.shots[0], plan: plan, catalog: .bundled(), writePrompts: writer,
+            adapterFolder: { _ in throw CancellationError() }
+        )
+    }
+
+    private func written(_ type: String, naming label: String = "<Video 1>") -> [String: String] {
+        [
+            "subject_definitions": "The model's definitions of \(label).",
+            "summary": "[\(type)] The model's summary of \(label).", "retention_analysis": "The model's retention.",
+        ]
+    }
+
     /// The same clip in three shots. Only the shot's choice differs, and the asset keeps its description.
-    @Test(arguments: [
-        (nil, "[reference generation] One continuous shot"),
-        (ShotVideoReference.Use.movement, "[reference generation] One continuous shot"),
-        (.edit, "[video editing + reference generation] The target video is an edited version of <Video 1>."),
-        (.continuation, "[video continuation + reference generation] The target video continues from the end of"),
-    ])
-    func eachUseReachesTheWriterAndTheSections(use: ShotVideoReference.Use?, summary: String) async throws {
+    @Test(arguments: [nil, ShotVideoReference.Use.movement, .edit, .continuation])
+    func eachUseReachesTheWriter(use: ShotVideoReference.Use?) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let packed = use == .continuation ? 124 : 107
@@ -92,15 +107,12 @@ import Testing
         let saved = try JSONDecoder().decode(ShotPlan.self, from: JSONEncoder().encode(f.plan(use)))
         #expect(saved.routes.last?.videoUse == use)
         #expect(f.issues(saved).isEmpty)
-        let model = ShotPromptModelStub(["integrated_multimodal_description: She crosses as in <Video 1>."])
-        let take = try await f.project.freezeTake(
-            scene: f.scene, shot: f.scene.shots[0], plan: saved, catalog: .bundled(),
-            writePrompts: { input in try await ShotPromptWriter.write(
-                input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
-            ) },
-            adapterFolder: { _ in throw CancellationError() }
+        let isSource = use == .edit || use == .continuation
+        let sections = use.map { written($0.rawValue) }
+        let model = ShotPromptModelStub(
+            ["integrated_multimodal_description: She crosses as in <Video 1>."], sections: isSource ? sections : nil
         )
-
+        let take = try await take(f, saved, model: model)
         let line = try #require(await model.scene?.split(separator: "\n").first { $0.hasPrefix("Clip use (JSON): ") })
         let clips = try JSONDecoder().decode(
             [ShotVideoReference].self, from: Data(line.dropFirst("Clip use (JSON): ".count).utf8)
@@ -113,11 +125,15 @@ import Testing
         #expect(sent.summary.contains(packed == 107 ? "Only 107 of them are sent." : "held for 3 more") && sent.summary
             .contains("<Audio 1>"))
 
-        let sections = try #require(take.request.controls["35.reference_sections"]?.stringValue)
-        #expect(sections.contains("summary: " + summary))
-        #expect(sections.contains(f.clip.description))
-        #expect(!sections.localizedCaseInsensitiveContains("audio reuse"))
-        #expect(sections.contains("follow the referenced movement") == (sent.use == .movement))
+        let message = try #require(await model.scene)
+        #expect(message.contains("Reference sections to write:") == isSource)
+        // The writer binds the labels itself, so it needs each asset's own description.
+        #expect(message.contains(f.clip.description) == isSource)
+        if isSource {
+            #expect(take.request.referenceSections == sections)
+        } else {
+            #expect(take.request.referenceSections["subject_definitions"]?.contains(f.clip.description) == true)
+        }
         #expect(f.project.assets.first { $0.slug == f.clip.slug } == f.clip)
     }
 
@@ -186,5 +202,37 @@ import Testing
         #expect(f.issues(f.plan(.movement, text: text("video editing")))
             .contains { $0.contains("no clip in this shot") })
         #expect(f.issues(f.plan(nil, text: text("video editing"))).isEmpty)
+    }
+
+    /// The app has no wording of its own for an edit or a continuation.
+    @Test func withoutAWriterOrTheDirectorsSectionsNothingIsFrozen() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try fixture(at: root)
+        let action = ["integrated_multimodal_description: She crosses."]
+        for model in [
+            nil, ShotPromptModelStub(nil), ShotPromptModelStub(action),
+            ShotPromptModelStub(action, sections: written("reference generation")),
+            ShotPromptModelStub(action, sections: written("video editing", naming: "<Video 2>")),
+        ] {
+            await #expect { try await take(f, f.plan(.edit), model: model) } throws: {
+                $0.localizedDescription.contains("needs the prompt model")
+            }
+        }
+        #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.scene.shots[0].id).isEmpty)
+    }
+
+    /// Two usable clips. The edit is on the second, so a summary about the first is about the wrong one.
+    @Test func aSummaryAboutTheOtherClipStopsTheTake() {
+        let clips = [
+            ShotVideoReference(label: "<Video 1>"), ShotVideoReference(label: "<Video 2>", use: .edit),
+        ]
+        func problems(_ summary: String) -> [String] {
+            ShotPromptCompiler.clipSummaryProblems(summary, clips: clips)
+        }
+        let types = "[video editing + reference generation]"
+        #expect(problems("\(types) An edited version of <Video 1>.")
+            == ["The prompt's summary does not name <Video 2>, the clip set to video editing."])
+        #expect(problems("\(types) An edited version of <Video 2>, moving like <Video 1>.").isEmpty)
     }
 }

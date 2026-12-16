@@ -4,11 +4,29 @@ import PrevisCore
 import ShotsMedia
 
 enum ShotPromptWriter {
-    typealias Write = @MainActor (Input) async throws -> [String]
+    typealias Write = @MainActor (Input) async throws -> Written
+
+    struct Written: Sendable, Equatable, ExpressibleByArrayLiteral {
+        var prompts: [String]
+        /// The reference sections the input asked for, by key.
+        var sections: [String: String] = [:]
+
+        init(prompts: [String], sections: [String: String] = [:]) {
+            self.prompts = prompts
+            self.sections = sections
+        }
+
+        init(arrayLiteral prompts: String...) {
+            self.prompts = prompts
+        }
+    }
 
     static let timeout: Duration = .seconds(60)
     static let longTakeFailure = "Long takes need the prompt model. "
         + "Choose a working model under Prompt model in Settings."
+
+    static let clipFailure = "Editing or continuing a clip needs the prompt model to say how. In Settings, choose a "
+        + "working Prompt model and turn on Rewrite short shot prompts, or write all six H3 sections yourself."
 
     enum Continuity: String, Sendable, Equatable {
         case clip
@@ -35,6 +53,8 @@ enum ShotPromptWriter {
         var referenceGlossary: [String] = []
         var references: [Reference] = []
         var facts: PromptFacts?
+        /// Reference sections to write, because the shot edits or continues a clip and the director left them out.
+        var sections: [String] = []
 
         var hasReferences: Bool {
             !references.isEmpty || !referenceGlossary.isEmpty
@@ -80,6 +100,9 @@ enum ShotPromptWriter {
             } else if !referenceGlossary.isEmpty {
                 lines.append("RefPack labels:")
                 lines += referenceGlossary
+            }
+            if !sections.isEmpty {
+                lines.append("Reference sections to write: \(sections.joined(separator: ", "))")
             }
             if let facts, let json = Self.encoded(facts, pretty: true) {
                 lines.append("Shot facts (JSON):\n\(json)")
@@ -155,7 +178,7 @@ enum ShotPromptWriter {
         waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
             try await Task.sleep(until: deadline, clock: .continuous)
         }
-    ) async throws -> [String] {
+    ) async throws -> Written {
         try await runWithDeadline(using: endpoint, waitForDeadline: waitForDeadline) { resolved in
             try await generate(input, endpoint: resolved)
         }
@@ -247,10 +270,12 @@ enum ShotPromptWriter {
         return skill + "\n\n" + task
     }
 
-    private static func generate(_ input: Input, endpoint: ResolvedEndpoint) async throws -> [String] {
+    private static func generate(_ input: Input, endpoint: ResolvedEndpoint) async throws -> Written {
         try Task.checkCancellation()
         let stage = StructuredStage<Reply>(
-            name: "Shot prompt", endpoint: endpoint, schemaName: "ShotPrompts", schema: Reply.schema, retries: 0
+            name: "Shot prompt", endpoint: endpoint, schemaName: "ShotPrompts",
+            schema: Reply.schema(sections: input.sections),
+            retries: input.sections.isEmpty ? 0 : 1
         )
         let count = input.beatFrames.count
         let promptInstructions = try instructions(for: input)
@@ -278,27 +303,60 @@ enum ShotPromptWriter {
             } else if (reply.prompts + [reply.opening]).contains(where: { audioField(in: $0) != nil }) {
                 return ["Return action beats with shared audio left to the take."]
             }
-            return []
+            return sectionProblems(reply.sections ?? [:], input: input)
         }
         let prompts = reply.output.prompts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard count > 1 else { return prompts }
+        let sections = (reply.output.sections ?? [:]).mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard count > 1 else { return Written(prompts: prompts, sections: sections) }
         // Every window opens with the same tokens because the opening is written once and pasted, not repeated.
         let opening = reply.output.opening.trimmingCharacters(in: .whitespacesAndNewlines)
-        return prompts.map { opening + " " + $0 }
+        return Written(prompts: prompts.map { opening + " " + $0 }, sections: sections)
+    }
+
+    private static func sectionProblems(_ sections: [String: String], input: Input) -> [String] {
+        let texts = input.sections.map { ($0, sections[$0] ?? "") }
+        var problems = texts.compactMap { key, text -> String? in
+            if text.isBlank { return "\(key) is empty." }
+            return text.hasPrefix("\(key):") ? "Write \(key) without repeating its key." : nil
+        }
+        let combined = texts.map(\.1).joined(separator: "\n")
+        let known = Set(input.references.flatMap(\.tags))
+        for tag in ShotPromptCompiler.nativeTags(in: combined) where !known.contains(tag) {
+            problems.append("Do not use \(tag); it is not in this shot's RefPack labels.")
+        }
+        for alias in ShotPromptCompiler.aliasTags(in: combined) {
+            problems.append("Replace \(alias) with its native label.")
+        }
+        if input.sections.contains("summary") {
+            problems += ShotPromptCompiler.clipSummaryProblems(
+                sections["summary"] ?? "", clips: input.references.flatMap { $0.videos ?? [] }
+            )
+        }
+        return problems
     }
 
     private struct Reply: Decodable {
         let opening: String
         let prompts: [String]
+        let sections: [String: String]?
 
-        static let schema: JSONValue = .object([
-            "type": .string("object"),
-            "properties": .object([
+        static func schema(sections: [String]) -> JSONValue {
+            var properties: JSONObject = [
                 "opening": .object(["type": .string("string")]),
                 "prompts": .object(["type": .string("array"), "items": .object(["type": .string("string")])]),
-            ]),
-            "required": .array([.string("opening"), .string("prompts")]),
-            "additionalProperties": .bool(false),
-        ])
+            ]
+            if !sections.isEmpty {
+                properties["sections"] = .object([
+                    "type": .string("object"),
+                    "properties": .object(JSONObject(sections.map { ($0, .object(["type": .string("string")])) })),
+                    "required": .array(sections.map(JSONValue.string)),
+                    "additionalProperties": .bool(false),
+                ])
+            }
+            return .object([
+                "type": .string("object"), "properties": .object(properties),
+                "required": .array(properties.keys.map(JSONValue.string)), "additionalProperties": .bool(false),
+            ])
+        }
     }
 }

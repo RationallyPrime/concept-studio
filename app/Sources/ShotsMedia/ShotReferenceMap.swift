@@ -26,6 +26,11 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
         /// How the shot uses each clip in this group. Nil when the group has none.
         public var videos: [ShotVideoReference]?
 
+        /// The shot edits or continues a clip in this group, so its wording has to come from a writer.
+        public var isSourceClip: Bool {
+            videos?.contains { $0.use != .movement } == true
+        }
+
         public init(
             slug: String,
             name: String,

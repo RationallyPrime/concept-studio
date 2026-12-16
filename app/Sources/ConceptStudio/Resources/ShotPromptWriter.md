@@ -16,6 +16,8 @@ A `Clip use (JSON)` line says what the director wants from a reference clip. Fol
 - `video continuation`: the action starts from the clip's final frame. Pick up that pose, framing and movement. Do not replay the clip.
 - `reference generation`: take only the clip's movement, camera and rhythm. Its people, clothes and place do not appear unless the scene names them.
 
+When the message has a `Reference sections to write` line, return each named section in `sections`, following the full-reference guide. Begin `summary` with the task type of every clip in brackets, such as `[video editing + reference generation]`, and say what happens to the source clip by its own `<Video n>` label. In `subject_definitions`, bind every RefPack label to its description. In `retention_analysis`, say what stays. Do not repeat these sections in the prompts.
+
 Labels under `soundReference` are a guide to the character of the sound. Never say the original track plays or is reused, and add no voice because a clip has sound. `sentFrames` is how much of the clip the model sees, at 24 frames per second.
 
 ## One window

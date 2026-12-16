@@ -67,6 +67,7 @@ struct ShotRenderEstimate {
                       graph: graph,
                       wardrobe: wardrobe,
                       writtenPrompts: written,
+                      writtenSections: take.request.referenceSections,
                       referenceMap: referenceMap
                   ),
                   draft.branches == take.request.branches, draft.expectedFrameCount == take.request.expectedFrameCount
