@@ -28,6 +28,10 @@ jobs:
     if: needs.changes.outputs.swift == 'true'
     runs-on: macos-26
     timeout-minutes: 25
+    env:
+      UI_CASES: >-
+        earlyPlayWaitsForBothReelsUnlessScrubbed|SceneEditLayoutTests|ExternalProjectOpenTests|RunPodSignUpLinkTests
+      MEDIA_CASES: 'ShotsMediaTests[.]'
     defaults:
       run:
         working-directory: app
@@ -47,12 +51,14 @@ jobs:
       # Tests are built here, outside the watchdog: compiling them takes two to five minutes on this runner, and
       # the watchdog's five minutes are for a hung test run, not a slow compile.
       - run: swift build --build-tests
-      # AVFoundation expires a held movie request while other suites occupy the main actor.
-      # Run both playback cases once in their own process, with the same watchdog.
-      - name: Early Play with a suspended reel
-        run: ../.github/scripts/swift-test-watchdog.sh --skip-build --filter earlyPlayWaitsForBothReelsUnlessScrubbed
+      # Keep real-time playback and window transitions off the main actor used by the plate exports.
+      # Use the same patterns for inclusion and exclusion so every test still runs exactly once.
+      - name: Playback and window transitions
+        run: ../.github/scripts/swift-test-watchdog.sh --skip-build --no-parallel --filter "$UI_CASES"
+      - name: Media rendering and export
+        run: ../.github/scripts/swift-test-watchdog.sh --skip-build --filter "$MEDIA_CASES"
       - name: Remaining app tests
-        run: ../.github/scripts/swift-test-watchdog.sh --skip-build --skip earlyPlayWaitsForBothReelsUnlessScrubbed
+        run: ../.github/scripts/swift-test-watchdog.sh --skip-build --skip "$UI_CASES|$MEDIA_CASES"
       # The build above fetched Sparkle's tools; the release script signs a fixture with a throwaway key,
       # and the symbolication check verifies OTLP crash stacks resolve against a real dSYM.
       - run: python3 -m unittest discover -s ../scripts/tests -p 'test_*.py' -v
