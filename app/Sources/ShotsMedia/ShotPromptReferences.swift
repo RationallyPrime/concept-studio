@@ -185,11 +185,13 @@ enum ReferencePromptTemplate {
         return ShotPromptCompiler.assembleReference(facts, sections: run.output.texts, writtenBy: endpoint.requested)
     }
 
-    static func sharedSections(for references: [PromptFacts.Reference], setting: String = "") -> [String] {
+    static func sharedSections(
+        for references: [PromptFacts.Reference], setting: String = "", cuts: Bool = false
+    ) -> [String] {
         guard !references.isEmpty else { return [] }
         return [
             "subject_definitions: \(subjectDefinitions(references))",
-            "summary: \(summary(for: references, setting: setting))",
+            "summary: \(summary(for: references, setting: setting, cuts: cuts))",
             "retention_analysis: \(retentionAnalysis(references))",
         ]
     }
@@ -274,14 +276,17 @@ enum ReferencePromptTemplate {
         return lines.isEmpty ? "Preserve the explicitly referenced visual content." : lines.joined(separator: "\n")
     }
 
-    private static func summary(for references: [PromptFacts.Reference], setting: String) -> String {
+    private static func summary(
+        for references: [PromptFacts.Reference], setting: String, cuts: Bool
+    ) -> String {
         if let line = sentence(setting) { return line }
         let subjects = references.compactMap(\.subjectTag)
         let locations = references.filter { $0.role == .location }.flatMap(\.tags)
         let cast = subjects.isEmpty ? "" : " of \(list(subjects))"
         let place = locations.isEmpty ? "" : " in the location shown in \(joinTags(locations))"
         let fallback = cast.isEmpty && place.isEmpty ? " matching the attached references" : ""
-        return "[reference generation] One continuous shot\(cast)\(place)\(fallback)."
+        let form = cuts ? "A sequence of connected shots" : "One continuous shot"
+        return "[reference generation] \(form)\(cast)\(place)\(fallback)."
     }
 
     static func entitySubjectTags(in references: [PromptFacts.Reference]) -> [EntityID: String] {
@@ -329,7 +334,8 @@ public extension ShotPromptCompiler {
     /// from the shot's resolved RefPack map and each RefPack's stored text.
     static func sharedReferenceSections(
         for referenceMap: ShotReferenceMap,
-        setting: String = ""
+        setting: String = "",
+        action: String = ""
     ) -> [String] {
         let references = referenceMap.orderedForPrompt.map { group in
             PromptFacts.Reference(
@@ -344,7 +350,9 @@ public extension ShotPromptCompiler {
                 entityIDs: group.entityIDs
             )
         }
-        return ReferencePromptTemplate.sharedSections(for: references, setting: setting)
+        // H3 labels each shot in the action. A second label is a cut the summary must not deny.
+        let cuts = action.contains(/\[Shot 0*([2-9]|[1-9][0-9]+)\]/)
+        return ReferencePromptTemplate.sharedSections(for: references, setting: setting, cuts: cuts)
     }
 
     package static func outfitReference(tags: [String], wearer: String? = nil) -> String {

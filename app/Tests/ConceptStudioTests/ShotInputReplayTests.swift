@@ -171,6 +171,18 @@ struct ShotInputReplayTests {
         #expect(!sections.contains("Stale conflicting definition."))
         #expect(sections.contains("retention_analysis:"))
 
+        // The summary must not deny a cut the director wrote into the same prompt.
+        shot.prompt = ShotPrompt(
+            text: "[Shot 1] The reader enters. [Shot 2] At 00:02.500, the camera cuts to the open book.",
+            sceneRevision: scene.revision, writtenBy: "test"
+        )
+        let cut = try plan.request(
+            for: shot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled(), referenceMap: context.references
+        )
+        let cutSections = try #require(cut.controls["35.reference_sections"]?.stringValue)
+        #expect(cutSections.contains("summary: [reference generation] A sequence of connected shots of <Subject 1>."))
+        #expect(!cutSections.contains("One continuous shot"))
+
         let plain = try ShotPlan().request(for: shot, id: UUID(), seed: 2, inputs: [], graph: .bundled())
         #expect(plain.controls["41.unet_name"]?.stringValue == "minimax_h3_fl2va_pruned_bf16.safetensors")
     }
