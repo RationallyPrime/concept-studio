@@ -17,9 +17,9 @@ public enum PerformanceComposite {
             throw ShotsMediaError("The picture, new set and mask are different sizes.")
         }
         var result = kept
-        result.withUnsafeMutableBytes { out in
-            backdrop.withUnsafeBytes { below in
-                coverage.withUnsafeBytes { mask in
+        result.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+            backdrop.withUnsafeBytes { (below: UnsafeRawBufferPointer) in
+                coverage.withUnsafeBytes { (mask: UnsafeRawBufferPointer) in
                     for pixel in 0 ..< mask.count where mask[pixel] != 255 {
                         let alpha = Float(mask[pixel]) / 255
                         for byte in pixel * 4 ..< pixel * 4 + 3 {
@@ -63,7 +63,7 @@ public enum PerformanceComposite {
     /// Fills the frame from the middle of a picture of any shape. A transparent picture would leave a hole.
     public static func pixels(of image: CGImage, width: Int, height: Int) throws -> Data {
         var bytes = Data(count: width * height * 4)
-        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+        let drawn = bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Bool in
             guard let space = CGColorSpace(name: CGColorSpace.itur_709), let context = CGContext(
                 data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                 space: space,
@@ -140,7 +140,7 @@ public enum PerformanceComposite {
             throw ShotsMediaError("The finished frame could not be written.")
         }
         let stride = CVPixelBufferGetBytesPerRow(buffer)
-        pixels.withUnsafeBytes { source in
+        pixels.withUnsafeBytes { (source: UnsafeRawBufferPointer) in
             for row in 0 ..< height {
                 base.advanced(by: row * stride)
                     .copyMemory(from: source.baseAddress! + row * width * 4, byteCount: width * 4)
