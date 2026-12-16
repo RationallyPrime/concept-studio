@@ -50,6 +50,16 @@ struct ShotCastStep: View {
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).controlSize(.small)
             .disabled(store.isReadOnly || unbound.isEmpty)
+            if let scene = store.currentScene {
+                Divider()
+                ShotReferenceSheetStatusRow(
+                    project: project,
+                    scene: scene,
+                    shot: shot,
+                    plan: plan,
+                    isReadOnly: store.isReadOnly
+                )
+            }
         } center: {
             if let selectedIndex {
                 let route = plan.routes[selectedIndex]

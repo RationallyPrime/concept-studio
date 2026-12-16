@@ -27,6 +27,7 @@ extension ProductionProject {
         let context = try renderContext(
             scene: scene, shot: shot, plan: plan, videoLatentLimit: FrameGrid.videoLatents(for: shot.frameCount)
         )
+        let cast = try castDigest(scene: scene, plan: plan, references: context.references)
         var renderScene = context.scene
         guard let index = renderScene.shots.firstIndex(where: { $0.id == shot.id }) else {
             throw StudioError.message("Choose a shot in this scene.")
@@ -85,7 +86,8 @@ extension ProductionProject {
             takeID: id, shotID: shot.id, sceneRevision: scene.revision,
             request: request, inputs: inputs + guides
         )
-        take.setup = scene.pinnedBlocking(for: shot.id).map { .init(shot: shot, blocking: $0, plan: plan) }
+        take.setup = scene.pinnedBlocking(for: shot.id)
+            .map { .init(shot: shot, blocking: $0, plan: plan, cast: cast) }
         take.cues = shot.cues(in: scene)
         take.execution.modelRevisions = revisions
         if let name = plan.runName, !name.isEmpty {

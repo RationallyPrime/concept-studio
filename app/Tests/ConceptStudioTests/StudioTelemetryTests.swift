@@ -136,20 +136,23 @@ struct StudioTelemetryTests {
         #expect(spy.bodies.isEmpty)
     }
 
-    @Test(arguments: [true, false])
-    func newTermsWaitForContinueAndKeepTheSharingChoice(sharing: Bool) throws {
+    @Test(arguments: [true, false], [true, false])
+    func changedDocumentsWaitForContinueAndKeepTheSharingChoice(sharing: Bool, privacyOnly: Bool) throws {
         let suite = IsolatedDefaults()
         defer { suite.remove() }
         let spy = ReportSpy()
         func launch(version: Int) -> StudioTelemetry {
             let reports = StudioTelemetry(
-                preferences: suite.defaults, transport: spy, diagnosticsEnabled: false, termsVersion: version
+                preferences: suite.defaults, transport: spy, diagnosticsEnabled: false,
+                termsVersion: privacyOnly ? 1 : version, privacyVersion: privacyOnly ? version : 2
             )
             reports.launch()
             return reports
         }
 
+        suite.defaults.set(privacyOnly ? 1 : 4, forKey: "ConceptStudio.acceptedTermsVersion")
         let first = launch(version: 4)
+        #expect(!first.hasAcceptedTerms)
         first.setSharing(sharing)
         first.continueFromSheet()
         first.quit()

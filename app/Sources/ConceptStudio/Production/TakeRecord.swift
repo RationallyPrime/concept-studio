@@ -145,6 +145,8 @@ struct TakeCost: Codable {
     var currency = "USD"
     var operationQuote: ProductionOperationQuote?
     var serverlessQuote: ServerlessPost.Price?
+    var serverlessDelayMS: Int?
+    var serverlessExecutionMS: Int?
     var approvedHourlyRate: Double?
     var appliedJobCap: Double?
     var authorizedCeiling: Double?
@@ -301,7 +303,7 @@ extension ProductionProject {
         return attempts
     }
 
-    private func finishRecords(sceneID: String) throws -> [TakeRecord] {
+    func finishRecords(sceneID: String) throws -> [TakeRecord] {
         let folder = try finishFolder(sceneID: sceneID, id: UUID()).deletingLastPathComponent()
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)

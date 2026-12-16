@@ -27,7 +27,9 @@ running. The update can be retried later.
 and privacy notice from the sheet or from **Help → ConceptStudio Help**. Both texts come
 with the app and can be read offline. **Continue** accepts the terms for this version.
 People who continued through the earlier reports-only sheet see the terms on update.
-The sheet returns when the terms version changes.
+The sheet returns when either the terms or the privacy notice changes version. Earlier builds
+recorded only the terms version, so the first update shows both documents once. Your sharing
+choice stays as you left it. Reporting waits for **Continue**.
 
 **Share usage and crash reports** starts on for a new installation. If you have already
 chosen a setting, the sheet shows that choice. No reports are sent while the sheet is
@@ -544,6 +546,29 @@ the original storage and set a total step count above the checkpoint step. Prune
 are restored from the pinned revision. Direct-upload runs require their original media,
 saved captions and job settings; use Repeat to train changed inputs as a new run.
 GPU cost records cover compute; storage is billed separately.
+
+## Inspect and export a saved cut in Terminal
+
+Save the edit and close the project in Studio. From the repository root, set
+`PROJECT` to the production folder containing `production.json`. The first
+command lists scene IDs, shots, chosen takes and every placement in order.
+Use the scene ID, including its original capitalisation, for the export.
+
+```bash
+PROJECT="$HOME/Movies/My Production"
+swift run --package-path app ConceptStudio production inspect "$PROJECT"
+printf 'Scene ID from the inspection  '
+read -r SCENE_ID
+swift run --package-path app ConceptStudio production export "$PROJECT" --scene "$SCENE_ID" --out "$HOME/Movies" --codec h264
+```
+
+Frame numbers start at zero and the out frame is excluded. The command
+uses the saved loudness target, trims and current finishes. Missing or
+unreadable media appears as an issue in the JSON and prevents export.
+The output folder must already exist. Omit `--codec h264` for ProRes 422.
+The command prints the new movie path. Errors go to standard error with a
+nonzero exit status. Neither command opens the studio window, requests a
+render, or changes a selection.
 
 ## Building and distribution
 

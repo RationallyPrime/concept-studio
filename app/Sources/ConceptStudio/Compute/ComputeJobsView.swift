@@ -5,6 +5,7 @@ struct ComputeJobsView: View {
     var folder: URL?
     @State private var filter = Filter.all
     @State private var selection: UUID?
+    @State private var reviewingCosts = false
 
     private enum Filter: String, CaseIterable {
         case all = "All"
@@ -34,6 +35,12 @@ struct ComputeJobsView: View {
                 Text(folder?.lastPathComponent ?? "Every project").font(.callout)
                     .foregroundStyle(StudioStyle.supportingText)
                 Spacer()
+                if folder == nil, let project = session.production {
+                    Button("Production costs…") { reviewingCosts = true }
+                        .sheet(isPresented: $reviewingCosts) {
+                            ProductionSpendView(project: project, jobs: session.compute.jobs.records)
+                        }
+                }
                 if folder == nil {
                     HStack(spacing: 0) {
                         ForEach(Filter.allCases, id: \.self) { group in
