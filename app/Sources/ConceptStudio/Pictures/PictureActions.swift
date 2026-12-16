@@ -1,4 +1,5 @@
 import ConceptCore
+import CryptoKit
 import PrevisCore
 import ShotsMedia
 import SwiftUI
@@ -18,7 +19,11 @@ struct PictureAction: View {
     let purpose: PicturePurpose
     let destination: String
     var title = "Make or edit with AI…"
+    /// Width over height of the frame the picture will fill.
+    var aspect: Double?
     var base: @MainActor () async throws -> PictureSource? = { nil }
+    /// What to check before keeping the result, when the base has changed since the sheet opened.
+    var caution: @MainActor () -> String? = { nil }
     let keep: (GeneratedPicture) throws -> Void
     @State private var start: PictureStart?
     @State private var loading = false
@@ -34,7 +39,10 @@ struct PictureAction: View {
         }
         .disabled(loading || session.demoMode || session.busy)
         .sheet(item: $start) { item in
-            PictureSheet(session: session, purpose: purpose, destination: destination, inputs: item.inputs, keep: keep)
+            PictureSheet(
+                session: session, purpose: purpose, destination: destination, inputs: item.inputs, aspect: aspect,
+                caution: caution, keep: keep
+            )
         }
     }
 }
@@ -82,6 +90,7 @@ struct PlatePictureAction: View {
             purpose: .plate,
             destination: "location plates",
             title: guide ? "Make plate from blocking…" : "Make or edit with AI…",
+            aspect: guide ? shot.canvas.aspect : nil,
             base: {
                 if guide {
                     let image = try await store.pictureGuide(shot: shot, directory: directory)
@@ -104,7 +113,64 @@ struct PlatePictureAction: View {
     }
 }
 
+/// What a rehearsal frame shows, without names, timing or anything that happens later in the shot.
+private struct VisibleStaging: Encodable {
+    struct Entity: Encodable {
+        let asset: String
+        let position: Vec3
+        let heading: Double
+        let gait: Gait
+        let travelled: Double
+        let joints: [Joint: Double]
+        let bounds: [Vec3]
+        let setPiece: SetPiece?
+        let formation: [Vec3]
+    }
+
+    let canvas: ShotCanvas
+    let camera: [Double]
+    let entities: [Entity]
+    let plate: String?
+    let match: PlateMatch?
+    let lighting: LightingPreset
+
+    init(_ frame: SceneFrame, lighting: LightingPreset) {
+        let view = frame.camera
+        canvas = frame.canvas
+        camera = [
+            view.position.x, view.position.y, view.position.z, view.pan, view.tilt, view.roll, view.verticalFOV,
+        ]
+        entities = frame.entities.map {
+            Entity(
+                asset: $0.assetID, position: $0.position, heading: $0.heading, gait: $0.gait,
+                travelled: $0.distanceTravelled, joints: $0.joints, bounds: [$0.bounds.min, $0.bounds.max],
+                setPiece: $0.setPiece, formation: $0.formationPoses.flatMap { [$0.bounds.min, $0.bounds.max] }
+            )
+        }
+        plate = frame.plate?.file
+        match = frame.plate?.match
+        self.lighting = lighting
+    }
+}
+
 extension ShotsStore {
+    /// Identifies what a shot's first or last rehearsal frame shows. Later marks, names and timing do not change it.
+    func staging(of shotID: ShotID, last: Bool) -> PictureReceipt.Staging? {
+        guard let scene = document.scenes.first(where: { $0.shots.contains { $0.id == shotID } }),
+              let evaluator = try? ShotEvaluator(scene: scene, shotID: shotID, catalog: catalog) else { return nil }
+        let frame = evaluator.frame(last ? evaluator.frameCount - 1 : 0)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(VisibleStaging(frame, lighting: scene.lighting)) else { return nil }
+        return .init(last: last, digest: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+    }
+
+    /// Whether a kept picture was made from a rehearsal frame that has since changed.
+    func stagingChanged(since staging: PictureReceipt.Staging?, shotID: ShotID) -> Bool {
+        guard let staging else { return false }
+        return self.staging(of: shotID, last: staging.last) != staging
+    }
+
     func pictureGuide(shot: Shot, directory: URL, last: Bool = false) async throws -> CGImage {
         guard let scene = document.scenes.first(where: { $0.shots.contains(where: { $0.id == shot.id }) }) else {
             throw ShotsEditingError.missing("shot")

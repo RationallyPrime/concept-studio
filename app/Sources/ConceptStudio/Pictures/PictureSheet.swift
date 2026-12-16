@@ -7,6 +7,8 @@ struct PictureSheet: View {
     let client: ImageModelClient
     let purpose: PicturePurpose
     let destination: String
+    let aspect: Double?
+    let caution: @MainActor () -> String?
     let keep: (GeneratedPicture) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var recipe = PictureRecipe(model: .sunburst)
@@ -22,6 +24,7 @@ struct PictureSheet: View {
     @State private var confirmClose = false
     @State private var priorPrompt: String?
     @State private var marking = false
+    @State private var comparing = true
 
     struct Candidate: Identifiable {
         var id: UUID {
@@ -37,6 +40,8 @@ struct PictureSheet: View {
         purpose: PicturePurpose,
         destination: String,
         inputs: [PictureSource],
+        aspect: Double? = nil,
+        caution: @escaping @MainActor () -> String? = { nil },
         transport: any HTTPTransport = URLSessionTransport(),
         keep: @escaping (GeneratedPicture) throws -> Void
     ) {
@@ -44,6 +49,8 @@ struct PictureSheet: View {
         self.session = session
         self.purpose = purpose
         self.destination = destination
+        self.aspect = aspect
+        self.caution = caution
         self.keep = keep
         _sources = State(initialValue: inputs)
     }
@@ -134,7 +141,7 @@ struct PictureSheet: View {
             recipe.model = models.first { $0.rawValue == saved } ?? first
             switch purpose {
             case .asset(.character), .asset(.outfit): recipe.shape = .portrait
-            case .plate, .first, .last: recipe.shape = .wide
+            case .plate, .first, .last: recipe.shape = aspect.map(PictureRecipe.Shape.nearest) ?? .wide
             default: break
             }
         } catch { self.error = StudioSession.describe(error) }
@@ -271,7 +278,14 @@ struct PictureSheet: View {
 
     private var gallery: some View {
         VStack(spacing: 10) {
-            if let bytes = preview ?? chosen?.result.png ?? sources.first?.data, let image = NSImage(data: bytes) {
+            if comparing, preview == nil, let chosen, let base = sources.first,
+               let image = NSImage(data: chosen.result.png) {
+                HStack(alignment: .top, spacing: 12) {
+                    compared("Base") { thumbnail(base) }
+                    compared("Result") { Image(nsImage: image).resizable().scaledToFit() }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let bytes = preview ?? chosen?.result.png ?? sources.first?.data,
+                      let image = NSImage(data: bytes) {
                 Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let file = sources.first?.file {
                 PhotoView(url: file, fill: false).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -301,6 +315,10 @@ struct PictureSheet: View {
                     }.padding(2)
                 }.frame(height: 80)
             }
+            if chosen != nil, preview == nil, let caution = caution() {
+                Label(caution, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(InstantPrint.attentionText)
+            }
             if let chosen, preview == nil {
                 let receipt = chosen.result.receipt
                 HStack {
@@ -309,7 +327,7 @@ struct PictureSheet: View {
                 }.font(.caption).foregroundStyle(.secondary)
                 HStack {
                     if !sources.isEmpty {
-                        Button("View base") { selection = nil }
+                        Toggle("Compare with base", isOn: $comparing)
                     }
                     Button("Use as base") {
                         sources = [PictureSource(png: chosen.result.png, name: chosen.result.filename)]
@@ -325,6 +343,13 @@ struct PictureSheet: View {
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(running)
+    }
+
+    private func compared(_ title: String, @ViewBuilder picture: () -> some View) -> some View {
+        VStack(spacing: 6) {
+            picture().frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private func save(_ candidate: Candidate) {

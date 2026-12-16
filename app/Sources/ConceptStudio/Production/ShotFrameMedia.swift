@@ -49,6 +49,21 @@ extension ProductionProject {
         return .picture(input.retainedPath)
     }
 
+    /// Keeps an accepted picture as a shot key, with the rehearsal frame it was made from.
+    func keepFramePicture(
+        _ picture: GeneratedPicture, staging: PictureReceipt.Staging?
+    ) throws -> ShotFrameSource {
+        var receipt = picture.receipt
+        receipt.staging = staging
+        return try picture.withFile { try importFramePicture($0, receipt: receipt) }
+    }
+
+    func frameStaging(_ source: ShotFrameSource) -> PictureReceipt.Staging? {
+        guard case let .picture(path) = source,
+              let url = ReferenceAssetPaths.confinedURL(relativePath: path, in: directory) else { return nil }
+        return PictureReceipt.read(url)?.staging
+    }
+
     /// Preview and freeze resolve the same source at the current shot canvas size.
     func externalFrame(
         _ source: ShotFrameSource, scene: PrevisScene, shot: Shot
