@@ -115,6 +115,8 @@ struct ShotPlan: Codable, Equatable {
     var timedGuide: ShotAnchor?
     /// First frame of each later beat in an H3 long take. Beat one always starts at zero.
     var h3BeatStarts: [Int]?
+    /// When true on an LTX-2.5 shot without a last key, render one single-stage draft without latent 2× refine.
+    var ltxDraftOnly: Bool?
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
 
     /// Keep or drop the route an assignment edit left open, as the shot's asset list decides.
