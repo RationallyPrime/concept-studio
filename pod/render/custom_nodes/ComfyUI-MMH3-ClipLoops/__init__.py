@@ -1574,7 +1574,7 @@ class MMH3GenerateTakes:
         if interior is not None:
             if plan["count"] > 1:
                 raise ValueError("Interior anchors need a single window.")
-            check_anchor(frames, *interior)
+            check_anchor(frames, *interior, last_key=beats[-1].get("end_frame") is not None)
         layouts = window_layouts(plan) if "beat_layouts" in plan else None
         frozen = frozen_hand_overs(plan, options["take"], generation_steps(options))
         ends = seam_frames(plan)

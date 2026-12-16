@@ -119,6 +119,17 @@ struct TakeExcerptTests {
             plan.timedGuide = try project.timedGuide(
                 shot: shot, start: 96, visual: visual ? picture.id : nil, sound: audible ? noise.id : nil
             )
+            let boundary = try project.timedGuide(
+                shot: shot, start: 187, visual: visual ? picture.id : nil, sound: audible ? noise.id : nil
+            )
+            try boundary.check(in: shot, plan: plan)
+            var keyed = plan
+            keyed.setSource(.blockout, for: .last)
+            if visual {
+                #expect(throws: StudioError.self) { try boundary.check(in: shot, plan: keyed) }
+            } else {
+                try boundary.check(in: shot, plan: keyed)
+            }
             let frozen = try await project.freezeTake(
                 scene: scene, shot: shot, plan: plan, catalog: .bundled()
             ) { _ in throw CancellationError() }

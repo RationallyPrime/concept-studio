@@ -160,7 +160,7 @@ extension ProductionProject {
             )
         }
         if shot.model == .h3, let guide = plan.timedGuide {
-            try guide.verify(in: self, shot: shot, recipe: plan.recipe(for: shot))
+            try guide.verify(in: self, shot: shot, plan: plan)
             inputs += guide.inputs
         }
         return inputs

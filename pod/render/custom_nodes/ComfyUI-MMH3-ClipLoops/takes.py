@@ -338,10 +338,12 @@ def reference_window_layouts(plan, seconds):
     return layouts, window_audio
 
 
-def check_anchor(frames, start, length, images, audio):
+def check_anchor(frames, start, length, images, audio, *, last_key=False):
     """The native node silently shortens off-grid images and overhanging sound."""
     if start < 1 or length < 1 or start + length > frames:
         raise ValueError("The approved anchor must fit inside the take.")
+    if images is not None and last_key and start + length == frames:
+        raise ValueError("The movement overlaps the last frame key.")
     if images is None and audio is None:
         raise ValueError("Connect the approved movement or sound.")
     if images is not None and (

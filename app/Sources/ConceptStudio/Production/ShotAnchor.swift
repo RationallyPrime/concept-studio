@@ -38,9 +38,18 @@ struct ShotAnchor: Codable, Equatable {
         }
     }
 
-    func verify(in project: ProductionProject, shot: Shot, recipe: ShotRecipe) throws {
-        guard recipe == .clip else { throw StudioError.message("A timed guide needs a single H3 clip window.") }
+    func check(in shot: Shot, plan: ShotPlan) throws {
+        guard plan.recipe(for: shot) == .clip
+        else { throw StudioError.message("A timed guide needs a single H3 clip window.") }
         try Self.check(start: start, length: length, motion: inputs.contains { $0.socket == Self.motion }, in: shot)
+        if start + length == shot.frameCount, plan.source(for: .last) != .none,
+           inputs.contains(where: { $0.socket != Self.sound }) {
+            throw StudioError.message("Move the guide earlier or remove the last frame. They overlap.")
+        }
+    }
+
+    func verify(in project: ProductionProject, shot: Shot, plan: ShotPlan) throws {
+        try check(in: shot, plan: plan)
         for input in inputs {
             guard let url = ReferenceAssetPaths.confinedURL(relativePath: input.retainedPath, in: project.directory),
                   try RunArtifacts.sha256(of: url) == input.digest else {
@@ -191,7 +200,9 @@ struct ShotAnchorButton: View {
                 Spacer()
                 Button("Use guide") {
                     do {
-                        plan.timedGuide = try project.timedGuide(shot: shot, start: frame, visual: visual, sound: audio)
+                        let guide = try project.timedGuide(shot: shot, start: frame, visual: visual, sound: audio)
+                        try guide.check(in: shot, plan: plan)
+                        plan.timedGuide = guide
                         choosing = false
                     } catch { problem = error.localizedDescription }
                 }

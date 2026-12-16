@@ -87,6 +87,11 @@ def test_interior_guide_refuses_silent_trim_and_wrong_sound_span():
 
     takes = load_takes()
     audio = {"sample_rate": 48000, "waveform": types.SimpleNamespace(shape=(1, 2, 44000))}
+    video = types.SimpleNamespace(shape=(22,))
+    takes.check_anchor(209, 187, 22, None, audio, last_key=True)
+    takes.check_anchor(209, 186, 22, video, audio, last_key=True)
+    with pytest.raises(ValueError, match="overlaps"):
+        takes.check_anchor(209, 187, 22, video, audio, last_key=True)
     for start, length, count in ((0, 22, 22), (188, 22, 22), (96, 23, 23), (96, 22, 25)):
         with pytest.raises(ValueError):
             takes.check_anchor(209, start, length, types.SimpleNamespace(shape=(count,)), None)
