@@ -61,6 +61,7 @@ struct ServerlessRenderSheet: View {
             }
             if case let .h3(h3) = variant {
                 if let draft {
+                    ShotSpeedAdvice(plan: draft)
                     ForEach(draft.routes) { route in
                         if let warning = project.adapterVariantWarning(
                             for: route, takeVariant: h3, adapterFolder: session.adapterLibrary.resolve

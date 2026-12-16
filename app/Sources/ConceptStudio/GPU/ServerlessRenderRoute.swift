@@ -101,6 +101,11 @@ extension H3VideoVariant {
         guard let checkpoint = H3CockpitGraph.value(at: field, in: graph)?.stringValue else {
             throw StudioError.message("The frozen take has no checkpoint.")
         }
+        try self.init(checkpoint: checkpoint)
+    }
+
+    init(checkpoint: String) throws {
+        let field = H3CockpitFieldAddress(node: "41", input: "unet_name")
         if checkpoint == ShotPlan.referenceCheckpoint {
             self = .ref2va
         } else if try checkpoint == (H3CockpitGraph.bundled()).value(at: field)?.stringValue {
