@@ -546,7 +546,7 @@ def api(route: str, body: dict | None = None) -> dict:
 
 
 @contextmanager
-def comfy(root: Path, *, cpu: bool = False, refinement: bool = False):
+def comfy(root: Path, *, cpu: bool = False, refinement: bool = False, ltx_ic: bool = False):
     """One isolated Comfy process per take. Release its models before streaming."""
     # The pinned LoRA Manager defaults to basename lookup until its first UI scan.
     # Give its headless loader the job's own verified files as its working directory.
@@ -566,6 +566,14 @@ def comfy(root: Path, *, cpu: bool = False, refinement: bool = False):
         # The pod and queue use the same runtime-only dependency. It is not in the image.
         subprocess.run(
             ["/opt/render/start-comfy.sh", "--runtime-packs-only"], env=env, check=True, timeout=120
+        )
+    if ltx_ic:
+        # Optional LTX IC-LoRA nodes are fetched at runtime on demand; never baked into the image.
+        subprocess.run(
+            ["/opt/render/start-comfy.sh", "--ltx-runtime-packs-only"],
+            env=env,
+            check=True,
+            timeout=120,
         )
     with subprocess.Popen(args, cwd=adapters, env=env) as child:
         try:
@@ -590,7 +598,10 @@ def comfy(root: Path, *, cpu: bool = False, refinement: bool = False):
 def render(graph: dict, root: Path, *, deadline: float) -> Path:
     if time.monotonic() >= deadline:
         raise RuntimeError("Staging exhausted the render time limit.")
-    with comfy(root, refinement="81" in graph) as child:
+    options: dict[str, Any] = {"refinement": "81" in graph}
+    if "ic" in graph:
+        options["ltx_ic"] = True
+    with comfy(root, **options) as child:
         if time.monotonic() >= deadline:
             raise RuntimeError("Worker start exhausted the render time limit.")
         submitted = api("/prompt", {"prompt": graph})

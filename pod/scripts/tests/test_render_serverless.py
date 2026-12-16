@@ -324,6 +324,31 @@ def test_headless_lora_manager_can_open_the_staged_basename(graph, tmp_path, mon
         packs.assert_not_called()
 
 
+def test_comfy_ltx_ic_fetches_only_optional_ltx_runtime_packs_without_credentials(
+    tmp_path, monkeypatch
+):
+    from unittest.mock import MagicMock
+
+    def launch(args, cwd, env):
+        assert "HF_TOKEN" not in env and "RUNPOD_API_KEY" not in env
+        process = MagicMock()
+        process.__enter__.return_value.poll.return_value = None
+        return process
+
+    monkeypatch.setattr(worker.subprocess, "Popen", launch)
+    monkeypatch.setattr(worker, "api", lambda route: {})
+    monkeypatch.setenv("HF_TOKEN", "secret-hf")
+    monkeypatch.setenv("RUNPOD_API_KEY", "secret-rp")
+    packs = MagicMock()
+    monkeypatch.setattr(worker.subprocess, "run", packs)
+    with worker.comfy(tmp_path, cpu=True, ltx_ic=True):
+        pass
+    packs.assert_called_once()
+    assert packs.call_args.args[0] == ["/opt/render/start-comfy.sh", "--ltx-runtime-packs-only"]
+    assert "HF_TOKEN" not in packs.call_args.kwargs["env"]
+    assert "RUNPOD_API_KEY" not in packs.call_args.kwargs["env"]
+
+
 def repair(source, mask=None):
     """One marked frame. The app supplies the model station values, region, prompt and seed."""
     template = json.loads(GRAPH.read_text())
