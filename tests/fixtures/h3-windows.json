@@ -4,6 +4,18 @@
   "overlapSeconds": 3,
   "cases": [
     {
+      "seconds": 36,
+      "frames": 872,
+      "latents": 257,
+      "cueFrames": [270, 601],
+      "beatFrames": [270, 331, 271],
+      "frameCuts": [0, 268, 600, 872],
+      "windowLatents": 100,
+      "starts": [0, 78, 157],
+      "overlapLatents": 21,
+      "stagger": true
+    },
+    {
       "seconds": 5,
       "frames": 124,
       "latents": 37,

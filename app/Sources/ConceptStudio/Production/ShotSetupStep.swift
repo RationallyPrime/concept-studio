@@ -72,6 +72,9 @@ struct ShotSetupStep: View {
                 advancedGeneration.disabled(store.isReadOnly)
             }
             Text(priceBasis).font(.callout).foregroundStyle(.secondary)
+            if plan.recipe(for: shot) == .longTake, session.advancedUser || plan.h3BeatStarts != nil {
+                ShotBeatTiming(shot: shot, plan: $plan, advanced: session.advancedUser).disabled(store.isReadOnly)
+            }
             LongTakeCoverageView(
                 project: project, scene: scene, shot: shot, plan: plan, takes: takes,
                 builds: session.compute.jobs.records.filter { $0.kind == .referenceBuild && $0.state == .done }

@@ -27,7 +27,7 @@ struct DirectorNote {
             guard frames.contains(frame), media.presentationTimes.indices.contains(frame) else {
                 throw StudioError.message("Choose a frame in this placement.")
             }
-            let sample = try await MediaEditor.frame(url: url, seconds: media.presentationTimes[frame], pixels: 768)
+            let sample = try await MediaEditor.frame(url: url, at: media.time(ofSourceFrame: frame), pixels: 768)
             return try .image(data: MediaEditor.png(sample.image), mediaType: "image/png")
         }
     }

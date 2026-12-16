@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 25
     env:
       UI_CASES: >-
-        earlyPlayWaitsForBothReelsUnlessScrubbed|SceneEditLayoutTests|ExternalProjectOpenTests|RunPodSignUpLinkTests
+        earlyPlayWaitsForBothReelsUnlessScrubbed|SceneEditLayoutTests|ExternalProjectOpenTests|RunPodSignUpLinkTests|theSheetFollowsStopsAtTheLostFrameAndApprovesWhatHolds
       MEDIA_CASES: 'ShotsMediaTests[.]'
     defaults:
       run:
