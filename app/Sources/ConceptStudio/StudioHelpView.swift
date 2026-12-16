@@ -21,7 +21,16 @@ struct StudioHelpView: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("ConceptStudio help").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                BetaDocumentLinks()
+                HStack(spacing: 16) {
+                    if let manual = Bundle.main.url(
+                        forResource: "index",
+                        withExtension: "html",
+                        subdirectory: "Manual"
+                    ) {
+                        Button("User manual") { NSWorkspace.shared.open(manual) }.buttonStyle(.link)
+                    }
+                    BetaDocumentLinks()
+                }
                 Picker("Help topic", selection: $page) {
                     Text("Glossary").tag(Page.glossary)
                     Text("Training explained").tag(Page.training)

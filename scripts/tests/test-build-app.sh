@@ -6,8 +6,11 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/scripts" "$tmp/bin" "$tmp/app"
-cp "$repo/scripts/build-app.sh" "$tmp/scripts"
-for input in Sources Packaging ConceptStudio.entitlements; do
+cp "$repo/scripts/"{build-app.sh,build-manual.sh,capture-manual.sh,manual.py,compare-manual.py} "$tmp/scripts"
+export CONCEPTSTUDIO_PREVIOUS_APP="$tmp/baseline.app"
+mkdir -p "$CONCEPTSTUDIO_PREVIOUS_APP/Contents"
+echo '<plist version="1.0"><dict/></plist>' > "$CONCEPTSTUDIO_PREVIOUS_APP/Contents/Info.plist"
+for input in Sources docs Packaging ConceptStudio.entitlements; do
     ln -s "$repo/app/$input" "$tmp/app/$input"
 done
 export TEST_APP_PACKAGE="$repo/app" TEST_SWIFT="$(command -v swift)"
@@ -66,6 +69,11 @@ grep -q CONCEPTSTUDIO_UPDATE_PUBLIC_KEY "$tmp/error"
 # A public value for packaging only. No signing key is created or used.
 export CONCEPTSTUDIO_UPDATE_PUBLIC_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 "$build" release --with-sparkle
+for asset in index.html window.jpg rooftop.jpg studio.jpg; do
+    test -s "$bundle/Contents/Resources/Manual/$asset"
+done
+test "$(find "$bundle/Contents/Resources/Manual/Images" -name '*.png' | wc -l)" -eq 18
+test -s "$tmp/app/dist/manual-comparison.html"
 framework="$bundle/Contents/Frameworks/Sparkle.framework"
 [ -L "$framework/Sparkle" ] && [ -L "$framework/Versions/Current" ] || exit 1
 otool -L "$exe" > "$tmp/linked"

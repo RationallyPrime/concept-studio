@@ -151,14 +151,19 @@ if sys.argv[3] == "release":
     info["CFBundleVersion"] = build
 info_path.write_bytes(plistlib.dumps(info, sort_keys=False))
 PYTHON
+if "$sparkle"; then
+    framework="$bundle/Contents/Frameworks/Sparkle.framework"
+    mkdir -p "$bundle/Contents/Frameworks"
+    ditto "$bin_dir/Sparkle.framework" "$framework"
+fi
+if [ "$configuration" = release ]; then
+    "$repo_dir/scripts/build-manual.sh" "$bundle"
+fi
 if [ -n "$signing_identity" ]; then
     timestamp="--timestamp"
     [ "$configuration" = debug ] && timestamp="--timestamp=none"
     sign=(codesign --force --sign "$signing_identity" --options runtime "$timestamp")
     if "$sparkle"; then
-        framework="$bundle/Contents/Frameworks/Sparkle.framework"
-        mkdir -p "$bundle/Contents/Frameworks"
-        ditto "$bin_dir/Sparkle.framework" "$framework"
         nested="$framework/Versions/Current"
         "${sign[@]}" "$nested/XPCServices/Installer.xpc"
         "${sign[@]}" --preserve-metadata=entitlements "$nested/XPCServices/Downloader.xpc"

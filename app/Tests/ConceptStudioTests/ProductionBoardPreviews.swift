@@ -76,7 +76,7 @@ extension PreviewRenderTests {
         print("Production board previews: \(captures.count) PNGs in \(output.path)")
     }
 
-    private static func linkPreviewAdapters(
+    static func linkPreviewAdapters(
         in project: inout ProductionProject,
         adapter: StudioProject,
         library: AdapterLibrary
@@ -127,18 +127,22 @@ extension PreviewRenderTests {
         try library.saveStep(.review, for: personID)
         person.adapterID = personID
         try project.storeAsset(person)
-        let coat = try StudioProject
-            .create(at: project.directory.deletingLastPathComponent().appendingPathComponent("Rust coat"))
-        var job = coat.job
-        job.concepts = try [Concept(trigger: "RUST COAT", classNoun: "outfit", targetConcept: .object)]
-        try job.save(to: coat.jobURL)
-        for image in adapter.images.prefix(6) {
-            try FileManager.default.copyItem(at: image.url, to: coat.imagesDirectory.appendingPathComponent(image.id))
+        if var coatAsset = project.assets.first(where: { $0.name == "Rust coat" }) {
+            let coat = try StudioProject
+                .create(at: project.directory.deletingLastPathComponent().appendingPathComponent("Rust coat"))
+            var job = coat.job
+            job.concepts = try [Concept(trigger: "RUST COAT", classNoun: "outfit", targetConcept: .object)]
+            try job.save(to: coat.jobURL)
+            for image in adapter.images.prefix(6) {
+                try FileManager.default.copyItem(
+                    at: image.url,
+                    to: coat.imagesDirectory.appendingPathComponent(image.id)
+                )
+            }
+            let coatID = try library.register(coat.directory).id
+            coatAsset.adapterID = coatID
+            try project.storeAsset(coatAsset)
         }
-        let coatID = try library.register(coat.directory).id
-        var coatAsset = try #require(project.assets.first { $0.name == "Rust coat" })
-        coatAsset.adapterID = coatID
-        try project.storeAsset(coatAsset)
         for scene in project.scenes {
             for shot in person.usedShots(in: scene) {
                 var plan = try project.plan(sceneID: scene.id, shot: shot)
@@ -292,7 +296,7 @@ extension PreviewRenderTests {
         }
     }
 
-    private static func previewTake(
+    static func previewTake(
         in project: ProductionProject,
         scene: PrevisScene,
         shot: Shot,

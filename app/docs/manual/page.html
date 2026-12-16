@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ConceptStudio @VERSION@ User Manual</title>
+<style>
+:root{color-scheme:light dark;--paper:#fffdfa;--ink:#241e2b;--accent:#a33615;--rule:#cbbeb8;--serif:Georgia,serif}
+@media(prefers-color-scheme:dark){:root{--paper:#1d181f;--ink:#f2eceb;--accent:#ffae85;--rule:#766773}}
+*{box-sizing:border-box}
+html{scroll-padding-top:4rem}
+body{margin:0;background:var(--paper);color:var(--ink);font:1.1rem/1.58 system-ui,sans-serif}
+header{position:sticky;top:0;background:var(--paper);border-bottom:1px solid var(--rule)}
+nav,main,footer{max-width:48rem;margin:auto;padding:1rem clamp(1rem,4vw,2rem);overflow-wrap:anywhere}
+nav,footer{display:flex;gap:1em;justify-content:space-between;font-size:.93rem;font-weight:650}
+a,h3{color:var(--accent)}
+a{text-underline-offset:.2em}
+h1 i{display:block;font:italic 88%/1.15 var(--serif);color:var(--accent);letter-spacing:-.02em}
+.stills{display:grid;grid-template-columns:1fr 1.9fr 1fr;gap:1%;margin:1.2em 0}
+.stills img{object-fit:cover;height:100%;aspect-ratio:1/1.7;cursor:auto}
+.stills img:nth-child(2){aspect-ratio:1.9/1.7}
+h1{font:700 clamp(2.3rem,6vw,4.5rem)/1.08 system-ui;letter-spacing:-.04em;margin-bottom:0}
+h2{font:bold clamp(1.8rem,5vw,3.1rem)/1.12 var(--serif);margin:.45em 0}
+h3{font-size:1.3rem;line-height:1.2;border-left:.2rem solid;padding-left:.55rem;margin:1.7em 0 .5em}
+hr,footer{margin-top:2.8rem;border:none;border-top:1px solid var(--rule)}
+hr+p{font-size:.84rem;text-transform:uppercase;font-weight:650;color:var(--accent);letter-spacing:.06em}
+li+li{margin-top:.5em}
+pre{overflow:auto;padding:1em;border:1px solid var(--rule)}
+blockquote{font:italic 1.22rem/1.45 var(--serif);border-left:3px solid var(--accent);margin:1.3em .5em;padding-left:1em}
+img{display:block;width:100%;height:auto;cursor:zoom-in}
+p:has(img){margin-bottom:.3rem}
+p:has(img)+p{font-size:.93rem;margin-top:.25rem}
+@media print{header,footer{display:none}hr{break-before:page}img,h2,h3{break-after:avoid}}
+</style>
+<header><nav aria-label="Manual"><a href="#top">ConceptStudio @VERSION@</a><a href="#contents">Contents</a><a href="#glossary">Glossary</a></nav></header>
+<main id="top">
+<h1>ConceptStudio <i>User Manual</i></h1>
+<div class="stills" aria-label="City Lights character study" role="group">
+<img src="window.jpg" alt="Nora by the window">
+<img src="rooftop.jpg" alt="Nora on the rooftop">
+<img src="studio.jpg" alt="Nora in the studio">
+</div>
+@BODY@
+</main>
+<footer><a href="#top">Back to top</a><a href="#contents">Contents</a></footer>
+</html>

@@ -684,6 +684,31 @@ scripts/tests/test-build-app.sh
 python3 -m unittest discover -s scripts/tests -p test_publish_release.py -v
 ```
 
+### Illustrated Help in release builds
+
+Use a logged-in Mac desktop session with FFmpeg, uv, GitHub CLI and Pandoc
+(`mise install pandoc@3.14`). Allow the build session to capture its preview
+windows. The sample project uses isolated accounts and needs no paid services.
+Ordinary debug builds skip capture.
+
+Edit [the manual](manual/Manual.md) before the build. Use bold for controls in
+the walkthrough, italics for sample names and backticks for keystrokes.
+`python3 scripts/manual.py` checks bold labels against the app’s English Swift
+strings, including each part of a path separated by →. A label that still
+exists on a different screen needs visual review.
+
+Both release variants run the staged executable’s `production inspect` on
+City Lights. SwiftPM’s preview host renders the native screens from the same
+checkout. Pandoc builds the illustrated guide before signing. In the release
+app choose Help → ConceptStudio Help → User manual.
+
+Before publishing, open `app/dist/manual-comparison.html`. Compare new,
+changed and removed figures with the instructions. A clock can change without
+a UI change. The comparison reads the latest GitHub release. To use a local
+copy instead, set `CONCEPTSTUDIO_PREVIOUS_APP` to the absolute path of its app
+bundle. A release without figures has no comparison baseline. After any
+correction, rebuild before making the disk image or update archive.
+
 ### Build with or without beta reporting
 
 The commands above work without either telemetry variable. To explicitly build with
