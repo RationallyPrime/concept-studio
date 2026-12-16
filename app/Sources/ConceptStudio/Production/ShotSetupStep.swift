@@ -344,7 +344,34 @@ struct ShotSetupStep: View {
         .accessibilityValue(current)
     }
 
-    private func aspectPicker(_ frame: ShotFrame) -> some View {
+    private var priceBasis: String {
+        let rental = session.compute.rental
+        if let lease = rental.renderLease {
+            let cap = rental.receipt?.protection.flatMap { policy in
+                rental.receipt?.id == lease.id ? rental.effectiveSpendingLimit(for: lease.id, policy: policy) : nil
+            } ?? lease.cap
+            let estimate = ShotRenderEstimate.current(
+                takes: takes,
+                plan: plan,
+                shot: shot,
+                scene: scene,
+                project: project,
+                rental: rental
+            )
+            let work = "1 take on the running pod"
+            let timing = estimate.map { $0.description(for: work, sample: $0.samples == 1 ? "take" : "takes") }
+                ?? "Render duration not measured."
+            return timing + " "
+                + "\(StudioMoney.perHour(lease.rate)) · approved ceiling \(StudioMoney.format(cap))."
+        }
+        let rates = rental.receipt?.stopped == true ? [rental.resumeOffer?.price].compactMap(\.self)
+            : rental.inventory?.offers.map(\.price) ?? []
+        return ShotRenderEstimate.coldBasis(rates: rates, requestedCap: rental.spendingLimit)
+    }
+}
+
+private extension ShotSetupStep {
+    func aspectPicker(_ frame: ShotFrame) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text("Aspect Ratio").font(.callout.weight(.semibold))
@@ -385,7 +412,7 @@ struct ShotSetupStep: View {
         }
     }
 
-    private func numberField(
+    func numberField(
         _ title: String, unit: String, value: Binding<Double>, range: ClosedRange<Double>,
         step: Double, precision: FloatingPointFormatStyle<Double>.Configuration.Precision
     ) -> some View {
@@ -404,33 +431,6 @@ struct ShotSetupStep: View {
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.separator) }
         }
-    }
-}
-
-private extension ShotSetupStep {
-    var priceBasis: String {
-        let rental = session.compute.rental
-        if let lease = rental.renderLease {
-            let cap = rental.receipt?.protection.flatMap { policy in
-                rental.receipt?.id == lease.id ? rental.effectiveSpendingLimit(for: lease.id, policy: policy) : nil
-            } ?? lease.cap
-            let estimate = ShotRenderEstimate.current(
-                takes: takes,
-                plan: plan,
-                shot: shot,
-                scene: scene,
-                project: project,
-                rental: rental
-            )
-            let work = "1 take on the running pod"
-            let timing = estimate.map { $0.description(for: work, sample: $0.samples == 1 ? "take" : "takes") }
-                ?? "Render duration not measured."
-            return timing + " "
-                + "\(StudioMoney.perHour(lease.rate)) · approved ceiling \(StudioMoney.format(cap))."
-        }
-        let rates = rental.receipt?.stopped == true ? [rental.resumeOffer?.price].compactMap(\.self)
-            : rental.inventory?.offers.map(\.price) ?? []
-        return ShotRenderEstimate.coldBasis(rates: rates, requestedCap: rental.spendingLimit)
     }
 
     var productionPicker: some View {
