@@ -1,5 +1,81 @@
 import ConceptCore
 import Foundation
+import PrevisCore
+
+/// The two H3 queues keep their existing names, model pins and saved endpoint keys.
+/// LTX uses a separate worker. Its release pin stays empty until cold acceptance.
+enum ServerlessRenderRoute: Hashable, CaseIterable {
+    case h3(H3VideoVariant)
+    case ltx25
+
+    static let fl2va = Self.h3(.fl2va)
+    static let ref2va = Self.h3(.ref2va)
+    static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.ltx25]
+    static let ltxImage: String? = nil
+    static let textOnly = "For LTX serverless use one text clip without frames, adapters or a retained latent."
+    static let unavailable = "The LTX-2.5 worker is awaiting GPU verification. Use an LTX pod for now."
+    private static let ltx = ModelTable.shared.row(id: ShotRenderModel.ltx25.rawValue)
+
+    var rawValue: String {
+        switch self {
+        case let .h3(variant): variant.rawValue
+        case .ltx25: ShotRenderModel.ltx25.rawValue
+        }
+    }
+
+    var title: String {
+        switch self {
+        case let .h3(variant): variant.title
+        case .ltx25: ShotRenderModel.ltx25.title
+        }
+    }
+
+    var repo: String {
+        self == .ltx25 ? Self.ltx?.modelRef ?? "" : H3VideoVariant.repo
+    }
+
+    var modelPageURL: URL {
+        URL(string: "https://huggingface.co/" + repo)!
+    }
+
+    var revision: String {
+        switch self {
+        case let .h3(variant): variant.revision
+        case .ltx25: Self.ltx?.source.revision ?? ""
+        }
+    }
+
+    var name: String {
+        "concept-studio-" + rawValue
+    }
+
+    var reference: String {
+        "https://huggingface.co/\(repo):\(revision)"
+    }
+
+    var environment: JSONObject {
+        var values: JSONObject = [
+            "RENDER_REVISION": .string(revision),
+            "RENDER_TIMEOUT_SECONDS": .string(String(Int(H3VideoVariant.timeout) - 80)),
+        ]
+        if case let .h3(variant) = self {
+            values["RENDER_INVENTORY_SHA256"] = .string(variant == .fl2va
+                ? "189b04087306fb098a6fcc6a4336ccea6c659f705f426a16fa7b2534c5202951"
+                : "d856fa4ec17526c96b51cbddf656247388eff09011ecd836d3be374eeea6a042")
+            values["HF_TOKEN"] = .string(PodSecrets.reference(H3VideoVariant.secret))
+        }
+        return values
+    }
+
+    func image(ltxImage: String? = Self.ltxImage) throws -> String {
+        guard self == .ltx25 else { return H3VideoVariant.renderImage }
+        guard let ltxImage, ltxImage.wholeMatch(of: /[^@]+@sha256:[a-f0-9]{64}/) != nil,
+              !repo.isEmpty, revision.wholeMatch(of: /[a-f0-9]{40}/) != nil else {
+            throw StudioError.message(Self.unavailable)
+        }
+        return ltxImage
+    }
+}
 
 extension H3VideoVariant {
     static let renderImage =
@@ -13,30 +89,11 @@ extension H3VideoVariant {
     static let secret = "conceptstudio_render_read"
     static let maximumRate = 4.0
 
-    var name: String {
-        "concept-studio-" + rawValue
-    }
-
     var revision: String {
         switch self {
         case .fl2va: "41cacf3a1e5d340a1d5a5667f1e5e72c1fbff0b9"
         case .ref2va: "3c8cbd87412df3c81a6b46fd942b52e6279395d9"
         }
-    }
-
-    var reference: String {
-        "https://huggingface.co/\(Self.repo):\(revision)"
-    }
-
-    var environment: JSONObject {
-        [
-            "RENDER_REVISION": .string(revision),
-            "RENDER_INVENTORY_SHA256": .string(self == .fl2va
-                ? "189b04087306fb098a6fcc6a4336ccea6c659f705f426a16fa7b2534c5202951"
-                : "d856fa4ec17526c96b51cbddf656247388eff09011ecd836d3be374eeea6a042"),
-            "RENDER_TIMEOUT_SECONDS": .string(String(Int(Self.timeout) - 80)),
-            "HF_TOKEN": .string(PodSecrets.reference(Self.secret)),
-        ]
     }
 
     init(graph: JSONObject) throws {
@@ -96,7 +153,7 @@ struct RenderHub {
 
     private enum AccessTarget {
         case tokenCheck
-        case renderModel
+        case renderModel(String)
         case repository(id: String, dataset: Bool)
 
         func failure(status: Int) -> any Error {
@@ -109,16 +166,16 @@ struct RenderHub {
                     )
                 }
                 return StudioError.message("Could not verify the Hugging Face read token (HTTP \(status)). Try again.")
-            case .renderModel:
+            case let .renderModel(repo):
                 if [401, 403, 404].contains(status) {
                     return StudioError.message(
-                        "This read token cannot access the gated render model \(H3VideoVariant.repo) "
+                        "This read token cannot access the gated render model \(repo) "
                             + "(HTTP \(status)). Request access on its Hugging Face page with the token’s account, "
                             + "and grant read permission to that repo if you use a fine-grained token."
                     )
                 }
                 return StudioError.message(
-                    "Could not check access to the render model \(H3VideoVariant.repo) (HTTP \(status)). Try again."
+                    "Could not check access to the render model \(repo) (HTTP \(status)). Try again."
                 )
             case let .repository(id, dataset):
                 return RenderHubUnreadable(repo: id, dataset: dataset, status: status)
@@ -139,7 +196,7 @@ struct RenderHub {
         return response.body
     }
 
-    func checkAccess(_ route: H3VideoVariant) async throws {
+    func checkAccess(_ route: ServerlessRenderRoute) async throws {
         try await checkReadToken()
         try await checkModel(route)
     }
@@ -159,11 +216,19 @@ struct RenderHub {
         }
     }
 
-    func checkModel(_ route: H3VideoVariant) async throws {
-        let url = URL(
-            string: "https://huggingface.co/\(H3VideoVariant.repo)/resolve/\(route.revision)/inventory.json"
-        )!
-        _ = try await request(url, method: "HEAD", target: .renderModel)
+    func checkModel(_ route: ServerlessRenderRoute) async throws {
+        let asset: String
+        if route == .ltx25 {
+            guard let model = try LTXClip.template()["model"]?.objectValue,
+                  let name = model["inputs"]?.objectValue?["unet_name"]?.stringValue, !route.revision.isEmpty else {
+                throw StudioError.message(ServerlessRenderRoute.unavailable)
+            }
+            asset = "diffusion_models/" + name
+        } else {
+            asset = "inventory.json"
+        }
+        let url = URL(string: "https://huggingface.co/\(route.repo)/resolve/\(route.revision)/\(asset)")!
+        _ = try await request(url, method: "HEAD", target: .renderModel(route.repo))
     }
 
     func resolve(

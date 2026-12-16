@@ -8,13 +8,18 @@ import ShotsMedia
 enum LTXClip {
     static let lastNeedsFirst = "LTX-2.5 needs a first frame when you supply a last frame."
 
-    static func graph(
-        id: UUID, prompt: String, seed: Int, frames: Int, canvas: ShotCanvas, inputs: [TakeInput]
-    ) throws -> JSONObject {
+    static func template() throws -> JSONObject {
         guard let file = Bundle.module.url(forResource: "ltx-clip", withExtension: "json", subdirectory: "Cockpit"),
               let nodes = try JSONValue(parsing: Data(contentsOf: file)).objectValue else {
             throw StudioError.message("The LTX-2.5 Clip workflow is missing from the app bundle.")
         }
+        return nodes
+    }
+
+    static func graph(
+        id: UUID, prompt: String, seed: Int, frames: Int, canvas: ShotCanvas, inputs: [TakeInput]
+    ) throws -> JSONObject {
+        let nodes = try template()
         var draft = H3CockpitGraph.Draft(nodes)
         let first = inputs.contains { $0.role == H3CockpitGraph.Branch.startFrame.rawValue }
         let last = inputs.contains { $0.role == H3CockpitGraph.Branch.endFrame.rawValue }

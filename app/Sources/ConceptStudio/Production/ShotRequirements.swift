@@ -129,7 +129,7 @@ struct ShotAccountSummary: View {
     @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
 
     var body: some View {
-        let route = plan.h3Variant
+        let route = ServerlessRenderRoute(model: shot.model, plan: plan)
         let publish = FilmSetup.needsPublisher(
             localPacks: route == .ref2va && !project.refPacksPendingPublication(for: plan.routes).isEmpty,
             repositories: renderRepos
