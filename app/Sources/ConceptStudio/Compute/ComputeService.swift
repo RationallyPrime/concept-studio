@@ -338,8 +338,9 @@ final class ComputeService {
     private func proposeSwap(_ active: Active, request: ComputeStart, account: String) {
         let image = request.render ? "H3 Lab for rendering" : "the training image"
         let spend = active.render ? rental.receipt?.observedSpendUSD ?? 0 : gpu.estimatedPodCost
-        let files = active.render ? "Rendered outputs stay on /outputs." :
-            "Workspace files stay on the current disk. " + gpu.undeliveredPodOutputs.joined(separator: ", ")
+        let files = active.render ? rental.stopImpact :
+            "Workspace files stay on the current disk. Storage charges continue on the stopped disk. "
+            + gpu.undeliveredPodOutputs.joined(separator: ", ")
         let idle = request.keepsRunning ? "keep running when idle" : "idle stop after \(request.idle) min"
         let waiting = jobs.records.first { $0.state == .waiting && ($0.kind == .render) == request.render }
         let label = waiting.map { $0.title + " for " + $0.originName } ?? "This job"
@@ -347,7 +348,7 @@ final class ComputeService {
             message: "\(label) needs \(image). Current GPU spend: \(StudioMoney.format(spend)). "
                 + files + " Replacement: \(request.gpuLabel), \(StudioMoney.format(request.rate))/h, "
                 + "cap \(StudioMoney.format(request.cap)), \(idle). "
-                + "Storage charges continue on the stopped disk. " + ComputePresentation.spendingNotice,
+                + ComputePresentation.spendingNotice,
             oldID: active.id,
             account: account,
             request: request

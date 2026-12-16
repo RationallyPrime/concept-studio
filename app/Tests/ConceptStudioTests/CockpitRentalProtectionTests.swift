@@ -103,6 +103,41 @@ struct CockpitRentalProtectionTests {
         #expect(abs(spent - 0.695) < 0.0001)
     }
 
+    @Test func temporaryDownloadsHoldIdleStopButNotTheSpendingCap() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let clock = Mutex(Date())
+        let rental = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire(), clock: { clock.withLock { $0 } })
+        let session = makeTestSession(preferences: prefs)
+        session.cockpitPodRental = rental
+        rental.idleMinutes = 1
+        rental.spendingLimit = 0.5
+        var receipt = CockpitPodRental.Receipt(
+            name: "test", account: SavedPod.fingerprint("configured-key"), gpuID: CockpitPodInventory.compactGPU,
+            approvedRate: 1.39, id: "exact123", outputDiskGB: 0
+        )
+        receipt.guardInstalled = false
+        rental.restore(receipt)
+        var job = ComputeJob(kind: .render, origin: URL(fileURLWithPath: "/fixture"), state: .collecting)
+        job.podID = receipt.id
+        job.remoteID = "river-take"
+        session.compute.jobs.restore([job])
+        await rental.refresh()
+        clock.withLock { $0.addTimeInterval(61) }
+        await rental.refresh()
+        try #require(rental.mayBeBilling)
+        session.requestStopEverything()
+        try #require(await eventually(within: 2) { session.pendingPrompt != nil })
+        let prompt = try #require(session.pendingPrompt)
+        #expect(prompt.message.contains("river-take"))
+        session.answer(prompt, .cancel)
+        clock.withLock { $0.addTimeInterval(3600) }
+        await rental.refresh()
+        #expect(rental.receipt?.stopped == true)
+        #expect(rental.problem?.contains("spending cap") == true)
+        #expect(session.compute.jobs.records.first?.state == .failed)
+    }
+
     @Test func oldReceiptStaysBusyWhileComfyWorksAndStopsAfterObservedIdle() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }

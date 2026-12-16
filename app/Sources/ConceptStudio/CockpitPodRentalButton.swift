@@ -168,11 +168,7 @@ struct CockpitPodRentalSheet: View {
             Button("Stop pod") { Task { await rental.stop() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(
-                rental.receipt?.temporaryOutputs == true
-                    ? "Stopping interrupts work and erases anything still on the pod. Wait for downloads to finish."
-                    : "Stopping interrupts work and keeps the pod’s output disk."
-            )
+            Text("Stopping interrupts work. " + rental.stopImpact)
         }
         .alert("Remove the stopped \(activeProfile.podTitle) pod?", isPresented: $confirmingRemoval) {
             Button(

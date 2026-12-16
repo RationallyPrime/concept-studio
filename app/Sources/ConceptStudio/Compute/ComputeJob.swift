@@ -427,7 +427,8 @@ final class ComputeJobList {
     }
 
     func confirmStopped(podID: String, temporaryOutputs: Bool = false) throws {
-        for job in records where job.podID == podID && job.state.occupiesGPU {
+        for job in records where job.podID == podID
+            && (job.state.occupiesGPU || (temporaryOutputs && job.state == .retained)) {
             if temporaryOutputs {
                 try update(job.id, state: .failed, detail: "Pod stopped. Check your project for downloaded files.")
             } else {

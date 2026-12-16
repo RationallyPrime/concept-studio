@@ -11,6 +11,19 @@ extension CockpitPodRental {
         return compute?.jobs.uncollectedOutputs(on: id) ?? []
     }
 
+    var temporaryOutputsAtRisk: [String] {
+        receipt?.temporaryOutputs == true ? uncollectedOutputs : []
+    }
+
+    var stopImpact: String {
+        guard receipt?.temporaryOutputs == true else {
+            return "Rendered outputs stay on the pod’s disk. Storage charges continue."
+        }
+        let pending = temporaryOutputsAtRisk
+        return "Stopping erases files still on the pod. Only downloaded files are safe."
+            + (pending.isEmpty ? "" : "\n\nStill on the pod\n" + pending.joined(separator: "\n"))
+    }
+
     static func validPodID(_ id: String) -> Bool {
         id.range(of: #"^[a-zA-Z0-9]+$"#, options: .regularExpression) != nil
     }
