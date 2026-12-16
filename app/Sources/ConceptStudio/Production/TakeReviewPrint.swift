@@ -126,6 +126,13 @@ struct TakeSettingsDetails: View {
                 row("Seed behavior", take.request.seedPolicy == .fixed ? "Fixed" : "Independent random seed")
                 row("Seed", String(take.request.seed))
             }
+            if take.execution.renderEndpoint != nil {
+                row("RunPod delay", seconds(take.cost.serverlessDelayMS))
+                row("RunPod execution", seconds(take.cost.serverlessExecutionMS))
+                if let start = take.execution.submittedAt, let end = take.execution.deliveredAt, end >= start {
+                    row("Submission to delivery on this Mac", "\(end.timeIntervalSince(start).formatted()) s")
+                }
+            }
             if let rate = take.cost.approvedHourlyRate {
                 row("Approved GPU rate", rate.formatted(.currency(code: take.cost.currency)) + "/hr")
             }
@@ -192,6 +199,11 @@ struct TakeSettingsDetails: View {
         }
         .font(.callout)
         .textSelection(.enabled)
+    }
+
+    private func seconds(_ milliseconds: Int?) -> String {
+        guard let milliseconds else { return "Not reported" }
+        return "\((Double(milliseconds) / 1000).formatted()) s"
     }
 
     private func row(_ title: String, _ value: String) -> some View {

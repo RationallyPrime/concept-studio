@@ -119,6 +119,8 @@ Mark the hand and time span, replace a line of dialogue, refine the latent, upsc
 
 The [20-second comparison](app/docs/SERVERLESS-RENDER.md#twenty-seconds-on-the-queue-and-a-pod) covered a warm queue and a pod. Show the expected wait and cost before submission. Time a new user's first render, an immediate repeat and a third after the worker count reaches zero. Use the same frozen take throughout. Check whether the weights were actually cached each time.
 
+**What took so long?** Before submitting, compare the last completed take of this shot on the same endpoint. Take settings now show the delay and execution time RunPod reports alongside the time from submission to delivery on the Mac. Reopening a fixture after a lost connection kept 93.45 seconds of delay separate from 18 seconds of execution. Only execution enters the cost estimate. A missing delay stays unknown. We still need the cold, warm and scaled-down comparison to separate startup, loading and transfers.
+
 **Screening test** · Separate queue delay, worker startup, model loading, reference transfer, generation and download where measurable. Record the billed amount beside the estimate. Test one change at a time. Pick the fastest reliable configuration that preserves the result. A warm worker's best time makes a terrible promise to a first-time customer.
 
 ### 08 · The Director Has Entered the Chat

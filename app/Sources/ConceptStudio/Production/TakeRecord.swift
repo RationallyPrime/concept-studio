@@ -145,6 +145,8 @@ struct TakeCost: Codable {
     var currency = "USD"
     var operationQuote: ProductionOperationQuote?
     var serverlessQuote: ServerlessPost.Price?
+    var serverlessDelayMS: Int?
+    var serverlessExecutionMS: Int?
     var approvedHourlyRate: Double?
     var appliedJobCap: Double?
     var authorizedCeiling: Double?
