@@ -67,7 +67,12 @@ struct ComputeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         if !session.gpu.hasProvider {
-                            RunPodAccountPrompt()
+                            if session.gpu.hasRunningPod || session.compute.rental.mayBeBilling {
+                                RunPodAccountPrompt(message: "This rental may still be billing. Restore its RunPod API "
+                                    + "key in Settings to check its status or stop it.")
+                            } else {
+                                RunPodAccountPrompt()
+                            }
                         }
                         TimelineView(.periodic(from: .now, by: 5)) { context in
                             summary(session.compute.presentation(at: context.date))
@@ -150,15 +155,15 @@ struct ComputeView: View {
                 rentalActions(status)
             }.frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 8) {
-                Text("Spend").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Estimated rental cost").font(.headline).accessibilityAddTraits(.isHeader)
                 if let spent = status.spent, let text = status.spendText {
                     HStack(alignment: .firstTextBaseline) {
                         Text(text).font(.title.bold()).monospacedDigit()
-                        if let cap = status.cap { Text("of the \(StudioMoney.format(cap)) session cap").font(.callout) }
+                        if let cap = status.cap { Text("of \(StudioMoney.format(cap)) limit").font(.callout) }
                     }
                     if let cap = status.cap, cap > 0 {
                         ProgressView(value: min(max(0, spent), cap), total: cap).tint(StudioStyle.accent)
-                            .accessibilityLabel("GPU spend against cap")
+                            .accessibilityLabel("Estimated rental cost against limit")
                     }
                 } else {
                     Text(status.state == .none ? "No rental charges" : "Awaiting spend report")
@@ -219,8 +224,12 @@ struct ComputeView: View {
             guard let end = $0.finishedAt else { return false }
             return Calendar.current.isDate(end, equalTo: .now, toGranularity: .month)
         }
+        guard !records.isEmpty else { return "No finished jobs yet" }
         let costs = records.compactMap(\.cost)
-        return costs.isEmpty ? "No recorded job costs" : "\(StudioMoney.format(costs.reduce(0, +))) in recorded jobs"
+        guard !costs.isEmpty else { return "Costs unavailable for finished jobs" }
+        let amount = StudioMoney.format(costs.reduce(0, +))
+        if costs.count < records.count { return "\(amount) for \(costs.count) of \(records.count) finished jobs" }
+        return amount + (records.count == 1 ? " for one finished job" : " for \(records.count) finished jobs")
     }
 
     private func rentalActions(_ status: ComputePresentation) -> some View {
