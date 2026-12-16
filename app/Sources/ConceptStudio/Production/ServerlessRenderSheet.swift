@@ -85,14 +85,14 @@ struct ServerlessRenderSheet: View {
                 Text(previous).font(.callout).foregroundStyle(.secondary)
             }
             if missingKeys { Text("The shot changed. Cancel and review its frames again.") }
+            let price = ServerlessPost.Price(
+                hourlyRate: H3VideoVariant.maximumRate, seconds: H3VideoVariant.timeout,
+                account: session.gpu.runpodKeyFingerprint
+            )
+            Text("Estimated execution charge up to \(StudioMoney.format(price.maximumExecutionCost)) "
+                + "at \(StudioMoney.perHour(price.hourlyRate)) for the full \(Int(price.seconds / 60)) minutes. "
+                + ComputePresentation.serverlessExtras)
             if let keys {
-                let price = ServerlessPost.Price(
-                    hourlyRate: H3VideoVariant.maximumRate, seconds: H3VideoVariant.timeout,
-                    account: session.gpu.runpodKeyFingerprint
-                )
-                Text("Estimated execution charge up to \(StudioMoney.format(price.maximumExecutionCost)) "
-                    + "at \(StudioMoney.perHour(price.hourlyRate)) for the full \(Int(price.seconds / 60)) minutes. "
-                    + ComputePresentation.serverlessExtras)
                 HStack {
                     ForEach(keys.images.indices, id: \.self) { index in
                         VStack {
@@ -102,7 +102,7 @@ struct ServerlessRenderSheet: View {
                     }
                 }
                 Text("These pictures and the shot text go directly to your LTX worker. No Hub upload.")
-            } else { Text(FilmSetupView.price) }
+            }
             if variant == .ltx25 {
                 if let adapter = draft?.routes.first(where: { $0.method == .adapter }) {
                     Text("Use \(adapter.slug) at \(adapter.strength.formatted()) from its pinned Hub revision. "

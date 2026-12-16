@@ -13,6 +13,7 @@ struct TakeSetup: Codable, Equatable {
 
 /// A new shot set up like an earlier take. It is only a draft: making one saves nothing and sends nothing.
 struct TakeDraft {
+    static let testSeconds = 5.0
     var shot: Shot
     var blocking: BlockingTake
     var plan: ShotPlan
@@ -177,15 +178,54 @@ extension StudioSession {
             let draft = try production.draft(
                 from: take, named: "\(source) again", in: scene, adapterFolder: adapterLibrary.resolve
             )
-            try production.savePlan(draft.plan, sceneID: sceneID, shotID: draft.shot.id)
-            try store.perform(.restoreShot(sceneID, draft.shot, blocking: draft.blocking, after: take.shotID))
-            store.selectShot(draft.shot.id)
-            shotStep = .setup
+            try openDraft(draft, after: take.shotID, in: sceneID, project: production, store: store)
             message = "Opened “\(draft.shot.name)” with this take’s settings. Nothing has been rendered."
             if !draft.missing.isEmpty {
                 errorMessage = "Before you render “\(draft.shot.name)”, check:\n"
                     + draft.missing.map { "• " + $0 }.joined(separator: "\n")
             }
         } catch { errorMessage = Self.describe(error) }
+    }
+
+    /// Append the test so a later shot's "previous shot" still points at the original.
+    func makeScreenTest(for shotID: ShotID, plan: ShotPlan) {
+        guard let production, let store = sceneShots, let scene = store.currentScene,
+              let shot = scene.shots.first(where: { $0.id == shotID }),
+              let last = scene.shots.last?.id, plan.recipe(for: shot) == .longTake else { return }
+        do {
+            guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
+            guard let blocking = scene.pinnedBlocking(for: shotID) else {
+                throw StudioError.message("Restore the staging for this shot before making a screen test.")
+            }
+            var draft = TakeDraft(shot: shot, blocking: blocking, plan: plan)
+            draft.rename(id: UUID().uuidString, name: "\(shot.name) · Screen test")
+            draft.shot.resize(frames: ShotPlan.frameCount(seconds: TakeDraft.testSeconds))
+            draft.shot.editFrameCount = nil
+            draft.shot.guideFrames = []
+            draft.shot.dialogue = []
+            draft.shot.scratchAudio = nil
+            draft.plan.requestedSeconds = TakeDraft.testSeconds
+            draft.plan.runName = nil
+            draft.plan.runNumberOffset = nil
+            draft.plan.frameHistory = nil
+            draft.plan.timedGuide = nil
+            draft.plan.branches.remove(.controlVideo)
+            draft.plan.setSource(.none, for: .last)
+            if draft.plan.source(for: .first) == .previousShot {
+                draft.plan.setSource(.none, for: .first)
+            }
+            try openDraft(draft, after: last, in: scene.id, project: production, store: store)
+            message = "Screen test ready. Check the words and review the price before rendering."
+        } catch { errorMessage = Self.describe(error) }
+    }
+
+    private func openDraft(
+        _ draft: TakeDraft, after source: ShotID, in sceneID: SceneID, project production: ProductionProject,
+        store: ShotsStore
+    ) throws {
+        try production.savePlan(draft.plan, sceneID: sceneID, shotID: draft.shot.id)
+        try store.perform(.restoreShot(sceneID, draft.shot, blocking: draft.blocking, after: source))
+        store.selectShot(draft.shot.id)
+        shotStep = .setup
     }
 }
