@@ -361,7 +361,7 @@ extension CockpitComfyClientTests {
             let rehearsal = try await delivered.rehearsal(
                 for: take, scene: f.scene, shot: f.shot, temporary: root.appendingPathComponent("unused")
             )
-            #expect(rehearsal.source == .submitted && rehearsal.media.frameCount == f.shot.frameCount)
+            #expect(rehearsal.source == .submitted(.pose) && rehearsal.media.frameCount == f.shot.frameCount)
             #expect(try guides.contains { try $0.digest == RunArtifacts.sha256(of: rehearsal.url) })
             #expect(rehearsal.cues == take.cues && !rehearsal.cues.isEmpty)
         }
@@ -390,5 +390,83 @@ extension CockpitComfyClientTests {
         try await renderer.submit(take, rental: rental, approve: {})
         #expect(CockpitComfyTestProtocol.script
             .withLock { $0.requests.filter { $0.url?.path == "/prompt" }.count } == 1)
+    }
+}
+
+extension ShotRevealTests {
+    @Test func layoutAndPoseKeepOneDistinctGuideThroughReopenAndReplay() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "The Kitchen")
+        scene.shots[0].resize(frames: 22)
+        scene.shots[0].canvas = ShotCanvas(width: 320, height: 192)
+        let shot = scene.shots[0]
+        scene.entities = [PrevisEntity(
+            id: "woman", assetID: "person.woman", name: "Anna",
+            placement: Placement(position: .zero, heading: 0, scale: 1)
+        )]
+        var plan = ShotPlan(writtenShot: "The woman stirs.", fixedSeed: 73)
+        plan.branches.insert(.controlVideo)
+        func freeze() async throws -> TakeRecord {
+            try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
+                throw CancellationError()
+            }
+        }
+        let pose = try await freeze()
+        let joints = try #require(pose.inputs.first { $0.role == H3CockpitGraph.Branch.controlVideo.rawValue })
+        #expect(joints.sourceID?.hasSuffix("control/pose.mp4") == true)
+        plan.blockingGuide = .layout
+        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        let boxes = try await freeze()
+        let guides = boxes.inputs.filter { $0.role == H3CockpitGraph.Branch.controlVideo.rawValue }
+        let guide = try #require(guides.first)
+        #expect(guides.count == 1 && guide.digest != joints.digest)
+        #expect(guide.sourceID?.hasSuffix("control/layout.mp4") == true)
+        #expect(guide.socket == .init(node: "100", input: "video"))
+        let control = boxes.request.graph["102"]?.objectValue?["inputs"]?.objectValue
+        #expect(control?["control_video"] == .array([.string("100"), .int(0)]))
+        let media = try await TakeMedia.measure(root.appendingPathComponent(guide.retainedPath))
+        #expect(media.width == shot.canvas.width && media.height == shot.canvas.height)
+        #expect(media.frameCount == shot.frameCount)
+        try project.saveTake(boxes, sceneID: scene.id)
+        var moved = scene
+        moved.entities[0].placement.position.x += 2
+        moved.revision += 1
+        try ShotsDocumentFile.save(
+            .init(version: ShotsDocument.currentVersion, scenes: [moved]),
+            to: project.shotsURL(for: moved.id)
+        )
+        let opened = try ProductionProject.open(at: root)
+        let saved = try opened.take(sceneID: scene.id, shotID: shot.id, id: boxes.id)
+        let shown = try await opened.rehearsal(for: saved, scene: moved, shot: shot, temporary: root)
+        #expect(shown.source == .submitted(.layout))
+        #expect(try RunArtifacts.sha256(of: shown.url) == guide.digest)
+        #expect(try opened.replay(saved).inputs == boxes.inputs)
+        #expect(try opened.plan(sceneID: moved.id, shot: shot, scene: moved).blockingGuide == .layout)
+        plan.branches.remove(.controlVideo)
+        let off = try await freeze()
+        #expect(off.request.graph["102"] == nil)
+        #expect(!off.inputs.contains { $0.role == H3CockpitGraph.Branch.controlVideo.rawValue })
+    }
+
+    @Test func layoutNeedsAtLeastOneVisibleActor() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var empty = try project.createScene(named: "Empty room")
+        empty.entities = []
+        empty.blocking[0].tracks = []
+        empty.shots[0].resize(frames: 22)
+        empty.shots[0].guideFrames = [10] // Keep Follow active even though nobody is on stage.
+        let shot = empty.shots[0]
+        var plan = ShotPlan(writtenShot: "Daylight fills the room.")
+        plan.branches.insert(.controlVideo)
+        plan.blockingGuide = .layout
+        await #expect {
+            try await project.freezeTake(scene: empty, shot: shot, plan: plan, catalog: .bundled()) { _ in
+                throw CancellationError()
+            }
+        } throws: { error in error.localizedDescription.contains("No actor is visible") }
     }
 }

@@ -55,6 +55,7 @@ public struct ExportProgress: Sendable, Equatable {
 public struct ExportedPackage: Sendable {
     public var url: URL
     public var manifest: PackageManifest
+    package var hasLayoutBoxes = false
 
     public init(url: URL, manifest: PackageManifest) {
         self.url = url

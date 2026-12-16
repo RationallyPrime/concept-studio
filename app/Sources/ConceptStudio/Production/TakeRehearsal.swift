@@ -45,14 +45,15 @@ extension Shot {
 /// The blocking shown beside a take, and whether it is what the take was sent.
 struct TakeRehearsal {
     enum Source: Equatable {
-        /// The retained pose guide, byte for byte the file in the take's receipt.
-        case submitted
+        /// The retained blocking guide, byte for byte the file in the take's receipt.
+        case submitted(BlockingGuide)
         /// Drawn again from the scene as it is now.
         case rebuilt(editedSince: Bool)
 
         var label: String {
             switch self {
-            case .submitted: "Pose guide sent with this take"
+            case .submitted(.pose): "Pose guide sent with this take"
+            case .submitted(.layout): "Layout boxes sent with this take"
             case .rebuilt(editedSince: false): "Rebuilt from the blocking. Not sent with this take"
             case .rebuilt(editedSince: true): "Rebuilt from today’s blocking, edited since this take"
             }
@@ -124,14 +125,16 @@ extension ProductionProject {
         guard let url = ReferenceAssetPaths.confinedURL(
             relativePath: input.retainedPath, in: directory, requireExisting: true
         ) else {
-            throw StudioError.message("The pose guide sent with this take is missing. Restore \(input.retainedPath).")
+            throw StudioError
+                .message("The blocking guide sent with this take is missing. Restore \(input.retainedPath).")
         }
         let digest = try await Task.detached { try RunArtifacts.sha256(of: url) }.value
         guard digest == input.digest else {
-            throw StudioError.message("\(input.retainedPath) is no longer the pose guide sent with this take.")
+            throw StudioError.message("\(input.retainedPath) is no longer the blocking guide sent with this take.")
         }
+        let guide: BlockingGuide = input.sourceID?.hasSuffix("/control/layout.mp4") == true ? .layout : .pose
         return try await TakeRehearsal(
-            source: .submitted, url: url, media: .measure(url),
+            source: .submitted(guide), url: url, media: .measure(url),
             cues: Self.submittedCues(for: take, scene: scene, shot: shot)
         )
     }

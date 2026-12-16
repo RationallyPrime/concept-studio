@@ -116,3 +116,37 @@ struct StockSamplingTests {
         #expect(jobs.records == [job])
     }
 }
+
+extension StockSamplingTests {
+    @Test func speedFitFollowsTheFrozenWeightAndLastPackWithoutChangingTheShot() throws {
+        let graph = try ShotPlan.graph()
+        var plan = ShotPlan()
+        let adapter = ShotRoute(slug: "nora", method: .adapter, checkpoint: "cast.safetensors")
+        plan.routes = [adapter]
+        for (name, wantsReferences) in [("Turbo 8-step", false), ("Pika Flex 6-step", true)] {
+            plan.controls["49.preset"] = .string(name)
+            let emitted = try graph.prompt(
+                for: graph.defaults,
+                stage: .generateOnly,
+                overrides: plan.generationOverrides
+            )
+            let file = try #require(H3CockpitGraph.Draft(emitted).input("49", "preset.lora")?.stringValue)
+            #expect((plan.speedAdvice(in: graph) != nil) == wantsReferences)
+            plan.routes += [ShotRoute(slug: "room"), ShotRoute(slug: "cup")]
+            #expect((plan.speedAdvice(in: graph) != nil) == !wantsReferences)
+            plan.routes.removeLast()
+            #expect((plan.speedAdvice(in: graph) != nil) == !wantsReferences)
+            plan.routes.removeLast()
+            #expect((plan.speedAdvice(in: graph) != nil) == wantsReferences)
+            plan.controls["49.preset"] = .string("Custom")
+            plan.controls["49.preset.lora"] = .string(file)
+            #expect((plan.speedAdvice(in: graph) != nil) == wantsReferences)
+            plan.controls.removeValue(forKey: "49.preset.lora")
+        }
+        plan.controls["49.preset.lora"] = .string("unverified/pika_ref2va.safetensors")
+        #expect(plan.speedAdvice(in: graph)?.contains("Unknown") == true)
+        plan.controls["49.preset"] = .string("Full 30-step")
+        #expect(plan.speedAdvice(in: graph) == nil)
+        #expect(plan.routes == [adapter])
+    }
+}
