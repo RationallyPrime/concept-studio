@@ -154,9 +154,9 @@ to existing Keychain items after the update.
 ## Private beta B3 — terms, model licences and GPU spending (2026-12-09)
 
 **Before you start** shows the terms summary, the existing sharing switch and the report
-list. Continue records the version printed in the bundled terms. A reports-only B2 choice
-preserves the switch setting and still requires acceptance. The same applies after a terms
-version change. For a material privacy change, raise the version in the terms header as well.
+list. Continue records the bundled terms and privacy notice versions together. A reports-only
+or terms-only record preserves the switch setting and shows the sheet once on upgrade. A change
+to either document version brings the sheet back. Bump the changed document’s own header.
 Reporting waits for Continue, including when a rental interrupts Quit and the person cancels. The full terms and privacy notice open offline from the sheet and Help.
 Their source files live at the repository root. A SwiftPM build tool copies both and the
 MIT licence they link into the app resource bundle. The reader keeps the privacy table's
