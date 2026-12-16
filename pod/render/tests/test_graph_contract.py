@@ -153,12 +153,18 @@ def test_ltx_clip_sockets_and_staged_adapter(registry):
         "inputs": {"lora_name": "", "strength_model": 1, "model": ["model", 0]},
     }
     _assert_graph_sockets(registry, graph)
-    for core_node in ("RepeatImageBatch", "LTXVCropGuides", "CFGGuider"):
+    for core_node in (
+        "RepeatImageBatch",
+        "LTXVCropGuides",
+        "CFGGuider",
+        "LoadVideo",
+        "GetVideoComponents",
+    ):
         assert core_node in registry, core_node
 
 
 def test_ltx_ic_runtime_pack_contract(registry):
-    """ComfyUI-LTXVideo stays out of the baked image and registers F08 IC nodes when fetched."""
+    """ComfyUI-LTXVideo stays out of the baked image and registers F08/F26 IC nodes when fetched."""
     ic_nodes = ("LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide")
     if os.environ.get("CHECK_LTX_IC") != "1":
         for kind in ic_nodes:
@@ -218,3 +224,30 @@ def test_ltx_ic_runtime_pack_contract(registry):
         },
     }
     _assert_graph_sockets(registry, graph)
+    # Also verify F26 Pixel Spatial Upscaler 2x sockets on the same runtime IC pack.
+    pixel = json.loads((COCKPIT / "ltx-clip.json").read_text())
+    pixel["source"] = {"class_type": "LoadVideo", "inputs": {"file": "draft.mp4"}}
+    pixel["sourceFrames"] = {
+        "class_type": "GetVideoComponents",
+        "inputs": {"video": ["source", 0]},
+    }
+    pixel["ic"] = {
+        "class_type": "LTXICLoRALoaderModelOnly",
+        "inputs": {
+            "model": ["model", 0],
+            "lora_name": "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors",
+            "strength_model": 1.0,
+        },
+    }
+    pixel["baseReference"] = {
+        **graph["baseReference"],
+        "inputs": {
+            **graph["baseReference"]["inputs"],
+            "image": ["sourceFrames", 0],
+            "latent_downscale_factor": 2.0,
+        },
+    }
+    pixel["baseCFG"] = graph["baseCFG"]
+    pixel["baseTrim"] = graph["baseTrim"]
+    pixel["movie"]["inputs"]["audio"] = ["sourceFrames", 1]
+    _assert_graph_sockets(registry, pixel)

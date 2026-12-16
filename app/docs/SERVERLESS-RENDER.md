@@ -313,17 +313,23 @@ adapter path. Compare with a managed pod before enabling the release image.
 
 The worker reads the five `ltx` entries in the image's
 [weight inventory](../../pod/images/render/weights.txt) from the same pinned
-Hub snapshot for ordinary clips. For experimental F08 Ingredients 2.5 takes it
-accepts the frozen `LTXIngredients` graph on an explicitly requested matched
-backbone (`ltx-bf16` or `ltx` INT8 trial, never silently substituting one for
-the other) plus `ltx-ingredients` (`Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients`),
-and fetches the pinned `ComfyUI-LTXVideo` runtime pack via
-`start-comfy.sh --ltx-runtime-packs-only` only for IC-LoRA jobs. Provision each
-gated revision on the volume outside the job.
+Hub snapshot for ordinary clips, and links only the four transformer/encoder/VAE
+weights (without the latent spatial upscaler or IC runtime pack) for F26
+single-stage LTX drafts (text or first keyframe, optional identity adapter).
+For experimental F08 Ingredients 2.5 and F26 Pixel Spatial Upscaler 2× takes it
+accepts the frozen `LTXIngredients` or `LTXPixelUpscale` graph on an explicitly
+requested matched backbone (`ltx-bf16` or `ltx` INT8, never silently substituting
+one for the other) plus the matching pinned adapter (`ltx-ingredients` from
+`Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients` or `ltx-pixel-upscale` from
+`Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler`), validates inline or
+commit-pinned HTTPS/Hub draft movies for Pixel 2× (verifying optional original
+audio reuse via `ffprobe`), and fetches the pinned `ComfyUI-LTXVideo` runtime
+pack via `start-comfy.sh --ltx-runtime-packs-only` only for IC-LoRA jobs.
+Provision each gated revision on the volume outside the job.
 The worker checks content addresses or hashes flat files. It never fetches a
 missing weight. Set `RENDER_TIMEOUT_SECONDS` for the job and, if supplied,
-`RENDER_REVISION` (and `RENDER_INGREDIENTS_REVISION` for Ingredients) must match
-the inventory. The image runs `--check` without
+`RENDER_REVISION` (plus `RENDER_INGREDIENTS_REVISION` for Ingredients or
+`RENDER_PIXEL_UPSCALE_REVISION` for Pixel 2×) must match the inventory. The image runs `--check` without
 a GPU to verify the recipe and pins. Before streaming, ffprobe checks the
 output canvas, frame count, rate and audio against the submitted graph.
 After the filename and output directory are verified, a probe failure or

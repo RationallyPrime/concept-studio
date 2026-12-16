@@ -41,6 +41,7 @@ INGREDIENTS_BACKBONES = {
 }
 INGREDIENTS_ADAPTER = "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"
 INGREDIENTS_MIN_FRAMES = 121
+PIXEL_UPSCALE_ADAPTER = "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
 
 
 def _load_template() -> dict:
@@ -145,8 +146,105 @@ def ingredients_recipe(backbone: str = "bf16") -> dict:
     return _prune_reachable(template)
 
 
+def draft_recipe(keys: int = 0) -> dict:
+    """F26 single-stage LTX-2.5 draft graph (0 or 1 key, no latent upscaler or second sampler)."""
+    if keys not in (0, 1):
+        raise ValueError("Single-stage LTX draft supports only text-only or first-frame takes.")
+    template = _load_template()
+    if keys == 1:
+        template["av"]["inputs"]["video_latent"] = ["firstInPlace", 0]
+    template["decodeVideo"]["inputs"]["samples"] = ["split", 0]
+    template["decodeAudio"]["inputs"]["samples"] = ["split", 1]
+    return _prune_reachable(template)
+
+
+def pixel_upscale_recipe(backbone: str = "int8", *, reuses_original_audio: bool = True) -> dict:
+    """F26 / L17 LTX-2.5 Pixel Spatial Upscaler 2x graph on the requested matched backbone."""
+    if backbone not in INGREDIENTS_BACKBONES:
+        raise ValueError("Unsupported LTX Pixel 2x backbone.")
+    transformer, encoder = INGREDIENTS_BACKBONES[backbone]
+    template = _load_template()
+    template["model"]["inputs"]["unet_name"] = transformer
+    template["encoder"]["inputs"]["clip_name"] = encoder
+    template["source"] = {"class_type": "LoadVideo", "inputs": {"file": ""}}
+    template["sourceFrames"] = {
+        "class_type": "GetVideoComponents",
+        "inputs": {"video": ["source", 0]},
+    }
+    template["ic"] = {
+        "class_type": "LTXICLoRALoaderModelOnly",
+        "inputs": {
+            "model": ["model", 0],
+            "lora_name": PIXEL_UPSCALE_ADAPTER,
+            "strength_model": 1,
+        },
+    }
+    template["baseReference"] = {
+        "class_type": "LTXAddVideoICLoRAGuide",
+        "inputs": {
+            "positive": ["conditioning", 0],
+            "negative": ["conditioning", 1],
+            "latent": ["video", 0],
+            "vae": ["videoVAE", 0],
+            "image": ["sourceFrames", 0],
+            "frame_idx": 0,
+            "strength": 1,
+            "latent_downscale_factor": 2,
+            "crop": "disabled",
+            "use_tiled_encode": False,
+            "tile_size": 256,
+            "tile_overlap": 64,
+            "use_streaming": False,
+            "tile_frames": 97,
+        },
+    }
+    template["baseCFG"] = {
+        "class_type": "CFGGuider",
+        "inputs": {
+            "model": ["ic", 0],
+            "positive": ["baseReference", 0],
+            "negative": ["baseReference", 1],
+            "cfg": 1,
+        },
+    }
+    template["baseTrim"] = {
+        "class_type": "LTXVCropGuides",
+        "inputs": {
+            "positive": ["baseReference", 0],
+            "negative": ["baseReference", 1],
+            "latent": ["split", 0],
+        },
+    }
+    template["av"]["inputs"]["video_latent"] = ["baseReference", 2]
+    template["sample"]["inputs"]["guider"] = ["baseCFG", 0]
+    template["decodeVideo"]["inputs"]["samples"] = ["baseTrim", 2]
+    if reuses_original_audio:
+        template["movie"]["inputs"]["audio"] = ["sourceFrames", 1]
+    else:
+        template["movie"]["inputs"].pop("audio", None)
+    return _prune_reachable(template)
+
+
 def is_ingredients(graph: dict) -> bool:
     return isinstance(graph, dict) and "portrait" in graph and "ic" in graph
+
+
+def is_pixel_upscale(graph: dict) -> bool:
+    return (
+        isinstance(graph, dict) and "source" in graph and "sourceFrames" in graph and "ic" in graph
+    )
+
+
+def is_single_stage_draft(graph: dict) -> bool:
+    return (
+        isinstance(graph, dict)
+        and "sample" in graph
+        and "split" in graph
+        and "upscale" not in graph
+        and "refine" not in graph
+        and "ic" not in graph
+        and "lastGuide" not in graph
+    )
 
 
 def _check_positive_number(value: object, label: str) -> int | float:
@@ -157,12 +255,16 @@ def _check_positive_number(value: object, label: str) -> int | float:
     return value
 
 
-def _check_unit_number(value: object, label: str) -> int | float:
+def _check_exact_number(value: object, target: float, label: str) -> int | float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"Invalid {label}.")
-    if not math.isfinite(value) or float(value) != 1.0:
+    if not math.isfinite(value) or float(value) != target:
         raise ValueError(f"Invalid {label}.")
     return value
+
+
+def _check_unit_number(value: object, label: str) -> int | float:
+    return _check_exact_number(value, 1.0, label)
 
 
 def _validate_ingredients_prompt(text: str) -> None:
@@ -207,7 +309,7 @@ def ingredients_backbone(graph: dict) -> str:
         if (unet, clip) == pair:
             return name
     raise ValueError(
-        "Ingredients requires a matched pinned LTX-2.5 BF16 or INT8 backbone; "
+        "LTX IC-LoRA requires a matched pinned LTX-2.5 BF16 or INT8 backbone; "
         "do not mix precisions or substitute another model."
     )
 
@@ -285,17 +387,149 @@ def _validate_ingredients(payload: dict, input_dir: Path | None = None) -> dict:
     return graph
 
 
+def _validate_pixel_upscale(payload: dict, input_dir: Path | None = None) -> dict:
+    if set(payload) != {"graph", "assets"} or not isinstance(payload["assets"], dict):
+        raise ValueError("Pixel 2x promotion expects one decoded draft source and no adapter.")
+    graph, assets = payload["graph"], payload["assets"]
+    if set(assets) != {"source"}:
+        raise ValueError("Pixel 2x promotion expects exactly the decoded draft source asset.")
+    if not isinstance(graph, dict):
+        raise ValueError("Unexpected nodes in the frozen LTX Pixel 2x graph.")
+    backbone = ingredients_backbone(graph)
+    movie_inputs = graph.get("movie", {}).get("inputs", {})
+    reuses_audio = isinstance(movie_inputs, dict) and "audio" in movie_inputs
+    expected = pixel_upscale_recipe(backbone, reuses_original_audio=reuses_audio)
+    if set(graph) != set(expected):
+        raise ValueError("Unexpected nodes in the frozen LTX Pixel 2x graph.")
+    if graph["ic"].get("inputs", {}).get("lora_name") != PIXEL_UPSCALE_ADAPTER:
+        raise ValueError(f"Pixel 2x promotion requires the pinned adapter {PIXEL_UPSCALE_ADAPTER}.")
+
+    def field(node: str, key: str, kind: type):
+        try:
+            value = graph[node]["inputs"][key]
+        except (KeyError, TypeError) as error:
+            raise ValueError(f"Missing {node}.{key}.") from error
+        if type(value) is not kind:
+            raise ValueError(f"Invalid {node}.{key}.")
+        expected[node]["inputs"][key] = value
+        return value
+
+    frames = field("video", "length", int)
+    if not 9 <= frames <= 257 or (frames - 1) % 8:
+        raise ValueError("Invalid LTX Pixel 2x frame count.")
+    expected["audio"]["inputs"]["frames_number"] = frames
+    for axis in ("width", "height"):
+        pixels = field("video", axis, int)
+        # Target doubles a positive multiple-of-32 draft canvas once, so target sides must be multiples of 64.
+        if not 64 <= pixels <= 6208 or pixels % 64:
+            raise ValueError("Invalid LTX Pixel 2x target canvas.")
+    try:
+        ic_strength = _check_unit_number(
+            graph["ic"]["inputs"]["strength_model"], "ic.strength_model"
+        )
+        ref_strength = _check_unit_number(
+            graph["baseReference"]["inputs"]["strength"], "baseReference.strength"
+        )
+        downscale = _check_exact_number(
+            graph["baseReference"]["inputs"]["latent_downscale_factor"],
+            2.0,
+            "baseReference.latent_downscale_factor",
+        )
+        cfg = _check_unit_number(graph["baseCFG"]["inputs"]["cfg"], "baseCFG.cfg")
+    except (KeyError, TypeError) as error:
+        raise ValueError("Missing LTX Pixel 2x numeric setting.") from error
+    expected["ic"]["inputs"]["strength_model"] = ic_strength
+    expected["baseReference"]["inputs"]["strength"] = ref_strength
+    expected["baseReference"]["inputs"]["latent_downscale_factor"] = downscale
+    expected["baseCFG"]["inputs"]["cfg"] = cfg
+    if (
+        not field("prompt", "text", str).strip()
+        or not 0 <= field("noise", "noise_seed", int) < 2**63
+    ):
+        raise ValueError("Invalid LTX Pixel 2x prompt or seed.")
+    prefix = field("71", "filename_prefix", str)
+    if not re.fullmatch(
+        r"ConceptStudio/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", prefix
+    ):
+        raise ValueError("Invalid take prefix.")
+    source_name = field("source", "file", str)
+    if not re.fullmatch(r"[0-9a-f]{64}\.(mp4|mov)", source_name):
+        raise ValueError("Expected a digest-named draft movie (.mp4 or .mov).")
+    asset = assets["source"]
+    if not isinstance(asset, dict):
+        raise ValueError("Invalid draft source asset.")
+    digest = asset.get("sha256")
+    if not isinstance(digest, str) or not worker.SHA256.fullmatch(digest):
+        raise ValueError("Invalid draft source digest.")
+    if source_name.split(".", 1)[0] != digest:
+        raise ValueError("Draft source filename does not match its digest.")
+    has_data, has_url = "data" in asset, "url" in asset
+    if has_data == has_url:
+        raise ValueError("Supply inline draft movie bytes or one pinned source URL.")
+    inline_bytes: bytes | None = None
+    if has_data:
+        if set(asset) not in ({"data", "sha256"}, {"data", "sha256", "bytes"}):
+            raise ValueError("Unexpected fields in inline draft source.")
+        if not isinstance(asset["data"], str):
+            raise ValueError("Expected base64-encoded draft movie bytes.")
+        inline_bytes = base64.b64decode(asset["data"], validate=True)
+        if not inline_bytes or hashlib.sha256(inline_bytes).hexdigest() != digest:
+            raise ValueError("Invalid or changed inline draft movie.")
+        if "bytes" in asset and (
+            type(asset["bytes"]) is not int or asset["bytes"] != len(inline_bytes)
+        ):
+            raise ValueError("Draft movie byte count mismatch.")
+    else:
+        if (
+            set(asset) != {"url", "sha256", "bytes"}
+            or type(asset["bytes"]) is not int
+            or asset["bytes"] <= 0
+        ):
+            raise ValueError("Pinned draft movie URL requires a positive byte count.")
+        url = asset["url"]
+        if not isinstance(url, str):
+            raise ValueError("Expected an HTTPS draft movie URL.")
+        parsed = worker.urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.port:
+            raise ValueError("Expected an HTTPS draft movie URL.")
+        if parsed.hostname == "huggingface.co":
+            if (
+                parsed.query
+                or parsed.fragment
+                or not re.fullmatch(
+                    r"/(?:datasets/)?[\w.-]+/[\w.-]+/resolve/[0-9a-f]{40}/.+", parsed.path
+                )
+            ):
+                raise ValueError("Pin the Hub draft movie to its commit.")
+        elif parsed.hostname != os.getenv("RENDER_ASSET_HOST"):
+            raise ValueError("Configure RENDER_ASSET_HOST for signed object URLs.")
+    if json.dumps(graph, sort_keys=True) != json.dumps(expected, sort_keys=True):
+        raise ValueError("The frozen LTX Pixel 2x graph differs from the approved recipe.")
+    if inline_bytes is not None and input_dir is not None:
+        input_dir.mkdir(parents=True, exist_ok=True)
+        (input_dir / source_name).write_bytes(inline_bytes)
+    return graph
+
+
 def validate(payload: dict, input_dir: Path | None = None) -> dict:
     if isinstance(payload, dict) and is_ingredients(payload.get("graph", {})):
         return _validate_ingredients(payload, input_dir)
+    if isinstance(payload, dict) and is_pixel_upscale(payload.get("graph", {})):
+        return _validate_pixel_upscale(payload, input_dir)
     if set(payload) not in ({"graph", "assets"}, {"graph", "assets", "adapter"}) or not isinstance(
         payload["assets"], dict
     ):
         raise ValueError("Expected a frozen LTX clip with inline keys and at most one adapter.")
     graph, keys = payload["graph"], payload["assets"]
-    if set(keys) not in (set(), {"88"}, {"88", "90"}):
-        raise ValueError("Only first or first and last LTX keys are supported.")
-    expected = recipe(len(keys))
+    single_stage = is_single_stage_draft(graph)
+    if single_stage:
+        if set(keys) not in (set(), {"88"}):
+            raise ValueError("Single-stage LTX draft cannot use a last keyframe.")
+        expected = draft_recipe(len(keys))
+    else:
+        if set(keys) not in (set(), {"88"}, {"88", "90"}):
+            raise ValueError("Only first or first and last LTX keys are supported.")
+        expected = recipe(len(keys))
     if "adapter" in payload:
         asset = payload["adapter"]
         if not (
@@ -348,7 +582,8 @@ def validate(payload: dict, input_dir: Path | None = None) -> dict:
     # ShotFrame caps the longest full-size preset at 16 MP in 1536:640, rounded to 64.
     for axis in ("width", "height"):
         pixels = field("video", axis, int)
-        if not 32 <= pixels <= (6208 if len(keys) == 2 else 3104) or pixels % 32:
+        max_side = 6208 if (len(keys) == 2 or single_stage) else 3104
+        if not 32 <= pixels <= max_side or pixels % 32:
             raise ValueError("Invalid LTX base canvas.")
         if len(keys) == 2:
             for node in ("resizeFirst", "resizeLast"):
@@ -428,11 +663,11 @@ def inventory() -> tuple[Path, dict[str, str]]:
     return worker.CACHE / ("models--" + repo.replace("/", "--")) / "snapshots" / revision, files
 
 
-def ingredients_inventory(backbone: str = "bf16") -> list[tuple[Path, str, str]]:
-    """Resolve the exact requested BF16 or INT8 backbone and Ingredients 2.5 adapter."""
+def _ic_inventory(
+    backbone: str, adapter_group: str, graph: dict, rev_env: str, label: str
+) -> list[tuple[Path, str, str]]:
     backbone_group = "ltx-bf16" if backbone == "bf16" else "ltx"
-    entries = _parse_weight_rows({backbone_group, "ltx-ingredients"})
-    graph = ingredients_recipe(backbone)
+    entries = _parse_weight_rows({backbone_group, adapter_group})
     required = {
         "diffusion_models/" + graph["model"]["inputs"]["unet_name"],
         "text_encoders/" + graph["encoder"]["inputs"]["clip_name"],
@@ -447,7 +682,7 @@ def ingredients_inventory(backbone: str = "bf16") -> list[tuple[Path, str, str]]
     }
     if by_name.keys() != required:
         raise ValueError(
-            f"Expected pinned {backbone.upper()} LTX-2.5 backbone and Ingredients 2.5 weights."
+            f"Expected pinned {backbone.upper()} LTX-2.5 backbone and {label} weights."
         )
     backbone_revs = {
         revision
@@ -458,18 +693,53 @@ def ingredients_inventory(backbone: str = "bf16") -> list[tuple[Path, str, str]]
         revision for name, (repo, revision, _, _) in by_name.items() if name.startswith("loras/")
     }
     if len(backbone_revs) != 1 or len(adapter_revs) != 1:
-        raise ValueError("Expected one backbone revision and one Ingredients adapter revision.")
+        raise ValueError(f"Expected one backbone revision and one {label} adapter revision.")
     backbone_rev = backbone_revs.pop()
     adapter_rev = adapter_revs.pop()
     if os.environ.get("RENDER_REVISION", backbone_rev) != backbone_rev:
         raise ValueError("Wrong LTX revision for this worker.")
-    if os.environ.get("RENDER_INGREDIENTS_REVISION", adapter_rev) != adapter_rev:
-        raise ValueError("Wrong LTX Ingredients revision for this worker.")
+    if os.environ.get(rev_env, adapter_rev) != adapter_rev:
+        raise ValueError(f"Wrong LTX {label} revision for this worker.")
     resolved: list[tuple[Path, str, str]] = []
     for name, (repo, revision, remote, digest) in sorted(by_name.items()):
         snapshot = worker.CACHE / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
         resolved.append((snapshot / remote, name, digest))
     return resolved
+
+
+def ingredients_inventory(backbone: str = "bf16") -> list[tuple[Path, str, str]]:
+    """Resolve the exact requested BF16 or INT8 backbone and Ingredients 2.5 adapter."""
+    return _ic_inventory(
+        backbone,
+        "ltx-ingredients",
+        ingredients_recipe(backbone),
+        "RENDER_INGREDIENTS_REVISION",
+        "Ingredients",
+    )
+
+
+def pixel_upscale_inventory(backbone: str = "int8") -> list[tuple[Path, str, str]]:
+    """Resolve the exact requested INT8 or BF16 backbone and Pixel Spatial Upscaler 2x adapter."""
+    return _ic_inventory(
+        backbone,
+        "ltx-pixel-upscale",
+        pixel_upscale_recipe(backbone),
+        "RENDER_PIXEL_UPSCALE_REVISION",
+        "Pixel 2x",
+    )
+
+
+def draft_inventory() -> list[tuple[Path, str, str]]:
+    """Single-stage draft needs only the four INT8/VAE weights (no latent spatial upscaler)."""
+    snapshot, files = inventory()
+    graph = draft_recipe()
+    required = {
+        "diffusion_models/" + graph["model"]["inputs"]["unet_name"],
+        "text_encoders/" + graph["encoder"]["inputs"]["clip_name"],
+        "vae/" + graph["videoVAE"]["inputs"]["vae_name"],
+        "vae/" + graph["audioVAE"]["inputs"]["vae_name"],
+    }
+    return [(snapshot / name, name, files[name]) for name in sorted(required)]
 
 
 def _link_verified_entries(
@@ -496,9 +766,22 @@ def _link_verified_entries(
         target.symlink_to(source)
 
 
-def link_weights(root: Path, deadline: float, *, ingredients: str | None = None) -> None:
+def link_weights(
+    root: Path,
+    deadline: float,
+    *,
+    ingredients: str | None = None,
+    pixel_upscale: str | None = None,
+    draft: bool = False,
+) -> None:
     if ingredients is not None:
         _link_verified_entries(ingredients_inventory(ingredients), root, deadline)
+        return
+    if pixel_upscale is not None:
+        _link_verified_entries(pixel_upscale_inventory(pixel_upscale), root, deadline)
+        return
+    if draft:
+        _link_verified_entries(draft_inventory(), root, deadline)
         return
     snapshot, files = inventory()
     _link_verified_entries(
@@ -511,9 +794,14 @@ def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> str | 
     relative = movie.relative_to((root / "output").resolve()).as_posix()
     if not re.fullmatch(re.escape(prefix) + r"_\d+_?\.mp4", relative):
         raise ValueError("Unexpected LTX take filename.")
+    expect_audio = "audio" in graph["movie"]["inputs"]
     try:
         return probe_movie(
-            movie, graph["video"]["inputs"], 2 if "upscale" in graph else 1, deadline
+            movie,
+            graph["video"]["inputs"],
+            2 if "upscale" in graph else 1,
+            deadline,
+            expect_audio=expect_audio,
         )
     except (
         OSError,
@@ -526,7 +814,9 @@ def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> str | 
         return "Could not verify the LTX movie. Check the picture and sound before using this take."
 
 
-def probe_movie(movie: Path, size: dict, scale: int, deadline: float) -> str | None:
+def probe_movie(
+    movie: Path, size: dict, scale: int, deadline: float, *, expect_audio: bool = True
+) -> str | None:
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(movie)],
         capture_output=True,
@@ -540,14 +830,18 @@ def probe_movie(movie: Path, size: dict, scale: int, deadline: float) -> str | N
     # Accept that end through the picture end, allowing a frame for muxer padding.
     picture = Fraction(size["length"], 24)
     native = Fraction(round(picture * 25) * 4 - 3, 100)
+    audio_ok = (
+        len(audio) == 1 and native <= Fraction(audio[0]["duration"]) <= picture + Fraction(1, 24)
+        if expect_audio
+        else len(audio) == 0
+    )
     if (
         len(videos) != 1
-        or len(audio) != 1
+        or not audio_ok
         or int(videos[0]["nb_frames"]) != size["length"]
         or Fraction(videos[0]["avg_frame_rate"]) != 24
         or videos[0]["width"] != size["width"] * scale
         or videos[0]["height"] != size["height"] * scale
-        or not native <= Fraction(audio[0]["duration"]) <= picture + Fraction(1, 24)
     ):
         return "The LTX picture or sound differs from the requested take. Review before use."
     return None
@@ -562,6 +856,16 @@ def handler(job: dict) -> Iterator[dict]:
         yield {"phase": "staging"}
         if is_ingredients(graph):
             link_weights(root, deadline, ingredients=ingredients_backbone(graph))
+        elif is_pixel_upscale(graph):
+            link_weights(root, deadline, pixel_upscale=ingredients_backbone(graph))
+            source_asset = job["input"]["assets"]["source"]
+            if "url" in source_asset:
+                target = root / "input" / graph["source"]["inputs"]["file"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                worker.fetch(source_asset, target)
+                worker.verify(target, source_asset["sha256"], source_asset["bytes"])
+        elif is_single_stage_draft(graph):
+            link_weights(root, deadline, draft=True)
         else:
             link_weights(root, deadline)
         if "adapter" in job["input"]:
@@ -571,6 +875,8 @@ def handler(job: dict) -> Iterator[dict]:
             worker.fetch(asset, target)
             worker.verify(target, asset["sha256"], asset["bytes"])
         staged = time.monotonic()
+        if staged >= deadline:
+            raise TimeoutError("LTX staging timed out.")
         yield {"phase": "rendering", "bundles": []}
         movie = worker.render(graph, root, deadline=deadline)
         warning = check_movie(movie, root, graph, deadline)
@@ -593,10 +899,15 @@ if __name__ == "__main__":
 
     if args.check:
         inventory()
+        draft_inventory()
         ingredients_inventory("bf16")
         ingredients_inventory("int8")
+        pixel_upscale_inventory("int8")
+        pixel_upscale_inventory("bf16")
         assert recipe()["71"]["class_type"] == "SaveVideo"
+        assert "upscale" not in draft_recipe()
         assert ingredients_recipe("bf16")["ic"]["class_type"] == "LTXICLoRALoaderModelOnly"
+        assert pixel_upscale_recipe("int8")["source"]["class_type"] == "LoadVideo"
         print("LTX worker ready", runpod.__version__)
     else:
         runpod.serverless.start({"handler": handler, "return_aggregate_stream": False})
