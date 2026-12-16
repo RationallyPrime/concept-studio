@@ -1,10 +1,14 @@
 import PrevisCore
+import ShotsMedia
 import SwiftUI
 
 struct ShotBlockingStrip: View {
     let store: ShotsStore
     let scene: PrevisScene
     let shot: Shot
+    let guide: BlockingGuide?
+    @State private var evaluator: ShotEvaluator?
+    @State private var guideError: String?
     @State private var thumbnails: [Int: CGImage] = [:]
     @State private var camera = ShotCameraPreviewSession()
     @State private var showsPreview = false
@@ -22,6 +26,7 @@ struct ShotBlockingStrip: View {
         VStack(alignment: .leading, spacing: 8) {
             ShotColumnHeading("Blocking", help: ShotStepHelp.blockingPreview)
             if shot.hasBlocking(in: scene) {
+                if let guideError { Text(guideError).foregroundStyle(.secondary) }
                 strip
                 transport
                 if showsPreview { preview }
@@ -38,7 +43,19 @@ struct ShotBlockingStrip: View {
             store.isPlaying = false
             showsPreview = false
             thumbnails = [:]
+            evaluator = nil
+            guideError = nil
             guard shot.hasBlocking(in: scene) else { return }
+            if let guide {
+                do {
+                    let source = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: store.catalog)
+                    evaluator = source
+                    for frame in samples {
+                        thumbnails[frame] = try guide.image(source.frame(frame))
+                    }
+                } catch { guideError = error.localizedDescription }
+                return
+            }
             await StoryboardFrames.drawKeys(
                 scene, shot: shot, frames: samples, catalog: store.catalog, plateFolder: store.plateFolder
             ) { thumbnails[$0] = $1 }
@@ -91,7 +108,9 @@ struct ShotBlockingStrip: View {
         Rectangle().fill(InstantPrint.frame)
             .aspectRatio(shot.canvas.aspect, contentMode: .fit)
             .overlay {
-                if let image = camera.renderedImage {
+                if let guide, let evaluator, let image = try? guide.image(evaluator.frame(store.playhead)) {
+                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                } else if guide == nil, let image = camera.renderedImage {
                     Image(decorative: image, scale: 1).resizable().scaledToFit()
                 }
             }
@@ -99,6 +118,7 @@ struct ShotBlockingStrip: View {
             .accessibilityLabel("Frame \(store.playhead)")
             .task(id: store.playhead) {
                 // A slow render may span several clock ticks. Finish it, then draw the latest playhead.
+                guard guide == nil else { return }
                 await camera.waitForIdle()
                 guard !Task.isCancelled else { return }
                 camera.requestRender(for: store)

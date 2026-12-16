@@ -5,6 +5,19 @@ import ImageIO
 import PrevisCore
 import UniformTypeIdentifiers
 
+package enum BlockingGuide: String, Codable {
+    case pose, layout
+
+    package func image(_ frame: SceneFrame) throws -> CGImage {
+        try PassDrawing.image(size: frame.canvas.pixelSize) { context in
+            switch self {
+            case .pose: PassDrawing.drawPose(frame, in: context)
+            case .layout: _ = PassDrawing.drawLayout(frame, in: context)
+            }
+        }
+    }
+}
+
 package extension ShotEvaluator {
     /// Measure the first joint or piece of limb that the pose pass actually draws.
     /// Keep the set and props for occlusion, but exclude the other performers.
@@ -149,7 +162,8 @@ enum PassDrawing {
 
     /// On white, one filled box per actor covering its projected bounds, in entity order. The colour is the label's,
     /// or else the palette's in actor order. Named members draw over the formation they currently occupy.
-    static func drawLayout(_ frame: SceneFrame, in context: CGContext) {
+    @discardableResult static func drawLayout(_ frame: SceneFrame, in context: CGContext) -> Bool {
+        var visible = false
         let size = frame.canvas.pixelSize
         context.setShouldAntialias(false)
         context.setFillColor(color((255, 255, 255)))
@@ -171,7 +185,9 @@ enum PassDrawing {
                 context.setFillColor(color(layoutPalette[index % layoutPalette.count]))
             }
             context.fill(box)
+            visible = true
         }
+        return visible
     }
 
     /// An actor's layout box: its projected bounds, cut where a set piece or prop hides the rest of it. Nil when
@@ -207,8 +223,10 @@ enum PassDrawing {
         try draw(into: buffer) { drawPose(frame, in: $0) }
     }
 
-    static func layout(_ frame: SceneFrame, into buffer: CVPixelBuffer) throws {
-        try draw(into: buffer) { drawLayout(frame, in: $0) }
+    static func layout(_ frame: SceneFrame, into buffer: CVPixelBuffer) throws -> Bool {
+        var visible = false
+        try draw(into: buffer) { visible = drawLayout(frame, in: $0) }
+        return visible
     }
 
     /// Runs `draw` on a context over `buffer`'s pixels, with the origin at the top left and y down.
