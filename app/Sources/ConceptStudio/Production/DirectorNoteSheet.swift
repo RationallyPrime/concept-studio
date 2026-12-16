@@ -12,7 +12,6 @@ struct DirectorNoteSheet: View {
     let cut: SceneCut
     let placementID: UUID
     let endpoint: @MainActor () async throws -> ResolvedEndpoint
-    let changed: (DirectorPause?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var context: DirectorNote?
     @State private var previousSceneID: SceneID?
@@ -168,11 +167,8 @@ struct DirectorNoteSheet: View {
 
     private func frame(_ source: DirectorNote.Source, at index: Int) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            PhotoView(
-                url: source.url,
-                time: CMTime(seconds: source.media.presentationTimes[index], preferredTimescale: 600)
-            )
-            .frame(maxWidth: .infinity).frame(height: 140).background(.black)
+            PhotoView(url: source.url, time: source.media.time(ofSourceFrame: index))
+                .frame(maxWidth: .infinity).frame(height: 140).background(.black)
             Text(source.title).font(.caption.bold()).lineLimit(2).help(source.title)
             Text("Frame \(index)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
@@ -268,7 +264,7 @@ struct DirectorNoteSheet: View {
 
     @ViewBuilder private func area(_ action: DirectorNote.Action, source: DirectorNote.Source) -> some View {
         if let region = action.region(in: source.media) {
-            PhotoView(url: source.url, time: TakeReviewTiming.shotTime(first))
+            PhotoView(url: source.url, time: source.media.time(ofSourceFrame: first))
                 .frame(maxWidth: .infinity).frame(height: 150).background(.black)
                 .overlay { RepairRegionOutline(region: region) }
             Text("Suggested area \(region.x), \(region.y) · \(region.width) × \(region.height) px. "
@@ -288,6 +284,10 @@ struct DirectorNoteSheet: View {
             operation = .region
             reviewing = action
         } catch { problem = StudioSession.describe(error) }
+    }
+
+    private var history: SceneEditHistory {
+        session.editHistory(for: scene.id)
     }
 
     private var chosen: DirectorRepairChoice? {
@@ -328,8 +328,9 @@ struct DirectorNoteSheet: View {
         Task { @MainActor in
             defer { planning = false }
             do {
-                try await choices.append(source.choose(repair.id, scene: scene, cut: cut, in: project))
-                changed(nil)
+                let choice = try await source.choose(repair.id, scene: scene, cut: cut, in: project)
+                choices.append(choice)
+                history.record("repair choice", from: choice.original, to: choice.edit)
                 await load()
                 if context != nil, let next = repair.repair?.next {
                     proposal = .init(actions: [.init(kind: .pause, change: next, box: [])])
@@ -343,7 +344,7 @@ struct DirectorNoteSheet: View {
         do {
             try choice.undo(in: project)
             choices.removeLast()
-            changed(nil)
+            history.reconcile(with: choice.original)
             Task { await load() }
         } catch { problem = StudioSession.describe(error) }
     }
@@ -365,9 +366,14 @@ struct DirectorNoteSheet: View {
     private func commit(_ pause: DirectorPause) {
         clock.pause()
         do {
-            if applied { try pause.undo(in: project) } else { try pause.apply(in: project) }
+            if applied {
+                try pause.undo(in: project)
+                history.reconcile(with: pause.original)
+            } else {
+                try pause.apply(in: project)
+                history.record("pause", from: pause.original, to: pause.proposed)
+            }
             applied.toggle()
-            changed(applied ? pause : nil)
             problem = nil
         } catch { problem = StudioSession.describe(error) }
     }

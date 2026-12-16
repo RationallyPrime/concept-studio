@@ -198,8 +198,10 @@ was denied, the browser links to System Settings. Because macOS 15's public Phot
 not expose People & Pets albums, **Use system Photos picker (includes People search)** remains one
 click away in the browser header and permission states whenever you want Apple's built-in People
 search or Limited-access selection without granting full library access.
-Apple Photos converts unsupported still formats, including HEIC, to JPEG for import.
-Finder folder imports convert HEIC and TIFF images to oriented PNG training targets. Matching `.txt` captions and
+When Photos supplies HEIC or HEIF, Studio makes the same upright PNG as Finder import.
+This avoids another round of JPEG compression and can take more disk space. Previous JPEG
+copies stay in the project. Importing the HEIC again adds the PNG separately. Other unsupported
+Photos formats still use JPEG. Finder also converts TIFF to PNG. Matching `.txt` captions and
 `.json` response records travel with their images, including through format conversion and
 filename changes. Captions imported from text show **Imported**; human-final records stay
 protected. Use Captioning's bulk protection action before a rerun to keep imported captions.
@@ -561,6 +563,15 @@ printf 'Scene ID from the inspection  '
 read -r SCENE_ID
 swift run --package-path app ConceptStudio production export "$PROJECT" --scene "$SCENE_ID" --out "$HOME/Movies" --codec h264
 ```
+
+Each shot lists its readable `takes` once, including failed and unselected attempts.
+Repeating a placement does not repeat a take. Check `unreadableTakes` for damaged
+receipts. Each take shows its state, currency and cost basis. An absent
+`estimatedCost` means the amount is unknown. RunPod delay and execution appear
+separately as `serverlessDelayMS` and `serverlessExecutionMS` when recorded.
+Serverless execution estimates exclude startup and idle charges. This covers
+shot takes only. Separately billed finishing, training and asset jobs have
+their own records.
 
 Frame numbers start at zero and the out frame is excluded. The command
 uses the saved loudness target, trims and current finishes. Missing or

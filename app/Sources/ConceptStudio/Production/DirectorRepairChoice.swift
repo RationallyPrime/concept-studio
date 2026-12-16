@@ -76,11 +76,11 @@ struct DirectorRepairReview: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(repair.repair?.title ?? "Repair").font(.headline)
             Text(repair.repair?.change ?? "").font(.callout)
-            if let marked = repair.repair?.frames, let url {
+            if let marked = repair.repair?.frames, let url, let media = repair.completedMovie?.media {
                 let shown = frame ?? marked.lowerBound
                 HStack {
-                    picture("Now", url: note.current.url, frame: shown)
-                    picture("Repaired", url: url, frame: shown)
+                    picture("Now", url: note.current.url, time: note.current.media.time(ofSourceFrame: shown))
+                    picture("Repaired", url: url, time: media.time(ofSourceFrame: shown))
                 }
                 if marked.count > 1 {
                     Stepper(
@@ -116,9 +116,9 @@ struct DirectorRepairReview: View {
             : "Not delivered yet. You can close this note and come back."
     }
 
-    private func picture(_ title: String, url: URL, frame: Int) -> some View {
+    private func picture(_ title: String, url: URL, time: CMTime) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            PhotoView(url: url, time: TakeReviewTiming.shotTime(frame))
+            PhotoView(url: url, time: time)
                 .frame(maxWidth: .infinity).frame(height: 130).background(.black)
             Text(title).font(.caption.bold())
         }

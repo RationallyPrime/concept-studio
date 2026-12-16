@@ -125,15 +125,18 @@ extension DirectorNoteTests {
         let child = try await deliverRepair(of: source, in: f, next: "Let him hesitate.")
         let controls = ShotControls(content: DirectorNoteSheet(
             session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
-            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: NoteClient()) }, changed: { _ in }
+            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: NoteClient()) }
         ))
         defer { controls.close() }
         try await controls.press("Use this repair")
         try await controls.requireText("The repair is in the cut")
         let repaired = try f.project.edit(for: f.scene.id)
         #expect(repaired.chosenTakeByShot[source.shotID] == child.id.uuidString)
+        let history = session.editHistory(for: f.scene.id)
+        #expect(history.done.map(\.name) == ["repair choice"])
         try await controls.press("Apply pause only")
         try await controls.press("Undo pause")
+        #expect(history.done.map(\.name) == ["repair choice"] && history.undone.map(\.name) == ["pause"])
         #expect(try f.project.edit(for: f.scene.id) == repaired)
         try await controls.press("Go back to the earlier take")
         try await controls.requireText("Use this repair")
@@ -153,7 +156,7 @@ extension DirectorNoteTests {
         let second = try await deliverRepair(of: first, in: f, next: nil)
         let controls = ShotControls(content: DirectorNoteSheet(
             session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
-            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: NoteClient()) }, changed: { _ in }
+            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: NoteClient()) }
         ))
         defer { controls.close() }
         func chosen() throws -> String? {

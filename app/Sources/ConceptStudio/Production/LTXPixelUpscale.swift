@@ -136,14 +136,6 @@ enum LTXPixelUpscale {
         sourceFilename: String,
         reusesOriginalAudio: Bool
     ) {
-        draft.nodes["ic"] = .object([
-            "class_type": .string("LTXICLoRALoaderModelOnly"),
-            "inputs": .object([
-                "model": .array([.string("model"), .int(0)]),
-                "lora_name": .string(LTXPixelPromotion.adapterFile),
-                "strength_model": .double(1.0),
-            ]),
-        ])
         draft.nodes["source"] = .object([
             "class_type": .string("LoadVideo"),
             "inputs": .object(["file": .string(sourceFilename)]),
@@ -152,45 +144,13 @@ enum LTXPixelUpscale {
             "class_type": .string("GetVideoComponents"),
             "inputs": .object(["video": .array([.string("source"), .int(0)])]),
         ])
-        draft.nodes["baseReference"] = .object([
-            "class_type": .string("LTXAddVideoICLoRAGuide"),
-            "inputs": .object([
-                "positive": .array([.string("conditioning"), .int(0)]),
-                "negative": .array([.string("conditioning"), .int(1)]),
-                "latent": .array([.string("video"), .int(0)]),
-                "vae": .array([.string("videoVAE"), .int(0)]),
-                "image": .array([.string("sourceFrames"), .int(0)]),
-                "frame_idx": .int(0),
-                "strength": .double(1.0),
-                "latent_downscale_factor": .double(LTXPixelPromotion.referenceDownscaleFactor),
-                "crop": .string("disabled"),
-                "use_tiled_encode": .bool(false),
-                "tile_size": .int(256),
-                "tile_overlap": .int(64),
-                "use_streaming": .bool(false),
-                "tile_frames": .int(97),
-            ]),
-        ])
-        draft.nodes["baseCFG"] = .object([
-            "class_type": .string("CFGGuider"),
-            "inputs": .object([
-                "model": .array([.string("ic"), .int(0)]),
-                "positive": .array([.string("baseReference"), .int(0)]),
-                "negative": .array([.string("baseReference"), .int(1)]),
-                "cfg": .double(1.0),
-            ]),
-        ])
-        draft.nodes["baseTrim"] = .object([
-            "class_type": .string("LTXVCropGuides"),
-            "inputs": .object([
-                "positive": .array([.string("baseReference"), .int(0)]),
-                "negative": .array([.string("baseReference"), .int(1)]),
-                "latent": .array([.string("split"), .int(0)]),
-            ]),
-        ])
-        draft.connect("av", "video_latent", from: "baseReference", output: 2)
-        draft.connect("sample", "guider", from: "baseCFG")
-        draft.connect("decodeVideo", "samples", from: "baseTrim", output: 2)
+        LTXClip.attachICLoRAGuide(
+            to: &draft,
+            adapterFile: LTXPixelPromotion.adapterFile,
+            strength: 1.0,
+            imageSourceNode: "sourceFrames",
+            latentDownscaleFactor: LTXPixelPromotion.referenceDownscaleFactor
+        )
         if reusesOriginalAudio {
             draft.connect("movie", "audio", from: "sourceFrames", output: 1)
         } else {

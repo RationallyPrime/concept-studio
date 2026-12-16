@@ -41,8 +41,20 @@ extension ShotPlan {
             let block = count * FrameGrid.latentCadence
             let window = (required + block - 1) / block * FrameGrid.latentCadence
             if window > Self.windowCapLatents { continue }
-            let beats = (0 ..< count).map { (shot.frameCount * ($0 + 1)) / count - (shot.frameCount * $0) / count }
+            var beats = (0 ..< count).map { (shot.frameCount * ($0 + 1)) / count - (shot.frameCount * $0) / count }
             if Self.windowsCoverBeats(beats, latents: latents, window: window, overlap: overlap) {
+                // Preserve the same sampling windows. Only the writer’s cues move.
+                if let starts = h3BeatStarts {
+                    let cuts = [0] + starts + [shot.frameCount]
+                    guard starts.count == count - 1, zip(cuts, cuts.dropFirst()).allSatisfy({ $0 < $1 }) else {
+                        throw StudioError.message("Beat starts no longer fit this take. Restore even spacing in Setup.")
+                    }
+                    beats = zip(cuts, cuts.dropFirst()).map { $1 - $0 }
+                    guard Self.windowsCoverBeats(beats, latents: latents, window: window, overlap: overlap) else {
+                        throw StudioError
+                            .message("Each beat must own one H3 window. Move the start closer to even spacing.")
+                    }
+                }
                 let handOver = Self.handOverSeconds(beats, latents: latents, window: window, overlap: overlap)
                 return ShotWindowTiming(
                     beatFrames: beats, windowSeconds: Double(window) * FrameGrid.framesPerLatent / framesPerSecond,

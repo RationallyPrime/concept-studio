@@ -71,6 +71,9 @@ struct ComputeJob: Identifiable, Codable, Equatable {
 
     var title: String {
         if case .stills = request { return "H3 Image · " + id.uuidString.prefix(8) }
+        if case let .fittingExamPair(approval) = request {
+            return "Fitting exam pair \(approval.pair) · " + id.uuidString.prefix(8)
+        }
         if request?.productionScene != nil { return (operationTitle ?? kind.title) + " · " + id.uuidString.prefix(8) }
         return kind.title
     }
@@ -220,6 +223,9 @@ final class ComputeJobList {
         try project.checkPendingCockpitTake()
         for take in takes {
             try H3CockpitGraph.checkStockSampling(in: take.request.graph)
+            if take.ingredients != nil {
+                try LTXIngredientsRecipe.requireScreenedEvidence()
+            }
             if take.pixelPromotion != nil || take.request.ltxSingleStageDraft == true {
                 try LTXPixelPromotion.requireScreenedEvidence()
             }

@@ -84,7 +84,8 @@ extension ProductionProject {
 
     /// Read every mask pixel in the range against the unchanged source movie.
     func approval(
-        of mask: RepairMask, frames: Range<Int>, for take: TakeRecord, sceneID: String
+        of mask: RepairMask, frames: Range<Int>, for take: TakeRecord, sceneID: String,
+        consume: (Data) throws -> Void = { _ in }
     ) async throws -> RepairMask.Approval {
         if let problem = mask.problem(in: frames) { throw StudioError.message(problem) }
         guard let output = take.completedMovie, let media = output.media, output.digest == mask.sourceDigest,
@@ -110,6 +111,7 @@ extension ProductionProject {
                     "The mask covers the whole picture at frame \(frame). Check which colour marks the part to change."
                 )
             }
+            try consume(pixels)
             hash.update(data: pixels)
             coverage.append(Double(covered) / Double(pixels.count))
         }

@@ -43,6 +43,49 @@ struct TakeReviewChoiceTests {
         #expect(result.placements[1].outFrameExclusive == nil)
     }
 
+    /// Placements hold source frames, so a take at another rate needs other numbers for the same moments. The first
+    /// use keeps its own trim, the second its own, and an untrimmed third stays whole.
+    @Test func aTakeAtAnotherFrameRateKeepsEachPlacementsMoments() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Kitchen")
+        let shot = try #require(scene.shots.first)
+        var fast = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot.id, frames: 4)
+        // The same shot at 48 fps, with times rounded to milliseconds as some movie files store them.
+        let media = TakeMedia(
+            startSeconds: 0, frameCount: 18, frameRateNumerator: 48, frameRateDenominator: 1, durationSeconds: 0.375,
+            presentationTimes: (0 ..< 18).map { (Double($0) / 48 * 1000).rounded() / 1000 }, width: 320, height: 576,
+            audioTracks: 0
+        )
+        let movie = fast.outputs[0]
+        fast.outputs = [TakeOutput(
+            server: movie.server, role: movie.role, relativePath: movie.relativePath, format: movie.format,
+            byteCount: movie.byteCount, digest: movie.digest, downloadedAt: movie.downloadedAt, media: media
+        )]
+        try project.saveTake(fast, sceneID: scene.id)
+        var edit = SceneEdit()
+        for _ in 0 ..< 3 {
+            edit.append(shotID: shot.id)
+        }
+        edit.placements[0].inFrame = 4
+        edit.placements[0].outFrameExclusive = 14
+        edit.placements[1].outFrameExclusive = 6
+        edit.chosenTakeByShot[shot.id] = fast.id.uuidString
+        try AtomicFile.write(JSONEncoder().encode(edit), to: project.editURL(for: scene.id))
+
+        let film = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot.id, frames: 9)
+        let reopened = try ProductionProject.open(at: root)
+        let choice = try await reopened.prepareChoice(sceneID: scene.id, shotID: shot.id, takeID: film.id)
+        #expect(choice.affected == ["Placement 1: frames 4–13 → 2–6.", "Placement 2: frames 0–5 → 0–2."])
+        try reopened.commitChoice(choice)
+        let saved = try ProductionProject.open(at: root).edit(for: scene.id)
+        #expect(saved.placements.map(\.inFrame) == [2, nil, nil])
+        #expect(saved.placements.map(\.outFrameExclusive) == [7, 3, nil])
+        let cut = try await reopened.resolveCut(scene: scene, edit: saved)
+        #expect(cut.placements.map(\.range.duration) == [5, 3, 9].map { TakeReviewTiming.shotTime($0) })
+    }
+
     @Test func visitCountsOnlyDeliveredTakesForThisProductionSceneAndShot() async throws {
         let root = temporaryTestDirectory(), suite = UUID().uuidString
         defer { try? FileManager.default.removeItem(at: root) }

@@ -1,15 +1,20 @@
-# concept-captioner CLI (retired)
+# ConceptStudio native caption CLI (`ConceptCore`)
 
-> **Retired after commit `0a39d662` (2026-12-14, [ADR-0008](ADR-LOG.md#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery)).**
-> The Python `concept-captioner` package has been removed in place so Swift `ConceptCore` is the
-> single captioning implementation. The terminal commands below (`concept-captioner run`,
-> `concept-captioner hf pull|push-job|fetch-job`, `concept-captioner show-prompt`,
-> `concept-captioner validate`) and Hub caption write-back are unavailable until a future native
-> Swift CLI or app workflow surfaces them (`HubFolderSink` remains in `ConceptCore`, defaulted to
-> private). The historical Python package remains in Git history at commit `0a39d662`.
-
-The sections below are preserved as historical documentation for the retired CLI and the contract
-files now owned by `ConceptCore`.
+> **Python package retired after commit `0a39d662` (2026-12-14, [ADR-0008](ADR-LOG.md#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery)); restored natively in Swift via `ConceptStudio caption`.**
+> Swift `ConceptCore` is the single captioning implementation shared by the macOS app and the
+> headless CLI commands on the `ConceptStudio` executable:
+> - `ConceptStudio caption validate JOB [--skill DIR] [--profile NAME_OR_PATH]`
+> - `ConceptStudio caption show-prompt JOB SAMPLE_ID [--critic] [--skill DIR] [--profile NAME_OR_PATH]`
+> - `ConceptStudio caption run JOB (--images DIR | --repo OWNER/NAME) [--out DIR | --to-repo OWNER/NAME] [--only ID ...] [--overwrite] [--dry-run] [--no-push] [--endpoint PROVIDER:MODEL] [--critic-endpoint PROVIDER:MODEL] [--skill DIR] [--profile NAME_OR_PATH] [--concurrency N] [--revision REV] [--caption-column COL] [--message MSG]`
+> - `ConceptStudio caption hf pull --repo OWNER/NAME --to DIR [--revision REV] [--caption-column COL] [--overwrite]`
+> - `ConceptStudio caption hf push-job JOB --repo OWNER/NAME [--revision REV] [--message MSG]`
+> - `ConceptStudio caption hf fetch-job --repo OWNER/NAME --to JOB [--revision REV]`
+> - `ConceptStudio caption hf write-back --images DIR --repo OWNER/NAME [--revision REV] [--caption-column COL] [--message MSG] [--no-push]`
+>
+> All Hub writes (`run --repo`, `run --to-repo`, `hf push-job`, and `hf write-back`) enforce private
+> repositories before committing (`HubFolderSink` / `requirePrivateDataset`). The historical Python
+> package remains in Git history at commit `0a39d662`; the sections below preserve the shared job,
+> skill, profile, endpoint, and sidecar contract now served natively through `ConceptCore`.
 
 Captioning is a conditioning strategy, not a guarantee of disentanglement. The prompts describe observable attributes outside the intended concept boundary and place the exact trigger in the caption, but correlations in a dataset can still confound what a LoRA learns. The CLI does not prove that a model learned the intended boundary or measure adapter quality.
 

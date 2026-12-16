@@ -72,6 +72,12 @@ extension TakeMedia {
     func time(ofFrame frame: Int) -> CMTime {
         TakeReviewTiming(media: self)?.presentationTime(at: frame) ?? TakeReviewTiming.shotTime(frame)
     }
+
+    /// Where this movie presents its own nth frame, at any frame rate. A coarse timescale can land on the one before.
+    func time(ofSourceFrame index: Int) -> CMTime {
+        guard presentationTimes.indices.contains(index) else { return time(ofFrame: index) }
+        return CMTime(seconds: presentationTimes[index], preferredTimescale: 600_000_000)
+    }
 }
 
 enum TakeReviewMode: String, CaseIterable {

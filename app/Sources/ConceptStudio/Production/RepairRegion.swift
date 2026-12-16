@@ -10,9 +10,21 @@ struct RepairRegion: Codable, Equatable {
     let y: Int
     let width: Int
     let height: Int
+    var featherPixels: Int?
+
+    /// Keep at least one solid pixel. A full-frame mask has no inner edges to soften.
+    var maximumFeather: Int {
+        if width == sourceWidth, height == sourceHeight { return 0 }
+        return (max(1, min(width, height)) - 1) / 2
+    }
+
+    var feather: Int {
+        featherPixels ?? min(16, min(width, height) / 6)
+    }
 
     func fits(width: Int, height: Int) -> Bool {
         sourceWidth == width && sourceHeight == height && x >= 0 && y >= 0 && self.width > 0 && self.height > 0
+            && (featherPixels.map { (0 ... maximumFeather).contains($0) } ?? true)
             && self.width <= width && self.height <= height && x <= width - self.width && y <= height - self.height
     }
 
@@ -61,10 +73,7 @@ struct RepairRegion: Codable, Equatable {
               !sourceWidth.multipliedReportingOverflow(by: sourceHeight).overflow else {
             throw StudioError.message("The mask does not fit its source movie.")
         }
-        // H3 uses this mask both to resample and to paste. A blur on the worker
-        // would spill past the marks. Fade inward over at most one latent cell,
-        // keeping the middle two thirds solid. No seam at a picture boundary.
-        let feather = min(16, min(width, height) / 6)
+        // Fade inward once on the Mac. A blur on the worker would spill beyond the marks.
         let levels = (0 ... feather).map { distance -> UInt8 in
             let t = Double(distance + 1) / Double(feather + 1)
             return UInt8((255 * t * t * (3 - 2 * t)).rounded())

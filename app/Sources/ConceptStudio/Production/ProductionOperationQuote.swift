@@ -114,6 +114,9 @@ extension StudioSession {
         }
         let client = try CockpitComfyClient(baseURL: endpoint, session: transport)
         for index in takes.indices {
+            if takes[index].ingredients != nil {
+                try LTXIngredientsRecipe.requireScreenedEvidence()
+            }
             if takes[index].pixelPromotion != nil || takes[index].request.ltxSingleStageDraft == true {
                 try LTXPixelPromotion.requireScreenedEvidence()
             }

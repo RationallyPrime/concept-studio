@@ -3,6 +3,7 @@ import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import ImageIO
+import SwiftUI
 import Testing
 
 @Suite("Production repair marks, masks and requests")
@@ -142,6 +143,17 @@ struct TakeRepairTests {
         #expect(row[164 ..< 180].elementsEqual(row[262 ..< 278].reversed()))
         for col in 164 ... 180 {
             #expect((1 ... 23).contains(Int(row[col]) - Int(row[col - 1])))
+        }
+        var custom = hand
+        custom.featherPixels = 0
+        let hard = try values(custom, row: 410)
+        #expect(hard[163] == 0 && hard[164] == 255 && hard[277] == 255 && hard[278] == 0)
+        custom.featherPixels = 1
+        let soft = try values(custom, row: 410)
+        #expect(soft[163] == 0 && soft[164] == 128 && soft[165] == 255 && soft[278] == 0)
+        for invalid in [-1, custom.maximumFeather + 1] {
+            custom.featherPixels = invalid
+            #expect(throws: StudioError.self) { try custom.retainMask(in: project) }
         }
         let top = try values(hand, row: 348)
         #expect(top[220] == row[164])
@@ -324,6 +336,42 @@ struct TakeRepairTests {
 
 @MainActor
 extension CockpitComfyClientTests {
+    @Test func retryUsesTheSameInwardFadeWithoutGrowingTheMaskOnTheWorker() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Cuff")
+        let shot = scene.shots[0].id
+        let parent = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot, frames: 9)
+        let box = RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 5, y: 3, width: 24, height: 16, featherPixels: 4)
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = makeTestSession(preferences: preferences.defaults)
+        session.advancedUser = true
+        let sheet = ShotControls(content: TakeRepairSheet(
+            session: session, project: project, sceneID: scene.id, parent: parent,
+            frames: 2 ..< 5, retry: nil, operation: .constant(.region), attempts: [],
+            queued: { _ in }, openCompute: {}, region: box
+        ))
+        defer { sheet.close() }
+        try await sheet.requireText("Feather 4 px inside the box")
+        try await sheet.press("Automatic")
+        try await sheet.requireText("Feather 2 px inside the box")
+        var failed = try await project.freezeRepair(
+            parentID: parent.id, sceneID: scene.id, shotID: shot, operation: .region, frames: 2 ..< 5,
+            change: "Cuff", region: box
+        )
+        failed.execution.state = .failed
+        try project.saveTake(failed, sceneID: scene.id)
+        let reopened = try ProductionProject.open(at: root)
+        let retry = try await reopened.retryRepair(failed, sceneID: scene.id)
+        #expect(retry.repair?.region == box)
+        let digest = try #require(failed.inputs.first { $0.role == "mask" }?.digest)
+        #expect(retry.inputs.first { $0.role == "mask" }?.digest == digest)
+        #expect(retry.request.controls["20.mask_feather"] == .int(0))
+        #expect(retry.request.controls["20.mask_grow"] == .int(0))
+    }
+
     @Test func repairRetryAndRepeatCollectionPreserveTheChosenParent() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

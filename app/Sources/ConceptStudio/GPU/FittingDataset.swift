@@ -68,6 +68,16 @@ struct FittingExample: Identifiable, Sendable {
     }
 }
 
+/// Local-only provenance written beside `.conceptstudio/fittings/<digest>/` so blind exams can guard
+/// seen identities and outfits beyond image hashes without altering `FittingDataset.digest` or uploads.
+struct FittingTrainingProvenance: Codable, Equatable, Sendable {
+    let digest: String
+    let role: ReferenceAssetRole
+    let people: [String]
+    let things: [String]
+    let assetIDs: [UUID]
+}
+
 /// The same numbered files the trainer reads. A set is immutable, so Resume can still use an older set.
 struct FittingDataset: Sendable {
     struct Row: Sendable {
@@ -107,6 +117,19 @@ struct FittingDataset: Sendable {
         return url
     }
 
+    private static func provenanceLocation(in project: URL, digest: String) -> URL? {
+        guard digest.count == 64, digest.allSatisfy(\.isHexDigit) else { return nil }
+        return ReferenceAssetCatalog.safeRelativeURL(".conceptstudio/fitting-provenance/\(digest).json", base: project)
+    }
+
+    static func provenance(in project: URL, digest: String) -> FittingTrainingProvenance? {
+        guard let url = provenanceLocation(in: project, digest: digest),
+              let data = try? Data(contentsOf: url),
+              let record = try? JSONDecoder().decode(FittingTrainingProvenance.self, from: data),
+              record.digest == digest else { return nil }
+        return record
+    }
+
     static func save(
         _ examples: [FittingExample], in project: URL, triggers: [String], role: ReferenceAssetRole = .outfit
     ) throws -> Self {
@@ -118,7 +141,35 @@ struct FittingDataset: Sendable {
         let result = try Self(reading: temporary)
         let destination = try location(in: project, name: result.digest)
         if !manager.fileExists(atPath: destination.path) { try manager.moveItem(at: temporary, to: destination) }
+        if let provURL = provenanceLocation(in: project, digest: result.digest) {
+            let people = Self.identityTokens(from: examples.compactMap(\.person))
+            let things = Self.identityTokens(from: examples.compactMap(\.reference))
+            let assetIDs = Array(Set(examples.flatMap { [$0.person?.asset?.assetID, $0.reference?.asset?.assetID] }
+                    .compactMap(\.self))).sorted { $0.uuidString < $1.uuidString }
+            let record = FittingTrainingProvenance(
+                digest: result.digest, role: role, people: people, things: things, assetIDs: assetIDs
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try? AtomicFile.write(encoder.encode(record), to: provURL)
+        }
         return try load(in: project, digest: result.digest)
+    }
+
+    private static func identityTokens(from pictures: [FittingExample.Picture]) -> [String] {
+        var seen: Set<String> = []
+        var tokens: [String] = []
+        for picture in pictures {
+            let candidates = [
+                picture.asset?.name,
+                picture.asset?.slug,
+                picture.url.deletingPathExtension().lastPathComponent,
+            ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            for token in candidates where seen.insert(token.lowercased()).inserted {
+                tokens.append(token)
+            }
+        }
+        return tokens
     }
 
     static func load(in project: URL, digest: String) throws -> Self {

@@ -278,10 +278,11 @@ enum ReferencePromptTemplate {
         if let line = sentence(setting) { return line }
         let subjects = references.compactMap(\.subjectTag)
         let locations = references.filter { $0.role == .location }.flatMap(\.tags)
-        let cast = subjects.isEmpty ? "" : " of \(list(subjects))"
-        let place = locations.isEmpty ? "" : " in the location shown in \(joinTags(locations))"
-        let fallback = cast.isEmpty && place.isEmpty ? " matching the attached references" : ""
-        return "[reference generation] One continuous shot\(cast)\(place)\(fallback)."
+        let place = locations.isEmpty ? nil : "the location shown in \(joinTags(locations))"
+        // Name what is attached. The shot's form and its cuts belong to the director and the writer.
+        let facts = subjects.isEmpty ? place ?? joinTags(references.flatMap(\.tags))
+            : ([list(subjects)] + [place].compactMap(\.self)).joined(separator: " in ")
+        return "[reference generation] \(facts)."
     }
 
     static func entitySubjectTags(in references: [PromptFacts.Reference]) -> [EntityID: String] {

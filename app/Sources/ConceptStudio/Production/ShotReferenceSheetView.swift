@@ -14,11 +14,8 @@ struct ShotReferenceSheetStatusRow: View {
     @State private var sheet: ShotReferenceSheet?
     @State private var loadError: String?
     @State private var presenting = false
-
-    private var issues: [ShotReferenceSheet.ValidationIssue] {
-        guard let approved = sheet?.approved else { return [] }
-        return project.validateApprovedReferenceSheet(approved, scene: scene, shot: shot, plan: plan)
-    }
+    /// Found when the row reloads. The check reads the sheet and every panel picture, too much for each redraw.
+    @State private var issues: [ShotReferenceSheet.ValidationIssue] = []
 
     private var summaryText: String {
         if loadError != nil { return "Unreadable reference sheet" }
@@ -67,9 +64,13 @@ struct ShotReferenceSheetStatusRow: View {
     private func reloadSheet() {
         do {
             sheet = try project.referenceSheet(sceneID: scene.id, shotID: shot.id)
+            issues = sheet?.approved.map {
+                project.validateApprovedReferenceSheet($0, scene: scene, shot: shot, plan: plan)
+            } ?? []
             loadError = nil
         } catch {
             sheet = nil
+            issues = []
             loadError = StudioSession.describe(error)
         }
     }
