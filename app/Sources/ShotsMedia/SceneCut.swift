@@ -97,8 +97,8 @@ public struct SceneCut: Sendable {
         self.placements = placements.map { placement in
             var entry = placement
             entry.offset = cursor
-            let frames = max(1, (entry.range.duration.seconds / grid.seconds).rounded())
-            entry.duration = CMTimeMultiplyByFloat64(grid, multiplier: frames)
+            let frames = Self.editFrames(entry.range.duration.seconds / grid.seconds)
+            entry.duration = CMTimeMultiply(grid, multiplier: Int32(frames))
             cursor = CMTimeAdd(cursor, entry.duration)
             return entry
         }

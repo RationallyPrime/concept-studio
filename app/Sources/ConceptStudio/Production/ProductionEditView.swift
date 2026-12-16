@@ -304,8 +304,8 @@ private struct SceneEditView: View {
                 }
             }
             if let edit, let first = cut.joined(before: item.id, in: edit) {
-                SceneJoinControl(first: first, second: item) { frame in
-                    save("cut") { try $0.moveCut(between: first, and: item, to: frame) }
+                SceneJoinControl(cut: cut, first: first, second: item) { frame in
+                    save("cut") { try $0.moveCut(between: first, and: item, to: frame, in: cut) }
                 }.id(item.id)
             }
             if item.url != nil {

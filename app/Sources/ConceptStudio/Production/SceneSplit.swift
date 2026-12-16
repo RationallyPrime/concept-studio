@@ -4,19 +4,6 @@ import ShotsMedia
 import SwiftUI
 
 extension SceneCut {
-    /// The part under the playhead and the source frame shown there. Nil on a part's first frame, where there is
-    /// nothing to split off, and where no movie is playing.
-    func split(at time: CMTime) -> (item: Placement, frame: Int)? {
-        guard time.isNumeric,
-              let item = placements.first(where: { time >= $0.offset && time < $0.offset + $0.duration }),
-              item.url != nil, item.issue == nil else { return nil }
-        let count = item.outFrameExclusive - item.inFrame
-        // Half a millisecond allows for times rounded by the movie file.
-        let into = (time - item.offset).seconds + 0.0005
-        let frame = item.inFrame + Int(into * Double(count) / item.range.duration.seconds)
-        return frame > item.inFrame && frame < item.outFrameExclusive ? (item, frame) : nil
-    }
-
     /// The part before this one, when the two meet inside the same take.
     func joined(before id: UUID, in edit: SceneEdit) -> Placement? {
         guard let index = placements.firstIndex(where: { $0.id == id }), index > 0,
@@ -40,10 +27,11 @@ extension SceneEdit {
     }
 
     /// Both sides move together, so nothing is repeated, lost or shifted later in the scene.
-    mutating func moveCut(between first: SceneCut.Placement, and second: SceneCut.Placement, to frame: Int) throws {
-        guard first.outFrameExclusive == second.inFrame, frame > first.inFrame,
-              frame < second.outFrameExclusive else {
-            throw StudioError.message("Keep at least one frame on each side of the cut.")
+    mutating func moveCut(
+        between first: SceneCut.Placement, and second: SceneCut.Placement, to frame: Int, in cut: SceneCut
+    ) throws {
+        guard cut.positions(between: first, and: second).contains(frame) else {
+            throw StudioError.message("Choose a frame between the two parts that keeps the scene the same length.")
         }
         try trim(first.id, first: first.inFrame, last: frame - 1, frameCount: first.frameCount)
         try trim(second.id, first: frame, last: second.outFrameExclusive - 1, frameCount: second.frameCount)
@@ -67,32 +55,42 @@ struct SceneSplitButton: View {
 
 /// Move the cut between two parts of one take without changing the length of the scene.
 struct SceneJoinControl: View {
-    let first: SceneCut.Placement
-    let second: SceneCut.Placement
+    let current: Int
+    let positions: [Int]
     let move: (Int) -> Void
     @State private var frame: Int
 
-    init(first: SceneCut.Placement, second: SceneCut.Placement, move: @escaping (Int) -> Void) {
-        self.first = first
-        self.second = second
+    init(cut: SceneCut, first: SceneCut.Placement, second: SceneCut.Placement, move: @escaping (Int) -> Void) {
+        current = second.inFrame
+        positions = cut.positions(between: first, and: second)
         self.move = move
         _frame = State(initialValue: second.inFrame)
     }
 
     var body: some View {
-        let limits = first.inFrame + 1 ... second.outFrameExclusive - 1
         HStack {
             Text("Cut from the part before at frame").font(.callout)
             TextField("Cut frame", value: $frame, format: .number.grouping(.never)).labelsHidden()
-                .frame(width: 60).monospacedDigit().onSubmit { commit(limits) }
-            Stepper("Cut frame", value: $frame, in: limits).labelsHidden()
-            Button("Move cut") { commit(limits) }.disabled(!limits.contains(frame) || frame == second.inFrame)
+                .frame(width: 60).monospacedDigit().onSubmit(commit)
+            Stepper("Cut frame") {
+                frame = positions.first { $0 > frame } ?? frame
+            } onDecrement: {
+                frame = positions.last { $0 < frame } ?? frame
+            }.labelsHidden()
+            Button("Move cut", action: commit).disabled(!positions.contains(frame) || frame == current)
             Spacer()
-            Text("The scene stays the same length.").font(.caption).foregroundStyle(.secondary)
-        }
+            Text(note).font(.caption).foregroundStyle(.secondary)
+        }.disabled(positions.isEmpty)
     }
 
-    private func commit(_ limits: ClosedRange<Int>) {
-        if limits.contains(frame), frame != second.inFrame { move(frame) }
+    private var note: String {
+        if positions.contains(frame) || frame == current { return "The scene stays the same length." }
+        let near = [positions.last { $0 < frame }, positions.first { $0 > frame }].compactMap { $0.map(String.init) }
+        return near.isEmpty ? "This cut cannot move without changing the scene’s length."
+            : "Choose frame " + near.joined(separator: " or ") + " to keep the scene the same length."
+    }
+
+    private func commit() {
+        if positions.contains(frame), frame != current { move(frame) }
     }
 }
