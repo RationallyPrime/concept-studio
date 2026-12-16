@@ -79,9 +79,9 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
             throw StudioError.message("Approve a valid spending limit, hourly rate and idle interval.")
         }
         guard let resource = Bundle.module.url(
-            forResource: "pod_watchdog", withExtension: "py", subdirectory: "Cockpit"
-        ),
-            let evaluator = Bundle.module.url(forResource: "compute_policy", withExtension: "py") else {
+                  forResource: "pod_watchdog", withExtension: "py", subdirectory: "Cockpit"
+              ),
+              let evaluator = Bundle.module.url(forResource: "compute_policy", withExtension: "py") else {
             throw StudioError.message("The render boot command cannot carry the spending and idle guard.")
         }
         let boot: String
