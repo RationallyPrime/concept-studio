@@ -67,6 +67,13 @@ struct TakeReviewTiming {
     }
 }
 
+extension TakeMedia {
+    /// Where this movie really presents a frame. Containers may round it to milliseconds, past the ideal tick.
+    func time(ofFrame frame: Int) -> CMTime {
+        TakeReviewTiming(media: self)?.presentationTime(at: frame) ?? TakeReviewTiming.shotTime(frame)
+    }
+}
+
 enum TakeReviewMode: String, CaseIterable {
     case sideBySide = "Side by side", flip = "Flip", one = "One"
 }

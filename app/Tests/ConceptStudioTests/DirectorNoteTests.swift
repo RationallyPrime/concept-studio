@@ -10,7 +10,7 @@ import Testing
 @MainActor
 @Suite("Director’s note", .serialized)
 struct DirectorNoteTests {
-    private struct Fixture {
+    struct Fixture {
         let project: ProductionProject
         let scene: PrevisScene
         let earlier: SceneID
@@ -25,7 +25,7 @@ struct DirectorNoteTests {
         }
     }
 
-    private func fixture(_ root: URL) async throws -> Fixture {
+    func fixture(_ root: URL) async throws -> Fixture {
         var project = try ProductionProject.create(at: root)
         let earlier = try project.createScene(named: "Wardrobe")
         var scene = try project.createScene(named: "Answer")
@@ -339,7 +339,7 @@ struct DirectorNoteTests {
     }
 }
 
-private actor NoteClient: ModelClient {
+actor NoteClient: ModelClient {
     nonisolated let requestedModel = "note-fixture"
     private(set) var input: [UserContent] = []
     var tail = #""keep":[],"unsupported":[]"#
