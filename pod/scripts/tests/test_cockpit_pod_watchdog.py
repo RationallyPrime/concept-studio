@@ -120,7 +120,8 @@ def test_status_is_atomic_and_has_no_credential(tmp_path, basename):
         watchdog.load_ledger(path, "other321")
 
 
-def test_boot_over_cap_skips_comfy_and_calls_only_local_pod_stop(monkeypatch, tmp_path):
+@pytest.mark.parametrize("temporary", [True, False])
+def test_boot_over_cap_skips_comfy_and_calls_only_local_pod_stop(monkeypatch, tmp_path, temporary):
     class StopRequested(Exception):
         pass
 
@@ -146,7 +147,16 @@ def test_boot_over_cap_skips_comfy_and_calls_only_local_pod_stop(monkeypatch, tm
     ledger = tmp_path / "ledger.json"
     visible = tmp_path / "output" / "guard.json"
     with pytest.raises(StopRequested):
-        watchdog.run(policy(spending_limit_usd=0.2), "false", ledger=ledger, heartbeat=visible)
+        monkeypatch.setattr(watchdog, "LEDGER", ledger)
+        monkeypatch.setattr(watchdog, "has_output_mount", lambda: False)
+        plan = policy(spending_limit_usd=0.2)
+        if temporary:
+            plan["temporary_outputs"] = True
+        watchdog.run(plan, "false", ledger=ledger, heartbeat=visible)
+    if not temporary:
+        assert commands[0][1] == "guard_error"
+        assert not ledger.exists()
+        return
     assert commands == [(["/usr/bin/runpodctl", "pod", "stop", "exact123"], "budget")]
     assert watchdog.load_ledger(visible, "exact123")["state"] == "stopping"
     assert watchdog.load_ledger(ledger, "exact123") == watchdog.load_ledger(visible, "exact123")

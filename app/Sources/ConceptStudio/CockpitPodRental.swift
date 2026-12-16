@@ -131,7 +131,7 @@ final class CockpitPodRental {
             try save(Receipt(
                 name: name, account: SavedPod.fingerprint(provider.key), gpuID: verified.gpuID,
                 approvedRate: quoted.price, protection: policy, guardInstalled: true,
-                outputDiskGB: available.template.mounts?.persistent?.size, templateID: available.templateID,
+                outputDiskGB: 0, templateID: available.templateID,
                 expectedImage: available.expectedImage
             ))
             do {
@@ -183,7 +183,8 @@ final class CockpitPodRental {
                 throw StudioError.message("Refresh the GPU offers.")
             }
             try await provider.prepareCockpitPodResume(
-                id: id, protection: policy, template: available.template, expectedImage: available.expectedImage
+                id: id, protection: policy, template: available.template, expectedImage: available.expectedImage,
+                temporaryOutputs: receipt.temporaryOutputs
             )
             var starting = receipt
             starting.protection = policy
@@ -429,7 +430,9 @@ extension CockpitPodRental {
     func save(_ updated: Receipt?, forStop: Bool = false) throws {
         do {
             try compute?.store.update { $0.render = updated }
-            if let id = updated?.id, updated?.stopped == true { try compute?.jobs.confirmStopped(podID: id) }
+            if let updated, let id = updated.id, updated.stopped {
+                try compute?.jobs.confirmStopped(podID: id, temporaryOutputs: updated.temporaryOutputs)
+            }
         } catch where forStop && compute?.store.failure != nil {
             // Keep the stop intent and verified readback in memory. The store failure blocks new starts.
         }

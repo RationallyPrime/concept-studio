@@ -426,9 +426,13 @@ final class ComputeJobList {
         .map { $0.title + " · " + ($0.remoteID ?? $0.id.uuidString) }
     }
 
-    func confirmStopped(podID: String) throws {
+    func confirmStopped(podID: String, temporaryOutputs: Bool = false) throws {
         for job in records where job.podID == podID && job.state.occupiesGPU {
-            try update(job.id, state: .retained, detail: "Pod stopped. Check its retained outputs.")
+            if temporaryOutputs {
+                try update(job.id, state: .failed, detail: "Pod stopped. Check your project for downloaded files.")
+            } else {
+                try update(job.id, state: .retained, detail: "Pod stopped. Check its retained outputs.")
+            }
         }
     }
 

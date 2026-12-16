@@ -164,7 +164,7 @@ extension CockpitPodRental {
         try save(stopped)
         throw StudioError.message(
             "RunPod has no free GPU on this pod's machine, and a stopped pod can only start there. Try again "
-                + "later, or remove this pod (its output disk is deleted) and rent a new one."
+                + "later, or review removal of this pod and rent a new one."
         )
     }
 }

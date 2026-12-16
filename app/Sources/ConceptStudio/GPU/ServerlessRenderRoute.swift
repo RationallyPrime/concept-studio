@@ -3,7 +3,7 @@ import Foundation
 import PrevisCore
 
 /// The two H3 queues keep their existing names, model pins and saved endpoint keys.
-/// LTX uses a separate worker. Its release pin stays empty until cold acceptance.
+/// LTX uses a separate worker. Each queue pins its tested worker by digest.
 enum ServerlessRenderRoute: Hashable, CaseIterable {
     case h3(H3VideoVariant)
     case ltx25
@@ -11,10 +11,12 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     static let fl2va = Self.h3(.fl2va)
     static let ref2va = Self.h3(.ref2va)
     static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.ltx25]
-    static let ltxImage: String? = nil
+    static let ltxImage: String? =
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:ltx-serverless-20261216-18ed170419"
+            + "@sha256:7f84c4b529c48f1c64075ed0b0b2032f580c6af960dfbcac0a5b05d47d612834"
     static let unsupportedLTX = "Use one full LTX clip, not a draft, without a latent "
         + "and with at most one Hub identity adapter."
-    static let unavailable = "The LTX-2.5 worker is awaiting GPU verification. Use an LTX pod for now."
+    static let unavailable = "This build has no verified LTX-2.5 worker. Use an LTX pod."
     private static let ltx = ModelTable.shared.row(id: ShotRenderModel.ltx25.rawValue)
 
     var rawValue: String {
@@ -80,8 +82,8 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
 extension H3VideoVariant {
     static let renderImage =
-        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261215-b39840a2f7"
-            + "@sha256:1a79d9e5026f26803c9f407d6f548ce8443c9210b442f3dcdca233085cc0c230"
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261216-18ed170419"
+            + "@sha256:980291324d9d57987491cc7233eea7a5278b900f6a6f47ce47f71264619d465d"
     static let repo = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
     static let modelPageURL = URL(string: "https://huggingface.co/" + repo)!
     static let tokenSettingsURL = URL(string: "https://huggingface.co/settings/tokens")!

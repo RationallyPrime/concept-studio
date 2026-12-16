@@ -7,7 +7,7 @@ import Testing
 
 extension CockpitPodRentalTests {
     @Test func ltxOnlyRentalCapturesGuardedBootInventoryReadinessAndCompatibleClipCapabilities() async throws {
-        #expect(CockpitPodInventory.acceptedLTXTemplate == nil)
+        #expect(CockpitPodInventory.acceptedLTXTemplate?.isValid == true)
         let wire = LTXOnlyRentalWire()
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -48,6 +48,7 @@ extension CockpitPodRentalTests {
         let createBody = try #require(create.httpBody)
         let body = try #require(JSONValue(parsing: createBody).objectValue)
         #expect(body["templateId"]?.stringValue == LTXOnlyRentalWire.ltxTemplateID)
+        #expect(body["mounts"] == .object([:]))
         #expect(body["env"] == nil)
         #expect(body["ports"] == .array([.string("8188/http"), .string("8801/http")]))
         let command = try #require(body["cmd"]?.arrayValue?.first?.stringValue)
@@ -89,10 +90,11 @@ extension CockpitPodRentalTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
 
-        // 1. Live default approval is unset -> refuses honestly with zero network requests and zero H3 fallback.
+        // 1. With no approved template the app cannot fall back to H3.
         let unconfigured = CockpitPodRental(
             preferences: preferences, credentials: { "configured-key" }, transport: wire
         )
+        unconfigured.ltxTemplate = nil
         unconfigured.rentalProfile = .ltxOnly
         await unconfigured.refreshOffers()
         #expect(unconfigured.inventory == nil && unconfigured.problem?.contains("concept-studio-render") == true)

@@ -233,6 +233,9 @@ extension ComputeService {
     }
 
     var renderStorageCost: String {
+        if rental.receipt?.temporaryOutputs == true {
+            return rental.receipt?.stopped == true ? "No saved disk" : "Only downloaded files survive a stop"
+        }
         guard let size = rental.receipt?.outputDiskGB else {
             return "Output disk retained · check storage price in RunPod"
         }

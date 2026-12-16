@@ -69,7 +69,8 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
     func bootArguments(
         for template: CockpitPodInventory.Template,
         accountKey: String,
-        expectedImage: String? = nil
+        expectedImage: String? = nil,
+        temporaryOutputs: Bool = false
     ) throws -> JSONObject {
         guard spendingLimitUSD.isFinite, spendingLimitUSD > 0,
               hourlyRateUSD.isFinite, hourlyRateUSD > 0,
@@ -78,9 +79,9 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
             throw StudioError.message("Approve a valid spending limit, hourly rate and idle interval.")
         }
         guard let resource = Bundle.module.url(
-                  forResource: "pod_watchdog", withExtension: "py", subdirectory: "Cockpit"
-              ),
-              let evaluator = Bundle.module.url(forResource: "compute_policy", withExtension: "py") else {
+            forResource: "pod_watchdog", withExtension: "py", subdirectory: "Cockpit"
+        ),
+            let evaluator = Bundle.module.url(forResource: "compute_policy", withExtension: "py") else {
             throw StudioError.message("The render boot command cannot carry the spending and idle guard.")
         }
         let boot: String
@@ -100,6 +101,8 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         let token = try jobToken(accountKey: accountKey)
         let digest = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
         let policy = JSONValue.object([
+            "temporary_outputs": .bool(temporaryOutputs),
+            "kit_output": .bool(resolvedProfile.includesH3),
             "control_digest": .string(digest),
             "control_port": .int(Self.jobControlPort),
             "keep_running_when_idle": .bool(keepsRunningWhenIdle ?? false),

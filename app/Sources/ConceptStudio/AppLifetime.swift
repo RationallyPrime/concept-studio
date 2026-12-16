@@ -52,7 +52,7 @@ struct StudioPrompt: Identifiable {
         case let .stopWork(work): return Self.stopMessage(work)
         case let .stopCockpitPod(_, rate, protection):
             let price = rate.map { " H3 Lab can keep billing at \(StudioMoney.perHour($0))." } ?? ""
-            return "Stopping interrupts any take still in progress and retains the output disk." + price
+            return "Stopping interrupts any take still in progress." + price
                 + " " + protection
         case .stopWithPendingResult:
             return "Some training outputs still need to be saved to your Mac or published to the Hub. "
