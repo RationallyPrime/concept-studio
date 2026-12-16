@@ -47,11 +47,28 @@ struct ServerlessMovie {
 
     static let latentName = "source.h3latent"
     private typealias Parts = [Int: (page: String, offset: Int)]
+    /// H3 and LTX workers send these wall durations after the manifest. They are not billed intervals.
+    struct Timing: Codable, Equatable {
+        let stage: Double
+        let render: Double
+        let stream: Double
+
+        init?(_ stats: JSONObject) {
+            guard let stage = stats["stage_s"]?.doubleValue, let render = stats["render_s"]?.doubleValue,
+                  let stream = stats["stream_s"]?.doubleValue,
+                  [stage, render, stream].allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+            self.stage = stage
+            self.render = render
+            self.stream = stream
+        }
+    }
+
     private struct Contents {
         let movie: RunFile
         let latent: RunFile?
         let parts: [String: Parts]
         let warning: String?
+        let timing: Timing?
     }
 
     /// A crash can leave all chunks and their final manifest on disk before the empty
@@ -72,10 +89,12 @@ struct ServerlessMovie {
         var counts: [String: Int] = [:]
         var files: [RunFile]?
         var warning: String?
+        var timing: Timing?
         for page in pages {
             try Task.checkCancellation()
             for (offset, item) in try read(page).enumerated() {
                 guard let object = item.objectValue else { continue }
+                timing = timing ?? object["stats"]?.objectValue.flatMap(Timing.init)
                 if let manifest = object["files"] {
                     guard files == nil, let listed = manifest.arrayValue, listed.count == (retainLatent ? 2 : 1)
                     else { throw StudioError.message("The worker did not list the requested take files.") }
@@ -110,7 +129,7 @@ struct ServerlessMovie {
               files.allSatisfy({ counts[$0.path] != nil && counts[$0.path] == parts[$0.path]?.count }) else {
             return nil
         }
-        return Contents(movie: movie, latent: latent, parts: parts, warning: warning)
+        return Contents(movie: movie, latent: latent, parts: parts, warning: warning, timing: timing)
     }
 
     /// Build each file in chunk order even when pages arrive out of order or share a chunk number.
@@ -164,7 +183,7 @@ struct ServerlessMovie {
         _ take: TakeRecord,
         in project: ProductionProject,
         output: URL
-    ) async throws -> (outputs: [TakeOutput], warning: String?) {
+    ) async throws -> (outputs: [TakeOutput], warning: String?, timing: Timing?) {
         let stage = output.appendingPathComponent("." + UUID().uuidString)
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: stage) }
@@ -209,6 +228,6 @@ struct ServerlessMovie {
         for (source, url) in pending.reversed() {
             try FileManager.default.moveItem(at: source, to: url)
         }
-        return (outputs, files.warning)
+        return (outputs, files.warning, files.timing)
     }
 }

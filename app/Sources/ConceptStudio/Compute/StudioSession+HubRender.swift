@@ -383,6 +383,7 @@ extension StudioSession {
             }
             let collected = try await pages.collect(original, in: project, output: output)
             take.outputs = collected.outputs
+            take.execution.workerTiming = collected.timing
             if let warning = collected.warning { take.execution.warning = warning }
             let status = try? await client?.status(of: job, on: endpoint)
             take.cost.recordServerlessExecution(status)
