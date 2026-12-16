@@ -39,7 +39,9 @@ struct ShotStagingStep: View {
                     frameWell(endpoint)
                 }
             }
-            ShotBlockingStrip(store: store, scene: scene, shot: shot)
+            let guide = followBlocking.wrappedValue ? (plan.blockingGuide ?? .pose) : nil
+            ShotBlockingStrip(store: store, scene: scene, shot: shot, guide: guide)
+                .id(guide)
                 .padding(.top, 8)
             Button("Direct a reveal…") { directing = true }
                 .disabled(shot.model != .h3)
@@ -60,6 +62,20 @@ struct ShotStagingStep: View {
                     .onTapGesture { followBlocking.wrappedValue.toggle() }
                     .accessibilityHidden(true)
             }.disabled(shot.model == .ltx25 || !hasBlocking || store.isReadOnly)
+            if followBlocking.wrappedValue {
+                Picker("Guide", selection: Binding(
+                    get: { plan.blockingGuide ?? .pose },
+                    set: { plan.blockingGuide = $0 }
+                )) {
+                    Text("Pose").tag(BlockingGuide.pose)
+                    Text("Layout boxes").tag(BlockingGuide.layout)
+                }
+                .disabled(store.isReadOnly)
+                Text(plan.blockingGuide == .layout
+                    ? "Boxes guide where each actor is in frame."
+                    : "Pose guides how each actor moves.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             if shot.model == .ltx25 {
                 Text(
                     "Following blocking requires H3. LTX-2.5 can use Blockout frames as keys."

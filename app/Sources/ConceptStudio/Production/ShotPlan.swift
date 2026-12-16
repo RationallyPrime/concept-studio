@@ -100,6 +100,8 @@ struct ShotPlan: Codable, Equatable {
     var fixedSeed: Int?
     // Distinguishes explicit requests either side of 15 s that land on the same H3 grid point.
     var requestedSeconds: Double?
+    /// Follow uses pose unless the director chose projected boxes.
+    var blockingGuide: BlockingGuide?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]
     // Absent sources mean None.
     // Set them through setSource(_:for:). Plain vars keep the memberwise initializer internal on every compiler.
