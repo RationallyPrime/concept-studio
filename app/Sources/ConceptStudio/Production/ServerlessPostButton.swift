@@ -75,7 +75,13 @@ struct ServerlessPostSheet: View {
                 }
                 if take.isRefinement {
                     Text("The worker receives the saved video and sound latents, prompt and guide frames. "
-                        + "It reuses the original adapters and RefPacks. The refined result is a new take.")
+                        + "The refined result is a new take.")
+                    if take.refineWithoutSpeed == true {
+                        Text("Keep the cast adapters and RefPacks. Omit only the speed adapter. "
+                            + "Use 8 Euler steps with the simple scheduler and 0.25 denoise.")
+                    } else {
+                        Text("Reuse the original adapters, RefPacks and refinement settings.")
+                    }
                 } else if take.finish?.placementID != nil {
                     Text("The worker receives the trimmed placement with its sound.")
                 } else {

@@ -112,6 +112,7 @@ struct ShotPlan: Codable, Equatable {
     // Set them through setSource(_:for:). Plain vars keep the memberwise initializer internal on every compiler.
     var firstFrameSource: ShotFrameSource?
     var lastFrameSource: ShotFrameSource?
+    var timedGuide: ShotAnchor?
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
 
     /// Keep or drop the route an assignment edit left open, as the shot's asset list decides.

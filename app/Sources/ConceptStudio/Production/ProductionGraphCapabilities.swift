@@ -9,7 +9,8 @@ enum ProductionGraphCapabilities {
         for kind in take.finish?.requiredNodes ?? [] where info[kind]?.objectValue == nil {
             throw missing(kind)
         }
-        for (id, node) in take.request.graph.pairs {
+        for (id, node) in take.request.graph.pairs where !take.hasTimedGuide || id == "71" || id.hasPrefix("anchor-") {
+            // Managed H3 already checks its engine separately. Check the extension and its actual loaders here.
             guard let kind = node.objectValue?["class_type"]?.stringValue,
                   let inputs = node.objectValue?["inputs"]?.objectValue else {
                 throw StudioError.message("Restore the frozen production workflow.")
