@@ -4,7 +4,7 @@ import Foundation
 
 extension ShotPlan {
     var supportsLTXQueue: Bool {
-        ltxDraftOnly != true && routes.count(where: { $0.method != .textOnly }) <= 1 && routes.allSatisfy {
+        routes.count(where: { $0.method != .textOnly }) <= 1 && routes.allSatisfy {
             $0.method == .textOnly || ($0.method == .adapter && $0.importedAdapterID != nil)
         }
     }
@@ -26,7 +26,7 @@ extension TakeRecord {
         }
         let expected = try LTXClip.graph(
             id: id, prompt: request.reviewedPrompt, seed: request.seed, frames: request.expectedFrameCount,
-            canvas: canvas, inputs: inputs
+            canvas: canvas, inputs: inputs, draft: request.ltxSingleStageDraft == true
         )
         guard request.graph == expected else {
             throw StudioError.message("The frozen LTX recipe changed. Prepare this shot again.")
