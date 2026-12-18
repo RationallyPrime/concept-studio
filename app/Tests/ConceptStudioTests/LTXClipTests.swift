@@ -143,8 +143,13 @@ struct LTXClipTests {
         #expect(issues().first?.contains("Text only") == true)
         plan.routes = [.init(slug: asset.slug, method: .textOnly)]
         #expect(issues().isEmpty)
-        shot.resize(frames: 481)
+        for length in [265, 481, 721, 993] {
+            shot.resize(frames: length)
+            #expect(plan.hasValidDuration(for: shot))
+        }
+        shot.resize(frames: 1001)
         #expect(!plan.hasValidDuration(for: shot))
+        shot.resize(frames: 481)
         shot.setRenderModel(.h3)
         #expect(plan.hasValidDuration(for: shot))
         #expect(!issues().isEmpty)
