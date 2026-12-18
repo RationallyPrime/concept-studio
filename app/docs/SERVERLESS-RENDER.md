@@ -90,7 +90,8 @@ Each queue caches one snapshot of that same gated repository.
 | FL2VA | [runpod-render-fl2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/41cacf3a1e5d340a1d5a5667f1e5e72c1fbff0b9) | 70,595,511,559 |
 | Ref2VA | [runpod-render-ref2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/3c8cbd87412df3c81a6b46fd942b52e6279395d9) | 70,595,511,831 |
 
-The worker checks the snapshot's inventory digest against the release, then file
+H3 requires the release inventory pin (`RENDER_INVENTORY_SHA256`) and the
+configured snapshot. It checks the small inventory against that pin, then file
 sizes and any available LFS blob addresses. For a pinned flat mount the provider
 supplies the immutable file bytes. Reading all 70 GB once just to hash them added
 a 249-second staging phase on the first test. Personal files and the final bundle
@@ -326,7 +327,12 @@ commit-pinned HTTPS/Hub draft movies for Pixel 2× (verifying optional original
 audio reuse via `ffprobe`), and fetches the pinned `ComfyUI-LTXVideo` runtime
 pack via `start-comfy.sh --ltx-runtime-packs-only` only for IC-LoRA jobs.
 Provision each gated revision on the volume outside the job.
-The worker checks content addresses or hashes flat files. It never fetches a
+Verify model bytes when provisioning the pinned snapshots. LTX links nonempty
+files from those revisions and compares blob addresses where available. Both
+render workers leave the first read of mounted weights to the model loader.
+This relies on immutable storage. In-place damage to a flat file can escape
+these metadata checks. Job inputs and output receipts still have their own
+checksums. The worker never fetches a
 missing weight. Set `RENDER_TIMEOUT_SECONDS` for the job and, if supplied,
 `RENDER_REVISION` (plus `RENDER_INGREDIENTS_REVISION` for Ingredients or
 `RENDER_PIXEL_UPSCALE_REVISION` for Pixel 2×) must match the inventory. The image runs `--check` without
