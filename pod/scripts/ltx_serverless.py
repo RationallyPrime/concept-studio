@@ -41,7 +41,9 @@ INGREDIENTS_BACKBONES = {
 }
 INGREDIENTS_ADAPTER = "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"
 INGREDIENTS_MIN_FRAMES = 121
-MAX_SHOT_FRAMES = 60 * 24 + 1  # Same 60-second shot clock as Studio, including the endpoint.
+# LTXVEmptyLatentAudio.frames_number on the pinned ComfyUI worker.
+AUDIO_FRAME_LIMIT = 1000
+MAX_SHOT_FRAMES = (AUDIO_FRAME_LIMIT - 1) // 8 * 8 + 1
 PIXEL_UPSCALE_ADAPTER = "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
 
 

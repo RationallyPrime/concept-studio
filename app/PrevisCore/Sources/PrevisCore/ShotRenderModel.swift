@@ -15,10 +15,15 @@ public enum ShotRenderModel: String, Codable, Sendable, CaseIterable {
         self == .h3 ? FrameGrid.base : 9
     }
 
-    public static let maximumShotSeconds = 60
-
     public var maxFrames: Int {
-        self == .h3 ? Int.max - step : Self.maximumShotSeconds * FrameGrid.fps + 1
+        if self == .h3 { return Int.max - step }
+        // The pinned ComfyUI LTXVEmptyLatentAudio node accepts at most 1,000 frames.
+        let audioLimit = 1000
+        return (audioLimit - 1) / step * step + 1
+    }
+
+    public var maximumShotSeconds: Double {
+        self == .h3 ? 60 : Double(maxFrames - 1) / Double(FrameGrid.fps)
     }
 
     public func isValid(_ frames: Int) -> Bool {

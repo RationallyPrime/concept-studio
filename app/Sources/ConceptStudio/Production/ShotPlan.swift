@@ -208,11 +208,11 @@ struct ShotPlan: Codable, Equatable {
         try .bundled()
     }
 
-    static let maximumSeconds = Double(ShotRenderModel.maximumShotSeconds)
+    static let maximumSeconds = ShotRenderModel.h3.maximumShotSeconds
 
     static func frameCount(seconds: Double, model: ShotRenderModel = .h3) -> Int {
         guard seconds.isFinite else { return model.snap(FrameGrid.defaultFrameCount) }
-        return model.snap(FrameGrid.frame(atTime: min(maximumSeconds, max(0, seconds))) + 1)
+        return model.snap(FrameGrid.frame(atTime: min(model.maximumShotSeconds, max(0, seconds))) + 1)
     }
 
     func duration(for shot: Shot) -> Double {
@@ -228,11 +228,11 @@ struct ShotPlan: Codable, Equatable {
         shot.model == .ltx25 || duration(for: shot) <= ShotRecipe.clipLimit ? .clip : .longTake
     }
 
-    static let durationError = "Set Duration to more than 0 and at most \(ShotRenderModel.maximumShotSeconds) seconds."
+    static let durationError = "Set Duration to more than 0 and at most 60 seconds."
 
     static func durationError(for shot: Shot) -> String {
         shot.model == .ltx25
-            ? "Choose an LTX duration up to \(ShotRenderModel.maximumShotSeconds) seconds."
+            ? "Shorten this LTX shot to \(shot.model.maxFrames) frames or fewer to fit the audio track."
             : durationError
     }
 

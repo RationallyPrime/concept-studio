@@ -943,7 +943,7 @@ def test_f26_pixel_upscale_refusals_fail_before_comfy(ltx, job, monkeypatch, fau
         list(ltx.handler(request))
 
 
-@pytest.mark.parametrize("frames", [265, 481, 721, 1441, 480, 1449])
+@pytest.mark.parametrize("frames", [265, 481, 721, 993, 480, 1001])
 def test_render_lengths_share_the_shot_clock(ltx, job, frames):
     pixel, _ = pixel_upscale_job(ltx, job, frames=frames, inline=True)
     for request in (
@@ -952,7 +952,7 @@ def test_render_lengths_share_the_shot_clock(ltx, job, frames):
         pixel,
     ):
         payload = request["input"]
-        if frames in (480, 1449):
+        if frames in (480, 1001):
             with pytest.raises(ValueError, match="frame count"):
                 ltx.validate(payload)
         else:
