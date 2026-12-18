@@ -53,7 +53,7 @@ def graph(monkeypatch, tmp_path):
     return nodes
 
 
-def cache(*names, folder="diffusion_models"):
+def cache(monkeypatch, *names, folder="diffusion_models"):
     root = worker.snapshot()
     entries = []
     for name in names:
@@ -62,13 +62,15 @@ def cache(*names, folder="diffusion_models"):
         data = name.encode()
         path.write_bytes(data)
         entries.append(dict(path=str(path.relative_to(root)), bytes=len(data), sha256=digest(data)))
-    (root / "inventory.json").write_text(json.dumps(entries))
+    inventory = json.dumps(entries).encode()
+    (root / "inventory.json").write_bytes(inventory)
+    monkeypatch.setenv("RENDER_INVENTORY_SHA256", digest(inventory))
     return root
 
 
 @pytest.mark.parametrize("slow", ["staging", "startup"])
 def test_worker_deadline_includes_staging_and_startup(graph, monkeypatch, slow):
-    cache(REF, graph["41"]["inputs"]["unet_name"])
+    cache(monkeypatch, REF, graph["41"]["inputs"]["unet_name"])
     now = [1000.0]
     monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: now[0]))
 
@@ -89,7 +91,7 @@ def test_worker_deadline_includes_staging_and_startup(graph, monkeypatch, slow):
 
 def test_render_submits_unchanged_graph_and_streams_exact_movie(graph, monkeypatch):
     fl = graph["41"]["inputs"]["unet_name"]
-    cache(REF, fl)
+    cache(monkeypatch, REF, fl)
     movie = bytes(range(256)) * 4097
     seen = []
     submitted = json.dumps(graph)
@@ -125,7 +127,7 @@ def test_render_submits_unchanged_graph_and_streams_exact_movie(graph, monkeypat
 
 
 def test_mixed_take_fetches_hub_pack_signed_adapter_and_inline_keyframe(graph, monkeypatch):
-    cache(REF)
+    cache(monkeypatch, REF)
     frame = digest(b"picture") + ".png"
     adapter = f"conceptstudio/{digest(b'adapter')}.safetensors"
     pack = f"conceptstudio/{digest(b'pack')}.references.safetensors"
@@ -172,11 +174,19 @@ def test_mixed_take_fetches_hub_pack_signed_adapter_and_inline_keyframe(graph, m
 def test_wrong_or_damaged_snapshot_cannot_render(graph, tmp_path, monkeypatch):
     fl = graph["41"]["inputs"]["unet_name"]
     monkeypatch.setenv("RENDER_REVISION", "a" * 40)
-    root = cache(REF)
+    root = cache(monkeypatch, REF)
     assert root.name == "a" * 40
     with pytest.raises(ValueError, match="absent"):
         worker.link_models(root, tmp_path / "models", Path("diffusion_models") / fl)
-    (root / "diffusion_models" / REF).write_bytes(b"x" * len(REF))
+    monkeypatch.delenv("RENDER_INVENTORY_SHA256")
+    with pytest.raises(ValueError, match="inventory"):
+        worker.link_models(root, tmp_path / "other", Path("diffusion_models") / REF)
+    monkeypatch.setenv("RENDER_INVENTORY_SHA256", digest((root / "inventory.json").read_bytes()))
+    weight = root / "diffusion_models" / REF
+    blob = root / "blobs" / ("b" * 64)
+    blob.parent.mkdir()
+    weight.rename(blob)
+    weight.symlink_to(blob)
     with pytest.raises(ValueError, match="digest mismatch"):
         worker.link_models(root, tmp_path / "models", Path("diffusion_models") / REF)
 
@@ -234,9 +244,8 @@ def test_failed_or_unexpected_output_never_streams(graph, tmp_path, monkeypatch,
 def test_pinned_mount_checks_inventory_and_lengths_without_rereading_weights(
     graph, monkeypatch, tmp_path
 ):
-    root = cache(REF)
+    root = cache(monkeypatch, REF)
     inv = root / "inventory.json"
-    monkeypatch.setenv("RENDER_INVENTORY_SHA256", digest(inv.read_bytes()))
 
     def no_hash(*args):
         pytest.fail("Cold worker read fixed weights twice")
@@ -390,7 +399,7 @@ def test_post_returns_one_exact_mov_from_the_staged_graph(graph, monkeypatch, op
     if operation in {"region", "span"}:
         checkpoint = graph["41"]["inputs"]["unet_name"]
         model = Path("diffusion_models") / checkpoint
-        cache(checkpoint, REF)
+        cache(monkeypatch, checkpoint, REF)
         prompt = repair(movie, inline(b"mask", ".png") if operation == "region" else None)
     else:
         settings = {"source": movie}
@@ -404,7 +413,7 @@ def test_post_returns_one_exact_mov_from_the_staged_graph(graph, monkeypatch, op
             node = "StudioInterpolatePlacement"
             rife = "rife_v4.26_heavy.safetensors"
             model = Path("frame_interpolation") / rife
-            cache(rife, folder="frame_interpolation")
+            cache(monkeypatch, rife, folder="frame_interpolation")
             settings.update(model_name=rife, multiplier=2)
         prompt = {"71": {"class_type": node, "inputs": settings}}
 
@@ -559,7 +568,7 @@ def refinement(graph, name):
 
 
 def test_keep_latent_then_refine_in_another_worker_with_a_hub_pack(graph, monkeypatch):
-    cache(REF)
+    cache(monkeypatch, REF)
     pack = f"conceptstudio/{digest(b'pack')}.references.safetensors"
     graph["41"]["inputs"]["unet_name"] = REF
     graph["192"]["inputs"]["item_1"] = "refpack: " + pack
@@ -856,7 +865,7 @@ def test_f39_moving_mask_repair_validates_apng_frames_and_rejects_static_fallbac
     graph, monkeypatch, tmp_path
 ):
     checkpoint = graph["41"]["inputs"]["unet_name"]
-    cache(checkpoint, REF)
+    cache(monkeypatch, checkpoint, REF)
     parent = b"source-take-mov"
     movie = digest(parent) + ".mov"
     apng = _make_mask_png(32, 32, frames=12)
@@ -971,7 +980,7 @@ def test_f43_handler_runs_speed_free_refinement_and_refuses_unaccelerated_source
     graph["41"]["inputs"]["unet_name"] = REF
     cast = f"conceptstudio/{digest(b'cast')}.safetensors"
     graph["155"]["inputs"]["loras"]["__value__"] = [dict(name=cast, active=True, strength=0.75)]
-    cache(REF)
+    cache(monkeypatch, REF)
 
     movie = saved_guide_take(tmp_path)
     saved = worker.retain_latent(movie, graph)
