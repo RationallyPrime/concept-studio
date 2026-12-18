@@ -232,7 +232,7 @@ struct ShotPlan: Codable, Equatable {
 
     static func durationError(for shot: Shot) -> String {
         shot.model == .ltx25
-            ? "Choose an LTX duration up to \(ShotRenderModel.maximumShotSeconds) seconds. Studio adjusts the frame count for you."
+            ? "Choose an LTX duration up to \(ShotRenderModel.maximumShotSeconds) seconds."
             : durationError
     }
 
