@@ -307,6 +307,18 @@ Let the vision assistant point to the first improvement and the first regression
 
 ## The projection booth
 
+### One More Take Before the Light Goes · Specialised inference on Blackwell
+
+> “Can we see the next take while everyone still remembers what to change?”
+
+**Planned · [Benchmark plan](app/docs/BLACKWELL-RUNTIME.md).** Keep the same H3 and LTX-2.5 shot controls, sound and saved take. Measure from Render to a playable movie on the Mac. Keep any repeatable speedup at equal quality, including small wins. Compare the bill per accepted second separately.
+
+The [December worker screening](app/docs/SERVERLESS-RENDER.md#16-december-2026--worker-screening) returned the same LTX movie twice. The repeat spent 25.29 of 55.80 execution seconds staging. Start by tracing the weight checks. H3 Ref2VA spent only 0.006 seconds staging its different shot. Profile its model load and sampler separately.
+
+**Screenings.** First isolate staging and process startup. Then compare resident Comfy with a specialised runner using the same checkpoint, first for LTX text and then H3 FL2VA. Change kernels, memory placement and precision separately. Try the 48 GB partition and whole 48 or 72 GB cards against the current 96 GB route. Check a second project after a cancelled take for leaked state, reopen the saved edit and compare motion and audio blind. Extend to Ref2VA and advanced controls as each path earns coverage. No runtime change has shipped from this study.
+
+### Current work
+
 **Photo review.** [Text detection](app/Sources/ConceptStudio/VisionInspector.swift) confirms fast results with accurate recognition before warning about lettering. The manual shows the complete 24-photo collection.
 
 **Where’s the manual?** In release builds, Help → ConceptStudio Help → User manual opens the illustrated guide offline. Download City Lights from the guide for two scenes and five practice clips. The three Arrival framings use a single photograph. Replace them with distinct performances when approved footage is available. The [release build](scripts/build-manual.sh) checks the walkthrough’s control names, opens City Lights, captures 18 native figures, and runs Pandoc before signing. Review [changed figures](app/docs/RUNNING.md#illustrated-help-in-release-builds) before publication. A local comparison picked up the new Setup screens, Blockout and the Compute clock. The first published bundle with the guide establishes the baseline.
