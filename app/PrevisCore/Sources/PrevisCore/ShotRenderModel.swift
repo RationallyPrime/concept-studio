@@ -15,8 +15,10 @@ public enum ShotRenderModel: String, Codable, Sendable, CaseIterable {
         self == .h3 ? FrameGrid.base : 9
     }
 
+    public static let maximumShotSeconds = 60
+
     public var maxFrames: Int {
-        self == .h3 ? Int.max - step : 257
+        self == .h3 ? Int.max - step : Self.maximumShotSeconds * FrameGrid.fps + 1
     }
 
     public func isValid(_ frames: Int) -> Bool {
@@ -24,8 +26,7 @@ public enum ShotRenderModel: String, Codable, Sendable, CaseIterable {
         return frames >= minFrames && (frames - 1).isMultiple(of: step)
     }
 
-    /// Keep an overlength shot editable when switching models. Render validation requires
-    /// shortening it explicitly, so selecting LTX never discards an entire long take.
+    /// Snap to the model grid without truncating an overlength shot during a switch.
     public func snap(_ frames: Int) -> Int {
         if self == .h3 { return FrameGrid.snap(frames) }
         let safe = min(max(frames, minFrames), Int.max - step)

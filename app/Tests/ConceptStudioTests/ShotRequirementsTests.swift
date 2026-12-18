@@ -35,7 +35,7 @@ import Testing
             }
         }
         let result = check(plan, ltx)
-        #expect(result.setup.contains(ShotPlan.durationError(for: ltx)))
+        #expect(result.setup.isEmpty)
         #expect(result.staging == [LTXClip.lastNeedsFirst])
         #expect(result.cast.count == 2)
         #expect(result.cast.contains { $0.contains("RefPacks require H3") })

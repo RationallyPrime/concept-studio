@@ -277,7 +277,7 @@ struct ShotSetupStep: View {
             }
         }
         numberField("Duration", unit: "seconds", value: Binding(get: { plan.duration(for: shot) }, set: { seconds in
-            guard seconds.isFinite, seconds > 0, seconds <= 60 else { return }
+            guard seconds.isFinite, seconds > 0, seconds <= ShotPlan.maximumSeconds else { return }
             do {
                 try store.perform(.setFrameCount(shot.id, ShotPlan.frameCount(seconds: seconds, model: shot.model)))
                 plan.requestedSeconds = seconds

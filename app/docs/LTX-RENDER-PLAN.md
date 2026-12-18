@@ -13,7 +13,7 @@ read secret must have access to the [gated model](https://huggingface.co/Lightri
 The guard covers startup and the extra 39.71 GB download. A missing model or node fails
 preflight before the app uploads the keys or adapter. The H3 serverless worker cannot run it.
 
-The native workflows use 24 fps, 9 to 257 frames on the 8k + 1 grid, an INT8 distilled
+The native workflows use 24 fps, 9 to 1,441 frames on the 8k + 1 grid, an INT8 distilled
 transformer, INT8 projected Gemma 4, and BF16 video and audio VAEs. Text and first-frame
 clips sample at half size then use the 2× latent upscaler. Paired keys use one full-size
 pass with both guides removed before decoding. The five file paths, exact revisions and
@@ -87,7 +87,8 @@ Each of these changes what gets built, and none can be settled without a GPU.
 **In.**
 
 - The **Clip** recipe on LTX-2.5, at 24 fps, with frame counts on LTX's grid (8n+1). The
-  longest length offered comes from the pod proof below; until then, 257 frames.
+  render limit follows Studio’s 60-second shot clock. The trainer’s 257-frame
+  preview limit applies only to training. Measure usable length on each GPU.
 - Keys: none, a first frame, or a first and a last frame, from the same shot keys H3 uses.
 - Sound generated with the picture.
 - **Adapter** routes for adapters trained on LTX-2.5, and **Text only** routes.
