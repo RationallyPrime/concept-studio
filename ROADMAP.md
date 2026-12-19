@@ -242,6 +242,19 @@ Ship the finished short beside an editable production. Start with a script, stor
 
 ## International co-productions
 
+### The Window on the Way Back · Blender ↔ Blockout
+*City Lights · Proposed*
+
+> “I blocked Nora on the roof here. Let me animate her hand in Blender and bring the shot back without moving the window.”
+
+Today [Blockout imports its own project JSON](app/Sources/ConceptStudio/Shots/Model/ShotsSceneActions.swift) and [image plates](app/Sources/ConceptStudio/Shots/Plates/ShotsPlateSection.swift). The two-way Blender exchange is planned. Start with a small USD round trip and test what survives before choosing a permanent format.
+
+1. **Send to Blender.** Export the selected shot with the set, named stand-ins, camera path, lens and sensor, framing, units, frame range and rate. Include cue markers and guide audio so the animator can hear the downbeat.
+2. **Bring back to ConceptStudio.** Accept a Blender-originated scene or an edited shot. Bring back the evaluated camera and object motion, then character poses, lights and timing. Match returning actors to the existing cast. Let the director preview changes before applying them and keep approved takes intact.
+3. **Direct the performance.** Use the returned motion to make pose and layout guides. Accept aligned depth, masks and rendered reference footage for shots that need them. Show which parts of the scene came across and flag unsupported elements.
+
+**Screening test** · Start in Blockout with a moving camera. Animate Nora touching a particular window in Blender. Reopen in Studio and overlay the two views at the beginning, contact frame and end. Her fingertip must meet the same pane on the same musical cue. Change the lens in Studio and send it back. Check framing, scale, handedness, frame count and audio sync, with one Nora, one camera and the original take still playable. Repeat with a shot created in Blender.
+
 **I'll Have What She's Having** · Play the approved LTX take beside an H3 edit, an H3 motion reference and a version given only extracted structure. Does the new actor inherit the stand-in’s coat? Try a short insert through a long-take overlap. Carry a frame, matte, performance or soundtrack into another shot with its source intact.
 
 **Keep the Eyebrow** · Compare a conventional composite with H3 Union source and mask, moving-mask repair and ReFrame. Change the background, then the performer, then only the jacket. Measure changes outside the mask and listen to the original track. If the composite wins, use it.
