@@ -880,7 +880,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 ### Inspect a saved cut
 
-Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Close the project before running these commands. Replace the example path with your production folder.
+Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Choose File → **Open project…** in Studio and select the folder once to grant access. Close the project before running these commands. Replace the example path with your production folder.
 
 ```
 APP="/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio"
@@ -890,11 +890,12 @@ P="$HOME/Movies/City Lights"
 
 ### Export a scene
 
-Replace **SCENE_ID** with the identifier for the scene you want. Choose an existing output folder. The following command writes an H.264 movie to your Movies folder.
+Replace **SCENE_ID** with the identifier for the scene you want. The following command creates an Exports folder inside the project and saves an H.264 movie there.
 
 ```
+mkdir -p "$P/Exports"
 "$APP" production export "$P" --scene "SCENE_ID" \
-  --out "$HOME/Movies" --codec h264
+  --out "$P/Exports" --codec h264
 ```
 
 Inspection lists the saved shots, takes and placements. Frame counting begins at zero and the out frame is excluded. The export uses the saved cut without starting a render job.
