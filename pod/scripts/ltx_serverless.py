@@ -742,51 +742,24 @@ def draft_inventory() -> list[tuple[Path, str, str]]:
     return [(snapshot / name, name, files[name]) for name in sorted(required)]
 
 
-def _link_verified_entries(
-    entries: list[tuple[Path, str, str]], root: Path, deadline: float
-) -> None:
-    for source, name, digest in entries:
-        if not source.is_file() or not source.stat().st_size:
-            raise ValueError(f"Missing LTX weight {name}.")
-        blob = source.resolve()
-        if blob.parent.name == "blobs" and worker.SHA256.fullmatch(blob.name):
-            actual = blob.name
-        else:
-            checksum = hashlib.sha256()
-            with source.open("rb") as handle:
-                for block in iter(lambda: handle.read(4 * 1024 * 1024), b""):
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("LTX staging timed out.")
-                    checksum.update(block)
-            actual = checksum.hexdigest()
-        if actual != digest:
-            raise ValueError(f"Wrong LTX digest for {name}.")
-        target = root / "models" / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.symlink_to(source)
-
-
 def link_weights(
     root: Path,
-    deadline: float,
     *,
     ingredients: str | None = None,
     pixel_upscale: str | None = None,
     draft: bool = False,
 ) -> None:
     if ingredients is not None:
-        _link_verified_entries(ingredients_inventory(ingredients), root, deadline)
-        return
-    if pixel_upscale is not None:
-        _link_verified_entries(pixel_upscale_inventory(pixel_upscale), root, deadline)
-        return
-    if draft:
-        _link_verified_entries(draft_inventory(), root, deadline)
-        return
-    snapshot, files = inventory()
-    _link_verified_entries(
-        [(snapshot / name, name, digest) for name, digest in files.items()], root, deadline
-    )
+        entries = ingredients_inventory(ingredients)
+    elif pixel_upscale is not None:
+        entries = pixel_upscale_inventory(pixel_upscale)
+    elif draft:
+        entries = draft_inventory()
+    else:
+        snapshot, files = inventory()
+        entries = [(snapshot / name, name, digest) for name, digest in files.items()]
+    for source, name, digest in entries:
+        worker.link_weight(source, root / "models" / name, digest)
 
 
 def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> str | None:
@@ -855,9 +828,9 @@ def handler(job: dict) -> Iterator[dict]:
         graph = validate(job["input"], root / "input")
         yield {"phase": "staging"}
         if is_ingredients(graph):
-            link_weights(root, deadline, ingredients=ingredients_backbone(graph))
+            link_weights(root, ingredients=ingredients_backbone(graph))
         elif is_pixel_upscale(graph):
-            link_weights(root, deadline, pixel_upscale=ingredients_backbone(graph))
+            link_weights(root, pixel_upscale=ingredients_backbone(graph))
             source_asset = job["input"]["assets"]["source"]
             if "url" in source_asset:
                 target = root / "input" / graph["source"]["inputs"]["file"]
@@ -865,9 +838,9 @@ def handler(job: dict) -> Iterator[dict]:
                 worker.fetch(source_asset, target)
                 worker.verify(target, source_asset["sha256"], source_asset["bytes"])
         elif is_single_stage_draft(graph):
-            link_weights(root, deadline, draft=True)
+            link_weights(root, draft=True)
         else:
-            link_weights(root, deadline)
+            link_weights(root)
         if "adapter" in job["input"]:
             asset = job["input"]["adapter"]
             target = root / "models/loras" / graph["adapter0"]["inputs"]["lora_name"]
