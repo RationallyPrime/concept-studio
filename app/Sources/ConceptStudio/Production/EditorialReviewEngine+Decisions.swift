@@ -1,0 +1,255 @@
+import Foundation
+import PrevisCore
+import ShotsMedia
+
+extension EditorialReviewEngine {
+    func staleness(for note: EditorialReviewNote) -> EditorialNoteStaleness {
+        note.staleness(against: edit, cut: cut, baseline: session.baseline)
+    }
+
+    func reloadFromDisk() async throws {
+        let latestEdit = try project.edit(for: scene.id)
+        let latestCut = try await project.resolveCut(scene: scene, edit: latestEdit)
+        edit = latestEdit
+        cut = latestCut
+        revision = try EditorialReviewRevision.digest(of: latestEdit)
+        drift = session.baseline.diff(against: latestEdit, cut: latestCut, scene: scene)
+        cutLoaded = false
+        await ensureCutLoaded()
+    }
+
+    /// Re-anchors the review baseline after the director has inspected what moved in the cut.
+    func acknowledgeCutChanges() async throws {
+        try await reloadFromDisk()
+        session.baseline = try EditorialReviewBaseline.capture(edit: edit, cut: cut, scene: scene)
+        session.updatedAt = Date()
+        for index in session.notes.indices {
+            if let placementID = session.notes[index].placementID,
+               let snap = session.baseline.placements.first(where: { $0.placementID == placementID }) {
+                session.notes[index].baselineRevision = session.baseline.revision
+                session.notes[index].expectedTakeID = snap.takeID
+                session.notes[index].timelineStartFrame = snap.timelineStartFrame
+                session.notes[index].timelineEndFrameExclusive = snap.timelineEndFrameExclusive
+                session.notes[index].sourceStartFrame = snap.inFrame
+                session.notes[index].sourceEndFrameExclusive = snap.outFrameExclusive
+            } else {
+                session.notes[index].baselineRevision = session.baseline.revision
+            }
+        }
+        try project.saveEditorialReview(session, for: scene.id)
+        drift = session.baseline.diff(against: edit, cut: cut, scene: scene)
+    }
+
+    func dismiss(noteID: UUID) throws {
+        guard let index = session.notes.firstIndex(where: { $0.id == noteID }) else { return }
+        session.notes[index].decision = .dismissed(at: Date())
+        session.updatedAt = Date()
+        try project.saveEditorialReview(session, for: scene.id)
+    }
+
+    func revise(noteID: UUID, text: String) throws {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw StudioError.message("Enter the revised direction before saving.")
+        }
+        guard let index = session.notes.firstIndex(where: { $0.id == noteID }) else { return }
+        session.notes[index].body = trimmed
+        session.notes[index].decision = .revised(note: trimmed, at: Date())
+        session.updatedAt = Date()
+        try project.saveEditorialReview(session, for: scene.id)
+    }
+
+    func reopen(noteID: UUID) throws {
+        guard let index = session.notes.firstIndex(where: { $0.id == noteID }) else { return }
+        session.notes[index].decision = .pending
+        session.updatedAt = Date()
+        try project.saveEditorialReview(session, for: scene.id)
+    }
+
+    func saveSession() throws {
+        session.updatedAt = Date()
+        try project.saveEditorialReview(session, for: scene.id)
+    }
+
+    func replaceSession(_ updated: EditorialReviewSession) async throws {
+        try project.saveEditorialReview(updated, for: scene.id)
+        session = updated
+        drift = session.baseline.diff(against: edit, cut: cut, scene: scene)
+        await playFullCut()
+    }
+
+    /// Accepts one local, reversible editorial alternative into `scene.json` using the app's canonical
+    /// edit operations. Refuses stale cuts and refuses to auto-render proposed repairs.
+    func accept(
+        alternativeID: UUID,
+        in noteID: UUID,
+        history: SceneEditHistory? = nil
+    ) async throws {
+        guard let noteIndex = session.notes.firstIndex(where: { $0.id == noteID }) else {
+            throw StudioError.message("Select a review note first.")
+        }
+        let note = session.notes[noteIndex]
+        guard let alternative = note.alternatives.first(where: { $0.id == alternativeID }) else {
+            throw StudioError.message("Choose an alternative to accept.")
+        }
+        if case .proposedRepair = alternative {
+            throw StudioError.message(
+                "A proposed repair needs a separate mask and cost review before rendering. " +
+                    "Use Review repair & price instead."
+            )
+        }
+
+        let (diskEdit, diskCut) = try await verifyFreshCut(for: note)
+        try project.requireWritableScene(scene.id)
+        let detail = try await commitAlternative(alternative, diskEdit: diskEdit, diskCut: diskCut, history: history)
+        try await advanceSessionAfterAccept(noteIndex: noteIndex, noteID: noteID, detail: detail)
+    }
+
+    /// Applies a reversible crop to either the whole placement or ONLY the approved sub-span
+    /// (by splitting cleanly so surrounding frames stay untouched and total duration & audio match).
+    func applyCrop(
+        _ audition: EditorialAlternative.CropAudition,
+        to sourceEdit: SceneEdit,
+        cut: SceneCut
+    ) throws -> SceneEdit {
+        guard audition.crop.isValid else {
+            throw StudioError.message("Choose a valid framing crop inside the picture.")
+        }
+        guard let resolved = cut.placements.first(where: { $0.id == audition.placementID }),
+              let index = sourceEdit.placements.firstIndex(where: { $0.placementID == audition.placementID }) else {
+            throw StudioError.message("This placement is no longer in the cut.")
+        }
+        var updated = sourceEdit
+        let targetCrop: SceneCrop? = audition.crop.isIdentity ? nil : audition.crop
+
+        guard let span = audition.sourceRange else {
+            updated.placements[index].crop = targetCrop
+            return updated
+        }
+        guard span.lowerBound >= resolved.inFrame, span.upperBound <= resolved.outFrameExclusive, !span.isEmpty else {
+            throw StudioError.message(
+                "Crop frames \(span.lowerBound)–\(span.upperBound - 1) must stay inside the placement’s trim " +
+                    "(\(resolved.inFrame)–\(resolved.outFrameExclusive - 1))."
+            )
+        }
+        if span.lowerBound == resolved.inFrame, span.upperBound == resolved.outFrameExclusive {
+            updated.placements[index].crop = targetCrop
+            return updated
+        }
+
+        var targetID = audition.placementID
+        if span.lowerBound > resolved.inFrame {
+            targetID = try updated.split(resolved, at: span.lowerBound)
+        }
+        if span.upperBound < resolved.outFrameExclusive {
+            let middlePlacement = SceneCut.Placement(
+                id: targetID,
+                name: resolved.name,
+                source: resolved.source,
+                range: resolved.range,
+                frameCount: resolved.frameCount,
+                inFrame: span.lowerBound,
+                outFrameExclusive: resolved.outFrameExclusive
+            )
+            _ = try updated.split(middlePlacement, at: span.upperBound)
+        }
+        guard let croppedIndex = updated.placements.firstIndex(where: { $0.placementID == targetID }) else {
+            throw StudioError.message("Could not locate the split segment to crop.")
+        }
+        updated.placements[croppedIndex].crop = targetCrop
+        return updated
+    }
+
+    private func verifyFreshCut(for note: EditorialReviewNote) async throws -> (SceneEdit, SceneCut) {
+        let diskEdit = try project.edit(for: scene.id)
+        let diskCut = try await project.resolveCut(scene: scene, edit: diskEdit)
+        let liveDrift = session.baseline.diff(against: diskEdit, cut: diskCut, scene: scene)
+        let noteStaleness = note.staleness(against: diskEdit, cut: diskCut, baseline: session.baseline)
+        if noteStaleness.isStale {
+            edit = diskEdit
+            cut = diskCut
+            revision = try EditorialReviewRevision.digest(of: diskEdit)
+            drift = liveDrift
+            let summary = noteStaleness.reasons.joined(separator: " ")
+            throw StudioError.message("The cut changed since review. \(summary) Inspect the changes before applying.")
+        }
+        return (diskEdit, diskCut)
+    }
+
+    private func commitAlternative(
+        _ alternative: EditorialAlternative,
+        diskEdit: SceneEdit,
+        diskCut: SceneCut,
+        history: SceneEditHistory?
+    ) async throws -> String {
+        switch alternative {
+        case let .trimAudition(trim):
+            guard let resolved = diskCut.placements.first(where: { $0.id == trim.placementID }) else {
+                throw StudioError.message("This placement is no longer in the cut.")
+            }
+            var updated = diskEdit
+            try updated.trim(
+                trim.placementID,
+                first: trim.inFrame,
+                last: trim.outFrameExclusive - 1,
+                frameCount: resolved.frameCount
+            )
+            try project.saveEdit(updated, replacing: diskEdit, for: scene.id)
+            history?.record("review trim", from: diskEdit, to: updated)
+            return "Trimmed to source frames \(trim.inFrame)–\(trim.outFrameExclusive - 1)."
+
+        case let .unusedTake(alt):
+            let choice = try await project.prepareChoice(sceneID: scene.id, shotID: alt.shotID, takeID: alt.takeID)
+            try project.commitChoice(choice)
+            history?.record("review take choice", from: choice.original, to: choice.proposed)
+            return "Chose \(alt.label)."
+
+        case let .cropAudition(cropAlt):
+            let updated = try applyCrop(cropAlt, to: diskEdit, cut: diskCut)
+            try project.saveEdit(updated, replacing: diskEdit, for: scene.id)
+            history?.record("review crop", from: diskEdit, to: updated)
+            if let span = cropAlt.sourceRange {
+                return "Applied \(cropAlt.crop.summary) to frames \(span.lowerBound)–\(span.upperBound - 1)."
+            }
+            return "Applied \(cropAlt.crop.summary)."
+
+        case .audioAudition:
+            throw StudioError.message(
+                "Audio auditions preview sound without changing the saved cut. " +
+                    "Use Take review → Repair dialogue line to replace soundtrack audio permanently."
+            )
+
+        case .proposedRepair:
+            throw StudioError.message("A proposed repair requires separate mask and price review.")
+        }
+    }
+
+    private func advanceSessionAfterAccept(noteIndex: Int, noteID: UUID, detail: String) async throws {
+        let afterEdit = try project.edit(for: scene.id)
+        let afterCut = try await project.resolveCut(scene: scene, edit: afterEdit)
+        edit = afterEdit
+        cut = afterCut
+        revision = try EditorialReviewRevision.digest(of: afterEdit)
+
+        let newBaseline = try EditorialReviewBaseline.capture(edit: afterEdit, cut: afterCut, scene: scene)
+        session.baseline = newBaseline
+        session.notes[noteIndex].decision = .accepted(detail: detail, at: Date())
+        session.notes[noteIndex].baselineRevision = newBaseline.revision
+        for idx in session.notes.indices where idx != noteIndex {
+            if let pid = session.notes[idx].placementID,
+               let snap = newBaseline.placements.first(where: { $0.placementID == pid }),
+               session.notes[idx].expectedTakeID == snap.takeID,
+               session.notes[idx].sourceStartFrame == snap.inFrame,
+               session.notes[idx].sourceEndFrameExclusive == snap.outFrameExclusive {
+                session.notes[idx].baselineRevision = newBaseline.revision
+                session.notes[idx].timelineStartFrame = snap.timelineStartFrame
+                session.notes[idx].timelineEndFrameExclusive = snap.timelineEndFrameExclusive
+            }
+        }
+        session.updatedAt = Date()
+        try project.saveEditorialReview(session, for: scene.id)
+        drift = session.baseline.diff(against: afterEdit, cut: afterCut, scene: scene)
+        cutLoaded = false
+        await selectNote(noteID, autoplay: false)
+    }
+}

@@ -35,6 +35,12 @@ struct TakeReviewTransport: View {
                 .keyboardShortcut(.leftArrow, modifiers: []).accessibilityLabel("Previous frame")
             Button { clock.step(1) } label: { Image(systemName: "forward.frame") }
                 .keyboardShortcut(.rightArrow, modifiers: []).accessibilityLabel("Next frame")
+            Button(clock.halfSpeed ? "Normal" : "½×") { clock.toggleHalfSpeed() }
+                .controlSize(.small)
+                .help("Toggle half-speed playback")
+            Button(clock.looping ? "Loop on" : "Loop") { clock.toggleLooping() }
+                .controlSize(.small)
+                .help("Loop playback over the marked span or full take")
             Text(Self.timecode(clock.frame)).bold().monospacedDigit()
             let lock = clock.reels.count < 2 ? "shot time" : comparesRehearsal
                 ? "take and rehearsal locked to shot time" : "both takes locked to shot time"
