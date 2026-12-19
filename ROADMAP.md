@@ -309,6 +309,8 @@ Let the vision assistant point to the first improvement and the first regression
 
 ## The projection booth
 
+**17 December · Open the edit from Terminal.** During City Lights the signed app denied access to a production in Movies that the development build opened. [Inspect and export](app/Sources/ConceptStudio/Production/ProductionCommand.swift) now reuse the exact project's saved folder grant while the command runs. The manual exports inside that grant. The project survived an inspect and full 1,448-frame export in development. Repeat with a fresh grant in the next signed installation.
+
 **Photo review.** [Text detection](app/Sources/ConceptStudio/VisionInspector.swift) confirms fast results with accurate recognition before warning about lettering. The manual shows the complete 24-photo collection.
 
 **Where’s the manual?** In release builds, Help → ConceptStudio Help → User manual opens the illustrated guide offline. Download City Lights from the guide for two scenes and five practice clips. The three Arrival framings use a single photograph. Replace them with distinct performances when approved footage is available. The [release build](scripts/build-manual.sh) checks the walkthrough’s control names, opens City Lights, captures 18 native figures, and runs Pandoc before signing. Review [changed figures](app/docs/RUNNING.md#illustrated-help-in-release-builds) before publication. A local comparison picked up the new Setup screens, Blockout and the Compute clock. The first published bundle with the guide establishes the baseline.

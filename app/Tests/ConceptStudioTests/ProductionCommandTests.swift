@@ -4,6 +4,26 @@ import Foundation
 import Testing
 
 @MainActor struct ProductionCommandTests {
+    @Test func commandNeverFollowsAGrantForAnotherFolder() throws {
+        let prefs = IsolatedDefaults()
+        defer { prefs.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let requested = root.appendingPathComponent("Night").standardizedFileURL
+        let different = root.appendingPathComponent("Dawn").standardizedFileURL
+        for folder in [requested, different] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let recents = RecentProjects(preferences: prefs.defaults)
+        try recents.remember(different)
+        let bookmark = try #require(recents.entries.first?.bookmark)
+        let stale = RecentProjects.Entry(path: requested.path, bookmark: bookmark)
+        let bytes = try JSONEncoder().encode([stale])
+        prefs.defaults.set(bytes, forKey: RecentProjects.key)
+        #expect(ProductionCommand.projectURL(requested, recents: recents).path == requested.path)
+        #expect(prefs.defaults.data(forKey: RecentProjects.key) == bytes)
+    }
+
     @Test func inspectAndExportUseTheSavedTakeTwiceWithoutChangingTheProject() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
