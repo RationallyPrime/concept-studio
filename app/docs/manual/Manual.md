@@ -497,9 +497,9 @@ In the serverless H3 review, select **Keep the latent for later refinement** to 
 
 ### Enlarge a selected LTX draft
 
-Use a managed LTX pod with the Pixel Spatial Upscaler 2× adapter and LTX video nodes. Make a new shot and turn on **Advanced**. In **Setup**, set **Render model** to **LTX-2.5** and choose **Draft**. Use text alone or add a first picture. Set **Last frame** to **None**.
+Make a new shot and turn on **Advanced**. In **Setup**, set **Render model** to **LTX-2.5** and choose **Draft**. Use text alone or add a first picture. Set **Last frame** to **None**.
 
-Click **Render** to make one pass on the pod. In **Takes**, choose the completed 24 fps draft and select **Pixel 2×**. Check the model files, size and cost. **Enlarge 1 take** doubles both dimensions and keeps the sound. Keep the original draft for comparison.
+Render the draft on the serverless queue or a managed LTX pod. To enlarge it, use a managed LTX pod with the Pixel Spatial Upscaler 2× adapter and LTX video nodes. In **Takes**, choose the completed 24 fps draft and select **Pixel 2×**. Check the model files, size and cost. **Enlarge 1 take** doubles both dimensions and keeps the sound. Keep the original draft for comparison.
 
 [Contents](#contents)
 

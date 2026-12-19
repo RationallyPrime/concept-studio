@@ -25,7 +25,7 @@ struct LTXDraftSwitch: View {
         }
         return "One pass at \(String(size.width)) × \(String(size.height)). Choose a draft in Takes to enlarge it to "
             + "\(String(size.width * LTXPixelPromotion.scale)) × \(String(size.height * LTXPixelPromotion.scale)). "
-            + "Needs a render pod."
+            + "Only enlargement needs a render pod."
     }
 }
 

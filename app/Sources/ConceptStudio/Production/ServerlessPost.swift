@@ -134,8 +134,8 @@ extension TakeRecord {
                     throw StudioError
                         .message("Use a managed pod for Ingredients takes until the endpoint supports them.")
                 }
-                guard pixelPromotion == nil, request.ltxSingleStageDraft != true else {
-                    throw StudioError.message("Use a managed pod for single-stage LTX drafts and Pixel 2× promotions.")
+                guard pixelPromotion == nil else {
+                    throw StudioError.message("Use a managed pod for LTX Pixel 2× promotions.")
                 }
                 return .ltx25
             }
