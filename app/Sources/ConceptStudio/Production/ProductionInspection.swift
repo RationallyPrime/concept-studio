@@ -13,6 +13,10 @@ enum ProductionInspection {
         let basis: String
         let serverlessDelayMS: Int?
         let serverlessExecutionMS: Int?
+        /// What the director approved before a dedicated rental ran this attempt. Absent when none was recorded.
+        let approvedHourlyRate: Double?
+        let appliedJobCap: Double?
+        let authorizedCeiling: Double?
     }
 
     struct ShotSummary: Encodable {
@@ -63,6 +67,45 @@ enum ProductionInspection {
         let scene: Scene
     }
 
+    /// One row of Studio's Render costs. Provider and job identifiers stay out of the output.
+    struct SpendLine: Encodable {
+        let id: UUID
+        let sceneID: String
+        let shotID: String
+        let title: String
+        let operation: String
+        let state: ComputeJob.State
+        let date: Date
+        let estimatedCost: Double?
+        let chosen: Bool
+    }
+
+    struct Spend: Encodable {
+        let name: String
+        let currency: String
+        let knownEstimate: Double?
+        let perChosenTake: Double?
+        let incomplete: Bool
+        let lines: [SpendLine]
+    }
+
+    /// The Render costs report, from the receipts in the project. Studio's Compute queue is not read, so an
+    /// attempt that has no receipt yet is absent.
+    static func spend(_ project: ProductionProject) -> Spend {
+        let report = ProductionSpend(project, jobs: [])
+        return Spend(
+            name: project.name, currency: "USD", knownEstimate: report.known, perChosenTake: report.perChoice,
+            incomplete: report.incomplete,
+            lines: report.lines.map { line in
+                SpendLine(
+                    id: line.id, sceneID: line.scene, shotID: line.shot, title: line.title,
+                    operation: line.operation, state: line.state, date: line.date, estimatedCost: line.estimate,
+                    chosen: line.chosen
+                )
+            }
+        )
+    }
+
     static func project(_ project: ProductionProject) async throws -> Project {
         var result = Project(
             name: project.name,
@@ -83,7 +126,9 @@ enum ProductionInspection {
                     id: take.id, state: take.execution.state, estimatedCost: take.cost.gpuCost,
                     currency: take.cost.currency, basis: take.cost.basis,
                     serverlessDelayMS: take.cost.serverlessDelayMS,
-                    serverlessExecutionMS: take.cost.serverlessExecutionMS
+                    serverlessExecutionMS: take.cost.serverlessExecutionMS,
+                    approvedHourlyRate: take.cost.approvedHourlyRate, appliedJobCap: take.cost.appliedJobCap,
+                    authorizedCeiling: take.cost.authorizedCeiling
                 )
             }
             return ShotSummary(
@@ -111,6 +156,7 @@ enum ProductionInspection {
     static func json(_ value: some Encodable) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
         guard let json = try String(data: encoder.encode(value), encoding: .utf8) else {
             throw StudioError.message("The saved cut could not be encoded as UTF-8.")
         }
