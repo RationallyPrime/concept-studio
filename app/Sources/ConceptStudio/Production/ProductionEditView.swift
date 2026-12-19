@@ -30,6 +30,7 @@ private struct SceneEditView: View {
     @State private var shotTakes: [ShotID: Int] = [:]
     @State private var showingPlacement = false
     @State private var showingNote = false
+    @State private var showingReview = false
     @State private var selection: UUID?
     @State private var revision = 0
     @State private var canvas: ShotCanvas?
@@ -77,6 +78,8 @@ private struct SceneEditView: View {
                         }.disabled(selection == nil || cut == nil || edit == nil)
                         Button("Director’s note…") { player.pause(); showingNote = true }
                             .disabled(selection == nil || cut == nil || edit == nil)
+                        Button("Review cut…") { player.pause(); showingReview = true }
+                            .disabled(cut?.placements.isEmpty != false || edit == nil)
                         Menu("Add shot") {
                             ForEach(scene.shots) { shot in
                                 Button(shot.name) { add(shot.id) }
@@ -123,6 +126,11 @@ private struct SceneEditView: View {
                     session: session, project: project, scene: scene, edit: edit, cut: cut,
                     placementID: selection, endpoint: session.promptEndpoint
                 )
+            }
+        }
+        .sheet(isPresented: $showingReview, onDismiss: refresh) {
+            EditorialReviewSheet(session: session, project: project, scene: scene) {
+                showingReview = false
             }
         }
         .sheet(isPresented: $showingExport) {
