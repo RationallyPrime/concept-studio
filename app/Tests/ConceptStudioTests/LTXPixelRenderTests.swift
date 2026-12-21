@@ -83,7 +83,7 @@ extension CockpitComfyClientTests {
         ))
         defer { controls.close() }
         try await controls.press("Draft")
-        #expect(box.plan.ltxDraftOnly == true && !box.plan.supportsLTXQueue)
+        #expect(box.plan.ltxDraftOnly == true && box.plan.supportsLTXQueue)
         let take = try await r.project.freezeTake(
             scene: r.scene, shot: r.shot, plan: box.plan, catalog: ContentCatalog.bundled(),
             adapterFolder: { _ in r.root }
