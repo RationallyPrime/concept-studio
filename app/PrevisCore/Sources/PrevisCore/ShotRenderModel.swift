@@ -16,7 +16,14 @@ public enum ShotRenderModel: String, Codable, Sendable, CaseIterable {
     }
 
     public var maxFrames: Int {
-        self == .h3 ? Int.max - step : 257
+        if self == .h3 { return Int.max - step }
+        // The pinned ComfyUI LTXVEmptyLatentAudio node accepts at most 1,000 frames.
+        let audioLimit = 1000
+        return (audioLimit - 1) / step * step + 1
+    }
+
+    public var maximumShotSeconds: Double {
+        self == .h3 ? 60 : Double(maxFrames - 1) / Double(FrameGrid.fps)
     }
 
     public func isValid(_ frames: Int) -> Bool {
@@ -24,8 +31,7 @@ public enum ShotRenderModel: String, Codable, Sendable, CaseIterable {
         return frames >= minFrames && (frames - 1).isMultiple(of: step)
     }
 
-    /// Keep an overlength shot editable when switching models. Render validation requires
-    /// shortening it explicitly, so selecting LTX never discards an entire long take.
+    /// Snap to the model grid without truncating an overlength shot during a switch.
     public func snap(_ frames: Int) -> Int {
         if self == .h3 { return FrameGrid.snap(frames) }
         let safe = min(max(frames, minFrames), Int.max - step)

@@ -14,7 +14,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     static let ltxImage: String? =
         "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:ltx-serverless-20261216-18ed170419"
             + "@sha256:7f84c4b529c48f1c64075ed0b0b2032f580c6af960dfbcac0a5b05d47d612834"
-    static let unsupportedLTX = "Use one full LTX clip, not a draft, without a latent "
+    static let unsupportedLTX = "Use one LTX clip or draft without a latent "
         + "and with at most one Hub identity adapter."
     static let unavailable = "This build has no verified LTX-2.5 worker. Use an LTX pod."
     private static let ltx = ModelTable.shared.row(id: ShotRenderModel.ltx25.rawValue)

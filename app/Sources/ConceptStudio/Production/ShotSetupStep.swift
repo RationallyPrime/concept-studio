@@ -277,12 +277,12 @@ struct ShotSetupStep: View {
             }
         }
         numberField("Duration", unit: "seconds", value: Binding(get: { plan.duration(for: shot) }, set: { seconds in
-            guard seconds.isFinite, seconds > 0, seconds <= 60 else { return }
+            guard seconds.isFinite, seconds > 0, seconds <= shot.model.maximumShotSeconds else { return }
             do {
                 try store.perform(.setFrameCount(shot.id, ShotPlan.frameCount(seconds: seconds, model: shot.model)))
                 plan.requestedSeconds = seconds
             } catch { session.errorMessage = StudioSession.describe(error) }
-        }), range: 1 ... 60, step: 1, precision: .fractionLength(0 ... 3))
+        }), range: 1 ... shot.model.maximumShotSeconds, step: 1, precision: .fractionLength(0 ... 3))
         Divider()
     }
 

@@ -17,7 +17,7 @@ struct DecodingTests {
         #expect(try encoder.encode(shot) == old)
         shot.resize(frames: 500)
         shot.setRenderModel(.ltx25)
-        #expect(shot.frameCount > shot.model.maxFrames)
+        #expect(shot.frameCount == ShotRenderModel.ltx25.snap(FrameGrid.snap(500)))
         shot.resize(frames: 0)
         #expect(shot.frameCount == 9)
     }
@@ -140,7 +140,7 @@ struct DecodingTests {
 
 extension DecodingTests {
     @Test func ltxLengthSurvivesSwitchReopenAndReturn() throws {
-        for frames in stride(from: 9, through: 257, by: 8) {
+        for frames in stride(from: 9, through: ShotRenderModel.ltx25.maxFrames, by: 8) {
             for marked in [true, false] {
                 var shot = fullDocument().scenes[0].shots[0]
                 shot.setRenderModel(.ltx25)
