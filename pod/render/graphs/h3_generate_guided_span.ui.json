@@ -1,8 +1,8 @@
 {
-  "id": "9cbd904c-e4c4-4193-a351-cfa7c0149cca",
+  "id": "36e778fc-aa21-4723-86fd-82d9eb59bc3c",
   "revision": 0,
   "last_node_id": 301,
-  "last_link_id": 17,
+  "last_link_id": 18,
   "nodes": [
     {
       "id": 15,
@@ -84,7 +84,7 @@
         214
       ],
       "flags": {},
-      "order": 6,
+      "order": 5,
       "mode": 0,
       "properties": {
         "Node name for S&R": "MMH3ShotSettings"
@@ -209,7 +209,7 @@
       "id": 35,
       "type": "MMH3ShotPrompts",
       "pos": [
-        1000,
+        1067.9986328125,
         484
       ],
       "size": [
@@ -317,7 +317,7 @@
           "name": "model",
           "type": "MODEL",
           "links": [
-            16
+            17
           ]
         },
         {
@@ -352,7 +352,7 @@
       "id": 49,
       "type": "MMH3SpeedPreset",
       "pos": [
-        1488,
+        1555.9986328125,
         484
       ],
       "size": [
@@ -419,7 +419,7 @@
       "id": 50,
       "type": "MMH3VRAMProfile",
       "pos": [
-        1488,
+        1555.9986328125,
         828
       ],
       "size": [
@@ -449,14 +449,14 @@
           "name": "model",
           "type": "MODEL",
           "links": [
-            17
+            18
           ]
         },
         {
           "name": "options",
           "type": "MMH3_OPTIONS",
           "links": [
-            15
+            16
           ]
         }
       ],
@@ -490,7 +490,7 @@
       "id": 71,
       "type": "MMH3GenerateTakes",
       "pos": [
-        1976,
+        2043.9986328125,
         484
       ],
       "size": [
@@ -626,88 +626,103 @@
     },
     {
       "id": 88,
-      "type": "LoadImage",
+      "type": "LoadVideo",
       "pos": [
         512,
         1586
       ],
       "size": [
-        380,
-        102
+        447.9986328125,
+        82
       ],
       "flags": {},
       "order": 3,
       "mode": 0,
       "properties": {
-        "Node name for S&R": "LoadImage"
+        "Node name for S&R": "LoadVideo"
       },
       "inputs": [],
       "outputs": [
         {
-          "name": "IMAGE",
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            15
+          ]
+        }
+      ],
+      "title": "Guide clip: exactly 22 frames at 24 fps (5 + 17), with its sound",
+      "widgets_values": [
+        "guide.mp4",
+        "image"
+      ],
+      "widgets_values_named": {
+        "file": "guide.mp4",
+        "upload": "image"
+      }
+    },
+    {
+      "id": 106,
+      "type": "GetVideoComponents",
+      "pos": [
+        512,
+        1718
+      ],
+      "size": [
+        380,
+        106
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "GetVideoComponents"
+      },
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 15
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
           "type": "IMAGE",
           "links": [
             13
           ]
         },
         {
-          "name": "MASK",
-          "type": "MASK",
-          "links": null
-        }
-      ],
-      "title": "Guide picture for a span of the take",
-      "widgets_values": [
-        "guide.png",
-        "image"
-      ],
-      "widgets_values_named": {
-        "image": "guide.png",
-        "upload": "image"
-      }
-    },
-    {
-      "id": 106,
-      "type": "LoadAudio",
-      "pos": [
-        512,
-        1738
-      ],
-      "size": [
-        380,
-        136
-      ],
-      "flags": {},
-      "order": 4,
-      "mode": 0,
-      "properties": {
-        "Node name for S&R": "LoadAudio"
-      },
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "AUDIO",
+          "name": "audio",
           "type": "AUDIO",
           "links": [
             14
           ]
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "bit_depth",
+          "type": "COMBO",
+          "links": null
+        },
+        {
+          "name": "color_space",
+          "type": "COMBO",
+          "links": null
         }
       ],
-      "title": "Guide sound for the same span",
-      "widgets_values": [
-        "guide.wav",
-        ""
-      ],
-      "widgets_values_named": {
-        "audio": "guide.wav",
-        "upload": ""
-      }
+      "title": "Split the guide clip"
     },
     {
       "id": 140,
       "type": "MMH3EnhanceSettings",
       "pos": [
-        1488,
+        1555.9986328125,
         1172
       ],
       "size": [
@@ -724,7 +739,7 @@
         {
           "name": "options",
           "type": "MMH3_OPTIONS",
-          "link": 15
+          "link": 16
         }
       ],
       "outputs": [
@@ -764,7 +779,7 @@
       "id": 192,
       "type": "MMH3References",
       "pos": [
-        1000,
+        1067.9986328125,
         1318
       ],
       "size": [
@@ -772,7 +787,7 @@
         432
       ],
       "flags": {},
-      "order": 7,
+      "order": 6,
       "mode": 0,
       "properties": {
         "Node name for S&R": "MMH3References"
@@ -781,7 +796,7 @@
         {
           "name": "model",
           "type": "MODEL",
-          "link": 16
+          "link": 17
         },
         {
           "name": "start_frame",
@@ -889,7 +904,7 @@
       "id": 300,
       "type": "H3ForgeGuidance",
       "pos": [
-        1488,
+        1555.9986328125,
         1472
       ],
       "size": [
@@ -906,7 +921,7 @@
         {
           "name": "model",
           "type": "MODEL",
-          "link": 17
+          "link": 18
         }
       ],
       "outputs": [
@@ -991,7 +1006,7 @@
         300
       ],
       "flags": {},
-      "order": 5,
+      "order": 4,
       "mode": 0,
       "properties": {},
       "inputs": [],
@@ -1106,7 +1121,7 @@
     ],
     [
       13,
-      88,
+      106,
       0,
       71,
       10,
@@ -1115,13 +1130,21 @@
     [
       14,
       106,
-      0,
+      1,
       71,
       11,
       "AUDIO"
     ],
     [
       15,
+      88,
+      0,
+      106,
+      0,
+      "VIDEO"
+    ],
+    [
+      16,
       50,
       1,
       140,
@@ -1129,7 +1152,7 @@
       "MMH3_OPTIONS"
     ],
     [
-      16,
+      17,
       41,
       0,
       192,
@@ -1137,7 +1160,7 @@
       "MODEL"
     ],
     [
-      17,
+      18,
       50,
       0,
       300,
@@ -1164,8 +1187,8 @@
       "bounding": [
         488,
         400,
-        428,
-        1504
+        495.9986328125,
+        1454
       ],
       "color": "#8A8",
       "flags": {}
@@ -1174,7 +1197,7 @@
       "id": 3,
       "title": "Prompt",
       "bounding": [
-        976,
+        1043.9986328125,
         400,
         428,
         1380
@@ -1186,7 +1209,7 @@
       "id": 4,
       "title": "Sampling",
       "bounding": [
-        1464,
+        1531.9986328125,
         400,
         428,
         1756
@@ -1198,7 +1221,7 @@
       "id": 5,
       "title": "Output",
       "bounding": [
-        1952,
+        2019.9986328125,
         400,
         428,
         720

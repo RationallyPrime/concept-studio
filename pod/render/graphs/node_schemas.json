@@ -500,19 +500,6 @@
    "LATENT"
   ]
  },
- "LoadAudio": {
-  "input": {
-   "optional": {},
-   "required": {
-    "audio": [
-     "COMBO"
-    ]
-   }
-  },
-  "output": [
-   "AUDIO"
-  ]
- },
  "LoadImage": {
   "input": {
    "optional": {},

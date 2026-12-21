@@ -990,18 +990,16 @@ def generate(kind):
         node(
             n,
             "88",
-            "LoadImage",
-            "Guide picture for a span of the take",
-            {"image": "guide.png"},
+            "LoadVideo",
+            "Guide clip: exactly 22 frames at 24 fps (5 + 17), with its sound",
+            {"file": "guide.mp4"},
             "Inputs",
         )
-        node(
-            n, "106", "LoadAudio", "Guide sound for the same span", {"audio": "guide.wav"}, "Inputs"
-        )
+        node(n, "106", "GetVideoComponents", "Split the guide clip", {"video": ["88", 0]}, "Inputs")
         gen.update(
             {
-                "anchor_images": ["88", 0],
-                "anchor_audio": ["106", 0],
+                "anchor_images": ["106", 0],
+                "anchor_audio": ["106", 1],
                 "anchor_frame": 96,
                 "anchor_frames": 22,
             }

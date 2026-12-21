@@ -174,12 +174,12 @@
         1
       ],
       "anchor_images": [
-        "88",
+        "106",
         0
       ],
       "anchor_audio": [
         "106",
-        0
+        1
       ]
     },
     "class_type": "MMH3GenerateTakes",
@@ -189,20 +189,23 @@
   },
   "88": {
     "inputs": {
-      "image": "guide.png"
+      "file": "guide.mp4"
     },
-    "class_type": "LoadImage",
+    "class_type": "LoadVideo",
     "_meta": {
-      "title": "Guide picture for a span of the take"
+      "title": "Guide clip: exactly 22 frames at 24 fps (5 + 17), with its sound"
     }
   },
   "106": {
     "inputs": {
-      "audio": "guide.wav"
+      "video": [
+        "88",
+        0
+      ]
     },
-    "class_type": "LoadAudio",
+    "class_type": "GetVideoComponents",
     "_meta": {
-      "title": "Guide sound for the same span"
+      "title": "Split the guide clip"
     }
   },
   "140": {
