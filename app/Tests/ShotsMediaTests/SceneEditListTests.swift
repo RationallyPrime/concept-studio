@@ -177,6 +177,68 @@ struct SceneEditListTests {
             ["0s", "21/500s", "0s", "21/500s"])
     }
 
+    @Test func croppedPlacementKeepsItsFramingInTheEditListOverAWholeUncroppedCopy() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try #require(try await fixture(in: folder).placements.first?.source)
+        // The upper-right quarter of the picture, then the same source uncropped.
+        let crop = SceneCrop(x: 0.5, y: 0, width: 0.5, height: 0.5)
+        var tight = SceneMovieFixture.placement("Tight", source: source, frames: 2 ..< 5)
+        tight.crop = crop
+        let wide = SceneMovieFixture.placement("Wide", source: source, frames: 5 ..< 8)
+        // A wider sequence than the source, so the editor's fit and the crop's fill differ.
+        let canvas = CGSize(width: 192, height: 96)
+        let cut = SceneCut(
+            name: "Framing", size: canvas, frameDuration: SceneMovieFixture.cadence, placements: [tight, wide]
+        )
+        let cropped = CGRect(
+            x: crop.x * source.size.width, y: crop.y * source.size.height,
+            width: crop.width * source.size.width, height: crop.height * source.size.height
+        )
+
+        // What the movie export and the review player show for the cropped placement.
+        let item = try await SceneMovie.playerItem(cut)
+        let instructions = try #require(item.videoComposition?.instructions as? [AVVideoCompositionInstruction])
+        var rendered = CGAffineTransform.identity
+        instructions[0].layerInstructions.first?
+            .getTransformRamp(for: instructions[0].timeRange.start, start: &rendered, end: nil, timeRange: nil)
+        let shown = cropped.applying(rendered)
+
+        let url = try await SceneExport.write(cut, mode: .fcpxml, codec: .h264, gainDB: 0, allowGaps: false, to: folder)
+        let xml = try editListXML(in: url)
+        let clips = try xml.nodes(forXPath: "//asset-clip").compactMap { $0 as? XMLElement }
+        #expect(clips.count == 2 && clips[1].elements(forName: "adjust-transform").isEmpty)
+        let transform = try #require(clips[0].elements(forName: "adjust-transform").first)
+        let scale = try #require(transform.attribute(forName: "scale")?.stringValue).split(separator: " ")
+            .compactMap { Double($0) }
+        let position = try #require(transform.attribute(forName: "position")?.stringValue).split(separator: " ")
+            .compactMap { Double($0) }
+        #expect(scale.count == 2 && position.count == 2)
+
+        // An editor fits the source into the sequence, scales it about the centre, then moves it by percent
+        // of the sequence height with y upwards. That must put the crop where the movie export shows it.
+        let fit = min(canvas.width / source.size.width, canvas.height / source.size.height)
+        func placed(_ point: CGPoint) -> CGPoint {
+            CGPoint(
+                x: canvas.width / 2 + (point.x - source.size.width / 2) * fit * scale[0]
+                    + position[0] * canvas.height / 100,
+                y: canvas.height / 2 + (point.y - source.size.height / 2) * fit * scale[1]
+                    - position[1] * canvas.height / 100
+            )
+        }
+        let topLeft = placed(cropped.origin)
+        let bottomRight = placed(CGPoint(x: cropped.maxX, y: cropped.maxY))
+        #expect(abs(topLeft.x - shown.minX) < 0.01 && abs(topLeft.y - shown.minY) < 0.01)
+        #expect(abs(bottomRight.x - shown.maxX) < 0.01 && abs(bottomRight.y - shown.maxY) < 0.01)
+        #expect(shown.contains(CGRect(origin: .zero, size: canvas).insetBy(dx: 0.01, dy: 0.01)))
+
+        // Both placements share one delivered copy, still the whole uncropped picture.
+        let mediaPath = try #require(try xml.nodes(forXPath: "//media-rep/@src").onlyNode?.stringValue)
+        let copy = AVURLAsset(url: url.appendingPathComponent(mediaPath.removingPercentEncoding ?? ""))
+        let video = try #require(try await copy.loadTracks(withMediaType: .video).first)
+        #expect(try await video.load(.naturalSize) == source.size)
+    }
+
     private func fixture(in folder: URL) async throws -> SceneCut {
         let temp = try scratchFolder()
         defer { try? FileManager.default.removeItem(at: temp) }
@@ -217,6 +279,10 @@ struct SceneEditListTests {
 private extension [XMLNode] {
     var onlyElement: XMLElement? {
         count == 1 ? first as? XMLElement : nil
+    }
+
+    var onlyNode: XMLNode? {
+        count == 1 ? first : nil
     }
 }
 

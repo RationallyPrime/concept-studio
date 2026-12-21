@@ -220,11 +220,14 @@ private extension EditorialReviewSheet {
         }
         .padding(18)
     }
+}
 
+extension EditorialReviewSheet {
     func playerViewport(_ engine: EditorialReviewEngine) -> some View {
         ZStack(alignment: .topLeading) {
             Color.black
-            VideoPlayer(player: engine.player)
+            // No native controls: play, scrub and step go through the engine, which holds the review window.
+            TakeReviewPicture(player: engine.player)
             if let crop = engine.activeCropAudition {
                 Label("Audition · \(crop.crop.summary) (unsaved)", systemImage: "crop")
                     .font(.caption.bold())
@@ -254,7 +257,9 @@ private extension EditorialReviewSheet {
         .aspectRatio(16 / 10, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }
+}
 
+private extension EditorialReviewSheet {
     func playerTimeReadout(_ engine: EditorialReviewEngine) -> some View {
         let minFrame = Double(engine.activeWindow.lowerBound)
         let maxFrame = Double(max(engine.activeWindow.lowerBound + 1, engine.activeWindow.upperBound - 1))

@@ -64,6 +64,11 @@ final class EditorialReviewEngine {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored var cutLoaded = false
     @ObservationIgnored private var loadedSourceTag = ""
+    /// Measured clock of the alternate take in the player. Its window counts that take's own frames, at any
+    /// cadence; nil while the 24 fps cut is loaded.
+    @ObservationIgnored private var activeTakeMedia: TakeMedia?
+    /// Whether the audition voice was last told to play, so playback only acts when it crosses a cue boundary.
+    @ObservationIgnored private var auditionAudioSounding = false
 
     var playbackRate: Float {
         halfSpeed ? 0.5 : 1.0
@@ -225,6 +230,7 @@ final class EditorialReviewEngine {
     func pause() {
         player.pause()
         audioPlayer?.pause()
+        auditionAudioSounding = false
         playing = false
     }
 
@@ -262,10 +268,14 @@ final class EditorialReviewEngine {
     func handlePlaybackTime(_ time: CMTime) {
         guard time.isNumeric else { return }
         currentTime = time
-        let frame = Int(time.convertScale(Int32(FrameGrid.fps), method: .roundTowardZero).value)
-        currentFrame = max(0, frame)
-        let endTime = TakeReviewTiming.shotTime(activeWindow.upperBound)
-        guard playing, time >= endTime else { return }
+        currentFrame = max(0, frame(at: time))
+        guard playing else { return }
+        guard time >= playerTime(ofFrame: activeWindow.upperBound) else {
+            if let audio = activeAudioAudition, audio.timelineRange.contains(currentFrame) != auditionAudioSounding {
+                syncAuditionAudio(playing: true)
+            }
+            return
+        }
         if looping {
             seekToFrame(activeWindow.lowerBound)
             player.rate = playbackRate
@@ -319,6 +329,7 @@ private extension EditorialReviewEngine {
             player.replaceCurrentItem(with: AVPlayerItem(url: url))
             clearAuditionState()
             activeAlternativeTakeID = alt.takeID
+            activeTakeMedia = media
             loadedSourceTag = "take:\(alt.takeID.uuidString)"
             cutLoaded = false
             activeMode = .alternative(noteID: note.id, alternativeID: alt.id)
@@ -433,6 +444,8 @@ private extension EditorialReviewEngine {
         player.isMuted = false
         audioPlayer?.pause()
         audioPlayer = nil
+        auditionAudioSounding = false
+        activeTakeMedia = nil
         activeCropAudition = nil
         activeAudioAudition = nil
         activeTrimAudition = nil
@@ -440,7 +453,7 @@ private extension EditorialReviewEngine {
     }
 
     func seekToFrame(_ frame: Int) {
-        let target = TakeReviewTiming.shotTime(max(0, frame))
+        let target = playerTime(ofFrame: max(0, frame))
         currentFrame = max(0, frame)
         currentTime = target
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -451,12 +464,32 @@ private extension EditorialReviewEngine {
         guard let audio = activeAudioAudition, let voice = audioPlayer else { return }
         let offsetFrames = max(0, currentFrame - audio.timelineStartFrame)
         voice.seek(to: TakeReviewTiming.shotTime(offsetFrames), toleranceBefore: .zero, toleranceAfter: .zero)
-        let withinAudio = currentFrame >= audio.timelineStartFrame
-            && currentFrame < audio.timelineStartFrame + max(1, audio.durationFrames)
-        if shouldPlay, withinAudio {
+        auditionAudioSounding = shouldPlay && audio.timelineRange.contains(currentFrame)
+        if auditionAudioSounding {
             voice.rate = playbackRate
         } else {
             voice.pause()
         }
+    }
+
+    /// Where the loaded movie presents `frame`: the cut on its 24 fps grid, an alternate take at its measured
+    /// timestamps. A frame past the take's last one is the take's end.
+    func playerTime(ofFrame frame: Int) -> CMTime {
+        guard let media = activeTakeMedia, let first = media.presentationTimes.first else {
+            return TakeReviewTiming.shotTime(frame)
+        }
+        guard frame < media.presentationTimes.count else {
+            return CMTime(seconds: first + media.durationSeconds, preferredTimescale: 600_000_000)
+        }
+        return media.time(ofSourceFrame: frame)
+    }
+
+    /// The frame the loaded movie shows at `time`, on the same clock as `playerTime(ofFrame:)`.
+    func frame(at time: CMTime) -> Int {
+        guard let media = activeTakeMedia, !media.presentationTimes.isEmpty else {
+            return Int(time.convertScale(Int32(FrameGrid.fps), method: .roundTowardZero).value)
+        }
+        // The player reports times in the movie's own timescale, which can sit a hair before the measured stamp.
+        return media.presentationTimes.lastIndex { $0 <= time.seconds + 0.0005 } ?? 0
     }
 }

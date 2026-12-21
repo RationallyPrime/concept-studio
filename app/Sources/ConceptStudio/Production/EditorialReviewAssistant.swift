@@ -42,63 +42,54 @@ enum EditorialReviewAssistant {
         let summary: String
         let notes: [DraftNote]
 
-        static let schema: JSONValue = .object([
-            "type": .string("object"),
-            "properties": .object([
-                "summary": .object(["type": .string("string")]),
-                "notes": .object([
-                    "type": .string("array"),
-                    "items": .object([
-                        "type": .string("object"),
-                        "properties": .object([
-                            "placementIndex": .object(["type": .string("integer")]),
-                            "title": .object(["type": .string("string")]),
-                            "body": .object(["type": .string("string")]),
-                            "startOffsetFrames": .object(["type": .string("integer")]),
-                            "endOffsetFrames": .object(["type": .string("integer")]),
-                            "alternatives": .object([
-                                "type": .string("array"),
-                                "items": .object([
-                                    "type": .string("object"),
-                                    "properties": .object([
-                                        "kind": .object([
-                                            "type": .string("string"),
-                                            "enum": .array(
-                                                DraftAlternativeKind.allCases.map { .string($0.rawValue) }
-                                            ),
-                                        ]),
-                                        "label": .object(["type": .string("string")]),
-                                        "takeID": .object(["type": .string("string")]),
-                                        "inFrame": .object(["type": .string("integer")]),
-                                        "outFrameExclusive": .object(["type": .string("integer")]),
-                                        "cropX": .object(["type": .string("number")]),
-                                        "cropY": .object(["type": .string("number")]),
-                                        "cropWidth": .object(["type": .string("number")]),
-                                        "cropHeight": .object(["type": .string("number")]),
-                                        "repairOperation": .object([
-                                            "type": .string("string"),
-                                            "enum": .array(["region", "span", "dialogue"].map(JSONValue.string)),
-                                        ]),
-                                        "repairChange": .object(["type": .string("string")]),
-                                    ]),
-                                    "required": .array([.string("kind"), .string("label")]),
-                                    "additionalProperties": .bool(false),
-                                ]),
-                            ]),
-                        ]),
-                        "required": .array([
-                            .string("placementIndex"),
-                            .string("title"),
-                            .string("body"),
-                            .string("alternatives"),
-                        ]),
-                        "additionalProperties": .bool(false),
-                    ]),
-                ]),
-            ]),
-            "required": .array([.string("summary"), .string("notes")]),
-            "additionalProperties": .bool(false),
-        ])
+        /// Every property is required and an optional one may be null: OpenAI's strict structured output
+        /// rejects a schema that leaves a declared property out of `required`.
+        static let schema: JSONValue = {
+            func optional(_ type: String) -> JSONValue {
+                .object(["type": .array([.string(type), .string("null")])])
+            }
+            func strictObject(_ fields: [(String, JSONValue)]) -> JSONValue {
+                .object([
+                    "type": .string("object"),
+                    "properties": .object(JSONObject(fields)),
+                    "required": .array(fields.map { .string($0.0) }),
+                    "additionalProperties": .bool(false),
+                ])
+            }
+            let string: JSONValue = .object(["type": .string("string")])
+            let integer: JSONValue = .object(["type": .string("integer")])
+            let alternative = strictObject([
+                ("kind", .object([
+                    "type": .string("string"),
+                    "enum": .array(DraftAlternativeKind.allCases.map { .string($0.rawValue) }),
+                ])),
+                ("label", string),
+                ("takeID", optional("string")),
+                ("inFrame", optional("integer")),
+                ("outFrameExclusive", optional("integer")),
+                ("cropX", optional("number")),
+                ("cropY", optional("number")),
+                ("cropWidth", optional("number")),
+                ("cropHeight", optional("number")),
+                ("repairOperation", .object([
+                    "type": .array([.string("string"), .string("null")]),
+                    "enum": .array(["region", "span", "dialogue"].map(JSONValue.string) + [.null]),
+                ])),
+                ("repairChange", optional("string")),
+            ])
+            let note = strictObject([
+                ("placementIndex", integer),
+                ("title", string),
+                ("body", string),
+                ("startOffsetFrames", optional("integer")),
+                ("endOffsetFrames", optional("integer")),
+                ("alternatives", .object(["type": .string("array"), "items": alternative])),
+            ])
+            return strictObject([
+                ("summary", string),
+                ("notes", .object(["type": .string("array"), "items": note])),
+            ])
+        }()
     }
 
     private struct PreparedContext {
@@ -119,6 +110,7 @@ enum EditorialReviewAssistant {
     - Use kind="trim" with half-open source inFrame and outFrameExclusive inside that placement's source frame count.
     - Use kind="repair" ONLY when existing takes cannot solve the problem and a new H3 render would be needed; \
       the app will show the exact cost and require separate director approval.
+    Return every field; set a field that does not apply to null.
     Keep original takes intact and keep notes specific and actionable.
     """
 

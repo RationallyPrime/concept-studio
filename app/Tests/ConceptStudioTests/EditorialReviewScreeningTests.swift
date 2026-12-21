@@ -123,6 +123,10 @@ struct EditorialReviewScreeningTests {
             using: ResolvedEndpoint(client: client)
         )
 
+        // An OpenAI endpoint sends this schema with strict output, which refuses any declared property that is
+        // not required; the stub answers as such an endpoint does, every field present and null where unused.
+        let schema = try #require(await client.schema)
+        expectStrictObjects(schema)
         let promptText = await client.promptText
         #expect(promptText.contains(f.p1.uuidString) && promptText.contains(f.p2.uuidString))
         #expect(promptText.contains(f.take2.id.uuidString) && promptText.contains("Check the repeated cut seam."))
@@ -154,6 +158,61 @@ struct EditorialReviewScreeningTests {
                 quote: nil
             )
             #expect(!costText.isEmpty)
+        }
+    }
+
+    @Test func auditionVoiceStartsAtItsCueDuringPlaybackAndStopsAfterItsDuration() async throws {
+        let s = try await makeScreeningSetup()
+        defer { try? FileManager.default.removeItem(at: s.root) }
+        let engine = try await EditorialReviewEngine.open(project: s.project, scene: s.scene)
+        defer { engine.tearDown() }
+
+        // The line enters two frames after the note's window opens and lasts two frames of a five-frame window.
+        let lateLine = EditorialAlternative.audioAudition(.init(
+            id: UUID(), label: "Late line", relativeAudioPath: "auditions/closing-vo.wav",
+            timelineStartFrame: 6, durationFrames: 2, muteCutAudio: false
+        ))
+        var session = engine.session
+        let index = try #require(session.notes.firstIndex(where: { $0.id == s.note3.id }))
+        session.notes[index].alternatives.append(lateLine)
+        try await engine.replaceSession(session)
+
+        await engine.selectAlternative(lateLine.id, in: s.note3.id)
+        let voice = try #require(engine.audioPlayer)
+        #expect(engine.activeWindow == 4 ..< 9)
+        engine.play()
+        #expect(engine.playing && voice.rate == 0)
+        engine.handlePlaybackTime(TakeReviewTiming.shotTime(5))
+        #expect(voice.rate == 0)
+        engine.handlePlaybackTime(TakeReviewTiming.shotTime(6))
+        #expect(voice.rate == 1)
+        engine.handlePlaybackTime(TakeReviewTiming.shotTime(7))
+        #expect(voice.rate == 1)
+        engine.handlePlaybackTime(TakeReviewTiming.shotTime(8))
+        #expect(engine.playing && voice.rate == 0)
+
+        // Looping back before the cue silences it again until playback reaches the cue once more.
+        engine.toggleLooping()
+        engine.handlePlaybackTime(TakeReviewTiming.shotTime(6))
+        #expect(voice.rate == 1)
+        engine.handlePlaybackTime(TakeReviewTiming.shotTime(9))
+        #expect(engine.playing && engine.currentFrame == 4 && voice.rate == 0)
+    }
+
+    private func expectStrictObjects(_ value: JSONValue) {
+        if let object = value.objectValue {
+            if object["type"]?.stringValue == "object" {
+                #expect(object["additionalProperties"] == .bool(false))
+                let required = Set(object["required"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+                #expect(required == Set(object["properties"]?.objectValue?.keys ?? []))
+            }
+            for (_, child) in object.pairs {
+                expectStrictObjects(child)
+            }
+        } else if let array = value.arrayValue {
+            for child in array {
+                expectStrictObjects(child)
+            }
         }
     }
 
@@ -310,6 +369,7 @@ private actor ReviewAssistantStub: ModelClient {
     nonisolated let requestedModel = "editorial-review-fixture"
     let validUnusedTakeID: String
     private(set) var promptText = ""
+    private(set) var schema: JSONValue?
 
     init(validUnusedTakeID: String) {
         self.validUnusedTakeID = validUnusedTakeID
@@ -320,11 +380,16 @@ private actor ReviewAssistantStub: ModelClient {
         onPartialText: (@Sendable (String) async -> Void)?
     ) async throws -> ModelReply {
         #expect(output.name == "EditorialCutReview")
+        schema = output.schema
         promptText = messages.flatMap(\.content).compactMap {
             if case let .text(text) = $0 { return text }
             return nil
         }.joined(separator: "\n")
         let invalidTake = "00000000-0000-0000-0000-000000000000"
+        let unused = """
+        "inFrame": null, "outFrameExclusive": null, "cropX": null, "cropY": null, "cropWidth": null, \
+        "cropHeight": null, "repairOperation": null, "repairChange": null
+        """
         return ModelReply(text: """
         {
           "summary": "Check the repeated cut seam and compare the unused take before rendering any repair.",
@@ -336,11 +401,13 @@ private actor ReviewAssistantStub: ModelClient {
               "startOffsetFrames": 1,
               "endOffsetFrames": 3,
               "alternatives": [
-                {"kind": "unused_take", "label": "Try T2 alternate", "takeID": "\(validUnusedTakeID)"},
-                {"kind": "unused_take", "label": "Invalid take should drop", "takeID": "\(invalidTake)"},
+                {"kind": "unused_take", "label": "Try T2 alternate", "takeID": "\(validUnusedTakeID)", \(unused)},
+                {"kind": "unused_take", "label": "Invalid take should drop", "takeID": "\(invalidTake)", \(unused)},
                 {
-                  "kind": "crop", "label": "Tighter framing",
-                  "cropX": 0.1, "cropY": 0.1, "cropWidth": 0.8, "cropHeight": 0.8
+                  "kind": "crop", "label": "Tighter framing", "takeID": null,
+                  "inFrame": null, "outFrameExclusive": null,
+                  "cropX": 0.1, "cropY": 0.1, "cropWidth": 0.8, "cropHeight": 0.8,
+                  "repairOperation": null, "repairChange": null
                 }
               ]
             },
@@ -348,11 +415,13 @@ private actor ReviewAssistantStub: ModelClient {
               "placementIndex": 1,
               "title": "Fix prop jump on second appearance",
               "body": "If the unused take does not solve it, mark frames 1–2 for a region repair.",
-              "startOffsetFrames": 0,
-              "endOffsetFrames": 2,
+              "startOffsetFrames": null,
+              "endOffsetFrames": null,
               "alternatives": [
                 {
-                  "kind": "repair", "label": "Region repair on frames 1–2",
+                  "kind": "repair", "label": "Region repair on frames 1–2", "takeID": null,
+                  "inFrame": null, "outFrameExclusive": null,
+                  "cropX": null, "cropY": null, "cropWidth": null, "cropHeight": null,
                   "repairOperation": "region",
                   "repairChange": "Keep the hand steady on the handle."
                 }

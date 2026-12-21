@@ -244,6 +244,11 @@ enum EditorialAlternative: Codable, Equatable, Identifiable {
         let durationFrames: Int
         /// When true, mutes the cut's audio while auditioning so the director hears the replacement cleanly.
         let muteCutAudio: Bool
+
+        /// Half-open 24 fps timeline frames over which the audition audio sounds.
+        var timelineRange: Range<Int> {
+            timelineStartFrame ..< timelineStartFrame + max(1, durationFrames)
+        }
     }
 
     struct ProposedRepair: Codable, Equatable {
@@ -292,6 +297,17 @@ enum EditorialAlternative: Codable, Equatable, Identifiable {
     var requiresRender: Bool {
         if case .proposedRepair = self { return true }
         return false
+    }
+
+    /// The same alternative after its note moved along the timeline. Only a sound audition is cued in
+    /// timeline frames; the others point at source frames, which do not move.
+    func slid(byTimelineFrames delta: Int) -> Self {
+        guard delta != 0, case let .audioAudition(audio) = self else { return self }
+        return .audioAudition(.init(
+            id: audio.id, label: audio.label, relativeAudioPath: audio.relativeAudioPath,
+            timelineStartFrame: audio.timelineStartFrame + delta, durationFrames: audio.durationFrames,
+            muteCutAudio: audio.muteCutAudio
+        ))
     }
 
     var kindTag: String {

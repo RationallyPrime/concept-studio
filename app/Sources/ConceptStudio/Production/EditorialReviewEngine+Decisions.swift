@@ -231,20 +231,34 @@ extension EditorialReviewEngine {
         cut = afterCut
         revision = try EditorialReviewRevision.digest(of: afterEdit)
 
+        let priorBaseline = session.baseline
         let newBaseline = try EditorialReviewBaseline.capture(edit: afterEdit, cut: afterCut, scene: scene)
         session.baseline = newBaseline
         session.notes[noteIndex].decision = .accepted(detail: detail, at: Date())
         session.notes[noteIndex].baselineRevision = newBaseline.revision
         for idx in session.notes.indices where idx != noteIndex {
-            if let pid = session.notes[idx].placementID,
-               let snap = newBaseline.placements.first(where: { $0.placementID == pid }),
-               session.notes[idx].expectedTakeID == snap.takeID,
-               session.notes[idx].sourceStartFrame == snap.inFrame,
-               session.notes[idx].sourceEndFrameExclusive == snap.outFrameExclusive {
-                session.notes[idx].baselineRevision = newBaseline.revision
+            let note = session.notes[idx]
+            guard let pid = note.placementID,
+                  let snap = newBaseline.placements.first(where: { $0.placementID == pid }),
+                  note.expectedTakeID == snap.takeID else { continue }
+            let slide: Int
+            if note.sourceStartFrame == snap.inFrame, note.sourceEndFrameExclusive == snap.outFrameExclusive {
+                slide = snap.timelineStartFrame - note.timelineStartFrame
                 session.notes[idx].timelineStartFrame = snap.timelineStartFrame
                 session.notes[idx].timelineEndFrameExclusive = snap.timelineEndFrameExclusive
+            } else if note.baselineRevision == priorBaseline.revision,
+                      let prior = priorBaseline.placements.first(where: { $0.placementID == pid }),
+                      prior.takeID == snap.takeID, prior.sourceRange == snap.sourceRange {
+                // A note on part of a placement this edit left alone keeps its frames; an earlier
+                // placement changing length only slides it along the timeline.
+                slide = snap.timelineStartFrame - prior.timelineStartFrame
+                session.notes[idx].timelineStartFrame += slide
+                session.notes[idx].timelineEndFrameExclusive += slide
+            } else {
+                continue
             }
+            session.notes[idx].baselineRevision = newBaseline.revision
+            session.notes[idx].alternatives = note.alternatives.map { $0.slid(byTimelineFrames: slide) }
         }
         session.updatedAt = Date()
         try project.saveEditorialReview(session, for: scene.id)

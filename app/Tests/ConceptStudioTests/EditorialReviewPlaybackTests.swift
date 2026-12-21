@@ -1,0 +1,150 @@
+import AppKit
+import AVKit
+@testable import ConceptStudio
+import Foundation
+import PrevisCore
+import SwiftUI
+import Testing
+
+@MainActor
+@Suite("Editorial review playback and re-anchoring", .serialized)
+struct EditorialReviewPlaybackTests {
+    @Test func alternateTakeAtAnotherCadenceSeeksStepsAndStopsOnItsOwnTimestamps() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+
+        // Record the unused four-frame take as delivered at 30 fps, as a finished or imported take can be.
+        var alternate = f.take2
+        let delivered = try #require(alternate.completedMovie)
+        let measured = try #require(delivered.media)
+        let stamps = (0 ..< 4).map { Double($0) / 30 }
+        alternate.outputs = [TakeOutput(
+            server: delivered.server, role: delivered.role, relativePath: delivered.relativePath,
+            format: delivered.format, byteCount: delivered.byteCount, digest: delivered.digest,
+            downloadedAt: delivered.downloadedAt,
+            media: TakeMedia(
+                startSeconds: 0, frameCount: 4, frameRateNumerator: 30, frameRateDenominator: 1,
+                durationSeconds: 4.0 / 30, presentationTimes: stamps, width: measured.width,
+                height: measured.height, audioTracks: measured.audioTracks
+            )
+        )]
+        try f.project.saveTake(alternate, sceneID: f.scene.id)
+
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene, contextFrames: 1)
+        defer { engine.tearDown() }
+        let note2 = try #require(engine.session.notes.first(where: { $0.placementID == f.p2 }))
+        let compare = try #require(note2.alternatives.first {
+            if case let .unusedTake(value) = $0 { return value.takeID == f.take2.id }
+            return false
+        })
+
+        await engine.selectAlternative(compare.id, in: note2.id)
+        #expect(engine.activeWindow == 1 ..< 3 && engine.currentFrame == 1)
+        #expect(abs(engine.currentTime.seconds - stamps[1]) < 1e-6)
+
+        engine.step(1)
+        #expect(engine.currentFrame == 2 && abs(engine.currentTime.seconds - stamps[2]) < 1e-6)
+        engine.step(-1)
+
+        engine.play()
+        engine.handlePlaybackTime(CMTime(value: 2, timescale: 30))
+        #expect(engine.playing && engine.currentFrame == 2)
+        // Frame 3 starts at 3/30 s; the 24 fps grid would have let the window run on to 3/24 s.
+        engine.handlePlaybackTime(CMTime(value: 3, timescale: 30))
+        #expect(!engine.playing && engine.currentFrame == 2)
+        #expect(abs(engine.currentTime.seconds - stamps[2]) < 1e-6)
+
+        // Back in the cut, frames are on the 24 fps timeline again.
+        await engine.selectNote(note2.id)
+        #expect(engine.currentTime == TakeReviewTiming.shotTime(engine.activeWindow.lowerBound))
+    }
+
+    @Test func acceptedTrimSlidesALaterMomentNoteAndLeavesANoteOnTheTrimmedPlacementStale() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene, contextFrames: 0)
+        defer { engine.tearDown() }
+
+        // P1 plays source 2–5 at timeline 0–3 and P2 plays source 1–2 at timeline 4–5.
+        var session = engine.session
+        let first = try #require(session.notes.firstIndex(where: { $0.placementID == f.p1 }))
+        let shorten = EditorialAlternative.trimAudition(.init(
+            id: UUID(), label: "Leave P1 two frames early", placementID: f.p1, inFrame: 2, outFrameExclusive: 4
+        ))
+        session.notes[first].alternatives.append(shorten)
+        func moment(_ title: String, placement: UUID, source: Int, timeline: Int) -> EditorialReviewNote {
+            EditorialReviewNote(
+                id: UUID(), ordinal: session.notes.count + 1, title: title, body: "One frame inside the placement.",
+                placementID: placement, shotID: f.shot.id, expectedTakeID: f.take1.id.uuidString,
+                timelineStartFrame: timeline, timelineEndFrameExclusive: timeline + 1,
+                contextBeforeFrames: 0, contextAfterFrames: 0,
+                sourceStartFrame: source, sourceEndFrameExclusive: source + 1,
+                alternatives: [], decision: .pending, baselineRevision: session.baseline.revision
+            )
+        }
+        var later = moment("Last frame of P2", placement: f.p2, source: 2, timeline: 5)
+        later.alternatives = [.audioAudition(.init(
+            id: UUID(), label: "Line over that frame", relativeAudioPath: "auditions/line.wav",
+            timelineStartFrame: 5, durationFrames: 1, muteCutAudio: false
+        ))]
+        session.notes.append(later)
+        let removed = moment("Last frame of P1", placement: f.p1, source: 5, timeline: 3)
+        session.notes.append(removed)
+        try await engine.replaceSession(session)
+
+        try await engine.accept(alternativeID: shorten.id, in: session.notes[first].id)
+        #expect(engine.cutRows[1].timelineStartFrame == 2 && engine.totalCutFrames == 4)
+
+        // P2 was not edited: its moment keeps its source frame and now sits two timeline frames earlier.
+        let slid = try #require(engine.session.notes.first(where: { $0.id == later.id }))
+        #expect(slid.timelineRange == 3 ..< 4 && slid.sourceRange == 2 ..< 3)
+        #expect(!engine.staleness(for: slid).isStale)
+        // Its sound audition is cued on the timeline, so the cue moves with the note.
+        if case let .audioAudition(line) = try #require(slid.alternatives.first) {
+            #expect(line.timelineRange == 3 ..< 4)
+        } else {
+            Issue.record("Expected the sound audition to stay on the note.")
+        }
+        await engine.selectNote(later.id)
+        #expect(engine.activeWindow == 3 ..< 4)
+
+        // The frame noted on P1 is no longer in the cut, so that note must not pass as current.
+        let cutAway = try #require(engine.session.notes.first(where: { $0.id == removed.id }))
+        #expect(engine.staleness(for: cutAway).isStale)
+    }
+
+    @Test func reviewPictureHasNoPlaybackControlsOfItsOwn() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene)
+        defer { engine.tearDown() }
+
+        let sheet = EditorialReviewSheet(
+            session: makeTestSession(preferences: preferences.defaults), project: f.project, scene: f.scene
+        ) {}
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 480, height: 300),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: sheet.playerViewport(engine).frame(width: 480, height: 300))
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        host.layoutSubtreeIfNeeded()
+
+        // Native transport controls would play and scrub past the engine's review window and audition audio.
+        let picture = try #require(Self.playerView(in: host))
+        #expect(picture.player === engine.player)
+        #expect(picture.controlsStyle == .none)
+    }
+
+    private static func playerView(in view: NSView) -> AVPlayerView? {
+        if let player = view as? AVPlayerView { return player }
+        return view.subviews.lazy.compactMap { playerView(in: $0) }.first
+    }
+}
