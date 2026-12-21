@@ -233,6 +233,8 @@ extension StudioSession {
             draft.plan.runNumberOffset = nil
             draft.plan.frameHistory = nil
             draft.plan.timedGuide = nil
+            // The restyle guide is the whole original movie, so it cannot guide a 5-second test.
+            draft.plan.restyle = nil
             draft.plan.h3BeatStarts = nil
             draft.plan.controls["27.frozen_steps"] = nil
             draft.plan.branches.remove(.controlVideo)
