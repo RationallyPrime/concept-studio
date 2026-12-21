@@ -13,18 +13,24 @@ struct ShotsExportView: View {
     @State private var burnIn = true
     @State private var chosenFolder: String?
 
+    private enum Kind { case package, animatic, blender }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ShotsExportControls(
                 running: exportTask != nil, progress: progress, summary: summary,
-                unavailableReason: unavailableReason, export: { beginExport(animatic: false) },
+                unavailableReason: unavailableReason, export: { beginExport(.package) },
                 cancel: { exportTask?.cancel() }, folder: folderControls
             )
             if exportTask == nil, unavailableReason == nil {
                 Toggle("Shot name and timecode", isOn: $burnIn)
                     .help("Burn the shot name and scene timecode into the animatic.")
-                Button("Export scene animatic…", systemImage: "film") { beginExport(animatic: true) }
+                Button("Export scene animatic…", systemImage: "film") { beginExport(.animatic) }
                     .help("Export the scene's cuts as an MP4 with a frame-accurate cut list.")
+                Button("Export shot for Blender…", systemImage: "cube.transparent") { beginExport(.blender) }
+                    .help("Save this shot's set, stand-ins, moves, camera, cues and scratch audio for Blender.")
+                Text("In Blender’s Scripting workspace, open set-up-in-blender.py from the folder and run it.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .onDisappear { exportTask?.cancel() }
@@ -70,14 +76,15 @@ struct ShotsExportView: View {
         return nil
     }
 
-    private func beginExport(animatic: Bool) {
+    private func beginExport(_ kind: Kind) {
         guard exportTask == nil, let projectDirectory else { return }
         do {
             let snapshot = try store.exportSnapshot()
             try store.flush()
-            let folder = animatic ? nil : try folders.open(forScene: snapshot.scene.id, inProject: projectDirectory)
+            let folder = kind == .animatic
+                ? nil : try folders.open(forScene: snapshot.scene.id, inProject: projectDirectory)
             let burnIn = burnIn
-            progress = animatic ? ExportProgress(step: "Preparing", fractionCompleted: 0) : nil
+            progress = kind == .package ? nil : ExportProgress(step: "Preparing", fractionCompleted: 0)
             summary = nil
             exportTask = Task { @MainActor in
                 defer {
@@ -87,11 +94,18 @@ struct ShotsExportView: View {
                 do {
                     let url: URL
                     let success: String
-                    if let folder {
+                    let options = ExportOptions.standard(
+                        inProject: projectDirectory, audioDirectory: store.audioDirectory
+                    )
+                    if let folder, kind == .blender {
+                        url = try await BlenderExporter(catalog: store.catalog).export(
+                            scene: snapshot.scene, shotID: snapshot.shotID, options: options, to: folder.url
+                        )
+                        success = "Shot exported for Blender."
+                    } else if let folder {
                         url = try await ShotExporter(catalog: store.catalog).export(
                             scene: snapshot.scene, shotID: snapshot.shotID,
-                            options: .standard(inProject: projectDirectory, audioDirectory: store.audioDirectory),
-                            to: FolderDestination(parent: folder.url)
+                            options: options, to: FolderDestination(parent: folder.url)
                         ) { progress = $0 }.url
                         success = "Shot package exported."
                     } else {

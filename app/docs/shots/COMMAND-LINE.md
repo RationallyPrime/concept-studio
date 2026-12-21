@@ -35,6 +35,8 @@ To render the example on a Mac with Metal, use the existing exporter.
 app/.build/debug/shots-export --document "$example/project/.conceptstudio/shots.json" --shot shot-4 --out "$example/packages"
 ```
 
+Add `--blender` to write a folder for Blender instead of a shot package. Run its setup script in Blender's Text Editor, or from the shell with `blender --python <folder>/set-up-in-blender.py`.
+
 ## Accepted commands
 
 Each element in the JSON array is a single object keyed by its `ShotsCommand` case. The keys below are the Swift Codable argument names. A trailing `?` marks an optional value. IDs are strings. Give new items unique IDs and create them before referring to them. Frame numbers start at zero at 24 fps. Actor and camera mark times are in seconds.

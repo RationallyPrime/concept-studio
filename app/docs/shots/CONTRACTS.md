@@ -1248,6 +1248,7 @@ the gesture is one undo step, and sets `preview` back to empty. Inspector fields
 | `<project>/.conceptstudio/shots.json` | `ShotsDocument` JSON (section 4), written with `AtomicFile` | C writes, A defines |
 | `<shots.json directory>/shots-audio/scratch_<12 hex>.{wav,m4a}` | imported source recordings for this document | C |
 | `<export folder>/<shot-slug>/<YYYYMMDD-HHMMSS>-<N>f-<W>x<H>/` | one exported package | B |
+| `<export folder>/<shot-slug>/<YYYYMMDD-HHMMSS>-blender/` | one shot for Blender: `<shot-slug>.usda`, `set-up-in-blender.py`, and `guide-audio.m4a` and `backdrop.png` when the shot has them | B |
 | `<project>/Shots/<scene-slug>-animatic-<YYYYMMDD-HHMMSS>/` | scene animatic and its cut list; repeat exports get a suffix when needed | B |
 | `<shots.json directory>/shots-references/reference_<12 hex digits>` | the imported camera reference image, copied byte for byte | C |
 | `<project>/Shots/Plates/<plate id>.<ext>` | a plate's image, copied byte for byte from the file the user chose | C |

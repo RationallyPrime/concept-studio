@@ -145,6 +145,12 @@ In the scene sidebar, select *The wait*. Open **Staging** and choose **Open Bloc
 
 Select the subject. Choose a **Camera move** and check the name in the inspector. **Apply camera move** replaces the shot’s camera marks. For the bus, keep the camera still so the passing light carries the motion.
 
+### Continue the shot in Blender
+
+**Export shot for Blender…** in Blockout's export area saves the selected shot as a folder and shows it in Finder. In Blender's Scripting workspace, open set-up-in-blender.py from that folder and run it. The shot opens as a new scene and leaves the rest of the Blender file alone.
+
+The scene has the set, everyone in it by name, the camera with its lens and framing, and the shot's length at 24 frames a second. Movement is keyed on every frame, so you can change it. Marks, dialogue and guide frames become timeline markers, and scratch recordings play with the picture. A plate comes along as the camera's background when the camera stays still. Changes made in Blender do not come back to Blockout yet.
+
 [Contents](#contents)
 
 ---
