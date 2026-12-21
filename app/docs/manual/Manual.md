@@ -343,6 +343,12 @@ In the unpacked *City Lights* project, open *Rooftop scene → Arrival* → **Ta
 
 If replacing the take would shorten any trims, Studio shows the affected placements. Read the changed frame ranges before selecting **Accept trims and choose**. A change of frame rate alone preserves the time of a cut.
 
+### Try a different look
+
+On a chosen original H3 take, click **Restyle…**. Describe the medium you want, such as *cut paper with soft shadows between the layers*. Click **Create draft**. Studio opens a new shot at the end of the scene. The original stays in your cut.
+
+Read the shot description and change any words or references that call for the old look. Studio keeps the seed and clears the opening and closing pictures. When you render, it traces the outlines of each frame in the original movie to guide the movement. Keep the full shot length. To direct the movement yourself, go to Staging and click **Remove edge guide**.
+
 ### Read the comparison
 
 ![Take 1 on the left shows Nora and the skyline. Take 3 on the right is a closer view of the same photograph. A check below Take 1 marks it as chosen.](Images/comparison.png)

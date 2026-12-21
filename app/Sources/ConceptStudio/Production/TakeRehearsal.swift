@@ -76,11 +76,13 @@ struct TakeRehearsal {
     enum Source: Equatable {
         /// The retained blocking guide, byte for byte the file in the take's receipt.
         case submitted(BlockingGuide)
+        case edges
         /// Drawn again from the scene as it is now.
         case rebuilt(editedSince: Bool)
 
         var label: String {
             switch self {
+            case .edges: "Edges from the chosen take"
             case .submitted(.pose): "Pose guide sent with this take"
             case .submitted(.layout): "Layout boxes sent with this take"
             case .rebuilt(editedSince: false): "Rebuilt from the blocking. Not sent with this take"
@@ -149,8 +151,7 @@ extension ProductionProject {
     private func submittedRehearsal(
         for take: TakeRecord, scene: PrevisScene, shot: Shot
     ) async throws -> TakeRehearsal? {
-        guard let input = take.inputs.first(where: { $0.slot == H3CockpitGraph.Branch.controlVideo.rawValue })
-        else { return nil }
+        guard let input = take.controlInput else { return nil }
         guard let url = ReferenceAssetPaths.confinedURL(
             relativePath: input.retainedPath, in: directory, requireExisting: true
         ) else {
@@ -162,7 +163,8 @@ extension ProductionProject {
             throw StudioError.message("\(input.retainedPath) is no longer the blocking guide sent with this take.")
         }
         return try await TakeRehearsal(
-            source: .submitted(take.sentGuide ?? .pose), url: url, media: .measure(url),
+            source: input.role == RestyleSource.edgeRole ? .edges : .submitted(take.sentGuide ?? .pose),
+            url: url, media: .measure(url),
             cues: Self.submittedCues(for: take, scene: scene, shot: shot)
         )
     }

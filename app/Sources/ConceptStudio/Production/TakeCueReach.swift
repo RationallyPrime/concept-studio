@@ -14,11 +14,14 @@ extension Shot {
 }
 
 extension TakeRecord {
+    var controlInput: TakeInput? {
+        inputs.first { $0.slot == H3CockpitGraph.Branch.controlVideo.rawValue }
+    }
+
     /// The moving blocking guide this take was sent.
     var sentGuide: BlockingGuide? {
-        inputs.first { $0.slot == H3CockpitGraph.Branch.controlVideo.rawValue }.map {
-            $0.sourceID?.hasSuffix("/control/layout.mp4") == true ? .layout : .pose
-        }
+        guard let input = controlInput, input.role != RestyleSource.edgeRole else { return nil }
+        return input.sourceID?.hasSuffix("/control/layout.mp4") == true ? .layout : .pose
     }
 
     /// What of a Blockout moment was in the files and words sent. It says nothing about what the model did with them.
@@ -72,6 +75,9 @@ extension TakeRecord {
     }
 
     private func reach(ofMovement cue: TakeCue) -> String {
+        if controlInput?.role == RestyleSource.edgeRole {
+            return "the guide follows edges in the chosen take."
+        }
         guard let guide = sentGuide else {
             return "no moving guide was sent. Only the prompt could describe it."
         }
