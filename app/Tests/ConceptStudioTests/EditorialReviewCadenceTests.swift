@@ -108,6 +108,22 @@ struct EditorialReviewCadenceTests {
     }
 }
 
+extension EditorialReviewCadenceTests {
+    /// A finish replaces the placement's range with the finished movie's, which starts at zero; the in- and
+    /// out-points and frame times stay the original take's.
+    @Test func noteOffsetsOnAFinishedPlacementStillFollowTheOriginalTakesFrames() {
+        let takeTimes = (0 ... 9).map { TakeReviewTiming.shotTime($0) }
+        var finished = SceneCut.Placement(
+            id: UUID(), name: "Finished", source: nil,
+            range: CMTimeRange(start: .zero, duration: TakeReviewTiming.shotTime(4)),
+            frameCount: 9, inFrame: 1, outFrameExclusive: 5
+        )
+        finished.frameTimes = takeTimes
+        #expect(EditorialReviewAssistant.sourceFrames(showing: 0 ..< 4, of: 4, in: finished) == 1 ..< 5)
+        #expect(EditorialReviewAssistant.sourceFrames(showing: 1 ..< 3, of: 4, in: finished) == 2 ..< 4)
+    }
+}
+
 private struct MiddleOfPlacementReviewStub: ModelClient {
     let requestedModel = "editorial-review-fixture"
 

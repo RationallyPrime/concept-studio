@@ -317,7 +317,7 @@ enum EditorialReviewAssistant {
 
     /// The source frames a placement shows over `offsets`, counted in timeline frames from its start. A take
     /// at another cadence does not advance one source frame per timeline frame, so read its measured times.
-    private static func sourceFrames(
+    static func sourceFrames(
         showing offsets: Range<Int>, of timelineCount: Int, in resolved: SceneCut.Placement
     ) -> Range<Int> {
         let frames = resolved.inFrame ..< resolved.outFrameExclusive
@@ -326,8 +326,11 @@ enum EditorialReviewAssistant {
             let start = max(frames.lowerBound, min(frames.upperBound - 1, frames.lowerBound + offsets.lowerBound))
             return start ..< max(start + 1, min(frames.upperBound, frames.lowerBound + offsets.upperBound))
         }
+        // The take's own clock from its in-point to its out-point. A finished placement's `range` belongs to
+        // the finished movie, which starts at zero and may run at another cadence.
+        let first = times[frames.lowerBound].seconds, length = times[frames.upperBound].seconds - first
         func instant(_ offset: Int) -> Double {
-            resolved.range.start.seconds + resolved.range.duration.seconds * Double(offset) / Double(timelineCount)
+            first + length * Double(offset) / Double(timelineCount)
         }
         // Half a millisecond allows for frame times a container rounded.
         let start = frames.last { times[$0].seconds <= instant(offsets.lowerBound) + 0.0005 } ?? frames.lowerBound

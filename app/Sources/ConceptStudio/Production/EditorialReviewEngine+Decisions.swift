@@ -115,9 +115,7 @@ extension EditorialReviewEngine {
         // compared against the cut they were written for, so this accept must not move that baseline.
         let changedElsewhere = session.baseline.diff(against: diskEdit, cut: diskCut, scene: scene).isStale
         let detail = try await commitAlternative(alternative, diskEdit: diskEdit, diskCut: diskCut, history: history)
-        try await advanceSessionAfterAccept(
-            noteIndex: noteIndex, noteID: noteID, detail: detail, keepingBaseline: changedElsewhere
-        )
+        try await advanceSessionAfterAccept(noteID: noteID, detail: detail, keepingBaseline: changedElsewhere)
     }
 
     /// Applies a reversible crop to either the whole placement or ONLY the approved sub-span
@@ -247,15 +245,21 @@ extension EditorialReviewEngine {
         }
     }
 
-    private func advanceSessionAfterAccept(
-        noteIndex: Int, noteID: UUID, detail: String, keepingBaseline: Bool
-    ) async throws {
+    private func advanceSessionAfterAccept(noteID: UUID, detail: String, keepingBaseline: Bool) async throws {
         let afterEdit = try project.edit(for: scene.id)
         let afterCut = try await project.resolveCut(scene: scene, edit: afterEdit)
         edit = afterEdit
         cut = afterCut
         revision = try EditorialReviewRevision.digest(of: afterEdit)
+        cutLoaded = false
 
+        // An assistant review can replace the session while the cut resolves. The edit is saved either way;
+        // the note it came from is found again by identity, and a new session just sees the cut has moved.
+        guard let noteIndex = session.notes.firstIndex(where: { $0.id == noteID }) else {
+            drift = session.baseline.diff(against: afterEdit, cut: afterCut, scene: scene)
+            await playFullCut()
+            return
+        }
         let priorBaseline = session.baseline
         let newBaseline = try EditorialReviewBaseline.capture(edit: afterEdit, cut: afterCut, scene: scene)
         session.notes[noteIndex].decision = .accepted(detail: detail, at: Date())

@@ -294,8 +294,8 @@ final class EditorialReviewEngine {
         return selectionGeneration
     }
 
-    /// Puts the saved cut in the player for `selection`. False when a newer selection began while it loaded:
-    /// the caller then leaves the player and the selection to that newer one.
+    /// Puts the saved cut in the player for `selection`. False when it could not be loaded, or a newer
+    /// selection began meanwhile: the caller then leaves the player and the selection as they are.
     private func ensureCutLoaded(for selection: Int) async -> Bool {
         let expectedTag = "cut:\(revision)"
         if cutLoaded, loadedSourceTag == expectedTag {
@@ -310,8 +310,8 @@ final class EditorialReviewEngine {
             cutLoaded = true
             loadedSourceTag = expectedTag
         } catch {
-            guard selection == selectionGeneration else { return false }
-            lastNotice = StudioSession.describe(error)
+            if selection == selectionGeneration { lastNotice = StudioSession.describe(error) }
+            return false
         }
         return true
     }

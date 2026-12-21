@@ -92,6 +92,85 @@ struct EditorialReviewPlaybackTests {
         #expect(engine.activeCropAudition == nil && !engine.playing)
     }
 
+    @Test func aCutThatCannotLoadLeavesTheAlternateTakeSelected() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene, contextFrames: 1)
+        defer { engine.tearDown() }
+        let note2 = try #require(engine.session.notes.first(where: { $0.placementID == f.p2 }))
+        let compare = try #require(note2.alternatives.first { if case .unusedTake = $0 { true } else { false } })
+        await engine.selectAlternative(compare.id, in: note2.id)
+        let alternateMode = engine.activeMode, alternateWindow = engine.activeWindow
+
+        // The chosen take's movie goes missing, so the saved cut can no longer be composed.
+        try FileManager.default.removeItem(at: f.project.reviewMovieURL(
+            #require(f.take1.completedMovie), sceneID: f.scene.id, shotID: f.shot.id, takeID: f.take1.id
+        ))
+        await engine.selectNote(note2.id, autoplay: true)
+
+        // The alternate take is still what the player holds, so it stays the selection, paused, with the reason.
+        #expect(engine.activeMode == alternateMode && engine.activeWindow == alternateWindow)
+        #expect(engine.activeAlternativeTakeID == f.take2.id && !engine.playing)
+        #expect(engine.lastNotice != nil)
+    }
+
+    @Test func anAssistantReviewLandingDuringAcceptDoesNotMarkOneOfItsNotesAccepted() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene)
+        defer { engine.tearDown() }
+        var session = engine.session
+        let index = try #require(session.notes.firstIndex(where: { $0.placementID == f.p2 }))
+        let widen = EditorialAlternative.trimAudition(.init(
+            id: UUID(), label: "Open P2 to frame 0", placementID: f.p2, inFrame: 0, outFrameExclusive: 3
+        ))
+        session.notes[index].alternatives.append(widen)
+        try await engine.replaceSession(session)
+        let saved = try Data(contentsOf: f.project.editURL(for: f.scene.id))
+        // The review that arrives meanwhile: the same cut, every note new.
+        let arriving = try EditorialReviewSession.builtFromCut(
+            project: f.project, scene: f.scene, edit: engine.edit, cut: engine.cut
+        )
+
+        let accepting = Task { try await engine.accept(alternativeID: widen.id, in: session.notes[index].id) }
+        await Task.yield()
+        #expect(try Data(contentsOf: f.project.editURL(for: f.scene.id)) == saved, "Accept must still be running.")
+        try await engine.replaceSession(arriving)
+        try await accepting.value
+
+        // The approved trim is saved; no note of the new review claims it, and the cut shows as moved.
+        #expect(engine.cutRows[1].inFrame == 0 && engine.cutRows[1].outFrameExclusive == 3)
+        #expect(engine.session.sessionID == arriving.sessionID)
+        #expect(engine.session.notes.allSatisfy { $0.decision == .pending })
+        #expect(engine.drift.isStale)
+    }
+
+    @Test func aProposedRepairIsRefusedOnceItsFramesWereTrimmedOutOfThePlacement() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        // P2 plays source frames 1–2; the repair is proposed on frame 2.
+        let repair = EditorialAlternative.ProposedRepair(
+            id: UUID(), label: "Steady the hand", placementID: f.p2, shotID: f.shot.id, takeID: f.take1.id,
+            operation: .region, sourceStartFrame: 2, sourceEndFrameExclusive: 3,
+            change: "Keep the hand steady.", region: nil
+        )
+        try repair.requireCurrent(in: f.project, sceneID: f.scene.id)
+
+        // Trimming another placement leaves the repair's frames where they were.
+        var before = try f.project.edit(for: f.scene.id), after = before
+        try after.trim(f.p1, first: 2, last: 3, frameCount: 9)
+        try f.project.saveEdit(after, replacing: before, for: f.scene.id)
+        try repair.requireCurrent(in: f.project, sceneID: f.scene.id)
+
+        // Trimming P2 down to frame 1 removes the frame the paid repair would render.
+        before = after
+        try after.trim(f.p2, first: 1, last: 1, frameCount: 9)
+        try f.project.saveEdit(after, replacing: before, for: f.scene.id)
+        #expect(throws: StudioError.self) {
+            try repair.requireCurrent(in: f.project, sceneID: f.scene.id)
+        }
+    }
+
     /// Record the unused four-frame take as delivered at 30 fps, as a finished or imported take can be.
     private func recordUnusedTakeAt30fps(_ f: RepeatedTakeReviewFixture) throws -> [Double] {
         var alternate = f.take2

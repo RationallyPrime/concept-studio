@@ -266,6 +266,18 @@ enum EditorialAlternative: Codable, Equatable, Identifiable {
         var sourceRange: Range<Int> {
             sourceStartFrame ..< sourceEndFrameExclusive
         }
+
+        /// A repair is priced for frames the placement still plays from the take it was proposed on. Read the
+        /// saved cut again before queuing: it may have been trimmed or re-chosen since the review opened.
+        @MainActor func requireCurrent(in project: ProductionProject, sceneID: SceneID) throws {
+            let edit = try project.edit(for: sceneID)
+            guard let place = edit.placements.first(where: { $0.placementID == placementID }),
+                  edit.chosenTakeByShot[place.shotID] == takeID.uuidString,
+                  (place.inFrame ?? 0) <= sourceStartFrame,
+                  place.outFrameExclusive.map({ $0 >= sourceEndFrameExclusive }) ?? true else {
+                throw StudioError.message("The cut or chosen take changed. Reopen the review note before repairing.")
+            }
+        }
     }
 
     case unusedTake(UnusedTake)

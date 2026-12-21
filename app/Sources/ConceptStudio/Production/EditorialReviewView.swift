@@ -147,12 +147,7 @@ struct EditorialReviewSheet: View {
             },
             checkSource: {
                 guard let engine else { return }
-                let current = try project.edit(for: scene.id)
-                _ = try project.resolveCutSyncCheck(
-                    edit: current,
-                    expectedPlacement: context.repair.placementID,
-                    expectedTake: context.repair.takeID
-                )
+                try context.repair.requireCurrent(in: project, sceneID: scene.id)
                 if engine.drift.isStale {
                     throw StudioError.message("The cut changed since review. Acknowledge the cut changes first.")
                 }
@@ -489,19 +484,5 @@ private extension EditorialReviewSheet {
         } catch {
             session.errorMessage = StudioSession.describe(error)
         }
-    }
-}
-
-private extension ProductionProject {
-    func resolveCutSyncCheck(
-        edit: SceneEdit,
-        expectedPlacement: UUID,
-        expectedTake: UUID
-    ) throws -> SceneEdit.Placement {
-        guard let placement = edit.placements.first(where: { $0.placementID == expectedPlacement }),
-              edit.chosenTakeByShot[placement.shotID] == expectedTake.uuidString else {
-            throw StudioError.message("The cut or chosen take changed. Reopen the review note before repairing.")
-        }
-        return placement
     }
 }
