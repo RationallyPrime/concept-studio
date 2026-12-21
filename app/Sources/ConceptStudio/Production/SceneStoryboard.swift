@@ -27,7 +27,7 @@ extension ProductionProject {
             if let url = item.url {
                 do {
                     let picture = try await MediaEditor.frame(url: url, at: item.range.start, pixels: 1280).image
-                    panel.picture = item.crop.flatMap { picture.cropped(to: $0) } ?? picture
+                    panel.picture = item.crop.flatMap { picture.filling(cut.size, with: $0) } ?? picture
                 } catch {
                     try Task.checkCancellation()
                     panel.stand = "the take’s picture could not be read"
@@ -48,8 +48,7 @@ extension ProductionProject {
                     ?? shot.notes.description
                 panel.sound = field("soundscape") ?? shot.notes.sound
                 panel.music = field("music") ?? shot.notes.music
-                let played = item.shotFrames
-                panel.lines = shot.dialogue.filter { played.contains($0.startFrame) }.map {
+                panel.lines = shot.dialogue.filter { item.plays(shotFrame: $0.startFrame) }.map {
                     ($0.speakerID.flatMap { names[$0] } ?? "Voice", $0.text)
                 }
             }
@@ -62,23 +61,29 @@ extension ProductionProject {
 }
 
 private extension SceneCut.Placement {
-    /// The shot's own 24 fps frames this placement plays, whatever rate its take was delivered at.
-    var shotFrames: Range<Int> {
+    /// Whether the placement plays this 24 fps frame of the shot, whatever rate its take was delivered at.
+    func plays(shotFrame: Int) -> Bool {
         guard let first = frameTimes.first, frameTimes.indices.contains(outFrameExclusive) else {
-            return inFrame ..< max(inFrame, outFrameExclusive)
+            return inFrame <= shotFrame && shotFrame < outFrameExclusive
         }
-        func frame(_ index: Int) -> Int {
-            Int(((frameTimes[index] - first).seconds * Double(FrameGrid.fps)).rounded())
-        }
-        return frame(inFrame) ..< max(frame(inFrame), frame(outFrameExclusive))
+        // Files may round their frame times to the millisecond.
+        let time = FrameGrid.time(ofFrame: shotFrame) + 0.001
+        return (frameTimes[inFrame] - first).seconds <= time && time < (frameTimes[outFrameExclusive] - first).seconds
     }
 }
 
 private extension CGImage {
-    func cropped(to crop: SceneCrop) -> CGImage? {
-        cropping(to: CGRect(
+    /// What the cut shows of a cropped take. The crop fills the frame, so its longer side runs over the edge.
+    func filling(_ frame: CGSize, with crop: SceneCrop) -> CGImage? {
+        guard crop.isValid, !crop.isIdentity else { return self }
+        let area = CGRect(
             x: crop.x * Double(width), y: crop.y * Double(height),
             width: crop.width * Double(width), height: crop.height * Double(height)
+        )
+        let scale = min(area.width / frame.width, area.height / frame.height)
+        let shown = CGSize(width: frame.width * scale, height: frame.height * scale)
+        return cropping(to: CGRect(
+            x: area.midX - shown.width / 2, y: area.midY - shown.height / 2, width: shown.width, height: shown.height
         ).integral)
     }
 }

@@ -57,12 +57,41 @@ import PrevisCore
         )
     }
 
-    /// Rows of panels for each page. A row is as tall as its longest text, so what the director wrote is printed.
-    var pages: [[Range<Int>]] {
+    /// What one place in the grid holds. Words too long for a page go on in the next place, without the picture.
+    private struct Board {
+        let panel: Int
+        let words: NSAttributedString
+        let isContinued: Bool
+    }
+
+    private var boards: [Board] {
+        panels.indices.flatMap { index -> [Board] in
+            var boards: [Board] = [], rest = words(for: index)
+            repeat {
+                let isContinued = !boards.isEmpty
+                if isContinued {
+                    let heading = NSMutableAttributedString(attributedString: heading(index, "continued"))
+                    heading.append(rest)
+                    rest = heading
+                }
+                let room = aspect < 1 || isContinued ? body.height : body.height - picture.height - 6
+                let end = lengthFitting(rest, width: isContinued ? column : textWidth, height: room)
+                boards.append(Board(
+                    panel: index, words: rest.attributedSubstring(from: NSRange(location: 0, length: end)),
+                    isContinued: isContinued
+                ))
+                rest = rest.attributedSubstring(from: NSRange(location: end, length: rest.length - end))
+            } while rest.length > 0
+            return boards
+        }
+    }
+
+    /// Rows for each page, as positions in `boards`. A row is as tall as its longest text.
+    private func pages(of boards: [Board]) -> [[Range<Int>]] {
         var pages: [[Range<Int>]] = [], used = 0.0
-        for first in stride(from: 0, to: panels.count, by: Self.columns) {
-            let row = first ..< min(first + Self.columns, panels.count)
-            let height = rowHeight(row)
+        for first in stride(from: 0, to: boards.count, by: Self.columns) {
+            let row = first ..< min(first + Self.columns, boards.count)
+            let height = rowHeight(boards[row])
             if pages.isEmpty || used + Self.gutter + height > body.height {
                 pages.append([row])
                 used = height
@@ -82,7 +111,7 @@ import PrevisCore
               let context = CGContext(consumer: consumer, mediaBox: &box, info) else {
             throw StudioError.message("The storyboard could not be drawn.")
         }
-        let pages = pages
+        let boards = boards, pages = pages(of: boards)
         for (index, rows) in pages.enumerated() {
             context.beginPDFPage(nil)
             context.translateBy(x: 0, y: paper.height)
@@ -92,10 +121,10 @@ import PrevisCore
             drawHeader(page: index + 1, of: pages.count)
             var top = body.minY
             for row in rows {
-                for (place, panel) in row.enumerated() {
-                    draw(panel, at: CGPoint(x: body.minX + Double(place) * (column + Self.gutter), y: top))
+                for (place, board) in boards[row].enumerated() {
+                    draw(board, at: CGPoint(x: body.minX + Double(place) * (column + Self.gutter), y: top))
                 }
-                top += rowHeight(row) + Self.gutter
+                top += rowHeight(boards[row]) + Self.gutter
             }
             NSGraphicsContext.restoreGraphicsState()
             context.endPDFPage()
@@ -104,9 +133,10 @@ import PrevisCore
         return data as Data
     }
 
-    private func rowHeight(_ row: Range<Int>) -> Double {
-        let tallest = row.map { panel in
-            let text = height(of: words(for: panel))
+    private func rowHeight(_ row: ArraySlice<Board>) -> Double {
+        let tallest = row.map { board in
+            if board.isContinued { return height(of: board.words, width: column) }
+            let text = height(of: board.words, width: textWidth)
             return aspect < 1 ? max(picture.height, text) : picture.height + 6 + text
         }.max() ?? 0
         return min(tallest, body.height)
@@ -127,12 +157,16 @@ import PrevisCore
             .draw(with: bottom, options: Self.oneLine)
     }
 
-    private func draw(_ index: Int, at origin: CGPoint) {
-        let panel = panels[index]
+    private func draw(_ board: Board, at origin: CGPoint) {
+        if board.isContinued {
+            let place = CGRect(x: origin.x, y: origin.y, width: column, height: body.maxY - origin.y)
+            board.words.draw(with: place, options: .usesLineFragmentOrigin)
+            return
+        }
         let frame = CGRect(origin: origin, size: picture)
         NSColor(white: 0.93, alpha: 1).setFill()
         frame.fill()
-        if let image = panel.picture {
+        if let image = panels[board.panel].picture {
             // The whole picture, as the scene shows it when a take has another shape.
             let fit = min(frame.width / Double(image.width), frame.height / Double(image.height))
             let size = CGSize(width: Double(image.width) * fit, height: Double(image.height) * fit)
@@ -150,37 +184,28 @@ import PrevisCore
         border.stroke()
         let left = aspect < 1 ? frame.maxX + 8 : frame.minX
         let top = aspect < 1 ? frame.minY : frame.maxY + 6
-        words(for: index).draw(
+        board.words.draw(
             with: CGRect(x: left, y: top, width: textWidth, height: body.maxY - top),
-            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+            options: .usesLineFragmentOrigin
         )
     }
 
-    /// A direction can be a whole written prompt, longer than a page. Then its end is left out, marked with an
-    /// ellipsis, and the spoken lines stay.
-    private func words(for index: Int) -> NSAttributedString {
-        let room = aspect < 1 ? body.height : body.height - picture.height - 6
-        var action = panels[index].action, text = words(for: index, action: action)
-        while height(of: text) > room, let end = action.dropLast(max(1, action.count / 10)).lastIndex(of: " ") {
-            action = String(action[..<end])
-            text = words(for: index, action: action + "…")
-        }
-        return text
+    private func heading(_ index: Int, _ note: String? = nil) -> NSAttributedString {
+        let name = ["\(index + 1) · \(panels[index].name)", note].compactMap(\.self).joined(separator: ", ")
+        return Self.text(name + (note == nil ? "" : "\n"), .systemFont(ofSize: 10, weight: .bold))
     }
 
-    private func words(for index: Int, action: String) -> NSAttributedString {
+    private func words(for index: Int) -> NSAttributedString {
         let panel = panels[index]
         let small = NSFont.systemFont(ofSize: 8.5)
-        let all = NSMutableAttributedString(attributedString: Self.text(
-            "\(index + 1) · \(panel.name)", .systemFont(ofSize: 10, weight: .bold)
-        ))
+        let all = NSMutableAttributedString(attributedString: heading(index))
         func add(_ string: String, _ font: NSFont, color: NSColor = .black) {
             let string = string.trimmingCharacters(in: .whitespacesAndNewlines)
             if !string.isEmpty { all.append(Self.text("\n" + string, font, color: color)) }
         }
         let timing = Self.timecode(panel.start) + " · " + Self.seconds(panel.length)
         add([timing, panel.stand].compactMap(\.self).joined(separator: " · "), small, color: .darkGray)
-        add(action, small)
+        add(panel.action, small)
         for line in panel.lines {
             add("\(line.speaker): “\(line.text)”", NSFontManager.shared.convert(small, toHaveTrait: .italicFontMask))
         }
@@ -190,9 +215,27 @@ import PrevisCore
         return all
     }
 
-    private func height(of text: NSAttributedString) -> Double {
+    /// How much of the text fits, up to the end of a word. A single word that does not fit is taken whole.
+    private func lengthFitting(_ text: NSAttributedString, width: Double, height room: Double) -> Int {
+        guard height(of: text, width: width) > room else { return text.length }
+        let string = text.string as NSString
+        var ends: [Int] = []
+        string.enumerateSubstrings(
+            in: NSRange(location: 0, length: string.length), options: [.byWords, .substringNotRequired]
+        ) { _, _, enclosing, _ in ends.append(enclosing.upperBound) }
+        // The most words that fit.
+        var low = 0, high = ends.count
+        while low < high {
+            let middle = (low + high + 1) / 2
+            let part = text.attributedSubstring(from: NSRange(location: 0, length: ends[middle - 1]))
+            if height(of: part, width: width) <= room { low = middle } else { high = middle - 1 }
+        }
+        return low > 0 ? ends[low - 1] : text.length
+    }
+
+    private func height(of text: NSAttributedString, width: Double) -> Double {
         text.boundingRect(
-            with: CGSize(width: textWidth, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin
+            with: CGSize(width: width, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin
         ).height.rounded(.up)
     }
 
