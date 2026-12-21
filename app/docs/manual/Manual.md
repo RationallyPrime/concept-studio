@@ -272,16 +272,18 @@ Find *Leather jacket* and *Burgundy turtleneck* under **Outfits**. Separating cl
 
 To isolate a person from a background, open the picture menu and choose **Crop picture…** or **Cut onto white**. Compare against the original before approving the result.
 
-### Audition and choose character voices
+### Audition a voice for Nora
 
-In **Cast & World**, choose **Voice casting…** (or **Open voice casting…** on a character page) to audition voices for each character role.
+In **Cast & World**, choose **Voice casting…** and select *NORA7*. Try a line with two possible meanings, such as *You came back.* How does the scene change if she sounds relieved? What if she’s afraid?
 
-1. Select a character role and enter the audition lines, direction and language.
-2. Search or filter voices by provider (**Gemini** `gemini-3.8-flash-tts` or **OpenAI** full-size `gpt-realtime-2.1`, using the API keys already saved in **Settings**). Demo mode stays offline and never calls a provider; read-only productions allow playback and export without modifying the project.
-3. Compare saved readings at matched playback levels (**Matched level (−16 LUFS)**), step with **← Previous** and **Next voice →**, turn on **Auto-play** to listen through the filtered list, and star favourites to keep a per-role shortlist.
-4. Set **Choose voice for** separately from **Approve performance**. Each saved recording keeps its original audio file, lines, direction, voice ID, provider, requested and returned model, API version, timestamp, audio format and SHA-256 digest inside the production folder so it plays on another Mac without calling the provider. Use **Import…** and **Export…** to bring in or share local audio files and JSON metadata.
+1. Enter the line and language. In **Direction**, write *She’s been waiting all night. She hardly dares to raise her voice.* Choose **Save lines & direction**.
+2. Use **Import…** to bring in a recording from your Mac. To hear a new reading, connect Gemini or OpenAI in **Settings**, choose a voice and click the audition button bearing its name. Your provider can charge for each new reading.
+3. Turn on **Matched level (−16 LUFS)** so a louder voice doesn’t win by accident. Use **Auto-play** to hear saved readings in sequence. Star the voices you want to hear again for Nora.
+4. Choose the voice you want for Nora. Try a second reading with different direction. On the recording you want to keep, choose **Approve performance**.
 
-To control where voice casting appears, open **Settings** and set **Voice casting** to **Enabled** (the default), **Advanced only** (shown only when **Advanced user** is on) or **Disabled**. Hiding voice casting removes its controls from every entry point while preserving saved voices, recordings, approvals and playback outside casting.
+The voice is your casting choice. The approved performance is one particular reading. Both travel with the project. Use **Export recording & JSON…** to share a reading with its lines, direction, voice and model details. Keep the two files together. When importing the JSON file on another Mac, choose the containing folder if Studio asks for access to the recording.
+
+In **Settings**, set **Voice casting** to **Enabled**, **Advanced only** or **Disabled**. With **Advanced only**, turn on **Advanced user** to see the controls. Hiding them keeps your recordings and choices.
 
 [Contents](#contents)
 
@@ -397,6 +399,18 @@ Before trimming, the three shots total 372 frames. At 24 fps, *0:15.12* means 15
 1. Pause inside the first take, away from either edge. Choose **Split** or press Command-B. The two pieces should run together without a jump.
 2. While the pieces touch, select the dividing cut. Adjust its frame and choose **Move cut**. The second shot should still start at the same time.
 3. Trim each piece to change its length. **Reset trim to full length** restores a placement. Under **Trim and placement options**, **Repeat** adds a placement and **Remove** takes it out of the cut. The source clip stays in the project.
+
+### Watch a change in context
+
+A close-up can look perfect on its own and still feel too early after the skyline. In *Rooftop scene*, open **Edit → Review cut…**. Start with **Full cut** and watch all three shots.
+
+1. Select the note for *Arrival*. Play **In the cut** to see the current choice with a little of the action on either side.
+2. Try another take from the note. Use **Replay** to watch the same moment again or **½ speed** to study the join. Return to **In the cut** to compare. You can try every version before changing the edit.
+3. Choose **Accept** beside the version you want to keep. Choosing a take changes every placement of that shot. To keep the original, choose **Dismiss**. Play **Full cut** again to check the rhythm.
+
+If you edit the scene elsewhere, choose **Refresh cut**. Check each note labelled **Cut changed**, then choose **Acknowledge changes and re-anchor notes**. A note follows the part of the moment that survives a trim. If you cut the whole moment, the note stays marked **Cut changed**. Choose **Dismiss** when you no longer need it.
+
+For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends opening frames, trims, prompts and the list of unused takes to your writing service. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
 
 ### Give a note at the cut
 
