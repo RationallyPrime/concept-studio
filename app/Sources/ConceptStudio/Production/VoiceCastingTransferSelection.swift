@@ -60,6 +60,13 @@ extension VoiceCastingTransfer {
         return granted
     }
 
+    static func importStatusMessage(recordingCount: Int, restoredChoice: VoiceChoice?, roleName: String) -> String {
+        if recordingCount == 1 { return "Imported 1 voice recording for \(roleName)." }
+        if recordingCount > 1 { return "Imported \(recordingCount) voice recordings for \(roleName)." }
+        if let choice = restoredChoice { return "Imported chosen voice \(choice.label) for \(roleName)." }
+        return "Imported casting settings for \(roleName)."
+    }
+
     static func folderGrant(_ granted: URL, covers targetFolder: URL) -> Bool {
         let base = granted.resolvingSymlinksInPath().standardizedFileURL.path
         let target = targetFolder.resolvingSymlinksInPath().standardizedFileURL.path

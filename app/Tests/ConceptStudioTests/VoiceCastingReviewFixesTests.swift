@@ -212,6 +212,42 @@ struct VoiceCastingReviewFixesTests {
         #expect(restoredChoice.shortlistedVoices == ["OpenAI:marin"])
     }
 
+    @Test func shortlistOnlyRoleBundleExportsAndImportsCleanly() async throws {
+        let exportDir = temporaryTestDirectory("voice-bundle-shortlist-export")
+        let srcRoot = temporaryTestDirectory("voice-bundle-shortlist-src")
+        let destRoot = temporaryTestDirectory("voice-bundle-shortlist-dest")
+        defer {
+            for dir in [exportDir, srcRoot, destRoot] {
+                try? FileManager.default.removeItem(at: dir)
+            }
+        }
+        var src = try ProductionProject.create(at: srcRoot, name: "ShortlistOnly")
+        let role = src.newAsset(name: "Narrator", role: .character)
+        try src.storeAsset(role)
+        try src.toggleVoiceShortlist(VoiceCatalogEntry(provider: .gemini, voiceID: "Orus"), for: role.id)
+        try src.toggleVoiceShortlist(VoiceCatalogEntry(provider: .openAI, voiceID: "cedar"), for: role.id)
+        let bundleURL = try VoiceCastingTransfer.exportRoleBundle(
+            asset: #require(src.assets.first),
+            productionName: src.name,
+            from: srcRoot,
+            to: exportDir
+        )
+        #expect(try VoiceCastingTransfer.requiredFolderGrants(for: [bundleURL]).isEmpty)
+
+        var dest = try ProductionProject.create(at: destRoot, name: "ShortlistDest")
+        let destRole = dest.newAsset(name: "Narrator", role: .character)
+        try dest.storeAsset(destRole)
+        let records = try await VoiceCastingTransfer.importJSON(
+            jsonURL: bundleURL,
+            into: &dest,
+            assetID: destRole.id
+        )
+        #expect(records.isEmpty)
+        let restored = try #require(ProductionProject.open(at: destRoot).assets.first?.voiceCasting)
+        #expect(restored.shortlistedVoices == ["Gemini:Orus", "OpenAI:cedar"])
+        #expect(restored.chosenVoice == nil)
+    }
+
     @Test func preparedImportMergesIntoLiveProjectWithoutOverwritingConcurrentEdits() async throws {
         let root = temporaryTestDirectory("voice-import-merge")
         let audioDir = temporaryTestDirectory("voice-import-audio")

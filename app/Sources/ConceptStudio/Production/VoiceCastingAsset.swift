@@ -123,6 +123,14 @@ struct CharacterVoiceCasting: Codable, Equatable, Sendable {
 }
 
 enum VoiceAudioInspector {
+    static func inspect(data: Data, fileExtension: String) async throws -> VoiceAudioMetadata {
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("voice-casting-\(UUID().uuidString).\(fileExtension)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try data.write(to: temp, options: .atomic)
+        return try await inspect(url: temp)
+    }
+
     /// Reads format and BS.1770 loudness metadata from any local audio file readable by AVFoundation.
     static func inspect(url: URL) async throws -> VoiceAudioMetadata {
         try Task.checkCancellation()

@@ -179,6 +179,9 @@ struct VoiceCastingView: View {
             player.stop()
             syncForCurrentRole(resetVoice: true)
         }
+        .onChange(of: selectedRecordingID) { _, newID in
+            syncPlaybackForSelectedRecording(newID)
+        }
         .onChange(of: session.providerCredentialRevision) { _, _ in
             refreshProviders()
         }
@@ -209,7 +212,11 @@ struct VoiceCastingView: View {
                         Button("Export selected recording & JSON…") { exportRecording(activeRecording, role: role) }
                     }
                     Button("Export \(role.name) cast & shortlist…") { exportRoleBundle(role: role) }
-                        .disabled(casting.recordings.isEmpty && casting.chosenVoice == nil)
+                        .disabled(
+                            casting.recordings.isEmpty
+                                && casting.chosenVoice == nil
+                                && casting.shortlistedVoices.isEmpty
+                        )
                 }
             }
             Button("Back to Cast & World", action: onClose)
@@ -316,6 +323,16 @@ private extension VoiceCastingView {
         }
     }
 
+    func syncPlaybackForSelectedRecording(_ newID: UUID?) {
+        guard player.activeRecordingID != newID else { return }
+        if player.isPlaying, let newID,
+           let next = recordingsForSelectedVoice.first(where: { $0.id == newID }) {
+            play(next)
+        } else {
+            player.stop()
+        }
+    }
+
     func togglePlay(_ record: VoiceAuditionRecord) {
         errorText = ""
         do {
@@ -372,16 +389,19 @@ private extension VoiceCastingView {
         }
     }
 
-    func saveScript() {
-        guard let role = selectedRole else { return }
-        let lines = linesText
+    var parsedLines: [String] {
+        linesText
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+    }
+
+    func saveScript() {
+        guard let role = selectedRole else { return }
         let direction = directionText.trimmingCharacters(in: .whitespacesAndNewlines)
         let language = languageText.trimmingCharacters(in: .whitespacesAndNewlines)
         mutateProject { try $0.saveVoiceAuditionScript(
-            lines: lines,
+            lines: parsedLines,
             direction: direction,
             language: language,
             for: role.id
@@ -419,16 +439,12 @@ private extension VoiceCastingView {
 
     func auditionSelectedVoice(role: ProductionAsset) {
         guard auditionTask == nil, !readOnly, !session.demoMode else { return }
-        let lines = linesText
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
         let direction = directionText.trimmingCharacters(in: .whitespacesAndNewlines)
         let language = languageText.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = VoiceAuditionRequest(
             provider: selectedVoice.provider,
             voiceID: selectedVoice.voiceID,
-            lines: lines,
+            lines: parsedLines,
             direction: direction,
             language: language.isEmpty ? "en" : language
         )
@@ -446,7 +462,10 @@ private extension VoiceCastingView {
             do {
                 let result = try await client.audition(request)
                 try Task.checkCancellation()
-                let measured = try await measureAudioData(result.audioData, ext: result.audioFormat.fileExtension)
+                let measured = try await VoiceAudioInspector.inspect(
+                    data: result.audioData,
+                    fileExtension: result.audioFormat.fileExtension
+                )
                 try Task.checkCancellation()
                 guard var updated = session.production,
                       updated.id == expectedProjectID,
@@ -462,14 +481,6 @@ private extension VoiceCastingView {
                 errorText = StudioSession.describe(error)
             }
         }
-    }
-
-    func measureAudioData(_ data: Data, ext: String) async throws -> VoiceAudioMetadata {
-        let temp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("voice-casting-\(UUID().uuidString).\(ext)")
-        defer { try? FileManager.default.removeItem(at: temp) }
-        try data.write(to: temp, options: .atomic)
-        return try await VoiceAudioInspector.inspect(url: temp)
     }
 
     func deleteRecording(_ record: VoiceAuditionRecord, role: ProductionAsset) {
@@ -498,10 +509,7 @@ private extension VoiceCastingView {
         let defaults = VoiceCastingTransfer.ImportDefaults(
             provider: .local,
             voiceID: "",
-            lines: linesText
-                .components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty },
+            lines: parsedLines,
             direction: directionText.trimmingCharacters(in: .whitespacesAndNewlines),
             language: languageText.trimmingCharacters(in: .whitespacesAndNewlines)
         )
@@ -538,7 +546,7 @@ private extension VoiceCastingView {
                         selectedRecordingID = nil
                     }
                 }
-                statusMessage = importStatusMessage(
+                statusMessage = VoiceCastingTransfer.importStatusMessage(
                     recordingCount: imported.count,
                     restoredChoice: restoredChoice,
                     roleName: roleName
@@ -549,13 +557,6 @@ private extension VoiceCastingView {
                 errorText = StudioSession.describe(error)
             }
         }
-    }
-
-    func importStatusMessage(recordingCount: Int, restoredChoice: VoiceChoice?, roleName: String) -> String {
-        if recordingCount == 1 { return "Imported 1 voice recording for \(roleName)." }
-        if recordingCount > 1 { return "Imported \(recordingCount) voice recordings for \(roleName)." }
-        if let choice = restoredChoice { return "Imported chosen voice \(choice.label) for \(roleName)." }
-        return "Imported casting settings for \(roleName)."
     }
 
     func exportRecording(_ record: VoiceAuditionRecord, role: ProductionAsset) {
