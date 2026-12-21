@@ -66,11 +66,13 @@ final class EditorialReviewEngine {
     @ObservationIgnored private var loadedSourceTag = ""
     /// Measured clock of the alternate take in the player. Its window counts that take's own frames, at any
     /// cadence; nil while the 24 fps cut is loaded.
-    @ObservationIgnored private var activeTakeMedia: TakeMedia?
+    @ObservationIgnored private(set) var activeTakeMedia: TakeMedia?
     /// Counts selections. A picture that finishes loading after a newer selection began is dropped.
     @ObservationIgnored private(set) var selectionGeneration = 0
     /// Whether the audition voice was last told to play, so playback only acts when it crosses a cue boundary.
     @ObservationIgnored private var auditionAudioSounding = false
+    /// Set when review closes. Nothing is put in the player after that.
+    @ObservationIgnored private var closed = false
 
     var playbackRate: Float {
         halfSpeed ? 0.5 : 1.0
@@ -120,7 +122,12 @@ final class EditorialReviewEngine {
         installObserver()
     }
 
+    /// Closes review. A selection still loading is dropped when it arrives, and a later one is refused, so
+    /// nothing plays behind the closed sheet with no time observer to stop it.
     func tearDown() {
+        closed = true
+        selectionGeneration += 1
+        cutLoaded = false
         pause()
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
@@ -179,7 +186,7 @@ final class EditorialReviewEngine {
     }
 
     func selectNote(_ noteID: UUID, autoplay: Bool = false) async {
-        guard let note = session.notes.first(where: { $0.id == noteID }) else { return }
+        guard let note = locatedNote(noteID) else { return }
         pause()
         guard await ensureCutLoaded(for: beginSelection()) else { return }
         clearAuditionState()
@@ -191,8 +198,8 @@ final class EditorialReviewEngine {
     }
 
     func selectAlternative(_ alternativeID: UUID, in noteID: UUID, autoplay: Bool = false) async {
-        guard let note = session.notes.first(where: { $0.id == noteID }),
-              let alternative = note.alternatives.first(where: { $0.id == alternativeID }) else { return }
+        guard let note = locatedNote(noteID),
+              let alternative = note.alternatives.first(where: { $0.id == alternativeID }), !closed else { return }
         pause()
         lastNotice = nil
         let selection = beginSelection()
@@ -297,6 +304,7 @@ final class EditorialReviewEngine {
     /// Puts the saved cut in the player for `selection`. False when it could not be loaded, or a newer
     /// selection began meanwhile: the caller then leaves the player and the selection as they are.
     private func ensureCutLoaded(for selection: Int) async -> Bool {
+        guard !closed else { return false }
         let expectedTag = "cut:\(revision)"
         if cutLoaded, loadedSourceTag == expectedTag {
             player.isMuted = false

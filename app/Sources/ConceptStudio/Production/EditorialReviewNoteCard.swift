@@ -35,7 +35,9 @@ struct EditorialReviewNoteCard: View {
 
     private func headerRow(stale: EditorialNoteStaleness) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("\(EditorialReviewRevision.timecode(frame: note.timelineStartFrame))  ·  Note \(note.ordinal)")
+            // Where the loaded cut plays the note, which an edit made elsewhere may have moved.
+            let start = engine.located(note).timelineStartFrame
+            Text("\(EditorialReviewRevision.timecode(frame: start))  ·  Note \(note.ordinal)")
                 .font(.caption.bold().monospacedDigit())
                 .foregroundStyle(InstantPrint.inkSecondary)
             Spacer()

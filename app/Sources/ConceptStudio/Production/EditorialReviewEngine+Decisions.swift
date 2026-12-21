@@ -28,27 +28,29 @@ extension EditorialReviewEngine {
         }
     }
 
-    /// Re-anchors the review baseline after the director has inspected what moved in the cut.
+    /// Re-anchors the review baseline after the director has inspected what moved in the cut. Each note
+    /// stays on what it was about: a whole placement, or the moment inside one.
     func acknowledgeCutChanges() async throws {
         try await reloadFromDisk()
-        session.baseline = try EditorialReviewBaseline.capture(edit: edit, cut: cut, scene: scene)
-        session.updatedAt = Date()
-        for index in session.notes.indices {
-            if let placementID = session.notes[index].placementID,
-               let snap = session.baseline.placements.first(where: { $0.placementID == placementID }) {
-                session.notes[index].baselineRevision = session.baseline.revision
-                session.notes[index].expectedTakeID = snap.takeID
-                session.notes[index].timelineStartFrame = snap.timelineStartFrame
-                session.notes[index].timelineEndFrameExclusive = snap.timelineEndFrameExclusive
-                session.notes[index].sourceStartFrame = snap.inFrame
-                session.notes[index].sourceEndFrameExclusive = snap.outFrameExclusive
-            } else if session.notes[index].placementID == nil {
-                session.notes[index].baselineRevision = session.baseline.revision
+        let baseline = try EditorialReviewBaseline.capture(edit: edit, cut: cut, scene: scene)
+        // Notes are found in the new cut against the baseline they were written for, before it is replaced.
+        session.notes = session.notes.map { note in
+            var note = note
+            if note.placementID != nil {
+                // A note whose placement left the cut, or stopped playing its moment, has nothing to be
+                // anchored to: it stays stale.
+                guard let found = currentSpan(of: note, acknowledging: true) else { return note }
+                note = note.playing(found.frames, in: found.placed)
+                note.expectedTakeID = baseline.placements.first { $0.placementID == found.placed.id }?.takeID
             }
-            // A note whose placement left the cut has nothing to be anchored to: it stays stale.
+            note.baselineRevision = baseline.revision
+            return note
         }
+        session.baseline = baseline
+        session.updatedAt = Date()
         try project.saveEditorialReview(session, for: scene.id)
         drift = session.baseline.diff(against: edit, cut: cut, scene: scene)
+        if case let .noteInCut(noteID) = activeMode { await selectNote(noteID) }
     }
 
     func dismiss(noteID: UUID) throws {
@@ -340,7 +342,7 @@ extension EditorialReviewEngine {
 
     /// The timeline frames over which a resolved placement shows `span` of its source frames, read through
     /// the take's measured frame times so a take at another cadence lands on the right edit frames.
-    static func timelineFrames(showing span: Range<Int>, in placed: SceneCut.Placement) -> Range<Int> {
+    nonisolated static func timelineFrames(showing span: Range<Int>, in placed: SceneCut.Placement) -> Range<Int> {
         let whole = EditorialReviewRevision.timelineRange(of: placed)
         let frames = placed.inFrame ..< placed.outFrameExclusive
         guard span != frames else { return whole }

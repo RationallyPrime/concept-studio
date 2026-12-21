@@ -32,6 +32,16 @@ enum EditorialReviewRevision {
         let seconds = clamped / FrameGrid.fps
         return String(format: "%02d:%02d.%02d", seconds / 60, seconds % 60, clamped % FrameGrid.fps)
     }
+
+    /// The same readout on a movie's own clock: whole seconds, then how many of its frames into that second.
+    /// `starts` is when each frame starts, counted from the first; the frame after the last is at `end`.
+    static func timecode(frame: Int, startingAt starts: [Double], endingAt end: Double) -> String {
+        let clamped = min(max(0, frame), starts.count)
+        // Half a millisecond allows for frame times a container rounded.
+        let seconds = Int(((clamped < starts.count ? starts[clamped] : end) + 0.0005).rounded(.down))
+        let first = starts.firstIndex { $0 >= Double(seconds) - 0.0005 } ?? clamped
+        return String(format: "%02d:%02d.%02d", seconds / 60, seconds % 60, max(0, clamped - first))
+    }
 }
 
 /// Snapshot of the saved cut when an editorial review session was prepared or refreshed.
