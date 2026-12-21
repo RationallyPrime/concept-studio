@@ -124,6 +124,71 @@ extension EditorialReviewCadenceTests {
     }
 }
 
+@MainActor
+@Suite("Editorial review notes after an accepted edit", .serialized)
+struct EditorialReviewReanchorTests {
+    @Test func aHeadTrimMovesTheAcceptedNoteAndAnotherNoteOnTheSamePlacement() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene, contextFrames: 0)
+        defer { engine.tearDown() }
+
+        // P1 plays source 2–5 at timeline 0–3. A second note marks source frame 4, at timeline 2.
+        var session = engine.session
+        let first = try #require(session.notes.firstIndex(where: { $0.placementID == f.p1 }))
+        let accepted = session.notes[first].id
+        let dropHead = EditorialAlternative.trimAudition(.init(
+            id: UUID(), label: "Start P1 a frame later", placementID: f.p1, inFrame: 3, outFrameExclusive: 6
+        ))
+        session.notes[first].alternatives.append(dropHead)
+        let moment = EditorialReviewNote(
+            id: UUID(), ordinal: session.notes.count + 1, title: "Frame 4 of P1", body: "One frame.",
+            placementID: f.p1, shotID: f.shot.id, expectedTakeID: f.take1.id.uuidString,
+            timelineStartFrame: 2, timelineEndFrameExclusive: 3, contextBeforeFrames: 0, contextAfterFrames: 0,
+            sourceStartFrame: 4, sourceEndFrameExclusive: 5, alternatives: [], decision: .pending,
+            baselineRevision: session.baseline.revision
+        )
+        session.notes.append(moment)
+        try await engine.replaceSession(session)
+
+        try await engine.accept(alternativeID: dropHead.id, in: accepted)
+        #expect(engine.cutRows[0].inFrame == 3 && engine.cutRows[0].timelineEndFrameExclusive == 3)
+
+        // Source frame 4 is now the placement's second frame.
+        let moved = try #require(engine.session.notes.first(where: { $0.id == moment.id }))
+        #expect(moved.timelineRange == 1 ..< 2 && moved.sourceRange == 4 ..< 5)
+        #expect(!engine.staleness(for: moved).isStale)
+
+        // The accepted note covered the whole placement and still does, so "In the cut" plays the new span.
+        let own = try #require(engine.session.notes.first(where: { $0.id == accepted }))
+        #expect(own.timelineRange == 0 ..< 3 && own.sourceRange == 3 ..< 6)
+        await engine.selectNote(accepted)
+        #expect(engine.activeWindow == 0 ..< 3)
+    }
+
+    @Test func aTakeChoiceIsRefusedWhenTheCutWasEditedWhileItsMovieLoaded() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene)
+        defer { engine.tearDown() }
+        let note = try #require(engine.session.notes.first(where: { $0.placementID == f.p2 }))
+        let swap = try #require(note.alternatives.first { if case .unusedTake = $0 { true } else { false } })
+
+        // Accept reads the saved cut, then waits on media. Another editor trims P1 during that wait.
+        let reviewed = try f.project.edit(for: f.scene.id)
+        let accepting = Task { try await engine.accept(alternativeID: swap.id, in: note.id) }
+        await Task.yield()
+        #expect(try f.project.edit(for: f.scene.id) == reviewed, "Accept must still be running.")
+        var outside = reviewed
+        try outside.trim(f.p1, first: 2, last: 3, frameCount: 9)
+        try f.project.saveEdit(outside, replacing: reviewed, for: f.scene.id)
+
+        await #expect(throws: StudioError.self) { try await accepting.value }
+        // The outside edit stands and the take was not swapped over it.
+        #expect(try f.project.edit(for: f.scene.id) == outside)
+    }
+}
+
 private struct MiddleOfPlacementReviewStub: ModelClient {
     let requestedModel = "editorial-review-fixture"
 

@@ -221,6 +221,11 @@ extension EditorialReviewEngine {
 
         case let .unusedTake(alt):
             let choice = try await project.prepareChoice(sceneID: scene.id, shotID: alt.shotID, takeID: alt.takeID)
+            // Preparing loads the movie before it reads the edit again. The note was checked against
+            // `diskEdit`, so a change saved meanwhile has to be inspected before this choice is written over it.
+            guard choice.original == diskEdit else {
+                throw StudioError.message("The cut changed while this take was loading. Refresh the cut and review it.")
+            }
             try project.commitChoice(choice)
             history?.record("review take choice", from: choice.original, to: choice.proposed)
             return "Chose \(alt.label)."
@@ -264,9 +269,10 @@ extension EditorialReviewEngine {
         let newBaseline = try EditorialReviewBaseline.capture(edit: afterEdit, cut: afterCut, scene: scene)
         session.notes[noteIndex].decision = .accepted(detail: detail, at: Date())
         session.notes[noteIndex].baselineRevision = newBaseline.revision
-        if !keepingBaseline {
-            session.baseline = newBaseline
-            reanchorNotes(except: noteIndex, from: priorBaseline, to: newBaseline)
+        if !keepingBaseline { session.baseline = newBaseline }
+        // With changes from elsewhere still to inspect, only the accepted note is rechecked.
+        for idx in session.notes.indices where idx == noteIndex || !keepingBaseline {
+            reanchorNote(at: idx, accepted: idx == noteIndex, from: priorBaseline, to: newBaseline, cut: afterCut)
         }
         session.updatedAt = Date()
         try project.saveEditorialReview(session, for: scene.id)
@@ -275,34 +281,67 @@ extension EditorialReviewEngine {
         await selectNote(noteID, autoplay: false)
     }
 
-    /// After an accepted edit with nothing else changed since review, notes on placements it left alone are
-    /// current against the new cut and follow their placement along the timeline.
-    private func reanchorNotes(
-        except noteIndex: Int, from priorBaseline: EditorialReviewBaseline, to newBaseline: EditorialReviewBaseline
+    /// One rule after an accepted edit: a note sits where the new cut plays its source frames, whether the
+    /// edit moved its own placement, split it, or changed the length of an earlier one. A note whose frames
+    /// the cut no longer plays is left as it was, which `staleness` reports. The accepted note follows its
+    /// own change: one that covered its whole placement still does.
+    private func reanchorNote(
+        at idx: Int, accepted: Bool,
+        from prior: EditorialReviewBaseline, to current: EditorialReviewBaseline, cut: SceneCut
     ) {
-        for idx in session.notes.indices where idx != noteIndex {
-            let note = session.notes[idx]
-            guard let pid = note.placementID,
-                  let snap = newBaseline.placements.first(where: { $0.placementID == pid }),
-                  note.expectedTakeID == snap.takeID else { continue }
-            let slide: Int
-            if note.sourceStartFrame == snap.inFrame, note.sourceEndFrameExclusive == snap.outFrameExclusive {
-                slide = snap.timelineStartFrame - note.timelineStartFrame
-                session.notes[idx].timelineStartFrame = snap.timelineStartFrame
-                session.notes[idx].timelineEndFrameExclusive = snap.timelineEndFrameExclusive
-            } else if note.baselineRevision == priorBaseline.revision,
-                      let prior = priorBaseline.placements.first(where: { $0.placementID == pid }),
-                      prior.takeID == snap.takeID, prior.sourceRange == snap.sourceRange {
-                // A note on part of a placement this edit left alone keeps its frames; an earlier
-                // placement changing length only slides it along the timeline.
-                slide = snap.timelineStartFrame - prior.timelineStartFrame
-                session.notes[idx].timelineStartFrame += slide
-                session.notes[idx].timelineEndFrameExclusive += slide
-            } else {
-                continue
-            }
-            session.notes[idx].baselineRevision = newBaseline.revision
-            session.notes[idx].alternatives = note.alternatives.map { $0.slid(byTimelineFrames: slide) }
+        typealias Snapshot = EditorialReviewBaseline.PlacementSnapshot
+        let note = session.notes[idx]
+        guard let placementID = note.placementID, var span = note.sourceRange else { return }
+        let before = prior.placements.first { $0.placementID == placementID }
+        let own = current.placements.first { $0.placementID == placementID }
+        func holds(_ frames: Range<Int>) -> Bool {
+            frames.lowerBound <= span.lowerBound && span.upperBound <= frames.upperBound
         }
+        func plays(_ snap: Snapshot) -> Bool {
+            (accepted || note.expectedTakeID == snap.takeID) && holds(snap.sourceRange)
+        }
+        var target: Snapshot?
+        if accepted, let own, before?.sourceRange == span {
+            target = own
+        } else if let own, plays(own) {
+            target = own
+        } else if let before, holds(before.sourceRange) {
+            // The edit split the placement: the frames now belong to one of the parts it made.
+            target = current.placements.first { part in
+                part.shotID == before.shotID && plays(part)
+                    && !prior.placements.contains { $0.placementID == part.placementID }
+            }
+        }
+        if accepted, target == nil { target = own }
+        guard let target, let placed = cut.placements.first(where: { $0.id == target.placementID }) else { return }
+        if accepted, !holds(target.sourceRange) || before?.sourceRange == span { span = target.sourceRange }
+
+        let timeline = Self.timelineFrames(showing: span, in: placed)
+        let slide = timeline.lowerBound - note.timelineStartFrame
+        session.notes[idx].placementID = target.placementID
+        session.notes[idx].expectedTakeID = target.takeID
+        session.notes[idx].sourceStartFrame = span.lowerBound
+        session.notes[idx].sourceEndFrameExclusive = span.upperBound
+        session.notes[idx].timelineStartFrame = timeline.lowerBound
+        session.notes[idx].timelineEndFrameExclusive = timeline.upperBound
+        session.notes[idx].baselineRevision = current.revision
+        session.notes[idx].alternatives = note.alternatives.map { $0.slid(byTimelineFrames: slide) }
+    }
+
+    /// The timeline frames over which a resolved placement shows `span` of its source frames, read through
+    /// the take's measured frame times so a take at another cadence lands on the right edit frames.
+    static func timelineFrames(showing span: Range<Int>, in placed: SceneCut.Placement) -> Range<Int> {
+        let whole = EditorialReviewRevision.timelineRange(of: placed)
+        let frames = placed.inFrame ..< placed.outFrameExclusive
+        guard span != frames else { return whole }
+        let times = placed.frameTimes
+        func offset(_ frame: Int) -> Int {
+            guard frames.lowerBound >= 0, frames.upperBound < times.count else { return frame - frames.lowerBound }
+            let first = times[frames.lowerBound].seconds, length = times[frames.upperBound].seconds - first
+            guard length > 0 else { return frame - frames.lowerBound }
+            return Int(((times[frame].seconds - first) / length * Double(whole.count)).rounded())
+        }
+        let start = min(whole.upperBound - 1, whole.lowerBound + max(0, offset(span.lowerBound)))
+        return start ..< max(start + 1, min(whole.upperBound, whole.lowerBound + offset(span.upperBound)))
     }
 }
