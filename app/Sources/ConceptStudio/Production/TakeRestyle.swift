@@ -33,8 +33,9 @@ struct RestyleSource: Codable, Equatable {
     }
 }
 
+@MainActor
 extension ProductionProject {
-    @MainActor func restyleDraft(
+    func restyleDraft(
         from take: TakeRecord, in scene: PrevisScene, style: String, adapterFolder: (UUID) throws -> URL
     ) throws -> TakeDraft {
         let look = style.trimmingCharacters(in: .whitespacesAndNewlines)
