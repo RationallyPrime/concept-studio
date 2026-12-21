@@ -137,6 +137,8 @@ Pick a person, outfit and location in Cast & World. Use the same still-image Ref
 
 Mark the hand and time span, replace a line of dialogue, refine the latent, upscale to 4K and interpolate to 48 or 60 fps. Quote each choice. The directing assistant should be able to request the very same operations. Bring the result home without asking the director to manage a rental.
 
+[Standalone H3 graphs](pod/render/graphs/README.md) open the repair (masked interval renoise with a pinned keyframe) and Viggle Remake swap, edit and long-take continuation as separate ComfyUI graphs, ready to be folded into the cockpit later. They pass ComfyUI's own prompt validation on a CPU with stand-in model files and a [test](pod/render/tests/test_standalone_graphs.py) keeps the two file kinds in step. Not rendered, so no picture from them has been judged yet; enhance and the RefPack functions are still cockpit-only.
+
 **Screening test** · Run the same repair on a pod and a serverless worker. Compare the repaired hand and the untouched performance. For dialogue, check the picture and sound outside the line. Verify sync, cut boundaries, dimensions and frame rate on export. The original take is one move away. This gives *I Liked Take Four* something concrete to direct.
 
 ### 07 · We Have Got to Stop Meeting Like This
