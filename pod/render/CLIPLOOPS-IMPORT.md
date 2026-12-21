@@ -51,7 +51,7 @@ the changes beyond formatting, including the source difference above.
 | `telemetry.py` | Ruff formatting and import sorting. The existing Logfire integration uses the pod owner's environment. |
 | `vllm_server.py` | Removes a personal credit from a tuning comment and uses `contextlib.suppress` for the existing process-cleanup exceptions. |
 | `writer.py` | Replaces private cast/set examples, including the example the model sees when a RefPack is selected. Removes personal credits and obsolete key-file instructions. Uses Pillow's named Lanczos resampling enum, checks that the Hub returned file metadata, and types the mixed fallback state. |
-| Cockpit controls | ConceptStudio submits the fixed graph directly. The standalone browser extension and HTTP routes have been removed. |
+| Cockpit controls | ConceptStudio submits the fixed graph directly. The browser extension (`web/mmh3_cockpit.js`, copied unchanged from prime-studios main) and the `/mmh3/run`, `/mmh3/llm_models` and `/mmh3/speed_presets` routes were removed at import and restored on 2026-12-21 by owner decision (ADR-0006 follow-up), so a kit pod can open the cockpit graph in ComfyUI. The app never loads them. |
 | `skills/h3-prompt-writing/SKILL.md.draft-20261110` | Excluded. The writer reads the active prompt materials only. |
 | `ty.toml` | Added to describe the image-only imports for CPU type checking. |
 

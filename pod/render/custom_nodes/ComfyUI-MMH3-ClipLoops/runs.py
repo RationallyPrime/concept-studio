@@ -257,3 +257,47 @@ def latest_suffix(manifest, indices):
             if newest is None or key > newest[0]:
                 newest = (key, suffix)
     return newest[1] if newest else None
+
+
+def run_status(run):
+    """What the frontend shows about a run: saved shots, their prompts and enhancement suffixes."""
+    directory = run_path(run)
+    if not directory.is_dir():
+        return {"run": run, "exists": False, "clips": {}, "last_clip": 0, "suffixes": []}
+    manifest = read_manifest(directory)
+    clips: dict[int, dict] = {}
+    suffixes: list[str] = []
+    for index in saved_indices(manifest):
+        record = manifest["clips"][str(index)]
+        entry = {
+            "prompt": record.get("prompt", ""),
+            "text": record.get("text"),
+            "seed": record.get("seed"),
+            "seed_offset": record.get("seed_offset", 0),
+            "seconds": record.get("seconds", 0),
+            "frames": record.get("frames"),
+            "latent": bool(record.get("latent")),
+            "enhancements": list(record.get("enhancements", {})),
+        }
+        # Each beat of a take shows as its own shot, so the prompt boxes round-trip.
+        for beat in record.get("take", {}).get("beats", []):
+            clips[beat["index"]] = {
+                **entry,
+                "prompt": beat["prompt"],
+                "text": beat["text"],
+                "seed_offset": beat["seed_offset"],
+                "seconds": beat["seconds"],
+                "take": index,
+            }
+        if "take" not in record:
+            clips[index] = entry
+        suffixes += [s for s in record.get("enhancements", {}) if s not in suffixes]
+    return {
+        "run": run,
+        "exists": True,
+        "clips": clips,
+        "last_clip": max(clips, default=0),
+        "suffixes": suffixes,
+        "latest_suffix": latest_suffix(manifest, saved_indices(manifest)) if clips else None,
+        "prompt_set": manifest.get("prompt_set"),
+    }

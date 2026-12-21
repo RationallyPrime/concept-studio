@@ -293,6 +293,8 @@ now live here. [Serverless H3 operations](../app/docs/SERVERLESS-RENDER.md) use 
 project assets and take records. The [app status](../app/docs/APP-STATUS.md#training-and-filmmaking-on-main)
 covers the training, production and mixed-model checks.
 
+**Follow-up, 2026-12-21.** Asked how the owner's kit pods should take the cockpit code from this repository, given that the P4.5 import left out the cockpit's browser extension and `/mmh3` routes, the owner chose "Swap both, restore web UI in CS": the kit installs H3Forge and ClipLoops from here and the extension and routes return to the pack. *(Owner decision, 2026-12-21.)* This supersedes only the import's removal of the extension and routes. "One home" stands.
+
 ## ADR-0007 — Sharing the app: licences, the spending guard and telemetry
 
 **Status: Accepted. Decision date: 2026-12-08.**
