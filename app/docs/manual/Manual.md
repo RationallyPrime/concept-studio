@@ -473,10 +473,16 @@ A **pod** is a rented cloud computer. Use it for a series of takes or a tool tha
 
 *In this simulation, the running rental is estimated at $2.14. This month shows $0.18 for Take 1 of Arrival.*
 
+### Check your production costs
+
+With your production open, go to **Compute**. Under **Jobs**, choose **Production costs…**. Find *Arrival* in the report. If you rendered three takes and used one twice in the cut, the report still counts three renders. Look for **Chosen** beside the take you used.
+
+The total adds up the estimates Studio has recorded. **Unknown** means Studio has no price for that job. Check your provider’s bill for the full charge, including startup, idle time and storage.
+
 ### Before stopping a rental
 
 1. Check **Compute** for running work and pending downloads. For a render, open the take on your Mac and confirm the movie plays. Save any work you produced outside Studio separately.
-2. New render rentals use temporary disk space. Stopping erases anything left only on that machine. For older rentals or training jobs, read the storage description on the actual rental. Retained storage may continue to cost money after a stop.
+2. Read the storage description on the rental. New render rentals use temporary disk space. Stopping erases anything left only on that machine. If you trained an adapter, [check the saved checkpoint](#bring-the-result-home) first. Retained storage can still cost money after a stop.
 3. Choose **Stop pod…** in the rental controls and confirm. Check that the provider shows the machine as stopped. In **Compute**, **Stop pod now** and **Stop everything** also cancel waiting work. Review the full list before confirming.
 
 **Production costs…** tracks spending by shot, including failed attempts. The rental limit applies to the current machine. Check the provider’s bill for the final amount, including startup and idle time.
@@ -500,6 +506,12 @@ To check the wardrobe before a long H3 shot, choose **Make a 5s screen test draf
 ### Keep a source for refinement
 
 In the serverless H3 review, select **Keep the latent for later refinement** to download the working data with the movie. Preserve both files together. In **Takes**, select the completed original, then **Review H3 latent refinement**. Check the new size and the rate before submitting this separate job.
+
+### Time a longer LTX shot
+
+In **Setup**, choose **LTX-2.5** under **Render model**. For a slow walk to the railing, try 20 seconds in **Duration**. Give Nora a reason to pause halfway through. Watch for the pause and listen for the moment her footsteps stop.
+
+At 24 frames per second, Studio adjusts LTX timing in steps of eight frames, or a third of a second. A 20-second setting gives you 481 frames, including the opening frame. The longest LTX shot spans 41⅓ seconds (993 frames). For a longer scene, plan a cut where the action pauses.
 
 ### Enlarge a selected LTX draft
 
@@ -608,7 +620,9 @@ In **Review**, check each caption, edit the wording and click **Save caption**. 
 
 ### Bring the result home
 
-Choose **Save trained model to this Mac** or publish to your intended Hub repository. Check the saved files before stopping. Saving a copy lets you start on a different machine next time.
+On a training rental with temporary storage, Studio saves checkpoints to your Mac or publishes them to your chosen Hub repository as training progresses. Keep Studio open and the original project available. Check the name of the latest saved checkpoint before stopping the rental.
+
+For the finished adapter, choose **Save trained model to this Mac** or publish to your intended Hub repository. Check the saved files before stopping. Saving a copy lets you start on a different machine next time.
 
 Find the result in **Adapter library**. In **Cast & World**, link an adapter trained for the shot’s model. Check the checkpoint, trigger and strength. For a blind comparison, use matching scenes with the adapter switched off and on. Score the pictures before revealing which is which.
 
@@ -653,7 +667,7 @@ Choose **Freeze blind exam plan** and **Review & quote Ref2VA pair**. Check the 
 
 ### Enable Render for a shot
 
-Open the shot’s issues and check the model, words, timing and pictures. For LTX, clear a lone last frame or add the first one. Turn off **Draft** for a standard serverless clip. If you changed the camera after writing, review the new staging and the prompt separately.
+Open the shot’s issues and check the model, words, timing and pictures. For LTX, [check the duration](#time-a-longer-ltx-shot). If you have a last picture, add a first picture and turn off **Draft**. For a draft, use text alone or a first picture. If you changed the camera after writing, review the new staging and the prompt separately.
 
 ### Recover a job after a lost connection
 
@@ -906,6 +920,20 @@ mkdir -p "$P/Exports"
 
 Inspection lists the saved shots, takes and placements. Frame counting begins at zero and the out frame is excluded. The export uses the saved cut without starting a render job.
 
+### Check render costs
+
+In the same Terminal window, use the project folder you set above.
+
+```
+"$APP" production spend "$P"
+```
+
+The report reads saved job receipts without starting a render. Each entry in `lines` represents one attempt, repair or finish. Use `estimatedCost` for that job and `knownEstimate` for the sum of recorded estimates in US dollars. A job still waiting in **Compute** appears once it has a receipt.
+
+In the supplied *City Lights* project, the known total is $0.18. Some takes have no recorded price, so the report leaves out `perChosenTake`. With a complete set of prices and at least one chosen take, this figure divides the cost of all attempts by the number of chosen takes.
+
+For a dedicated rental, look in `production inspect` for the approved hourly rate (`approvedHourlyRate`), job limit (`appliedJobCap`) and maximum authorised spend (`authorizedCeiling`) saved with the attempt.
+
 ### Choose a take or trim from Terminal
 
 Two more commands change the saved cut without opening Studio. Take the scene, shot, take and placement identifiers and the revision from the inspection. Neither command starts a render job.
@@ -913,6 +941,12 @@ Two more commands change the saved cut without opening Studio. Take the scene, s
 ```
 "$APP" production choose "$P" --scene "SCENE_ID" \
   --shot "SHOT_ID" --take "TAKE_ID" --revision "REVISION"
+"$APP" production inspect "$P"
+```
+
+Choosing a take changes the cut. Use the revision from the new inspection for the trim. This example keeps frames 12 through 47 of one placement.
+
+```
 "$APP" production trim "$P" --scene "SCENE_ID" \
   --placement "PLACEMENT_ID" --in-frame 12 \
   --out-frame-exclusive 48 --revision "REVISION"
