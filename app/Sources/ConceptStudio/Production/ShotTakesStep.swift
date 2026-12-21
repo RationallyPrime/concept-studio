@@ -20,6 +20,8 @@ struct ShotTakesStep: View {
     let review: (UUID) -> Void
     let repair: (UUID) -> Void
     let stop: (TakeRecord) -> Void
+    @State private var styling: TakeRecord?
+    @State private var newLook = ""
     @State private var showOriginal = false
 
     private var index: Int? {
@@ -45,7 +47,21 @@ struct ShotTakesStep: View {
                     Text(label(for: take)).foregroundStyle(.secondary)
                 }
                 preview(take)
-                HStack(spacing: 8) { actions(take) }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { actions(take) }.fixedSize()
+                    VStack(alignment: .leading) { actions(take) }
+                }
+                .alert("Restyle the chosen take", isPresented: Binding(
+                    get: { styling != nil }, set: { if !$0 { styling = nil } }
+                ), presenting: styling) { source in
+                    TextField("Describe the new look", text: $newLook)
+                    Button("Create draft") { session.restyle(source, in: scene.id, style: newLook) }
+                        .disabled(newLook.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("A new shot will follow the outlines of this take. Your edit stays intact. "
+                        + "Review the cast and style references before you render.")
+                }
             } else {
                 Text("Render queues a take for this shot.").foregroundStyle(.secondary)
             }
@@ -217,6 +233,9 @@ struct ShotTakesStep: View {
             Button("Retry repair…") { review(take.id) }.disabled(readOnly)
         }
         if take.canReuseSettings {
+            if chosen == take.id.uuidString, take.completedMovie != nil, take.request.renderModel != .ltx25 {
+                Button("Restyle…") { newLook = ""; styling = take }.disabled(choosing || readOnly)
+            }
             Button("Use these settings") { session.useSettings(of: take, in: scene.id) }.disabled(readOnly)
                 .help("Open a new shot set up like this take. Nothing is rendered until you ask.")
         }

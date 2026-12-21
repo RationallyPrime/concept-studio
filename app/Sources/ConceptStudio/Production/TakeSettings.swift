@@ -190,6 +190,20 @@ extension StudioSession {
         } catch { errorMessage = Self.describe(error) }
     }
 
+    func restyle(_ take: TakeRecord, in sceneID: SceneID, style: String) {
+        guard let production, let store = sceneShots, let scene = store.currentScene,
+              scene.id == sceneID, let last = scene.shots.last else { return }
+        do {
+            guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
+            let draft = try production.restyleDraft(
+                from: take, in: scene, style: style, adapterFolder: adapterLibrary.resolve
+            )
+            try openDraft(draft, after: last.id, in: sceneID, project: production, store: store)
+            message = "Restyle draft ready. Check the prompt and references for the new look before rendering."
+            if !draft.missing.isEmpty { errorMessage = draft.missing.joined(separator: "\n") }
+        } catch { errorMessage = Self.describe(error) }
+    }
+
     /// Append the test so a later shot's "previous shot" still points at the original.
     func makeScreenTest(for shotID: ShotID, plan: ShotPlan, frame: ShotFrameChoice? = nil) {
         guard let production, let store = sceneShots, let scene = store.currentScene,
@@ -219,6 +233,8 @@ extension StudioSession {
             draft.plan.runNumberOffset = nil
             draft.plan.frameHistory = nil
             draft.plan.timedGuide = nil
+            // The restyle guide is the whole original movie, so it cannot guide a 5-second test.
+            draft.plan.restyle = nil
             draft.plan.h3BeatStarts = nil
             draft.plan.controls["27.frozen_steps"] = nil
             draft.plan.branches.remove(.controlVideo)
