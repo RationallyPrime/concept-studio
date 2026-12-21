@@ -274,6 +274,7 @@ def run_status(run):
             "text": record.get("text"),
             "seed": record.get("seed"),
             "seed_offset": record.get("seed_offset", 0),
+            "negative": record.get("negative", ""),
             "seconds": record.get("seconds", 0),
             "frames": record.get("frames"),
             "latent": bool(record.get("latent")),
@@ -286,6 +287,7 @@ def run_status(run):
                 "prompt": beat["prompt"],
                 "text": beat["text"],
                 "seed_offset": beat["seed_offset"],
+                "negative": beat.get("negative", ""),
                 "seconds": beat["seconds"],
                 "take": index,
             }

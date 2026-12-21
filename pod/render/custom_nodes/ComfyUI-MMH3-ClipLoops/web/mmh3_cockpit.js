@@ -151,7 +151,7 @@ const PROMPT_SET_KEYS = ["style", "soundscape", "music", "reference_sections", "
 
 function parsePromptFile(text) {
   const result = { style: "", soundscape: "", music: "", reference_sections: "", negative: "", shots: [] };
-  const header = /^===\s*(style|soundscape|music|reference_sections|negative(?:\s+\d+)?|(?:shot|clip)\s+(\d+)([^=]*?))\s*===\s*$/gim;
+  const header = /^===\s*(style|soundscape|music|reference_sections|negative(?:\s+\d+)?|encoded\s+shot\s+\d+|(?:shot|clip)\s+(\d+)([^=]*?))\s*===\s*$/gim;
   const negatives = {};
   const marks = [...text.matchAll(header)];
   if (!marks.length) {
@@ -162,6 +162,8 @@ function parsePromptFile(text) {
   marks.forEach((mark, i) => {
     const body = text.slice(mark.index + mark[0].length, marks[i + 1]?.index ?? text.length).trim();
     const kind = mark[1].toLowerCase();
+    // Encoded shots are the writer's output for reference shots, not prompts to edit.
+    if (/^encoded\s+shot/.test(kind)) return;
     // "negative 3" is shot 3's own negative; a bare "negative" is the shared one.
     const own = kind.match(/^negative\s+(\d+)$/);
     if (own) { negatives[Number(own[1]) - 1] = body; return; }
@@ -395,7 +397,9 @@ function setupShotPrompts(node) {
       if (!data?.exists) return alert("The run folder has no saved takes.");
       const shots = [];
       for (const [index, shot] of Object.entries(data.clips)) {
-        shots[Number(index) - 1] = { text: shot.text ?? shot.prompt, seed_offset: shot.seed_offset, seconds: shot.seconds };
+        // A saved negative is the one the shot ran with: its own, or the shared one. Only a different one is the shot's own.
+        const own = shot.negative && shot.negative !== (data.prompt_set?.negative ?? "") ? { negative: shot.negative } : {};
+        shots[Number(index) - 1] = { text: shot.text ?? shot.prompt, seed_offset: shot.seed_offset, seconds: shot.seconds, ...own };
       }
       fill({ ...(data.prompt_set ?? {}), shots: Array.from(shots, (c) => c ?? { text: "" }) });
     };
