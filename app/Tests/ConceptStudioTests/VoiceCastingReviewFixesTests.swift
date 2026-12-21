@@ -224,7 +224,8 @@ struct VoiceCastingReviewFixesTests {
         var src = try ProductionProject.create(at: srcRoot, name: "ShortlistOnly")
         let role = src.newAsset(name: "Narrator", role: .character)
         try src.storeAsset(role)
-        try src.toggleVoiceShortlist(VoiceCatalogEntry(provider: .gemini, voiceID: "Orus"), for: role.id)
+        let localVoice = VoiceCatalogEntry(provider: .local, voiceID: "Studio Actor: Take 1")
+        try src.toggleVoiceShortlist(localVoice, for: role.id)
         try src.toggleVoiceShortlist(VoiceCatalogEntry(provider: .openAI, voiceID: "cedar"), for: role.id)
         let bundleURL = try VoiceCastingTransfer.exportRoleBundle(
             asset: #require(src.assets.first),
@@ -244,8 +245,9 @@ struct VoiceCastingReviewFixesTests {
         )
         #expect(records.isEmpty)
         let restored = try #require(ProductionProject.open(at: destRoot).assets.first?.voiceCasting)
-        #expect(restored.shortlistedVoices == ["Gemini:Orus", "OpenAI:cedar"])
+        #expect(restored.shortlistedVoices == ["Local:Studio Actor: Take 1", "OpenAI:cedar"])
         #expect(restored.chosenVoice == nil)
+        #expect(restored.availableVoices().contains(localVoice))
     }
 
     @Test func preparedImportMergesIntoLiveProjectWithoutOverwritingConcurrentEdits() async throws {

@@ -74,6 +74,14 @@ public struct VoiceCatalogEntry: Identifiable, Codable, Hashable, Sendable {
     public static func key(provider: VoiceCastingProvider, voiceID: String) -> String {
         "\(provider.rawValue):\(voiceID)"
     }
+
+    public static func parse(key: String) -> Self? {
+        guard let colon = key.firstIndex(of: ":") else { return nil }
+        let providerRaw = String(key[..<colon])
+        let voiceID = String(key[key.index(after: colon)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !voiceID.isEmpty else { return nil }
+        return Self(provider: VoiceCastingProvider.parse(providerRaw), voiceID: voiceID)
+    }
 }
 
 public enum VoiceCatalog {

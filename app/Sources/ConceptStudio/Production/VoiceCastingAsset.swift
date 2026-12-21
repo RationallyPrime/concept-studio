@@ -114,6 +114,11 @@ struct CharacterVoiceCasting: Codable, Equatable, Sendable {
             let entry = VoiceCatalogEntry(provider: chosen.provider, voiceID: chosen.voiceID)
             if seen.insert(entry.id).inserted { entries.insert(entry, at: 0) }
         }
+        for key in shortlistedVoices {
+            if let entry = VoiceCatalogEntry.parse(key: key), seen.insert(entry.id).inserted {
+                entries.insert(entry, at: 0)
+            }
+        }
         for record in recordings {
             let entry = VoiceCatalogEntry(provider: record.provider, voiceID: record.voiceID)
             if seen.insert(entry.id).inserted { entries.insert(entry, at: 0) }
