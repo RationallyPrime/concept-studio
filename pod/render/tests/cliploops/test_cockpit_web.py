@@ -79,3 +79,33 @@ def test_run_status_of_a_missing_run_is_empty(tmp_path, monkeypatch):
         "last_clip": 0,
         "suffixes": [],
     }
+
+
+def test_run_status_carries_each_shots_saved_negative(tmp_path, monkeypatch):
+    runs = load_runs()
+    manifest = {
+        "clips": {
+            "1": {"prompt": "p1", "text": "a", "negative": "own one"},
+            "2": {
+                "prompt": "take",
+                "take": {
+                    "beats": [
+                        {
+                            "index": 2,
+                            "prompt": "p2",
+                            "text": "b",
+                            "seed_offset": 0,
+                            "seconds": 5,
+                            "negative": "own two",
+                        }
+                    ]
+                },
+            },
+        },
+        "prompt_set": {"negative": "shared"},
+    }
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(runs, "run_path", lambda run: tmp_path)
+    clips = runs.run_status("r")["clips"]
+    assert clips[1]["negative"] == "own one"
+    assert clips[2]["negative"] == "own two"
