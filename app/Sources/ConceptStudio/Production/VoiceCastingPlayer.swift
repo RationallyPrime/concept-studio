@@ -38,10 +38,101 @@ enum VoiceLoudnessMatcher {
     }
 }
 
+@MainActor
+protocol VoicePlaybackBackend: AnyObject {
+    func load(url: URL) throws -> (duration: Double, sampleRate: Double, length: AVAudioFramePosition)
+    func setGainDB(_ gainDB: Double)
+    func schedule(from frame: AVAudioFramePosition, onComplete: @escaping @MainActor () -> Void)
+    func startAndPlay() throws
+    func pause()
+    func stopNode()
+    func stopAll()
+    func playedFramesSinceSchedule() -> AVAudioFramePosition?
+}
+
+@MainActor
+final class AVAudioEngineVoicePlaybackBackend: VoicePlaybackBackend {
+    private var engine: AVAudioEngine?
+    private var playerNode: AVAudioPlayerNode?
+    private var eqNode: AVAudioUnitEQ?
+    private var audioFile: AVAudioFile?
+
+    func load(url: URL) throws -> (duration: Double, sampleRate: Double, length: AVAudioFramePosition) {
+        stopAll()
+        let file = try AVAudioFile(forReading: url)
+        let sampleRate = file.processingFormat.sampleRate
+        guard sampleRate > 0, file.length > 0 else {
+            throw StudioError.message("This audio recording contains no playable samples.")
+        }
+        let engine = AVAudioEngine()
+        let node = AVAudioPlayerNode()
+        let eq = AVAudioUnitEQ(numberOfBands: 0)
+        engine.attach(node)
+        engine.attach(eq)
+        engine.connect(node, to: eq, format: file.processingFormat)
+        engine.connect(eq, to: engine.mainMixerNode, format: file.processingFormat)
+        self.engine = engine
+        playerNode = node
+        eqNode = eq
+        audioFile = file
+        return (Double(file.length) / sampleRate, sampleRate, file.length)
+    }
+
+    func setGainDB(_ gainDB: Double) {
+        eqNode?.globalGain = Float(gainDB)
+    }
+
+    func schedule(from frame: AVAudioFramePosition, onComplete: @escaping @MainActor () -> Void) {
+        guard let file = audioFile, let node = playerNode else { return }
+        let remaining = max(0, file.length - frame)
+        guard remaining > 0 else { return }
+        node.scheduleSegment(
+            file,
+            startingFrame: frame,
+            frameCount: AVAudioFrameCount(remaining),
+            at: nil,
+            completionCallbackType: .dataPlayedBack
+        ) { _ in
+            Task { @MainActor in onComplete() }
+        }
+    }
+
+    func startAndPlay() throws {
+        guard let engine, let node = playerNode else { return }
+        if !engine.isRunning { try engine.start() }
+        node.play()
+    }
+
+    func pause() {
+        playerNode?.pause()
+    }
+
+    func stopNode() {
+        playerNode?.stop()
+    }
+
+    func stopAll() {
+        playerNode?.stop()
+        engine?.stop()
+        engine = nil
+        playerNode = nil
+        eqNode = nil
+        audioFile = nil
+    }
+
+    func playedFramesSinceSchedule() -> AVAudioFramePosition? {
+        guard let node = playerNode,
+              let nodeTime = node.lastRenderTime,
+              let playerTime = node.playerTime(forNodeTime: nodeTime) else { return nil }
+        return playerTime.sampleTime
+    }
+}
+
 /// Loudness-matched audio player for auditioning and comparing voice recordings.
 @MainActor @Observable
 final class VoiceCastingPlayer {
     private(set) var isPlaying = false
+    private(set) var hasFinished = false
     private(set) var activeRecordingID: UUID?
     private(set) var currentTime = 0.0
     private(set) var duration = 0.0
@@ -54,50 +145,38 @@ final class VoiceCastingPlayer {
 
     @ObservationIgnored var onPlaybackFinished: (@MainActor (UUID) -> Void)?
 
-    @ObservationIgnored private var engine: AVAudioEngine?
-    @ObservationIgnored private var playerNode: AVAudioPlayerNode?
-    @ObservationIgnored private var eqNode: AVAudioUnitEQ?
-    @ObservationIgnored private var audioFile: AVAudioFile?
+    @ObservationIgnored private let backend: any VoicePlaybackBackend
     @ObservationIgnored private var activeFormat: VoiceAudioMetadata?
+    @ObservationIgnored private var sampleRate = 0.0
+    @ObservationIgnored private var totalFrames: AVAudioFramePosition = 0
     @ObservationIgnored private var segmentStartFrame: AVAudioFramePosition = 0
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var meterTask: Task<Void, Never>?
 
+    init(backend: (any VoicePlaybackBackend)? = nil) {
+        self.backend = backend ?? AVAudioEngineVoicePlaybackBackend()
+    }
+
     var isPaused: Bool {
-        !isPlaying && activeRecordingID != nil && audioFile != nil
+        !isPlaying && !hasFinished && activeRecordingID != nil && totalFrames > 0
     }
 
     func play(url: URL, recordingID: UUID, audioFormat: VoiceAudioMetadata) {
         stop()
         errorMessage = nil
         do {
-            let file = try AVAudioFile(forReading: url)
-            let sampleRate = file.processingFormat.sampleRate
-            guard sampleRate > 0, file.length > 0 else {
-                throw StudioError.message("This audio recording contains no playable samples.")
-            }
-            let engine = AVAudioEngine()
-            let node = AVAudioPlayerNode()
-            let eq = AVAudioUnitEQ(numberOfBands: 0)
-            engine.attach(node)
-            engine.attach(eq)
-            engine.connect(node, to: eq, format: file.processingFormat)
-            engine.connect(eq, to: engine.mainMixerNode, format: file.processingFormat)
-
-            self.engine = engine
-            playerNode = node
-            eqNode = eq
-            audioFile = file
+            let loaded = try backend.load(url: url)
             activeFormat = audioFormat
             activeRecordingID = recordingID
-            duration = Double(file.length) / sampleRate
+            duration = loaded.duration
+            sampleRate = loaded.sampleRate
+            totalFrames = loaded.length
             currentTime = 0
             segmentStartFrame = 0
+            hasFinished = false
             applyGain()
-
-            try engine.start()
             scheduleFrom(frame: 0, recordingID: recordingID)
-            node.play()
+            try backend.startAndPlay()
             isPlaying = true
             startProgressLoop()
         } catch {
@@ -107,16 +186,30 @@ final class VoiceCastingPlayer {
     }
 
     func togglePlayPause(url: URL, recordingID: UUID, audioFormat: VoiceAudioMetadata) {
-        if activeRecordingID == recordingID, let node = playerNode, audioFile != nil {
+        if activeRecordingID == recordingID, totalFrames > 0 {
             if isPlaying {
-                node.pause()
+                backend.pause()
                 isPlaying = false
                 meterTask?.cancel()
                 meterTask = nil
+            } else if hasFinished {
+                do {
+                    generation &+= 1
+                    backend.stopNode()
+                    segmentStartFrame = 0
+                    currentTime = 0
+                    hasFinished = false
+                    applyGain()
+                    scheduleFrom(frame: 0, recordingID: recordingID)
+                    try backend.startAndPlay()
+                    isPlaying = true
+                    startProgressLoop()
+                } catch {
+                    errorMessage = StudioSession.describe(error)
+                }
             } else {
                 do {
-                    if engine?.isRunning == false { try engine?.start() }
-                    node.play()
+                    try backend.startAndPlay()
                     isPlaying = true
                     startProgressLoop()
                 } catch {
@@ -129,21 +222,19 @@ final class VoiceCastingPlayer {
     }
 
     func seek(to seconds: Double) {
-        guard let file = audioFile, let node = playerNode, let recordingID = activeRecordingID else { return }
-        let sampleRate = file.processingFormat.sampleRate
-        guard sampleRate > 0, file.length > 0 else { return }
+        guard let recordingID = activeRecordingID, sampleRate > 0, totalFrames > 0 else { return }
         let clamped = min(max(0, seconds), duration)
-        let targetFrame = min(file.length - 1, AVAudioFramePosition((clamped * sampleRate).rounded()))
+        let targetFrame = min(totalFrames - 1, AVAudioFramePosition((clamped * sampleRate).rounded()))
         let wasPlaying = isPlaying
         generation &+= 1
-        node.stop()
+        backend.stopNode()
         segmentStartFrame = targetFrame
         currentTime = clamped
+        hasFinished = false
         scheduleFrom(frame: targetFrame, recordingID: recordingID)
         if wasPlaying {
             do {
-                if engine?.isRunning == false { try engine?.start() }
-                node.play()
+                try backend.startAndPlay()
                 isPlaying = true
                 startProgressLoop()
             } catch {
@@ -156,15 +247,13 @@ final class VoiceCastingPlayer {
         generation &+= 1
         meterTask?.cancel()
         meterTask = nil
-        playerNode?.stop()
-        engine?.stop()
-        engine = nil
-        playerNode = nil
-        eqNode = nil
-        audioFile = nil
+        backend.stopAll()
         activeFormat = nil
         activeRecordingID = nil
+        sampleRate = 0
+        totalFrames = 0
         isPlaying = false
+        hasFinished = false
         currentTime = 0
         duration = 0
         appliedGainDB = 0
@@ -178,30 +267,20 @@ final class VoiceCastingPlayer {
         }
         let gain = matchedLevelEnabled ? VoiceLoudnessMatcher.gainDB(for: format) : 0
         appliedGainDB = gain
-        eqNode?.globalGain = Float(gain)
+        backend.setGainDB(gain)
     }
 
     private func scheduleFrom(frame: AVAudioFramePosition, recordingID: UUID) {
-        guard let file = audioFile, let node = playerNode else { return }
-        let remaining = max(0, file.length - frame)
-        guard remaining > 0 else { return }
         let currentGeneration = generation
-        node.scheduleSegment(
-            file,
-            startingFrame: frame,
-            frameCount: AVAudioFrameCount(remaining),
-            at: nil,
-            completionCallbackType: .dataPlayedBack
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.handleSegmentCompletion(generation: currentGeneration, recordingID: recordingID)
-            }
+        backend.schedule(from: frame) { [weak self] in
+            self?.handleSegmentCompletion(generation: currentGeneration, recordingID: recordingID)
         }
     }
 
     private func handleSegmentCompletion(generation finishedGeneration: Int, recordingID: UUID) {
         guard finishedGeneration == generation, activeRecordingID == recordingID else { return }
         isPlaying = false
+        hasFinished = true
         currentTime = duration
         meterTask?.cancel()
         meterTask = nil
@@ -220,13 +299,8 @@ final class VoiceCastingPlayer {
     }
 
     private func updateCurrentTime() {
-        guard let node = playerNode,
-              let file = audioFile,
-              let nodeTime = node.lastRenderTime,
-              let playerTime = node.playerTime(forNodeTime: nodeTime) else { return }
-        let sampleRate = file.processingFormat.sampleRate
-        guard sampleRate > 0 else { return }
-        let playedFrames = segmentStartFrame + playerTime.sampleTime
+        guard sampleRate > 0, let sampleTime = backend.playedFramesSinceSchedule() else { return }
+        let playedFrames = segmentStartFrame + sampleTime
         currentTime = min(duration, max(0, Double(playedFrames) / sampleRate))
     }
 }

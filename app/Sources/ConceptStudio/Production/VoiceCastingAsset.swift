@@ -125,6 +125,7 @@ struct CharacterVoiceCasting: Codable, Equatable, Sendable {
 enum VoiceAudioInspector {
     /// Reads format and BS.1770 loudness metadata from any local audio file readable by AVFoundation.
     static func inspect(url: URL) async throws -> VoiceAudioMetadata {
+        try Task.checkCancellation()
         let ext = url.pathExtension.isEmpty ? "wav" : url.pathExtension.lowercased()
         let file = try AVAudioFile(forReading: url)
         let asbd = file.fileFormat.streamDescription.pointee
@@ -135,14 +136,28 @@ enum VoiceAudioInspector {
 
         var lufs: Double?
         var peakDB: Double?
-        if let measured = try? await SceneLoudness.measure(url: url, target: .minus16) {
+        do {
+            let measured = try await SceneLoudness.measure(url: url, target: .minus16)
             lufs = measured.beforeLUFS
             peakDB = measured.beforePeakDB
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // Fall through to RMS measurement for clips that AVAssetReader cannot meter.
         }
-        if lufs == nil || peakDB == nil, let fallback = try? measureRMSFallback(url: url) {
-            lufs = lufs ?? fallback.lufs
-            peakDB = peakDB ?? fallback.peakDB
+        try Task.checkCancellation()
+        if lufs == nil || peakDB == nil {
+            do {
+                let fallback = try measureRMSFallback(url: url)
+                lufs = lufs ?? fallback.lufs
+                peakDB = peakDB ?? fallback.peakDB
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Keep format metadata even if RMS fallback cannot decode the stream.
+            }
         }
+        try Task.checkCancellation()
         return VoiceAudioMetadata(
             codecName: codec,
             fileExtension: ext,
@@ -156,6 +171,7 @@ enum VoiceAudioInspector {
 
     /// Fallback for short (<400 ms) audio clips where BS.1770 gated blocks are empty.
     private static func measureRMSFallback(url: URL) throws -> (lufs: Double?, peakDB: Double?) {
+        try Task.checkCancellation()
         let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
         let format = file.processingFormat
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else { return (nil, nil) }
@@ -163,6 +179,7 @@ enum VoiceAudioInspector {
         var sampleCount = 0
         var peak: Float = 0
         while file.framePosition < file.length {
+            try Task.checkCancellation()
             buffer.frameLength = 0
             try file.read(into: buffer)
             let frames = Int(buffer.frameLength)

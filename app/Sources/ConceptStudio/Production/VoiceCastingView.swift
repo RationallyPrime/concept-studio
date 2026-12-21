@@ -22,6 +22,7 @@ struct VoiceCastingView: View {
     @State private var languageText = "en"
     @State private var availableProviders: Set<VoiceCastingProvider> = []
     @State private var auditionTask: Task<Void, Never>?
+    @State private var importTask: Task<Void, Never>?
     @State private var statusMessage = ""
     @State private var errorText = ""
     @State private var addingCharacter = false
@@ -171,6 +172,7 @@ struct VoiceCastingView: View {
         }
         .onDisappear {
             auditionTask?.cancel()
+            importTask?.cancel()
             player.stop()
         }
         .onChange(of: selectedRole?.id) { _, _ in
@@ -201,7 +203,7 @@ struct VoiceCastingView: View {
             Spacer()
             if let role = selectedRole {
                 Button("Import…", systemImage: "square.and.arrow.down") { importLocalFiles(for: role) }
-                    .disabled(readOnly || auditionTask != nil)
+                    .disabled(readOnly || auditionTask != nil || importTask != nil)
                 Menu("Export…", systemImage: "square.and.arrow.up") {
                     if let activeRecording {
                         Button("Export selected recording & JSON…") { exportRecording(activeRecording, role: role) }
@@ -435,6 +437,8 @@ private extension VoiceCastingView {
             transport: transport,
             realtimeTransport: realtimeTransport
         )
+        let expectedProjectID = currentProject.id
+        let roleID = role.id
         errorText = ""
         statusMessage = ""
         auditionTask = Task {
@@ -443,10 +447,13 @@ private extension VoiceCastingView {
                 let result = try await client.audition(request)
                 try Task.checkCancellation()
                 let measured = try await measureAudioData(result.audioData, ext: result.audioFormat.fileExtension)
-                guard var updated = session.production, updated.id == currentProject.id else { return }
-                let saved = try updated.saveVoiceAudition(result, measuredFormat: measured, for: role.id)
+                try Task.checkCancellation()
+                guard var updated = session.production,
+                      updated.id == expectedProjectID,
+                      updated.assets.contains(where: { $0.id == roleID }) else { return }
+                let saved = try updated.saveVoiceAudition(result, measuredFormat: measured, for: roleID)
                 session.production = updated
-                selectedRecordingID = saved.id
+                if selectedRole?.id == roleID { selectedRecordingID = saved.id }
                 statusMessage = "Recorded \(saved.provider.displayName) · \(saved.voiceID) "
                     + "(\(saved.effectiveModelLabel))."
             } catch is CancellationError {
@@ -473,6 +480,7 @@ private extension VoiceCastingView {
     }
 
     func importLocalFiles(for role: ProductionAsset) {
+        guard importTask == nil, !readOnly else { return }
         let urls = ProjectAccess.chooseVoiceImports()
         guard !urls.isEmpty else { return }
         let defaults = VoiceCastingTransfer.ImportDefaults(
@@ -485,51 +493,58 @@ private extension VoiceCastingView {
             direction: directionText.trimmingCharacters(in: .whitespacesAndNewlines),
             language: languageText.trimmingCharacters(in: .whitespacesAndNewlines)
         )
+        let expectedProjectID = currentProject.id
+        let roleID = role.id
+        let roleName = role.name
         errorText = ""
         statusMessage = ""
-        Task {
+        importTask = Task {
+            defer { importTask = nil }
             do {
-                guard var updated = session.production, updated.id == currentProject.id else { return }
+                let prepared = try await VoiceCastingTransfer.prepareFiles(
+                    urls,
+                    roleName: roleName,
+                    defaults: defaults
+                )
+                try Task.checkCancellation()
+                guard var live = session.production,
+                      live.id == expectedProjectID,
+                      live.assets.contains(where: { $0.id == roleID }) else { return }
                 var imported: [VoiceAuditionRecord] = []
-                let jsonURLs = urls.filter { $0.pathExtension.lowercased() == "json" }
-                let audioURLs = urls.filter { $0.pathExtension.lowercased() != "json" }
-                for audio in audioURLs {
-                    let matchingJSON = jsonURLs.first {
-                        $0.deletingPathExtension().lastPathComponent == audio.deletingPathExtension().lastPathComponent
+                var restoredChoice: VoiceChoice?
+                for batch in prepared {
+                    let applied = try VoiceCastingTransfer.apply(batch, to: &live, assetID: roleID)
+                    imported += applied.recordings
+                    if let choice = applied.chosenVoice { restoredChoice = choice }
+                }
+                session.production = live
+                if selectedRole?.id == roleID {
+                    if let last = imported.last {
+                        selectedVoice = VoiceCatalogEntry(provider: last.provider, voiceID: last.voiceID)
+                        selectedRecordingID = last.id
+                    } else if let choice = restoredChoice {
+                        selectedVoice = VoiceCatalogEntry(provider: choice.provider, voiceID: choice.voiceID)
+                        selectedRecordingID = nil
                     }
-                    let record = try await VoiceCastingTransfer.importLocalAudio(
-                        audioURL: audio,
-                        metadataURL: matchingJSON,
-                        defaults: defaults,
-                        into: &updated,
-                        assetID: role.id
-                    )
-                    imported.append(record)
                 }
-                for json in jsonURLs {
-                    let alreadyPaired = audioURLs.contains {
-                        $0.deletingPathExtension().lastPathComponent == json.deletingPathExtension().lastPathComponent
-                    }
-                    if alreadyPaired { continue }
-                    imported += try await VoiceCastingTransfer.importJSON(
-                        jsonURL: json,
-                        defaults: defaults,
-                        into: &updated,
-                        assetID: role.id
-                    )
-                }
-                session.production = updated
-                if let last = imported.last {
-                    selectedVoice = VoiceCatalogEntry(provider: last.provider, voiceID: last.voiceID)
-                    selectedRecordingID = last.id
-                }
-                statusMessage = imported.count == 1
-                    ? "Imported 1 voice recording for \(role.name)."
-                    : "Imported \(imported.count) voice recordings for \(role.name)."
+                statusMessage = importStatusMessage(
+                    recordingCount: imported.count,
+                    restoredChoice: restoredChoice,
+                    roleName: roleName
+                )
+            } catch is CancellationError {
+                statusMessage = "Import cancelled."
             } catch {
                 errorText = StudioSession.describe(error)
             }
         }
+    }
+
+    func importStatusMessage(recordingCount: Int, restoredChoice: VoiceChoice?, roleName: String) -> String {
+        if recordingCount == 1 { return "Imported 1 voice recording for \(roleName)." }
+        if recordingCount > 1 { return "Imported \(recordingCount) voice recordings for \(roleName)." }
+        if let choice = restoredChoice { return "Imported chosen voice \(choice.label) for \(roleName)." }
+        return "Imported casting settings for \(roleName)."
     }
 
     func exportRecording(_ record: VoiceAuditionRecord, role: ProductionAsset) {

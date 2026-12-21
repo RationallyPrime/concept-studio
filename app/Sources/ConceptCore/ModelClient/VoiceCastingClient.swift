@@ -201,7 +201,7 @@ public struct VoiceCastingClient: Sendable {
     }
 
     private static func openAIResponseCreatePayload(_ request: VoiceAuditionRequest) -> [String: Any] {
-        let baseInstruction = "Perform ONLY the exact words supplied by the user. "
+        let baseInstruction = "Perform ONLY the exact words supplied by the user in language \(request.language). "
             + "Do not add any introduction or reply."
         let instructions = request.direction.isEmpty
             ? baseInstruction : "\(baseInstruction) \(request.direction)"
@@ -312,7 +312,9 @@ public struct VoiceCastingClient: Sendable {
             "model": VoiceCastingProvider.geminiModel,
             "input": [["type": "user_input", "content": [textPart]]],
             "response_format": ["type": "audio"],
-            "generation_config": ["speech_config": [["voice": request.voiceID]]],
+            "generation_config": [
+                "speech_config": [["voice": request.voiceID, "language": request.language]],
+            ],
             "store": false,
         ]
     }

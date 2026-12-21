@@ -1,110 +1,6 @@
 import ConceptCore
 import Foundation
 
-struct ExportedVoiceAudio: Codable, Equatable, Sendable {
-    let codecName: String
-    let fileExtension: String?
-    let sampleRate: Int
-    let channels: Int
-    let duration: Double
-    let integratedLUFS: Double?
-    let peakDBFS: Double?
-
-    enum CodingKeys: String, CodingKey {
-        case codecName = "codec_name"
-        case fileExtension = "file_extension"
-        case sampleRate = "sample_rate"
-        case channels
-        case duration
-        case integratedLUFS = "integrated_lufs"
-        case peakDBFS = "peak_dbfs"
-    }
-}
-
-struct ExportedVoiceRecording: Codable, Equatable, Sendable {
-    let model: String
-    let reportedModel: String?
-    let apiVersion: String
-    let endpoint: String?
-    let requestID: String?
-    let provider: String
-    let voice: String
-    let voiceID: String
-    let role: String
-    let character: String
-    let lines: [String]
-    let direction: String
-    let language: String
-    let recordedUTC: String
-    let sha256: String
-    let audio: ExportedVoiceAudio
-    let state: String
-    let production: String
-    let audioFile: String
-    let modelTranscript: String?
-    let usage: [String: Int]?
-
-    enum CodingKeys: String, CodingKey {
-        case model
-        case reportedModel = "reported_model"
-        case apiVersion = "api_version"
-        case endpoint
-        case requestID = "request_id"
-        case provider
-        case voice
-        case voiceID = "voice_id"
-        case role
-        case character
-        case lines
-        case direction
-        case language
-        case recordedUTC = "recorded_utc"
-        case sha256
-        case audio
-        case state
-        case production
-        case audioFile = "master"
-        case modelTranscript = "model_transcript"
-        case usage
-    }
-}
-
-struct ExportedVoiceChoice: Codable, Equatable, Sendable {
-    let provider: String
-    let voiceID: String
-    let chosenUTC: String
-    let notes: String
-
-    enum CodingKeys: String, CodingKey {
-        case provider
-        case voiceID = "voice_id"
-        case chosenUTC = "chosen_utc"
-        case notes
-    }
-}
-
-struct ExportedVoiceRoleBundle: Codable, Equatable, Sendable {
-    let production: String
-    let character: String
-    let role: String
-    let recordedAt: String
-    let chosenVoice: ExportedVoiceChoice?
-    let approvedRecordingID: String?
-    let shortlistedVoices: [String]
-    let cast: [ExportedVoiceRecording]
-
-    enum CodingKeys: String, CodingKey {
-        case production
-        case character
-        case role
-        case recordedAt = "recorded_at"
-        case chosenVoice = "chosen_voice"
-        case approvedRecordingID = "approved_recording_id"
-        case shortlistedVoices = "shortlisted_voices"
-        case cast
-    }
-}
-
 /// Portable JSON sidecar & bundle import/export for voice casting recordings and metadata.
 enum VoiceCastingTransfer {
     struct ImportDefaults: Sendable {
@@ -199,7 +95,154 @@ enum VoiceCastingTransfer {
         return bundleURL
     }
 
-    // MARK: - Import
+    // MARK: - Prepare (async, no project mutation) & Apply (synchronous against live project)
+
+    static func prepareLocalAudio(
+        audioURL: URL,
+        metadataURL: URL? = nil,
+        defaults: ImportDefaults = ImportDefaults()
+    ) async throws -> PreparedVoiceImport {
+        try Task.checkCancellation()
+        let accessed = audioURL.startAccessingSecurityScopedResource()
+        defer { if accessed { audioURL.stopAccessingSecurityScopedResource() } }
+        let values = try audioURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else {
+            throw StudioError.message("Choose an audio file to import.")
+        }
+        let resolvedMetaURL = metadataURL ?? siblingJSON(for: audioURL)
+        let metadata = try resolvedMetaURL.flatMap(parseSidecarMetadata)
+        let prepared = try await prepareAudio(audioURL: audioURL, metadata: metadata, defaults: defaults)
+        return PreparedVoiceImport(recordings: [prepared])
+    }
+
+    static func prepareJSON(
+        jsonURL: URL,
+        roleName: String,
+        defaults: ImportDefaults = ImportDefaults()
+    ) async throws -> PreparedVoiceImport {
+        try Task.checkCancellation()
+        let accessed = jsonURL.startAccessingSecurityScopedResource()
+        defer { if accessed { jsonURL.stopAccessingSecurityScopedResource() } }
+        let data = try Data(contentsOf: jsonURL)
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw StudioError.message("The selected JSON file is not a valid voice casting record.")
+        }
+        let folder = jsonURL.deletingLastPathComponent()
+        if let castArray = root["cast"] as? [[String: Any]] {
+            return try await prepareBundle(
+                castArray,
+                bundleRoot: root,
+                folder: folder,
+                roleName: roleName,
+                defaults: defaults
+            )
+        }
+        let meta = ParsedMetadata(dictionary: root)
+        let audioURL = try resolveAudioFile(
+            for: meta,
+            fallbackStem: jsonURL.deletingPathExtension().lastPathComponent,
+            in: folder
+        )
+        let prepared = try await prepareAudio(audioURL: audioURL, metadata: meta, defaults: defaults)
+        return PreparedVoiceImport(recordings: [prepared])
+    }
+
+    static func prepareFiles(
+        _ urls: [URL],
+        roleName: String,
+        defaults: ImportDefaults = ImportDefaults()
+    ) async throws -> [PreparedVoiceImport] {
+        let jsonURLs = urls.filter { $0.pathExtension.lowercased() == "json" }
+        let audioURLs = urls.filter { $0.pathExtension.lowercased() != "json" }
+        var batches: [PreparedVoiceImport] = []
+        for audio in audioURLs {
+            try Task.checkCancellation()
+            let matchingJSON = jsonURLs.first {
+                $0.deletingPathExtension().lastPathComponent == audio.deletingPathExtension().lastPathComponent
+            }
+            try await batches.append(prepareLocalAudio(
+                audioURL: audio,
+                metadataURL: matchingJSON,
+                defaults: defaults
+            ))
+        }
+        for json in jsonURLs {
+            try Task.checkCancellation()
+            let alreadyPaired = audioURLs.contains {
+                $0.deletingPathExtension().lastPathComponent == json.deletingPathExtension().lastPathComponent
+            }
+            if alreadyPaired { continue }
+            try await batches.append(prepareJSON(jsonURL: json, roleName: roleName, defaults: defaults))
+        }
+        return batches
+    }
+
+    @discardableResult
+    static func apply(
+        _ prepared: PreparedVoiceImport,
+        to project: inout ProductionProject,
+        assetID: UUID
+    ) throws -> AppliedVoiceImport {
+        try project.requireWritable()
+        var savedRecords: [VoiceAuditionRecord] = []
+        var approvedID: UUID?
+        var fallbackCastID: UUID?
+
+        for item in prepared.recordings {
+            var record = try project.saveVoiceAudition(
+                item.result,
+                measuredFormat: item.measuredFormat,
+                for: assetID
+            )
+            record.originalFilename = item.originalFilename
+            _ = try project.updateVoiceCasting(for: assetID) { casting in
+                if let index = casting.recordings.firstIndex(where: { $0.id == record.id }) {
+                    casting.recordings[index].originalFilename = item.originalFilename
+                }
+            }
+            savedRecords.append(record)
+            if item.state?.lowercased() == "shortlisted" {
+                let entry = VoiceCatalogEntry(provider: record.provider, voiceID: record.voiceID)
+                if project.assets.first(where: { $0.id == assetID })?.voiceCasting?
+                    .isShortlisted(provider: record.provider, voiceID: record.voiceID) != true {
+                    try project.toggleVoiceShortlist(entry, for: assetID)
+                }
+            }
+            if let expectedApproved = prepared.approvedExportedID,
+               let exportedID = item.exportedRecordingID,
+               expectedApproved.caseInsensitiveCompare(exportedID) == .orderedSame {
+                approvedID = record.id
+            }
+            if fallbackCastID == nil, item.state?.lowercased() == "cast" {
+                fallbackCastID = record.id
+            }
+        }
+
+        let resolvedApprovedID = approvedID ?? (prepared.restoresApprovedFromCastState ? fallbackCastID : nil)
+        let shouldUpdateDecisions = !prepared.shortlistedVoices.isEmpty
+            || prepared.chosenVoice != nil
+            || resolvedApprovedID != nil
+        if shouldUpdateDecisions {
+            _ = try project.updateVoiceCasting(for: assetID) { casting in
+                for key in prepared.shortlistedVoices where !casting.shortlistedVoices.contains(key) {
+                    casting.shortlistedVoices.append(key)
+                }
+                if let chosen = prepared.chosenVoice {
+                    casting.chosenVoice = chosen
+                }
+                if let resolvedApprovedID {
+                    casting.approvedRecordingID = resolvedApprovedID
+                }
+            }
+        }
+        return AppliedVoiceImport(
+            recordings: savedRecords,
+            chosenVoice: prepared.chosenVoice,
+            approvedRecordingID: resolvedApprovedID
+        )
+    }
+
+    // MARK: - Convenience wrappers
 
     @discardableResult
     static func importLocalAudio(
@@ -210,21 +253,13 @@ enum VoiceCastingTransfer {
         assetID: UUID
     ) async throws -> VoiceAuditionRecord {
         try project.requireWritable()
-        let accessed = audioURL.startAccessingSecurityScopedResource()
-        defer { if accessed { audioURL.stopAccessingSecurityScopedResource() } }
-        let values = try audioURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true else {
-            throw StudioError.message("Choose an audio file to import.")
+        let prepared = try await prepareLocalAudio(audioURL: audioURL, metadataURL: metadataURL, defaults: defaults)
+        try Task.checkCancellation()
+        let applied = try apply(prepared, to: &project, assetID: assetID)
+        guard let first = applied.recordings.first else {
+            throw StudioError.message("No voice recording was imported.")
         }
-        let resolvedMetaURL = metadataURL ?? siblingJSON(for: audioURL)
-        let metadata = try resolvedMetaURL.flatMap(parseSidecarMetadata)
-        return try await storeImportedAudio(
-            audioURL: audioURL,
-            metadata: metadata,
-            defaults: defaults,
-            into: &project,
-            assetID: assetID
-        )
+        return first
     }
 
     @discardableResult
@@ -235,42 +270,18 @@ enum VoiceCastingTransfer {
         assetID: UUID
     ) async throws -> [VoiceAuditionRecord] {
         try project.requireWritable()
-        let accessed = jsonURL.startAccessingSecurityScopedResource()
-        defer { if accessed { jsonURL.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: jsonURL)
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw StudioError.message("The selected JSON file is not a valid voice casting record.")
+        guard let asset = project.assets.first(where: { $0.id == assetID }) else {
+            throw StudioError.message("Choose a character in Cast & World.")
         }
-        let folder = jsonURL.deletingLastPathComponent()
-        if let castArray = root["cast"] as? [[String: Any]] {
-            return try await importBundleEntries(
-                castArray,
-                bundleRoot: root,
-                folder: folder,
-                defaults: defaults,
-                into: &project,
-                assetID: assetID
-            )
-        }
-        let meta = ParsedMetadata(dictionary: root)
-        let audioURL = try resolveAudioFile(
-            for: meta,
-            fallbackStem: jsonURL.deletingPathExtension().lastPathComponent,
-            in: folder
-        )
-        let record = try await storeImportedAudio(
-            audioURL: audioURL,
-            metadata: meta,
-            defaults: defaults,
-            into: &project,
-            assetID: assetID
-        )
-        return [record]
+        let prepared = try await prepareJSON(jsonURL: jsonURL, roleName: asset.name, defaults: defaults)
+        try Task.checkCancellation()
+        return try apply(prepared, to: &project, assetID: assetID).recordings
     }
 }
 
 private extension VoiceCastingTransfer {
     struct ParsedMetadata {
+        let recordingID: String?
         let provider: VoiceCastingProvider?
         let voiceID: String?
         let role: String?
@@ -291,6 +302,7 @@ private extension VoiceCastingTransfer {
         let state: String?
 
         init(dictionary: [String: Any]) {
+            recordingID = dictionary["recording_id"] as? String
             provider = (dictionary["provider"] as? String).map(VoiceCastingProvider.parse)
             voiceID = (dictionary["voice_id"] as? String) ?? (dictionary["voice"] as? String)
             role = dictionary["role"] as? String
@@ -318,63 +330,69 @@ private extension VoiceCastingTransfer {
         }
     }
 
-    private static func importBundleEntries(
+    static func prepareBundle(
         _ entries: [[String: Any]],
         bundleRoot: [String: Any],
         folder: URL,
-        defaults: ImportDefaults,
-        into project: inout ProductionProject,
-        assetID: UUID
-    ) async throws -> [VoiceAuditionRecord] {
-        guard let asset = project.assets.first(where: { $0.id == assetID }) else {
-            throw StudioError.message("Choose a character in Cast & World.")
-        }
+        roleName: String,
+        defaults: ImportDefaults
+    ) async throws -> PreparedVoiceImport {
         let parsed = entries.map(ParsedMetadata.init(dictionary:))
         let roleMatches = parsed.filter { entry in
             [entry.character, entry.role].compactMap(\.self).contains {
-                $0.caseInsensitiveCompare(asset.name) == .orderedSame
+                $0.caseInsensitiveCompare(roleName) == .orderedSame
             }
         }
         let selected = roleMatches.isEmpty ? parsed : roleMatches
-        guard !selected.isEmpty else {
-            throw StudioError.message("No voice recordings were found in this casting file.")
+        let chosenVoice = parseChosenVoice(bundleRoot["chosen_voice"])
+        let shortlisted = (bundleRoot["shortlisted_voices"] as? [String]) ?? []
+        let approvedExportedID = (bundleRoot["approved_recording_id"] as? String)?.nilIfEmpty
+
+        guard !selected.isEmpty || chosenVoice != nil || !shortlisted.isEmpty else {
+            throw StudioError.message("No voice recordings or casting decisions were found in this file.")
         }
-        var imported: [VoiceAuditionRecord] = []
+
+        var preparedRecordings: [PreparedVoiceRecording] = []
         for entry in selected {
+            try Task.checkCancellation()
             let audioURL = try resolveAudioFile(for: entry, fallbackStem: nil, in: folder)
-            let record = try await storeImportedAudio(
+            try await preparedRecordings.append(prepareAudio(
                 audioURL: audioURL,
                 metadata: entry,
-                defaults: defaults,
-                into: &project,
-                assetID: assetID
-            )
-            imported.append(record)
-            if entry.state?.lowercased() == "shortlisted" {
-                let catalogEntry = VoiceCatalogEntry(provider: record.provider, voiceID: record.voiceID)
-                if project.assets.first(where: { $0.id == assetID })?.voiceCasting?
-                    .isShortlisted(provider: record.provider, voiceID: record.voiceID) != true {
-                    try project.toggleVoiceShortlist(catalogEntry, for: assetID)
-                }
-            }
+                defaults: defaults
+            ))
         }
-        if let shortlisted = bundleRoot["shortlisted_voices"] as? [String] {
-            _ = try project.updateVoiceCasting(for: assetID) { casting in
-                for key in shortlisted where !casting.shortlistedVoices.contains(key) {
-                    casting.shortlistedVoices.append(key)
-                }
-            }
-        }
-        return imported
+        return PreparedVoiceImport(
+            recordings: preparedRecordings,
+            chosenVoice: chosenVoice,
+            approvedExportedID: approvedExportedID,
+            shortlistedVoices: shortlisted,
+            restoresApprovedFromCastState: true
+        )
     }
 
-    private static func storeImportedAudio(
+    static func parseChosenVoice(_ raw: Any?) -> VoiceChoice? {
+        guard let dict = raw as? [String: Any],
+              let providerRaw = dict["provider"] as? String,
+              let voiceID = ((dict["voice_id"] as? String) ?? (dict["voice"] as? String))?.nilIfEmpty else {
+            return nil
+        }
+        let chosenAt = (dict["chosen_utc"] as? String).flatMap(parseISO) ?? Date()
+        let notes = (dict["notes"] as? String) ?? ""
+        return VoiceChoice(
+            provider: VoiceCastingProvider.parse(providerRaw),
+            voiceID: voiceID,
+            chosenAt: chosenAt,
+            notes: notes
+        )
+    }
+
+    static func prepareAudio(
         audioURL: URL,
         metadata: ParsedMetadata?,
-        defaults: ImportDefaults,
-        into project: inout ProductionProject,
-        assetID: UUID
-    ) async throws -> VoiceAuditionRecord {
+        defaults: ImportDefaults
+    ) async throws -> PreparedVoiceRecording {
+        try Task.checkCancellation()
         let data = try Data(contentsOf: audioURL)
         guard !data.isEmpty else { throw StudioError.message("The selected audio file is empty.") }
         let digest = try RunArtifacts.sha256(of: audioURL)
@@ -385,6 +403,7 @@ private extension VoiceCastingTransfer {
             )
         }
         let format = try await VoiceAudioInspector.inspect(url: audioURL)
+        try Task.checkCancellation()
         let provider = metadata?.provider ?? defaults.provider
         let fallbackVoice = defaults.voiceID.trimmingCharacters(in: .whitespacesAndNewlines)
         let voiceID = metadata?.voiceID?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -421,17 +440,16 @@ private extension VoiceCastingTransfer {
             recordedAt: metadata?.recordedAt ?? Date(),
             audioFormat: format
         )
-        var record = try project.saveVoiceAudition(result, measuredFormat: format, for: assetID)
-        record.originalFilename = audioURL.lastPathComponent
-        _ = try project.updateVoiceCasting(for: assetID) { casting in
-            if let index = casting.recordings.firstIndex(where: { $0.id == record.id }) {
-                casting.recordings[index].originalFilename = audioURL.lastPathComponent
-            }
-        }
-        return record
+        return PreparedVoiceRecording(
+            result: result,
+            measuredFormat: format,
+            originalFilename: audioURL.lastPathComponent,
+            exportedRecordingID: metadata?.recordingID,
+            state: metadata?.state
+        )
     }
 
-    private static func resolveAudioFile(
+    static func resolveAudioFile(
         for metadata: ParsedMetadata,
         fallbackStem: String?,
         in folder: URL
@@ -452,12 +470,12 @@ private extension VoiceCastingTransfer {
         throw StudioError.message("Could not find the audio recording beside the selected metadata file.")
     }
 
-    private static func siblingJSON(for audioURL: URL) -> URL? {
+    static func siblingJSON(for audioURL: URL) -> URL? {
         let candidate = audioURL.deletingPathExtension().appendingPathExtension("json")
         return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
     }
 
-    private static func parseSidecarMetadata(at url: URL) throws -> ParsedMetadata? {
+    static func parseSidecarMetadata(at url: URL) throws -> ParsedMetadata? {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
@@ -465,7 +483,7 @@ private extension VoiceCastingTransfer {
         return ParsedMetadata(dictionary: dict)
     }
 
-    private static func makeExportedRecording(
+    static func makeExportedRecording(
         _ record: VoiceAuditionRecord,
         asset: ProductionAsset,
         productionName: String,
@@ -480,6 +498,7 @@ private extension VoiceCastingTransfer {
             "audition"
         }
         return ExportedVoiceRecording(
+            recordingID: record.id.uuidString,
             model: record.requestedModel,
             reportedModel: record.returnedModel,
             apiVersion: record.apiVersion,
@@ -512,14 +531,14 @@ private extension VoiceCastingTransfer {
         )
     }
 
-    private static func writePrettyJSON(_ value: some Encodable, to url: URL) throws {
+    static func writePrettyJSON(_ value: some Encodable, to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(value)
         try AtomicFile.write(data, to: url)
     }
 
-    private static func uniqueStem(base: String, extensions: [String], in folder: URL) -> String {
+    static func uniqueStem(base: String, extensions: [String], in folder: URL) -> String {
         let clean = base.isEmpty ? "voice-recording" : base
         func collides(_ candidate: String) -> Bool {
             extensions.contains { ext in
@@ -534,7 +553,7 @@ private extension VoiceCastingTransfer {
         return "\(clean) (\(index))"
     }
 
-    private static func sanitizeFilename(_ name: String) -> String {
+    static func sanitizeFilename(_ name: String) -> String {
         let forbidden = CharacterSet(charactersIn: "/:\\?%*|\"<>")
         return name
             .components(separatedBy: forbidden)
@@ -542,13 +561,13 @@ private extension VoiceCastingTransfer {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func isoString(_ date: Date) -> String {
+    static func isoString(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.string(from: date)
     }
 
-    private static func parseISO(_ text: String) -> Date? {
+    static func parseISO(_ text: String) -> Date? {
         let withFractional = ISO8601DateFormatter()
         withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let parsed = withFractional.date(from: text) { return parsed }

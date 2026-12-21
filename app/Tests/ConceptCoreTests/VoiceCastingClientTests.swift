@@ -97,7 +97,7 @@ struct VoiceCastingClientTests {
             voiceID: "cedar",
             lines: ["Stay close.", "Do not look back."],
             direction: "Quiet urgency, steady breath.",
-            language: "en"
+            language: "is"
         )
         let result = try await client.audition(request)
 
@@ -109,7 +109,9 @@ struct VoiceCastingClientTests {
         #expect(sentJSON["type"] as? String == "response.create")
         let responseObj = try #require(sentJSON["response"] as? [String: Any])
         #expect(responseObj["output_modalities"] as? [String] == ["audio"])
-        #expect((responseObj["instructions"] as? String)?.contains("Quiet urgency, steady breath.") == true)
+        let instructions = try #require(responseObj["instructions"] as? String)
+        #expect(instructions.contains("in language is"))
+        #expect(instructions.contains("Quiet urgency, steady breath."))
 
         #expect(result.request.provider == .openAI)
         #expect(result.request.voiceID == "cedar")
@@ -174,6 +176,10 @@ struct VoiceCastingClientTests {
             let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
             #expect(json["model"] as? String == "gemini-3.8-flash-tts")
             #expect(json["store"] as? Bool == false)
+            let genConfig = try #require(json["generation_config"] as? [String: Any])
+            let speechConfig = try #require(genConfig["speech_config"] as? [[String: Any]])
+            #expect(speechConfig.first?["voice"] as? String == "Zephyr")
+            #expect(speechConfig.first?["language"] as? String == "is")
             let reply: [String: Any] = [
                 "id": "inter_456",
                 "model": "gemini-3.8-flash-tts",
@@ -193,7 +199,7 @@ struct VoiceCastingClientTests {
             voiceID: "Zephyr",
             lines: ["Check the horizon."],
             direction: "Calm and measured.",
-            language: "en"
+            language: "is"
         ))
         #expect(result.audioData == wav)
         #expect(result.provenance.requestedModel == "gemini-3.8-flash-tts")
