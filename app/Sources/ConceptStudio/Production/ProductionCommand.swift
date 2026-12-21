@@ -9,6 +9,7 @@ import ShotsMedia
     ConceptStudio production choose PROJECT --scene ID --shot ID --take ID [--accept-moved-trims]
     ConceptStudio production trim PROJECT --scene ID --placement ID --in-frame N --out-frame-exclusive M
     ConceptStudio production export PROJECT --scene ID --out FOLDER [--codec prores|h264]
+    ConceptStudio production spend PROJECT
 
     Inspect prints JSON with scene and shot IDs, takes, saved cost estimates and the cut in playback order.
     A repeated placement does not repeat the cost. An absent estimate means unmeasured.
@@ -20,6 +21,8 @@ import ShotsMedia
     Choose and trim print the scene after the change. Add --dry-run to see that result without saving it.
     Export writes one movie to an existing folder using the saved loudness target. Default is ProRes.
     For the installed app, open the project in Studio once, then close it. Export inside the project folder.
+    Spend prints the estimates saved with each attempt, as Render costs shows them in Studio. One job is one
+    line however often its take is placed. Attempts still waiting in Studio's Compute queue are not listed.
     No command renders a take or spends anything.
     """
 
@@ -56,6 +59,9 @@ import ShotsMedia
         case "inspect":
             guard rest.isEmpty else { throw StudioError.message(usage) }
             return try await ProductionInspection.json(ProductionInspection.project(project))
+        case "spend":
+            guard rest.isEmpty else { throw StudioError.message(usage) }
+            return try ProductionInspection.json(ProductionInspection.spend(project))
         case "choose":
             return try await choose(Options(
                 rest, values: ["--scene", "--shot", "--take", "--revision"],

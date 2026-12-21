@@ -600,6 +600,26 @@ Each scene also has a `revision` that names its saved cut. Pass it back as
 `--revision` to `choose`, `trim` or `export`. The command then stops if the cut
 has changed since you inspected it, for example in Studio.
 
+### Render costs in Terminal
+
+```bash
+swift run --package-path app ConceptStudio production spend "$PROJECT"
+```
+
+This prints the Render costs report from Studio as JSON: one line per render
+attempt, repair or finish, with `estimatedCost`, `state` and whether it is the
+chosen take. `knownEstimate` is the sum of the amounts that are known.
+`perChosenTake` is absent while any amount is unknown. One job is one line,
+however often its take is placed and even if it was recorded twice. The amounts
+are estimates from execution time or observed rental spend. Startup, idle and
+storage costs are excluded; check the provider for confirmed charges. The report
+is read from the receipts in the project. An attempt that is still waiting in
+Studio's Compute queue and has no receipt yet is not listed.
+
+In `production inspect`, a take that ran on a dedicated rental also shows what
+was approved for it: `approvedHourlyRate`, `appliedJobCap` and
+`authorizedCeiling`. They are absent when none was recorded.
+
 ### Choose a take and trim a placement in Terminal
 
 These two commands change the saved cut. They use the same checks and the same
