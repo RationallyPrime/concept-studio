@@ -30,7 +30,7 @@ extension SceneEdit {
         let copy = Placement(
             placementID: UUID(), shotID: source.shotID,
             inFrame: source.inFrame, outFrameExclusive: source.outFrameExclusive, finishSettings: source.finishSettings,
-            bypassSceneFinish: source.bypassSceneFinish
+            bypassSceneFinish: source.bypassSceneFinish, crop: source.crop
         )
         placements.insert(copy, at: index + 1)
         return copy.placementID

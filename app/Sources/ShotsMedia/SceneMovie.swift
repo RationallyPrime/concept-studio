@@ -52,7 +52,7 @@ public enum SceneMovie {
                 )
             }
             let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: video)
-            try await layer.setTransform(fit(source, into: cut.size), at: placement.offset)
+            try await layer.setTransform(fit(source, into: cut.size, crop: placement.crop), at: placement.offset)
             instruction.layerInstructions = [layer]
             for (index, audio) in try await asset.loadTracks(withMediaType: .audio).enumerated() {
                 var sound: SceneSound.Source?
@@ -113,11 +113,26 @@ public enum SceneMovie {
         return track
     }
 
-    private static func fit(_ track: AVAssetTrack, into canvas: CGSize) async throws -> CGAffineTransform {
+    private static func fit(
+        _ track: AVAssetTrack,
+        into canvas: CGSize,
+        crop: SceneCrop? = nil
+    ) async throws -> CGAffineTransform {
         let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
         let oriented = CGRect(origin: .zero, size: size).applying(transform)
         guard oriented.width > 0, oriented.height > 0 else {
             throw ShotsMediaError("A placement has no readable frame dimensions.")
+        }
+        if let crop, crop.isValid, !crop.isIdentity {
+            let cropWidth = crop.width * oriented.width
+            let cropHeight = crop.height * oriented.height
+            let cropCenterX = oriented.minX + (crop.x + crop.width / 2) * oriented.width
+            let cropCenterY = oriented.minY + (crop.y + crop.height / 2) * oriented.height
+            let scale = max(canvas.width / cropWidth, canvas.height / cropHeight)
+            return transform
+                .concatenating(CGAffineTransform(translationX: -cropCenterX, y: -cropCenterY))
+                .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+                .concatenating(CGAffineTransform(translationX: canvas.width / 2, y: canvas.height / 2))
         }
         let scale = min(canvas.width / oriented.width, canvas.height / oriented.height)
         return transform

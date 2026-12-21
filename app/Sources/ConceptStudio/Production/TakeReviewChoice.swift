@@ -48,6 +48,20 @@ struct TakeChoice {
         affected = notes
     }
 
+    /// The frames of another delivered take that cover the same moments as `frames` of the chosen one: the
+    /// trim that choosing `other` would save for a placement trimmed to `frames`.
+    static func matching(_ frames: Range<Int>, of chosen: TakeMedia?, in other: TakeMedia) -> Range<Int> {
+        guard let timeline = TakeReviewTiming(media: other)?.timeline else {
+            let start = max(0, min(frames.lowerBound, other.frameCount - 1))
+            return start ..< max(start + 1, min(frames.upperBound, other.frameCount))
+        }
+        func moved(_ index: Int) -> Int {
+            frame(at: seconds(atFrame: index, in: chosen), in: timeline)
+        }
+        let start = min(moved(frames.lowerBound), timeline.times.count - 1)
+        return start ..< max(start + 1, moved(frames.upperBound))
+    }
+
     /// How far into its take a frame starts. The frame after the last one is the take's end.
     private static func seconds(atFrame frame: Int, in media: TakeMedia?) -> Double {
         guard let media, let first = media.presentationTimes.first else {

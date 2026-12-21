@@ -138,7 +138,8 @@ extension ProductionProject {
                 range: range,
                 frameCount: original.frameCount,
                 inFrame: original.inFrame,
-                outFrameExclusive: original.outFrameExclusive
+                outFrameExclusive: original.outFrameExclusive,
+                crop: original.crop
             )
             result.originalSize = original.originalSize
             result.frameTimes = original.frameTimes
@@ -235,7 +236,8 @@ private struct EditSource {
             issue: problem,
             frameCount: count,
             inFrame: first,
-            outFrameExclusive: end
+            outFrameExclusive: end,
+            crop: placement.crop
         )
         if valid, let timeline { item.frameTimes = timeline.times + [timeline.end] }
         return item

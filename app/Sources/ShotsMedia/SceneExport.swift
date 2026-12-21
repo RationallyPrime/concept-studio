@@ -66,6 +66,7 @@ public enum SceneExport {
             let stem = String(format: "%0*d", digits, index + 1) + " - " + fileName(placement.name)
             let file = stem + "." + codec.fileExtension
             // The whole source span at the source's own size and cadence, so clip times only shift by its start.
+            // It stays uncropped: one copy can serve placements framed differently, and the XML carries each crop.
             let whole = SceneCut.Placement(
                 id: placement.id,
                 name: placement.name,

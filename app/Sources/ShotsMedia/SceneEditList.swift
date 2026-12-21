@@ -73,6 +73,9 @@ enum SceneEditList {
                     ], parent: map)
                 }
             }
+            if let crop = p.crop, let framing = framing(crop, source: source.size, canvas: cut.size) {
+                element("adjust-transform", framing, parent: clip)
+            }
             if source.hasAudio, gainDB != 0 {
                 element("adjust-volume", ["amount": "\(gainDB)dB"], parent: clip)
             }
@@ -84,6 +87,29 @@ enum SceneEditList {
         dtd.name = "fcpxml"
         document.dtd = dtd
         return document
+    }
+
+    /// The placement's crop as the editor's own scale and position, the same framing `SceneMovie` renders:
+    /// the crop fills the sequence frame around its centre. The media copy stays whole, so the editor can
+    /// still reframe. Position is in percent of the sequence height, origin at the centre, y upwards; scale
+    /// multiplies the editor's default fit of the source into the sequence.
+    private static func framing(_ crop: SceneCrop, source: CGSize, canvas: CGSize) -> [String: String]? {
+        guard crop.isValid, !crop.isIdentity, source.width > 0, source.height > 0,
+              canvas.width > 0, canvas.height > 0 else { return nil }
+        let fit = min(canvas.width / source.width, canvas.height / source.height)
+        let fill = max(canvas.width / (crop.width * source.width), canvas.height / (crop.height * source.height))
+        let right = (crop.x + crop.width / 2 - 0.5) * source.width * fill
+        let down = (crop.y + crop.height / 2 - 0.5) * source.height * fill
+        let scale = number(fill / fit)
+        return [
+            "scale": "\(scale) \(scale)",
+            "position": "\(number(-right / canvas.height * 100)) \(number(down / canvas.height * 100))",
+        ]
+    }
+
+    private static func number(_ value: Double) -> String {
+        let rounded = (value * 1_000_000).rounded() / 1_000_000
+        return rounded == rounded.rounded() ? String(Int(rounded)) : String(rounded)
     }
 
     private static func addFormat(_ id: String, size: CGSize, cadence: CMTime, to resources: XMLElement) {

@@ -141,7 +141,31 @@ final class TakeReviewClock {
     private(set) var frameCount = 1
     private(set) var marked = 0 ..< 1
     private(set) var playing = false
+    private(set) var halfSpeed = false
+    private(set) var looping = false
     var mode = TakeReviewMode.sideBySide
+
+    var playbackRate: Float {
+        halfSpeed ? 0.5 : 1.0
+    }
+
+    var loopWindow: Range<Int> {
+        marked.count > 1 ? marked : 0 ..< frameCount
+    }
+
+    func toggleHalfSpeed() {
+        let wasPlaying = playing
+        halfSpeed.toggle()
+        if wasPlaying {
+            pause()
+            toggle()
+        }
+    }
+
+    func toggleLooping() {
+        looping.toggle()
+    }
+
     /// The blocking moment being checked. The readout counts frames from it.
     private(set) var cue: TakeCue?
     var selected: UUID?
@@ -271,43 +295,70 @@ final class TakeReviewClock {
         guard !playing else { scrub(to: frame); return }
         guard !reels.isEmpty else { return }
         pause()
-        if frame == frameCount - 1 { frame = 0 }
-        let revision = generation, startFrame = frame
+        if looping {
+            let window = loopWindow
+            if frame < window.lowerBound || frame >= window.upperBound - 1 {
+                frame = window.lowerBound
+            }
+        } else if frame == frameCount - 1 {
+            frame = 0
+        }
+        let revision = generation, startFrame = frame, rate = playbackRate
         playing = true
         movement = Task { [weak self] in
             guard let self, revision == generation else { return }
-            for reel in reels {
-                let ready = await reel.waitUntilReady()
-                guard revision == generation else { return }
-                guard ready else { pause(); return }
-                let time = reel.timing.sourceTime(at: startFrame) ?? reel.timing.timeline.times[0]
-                let completed = await reel.player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
-                guard revision == generation else { return }
-                guard completed else { pause(); return }
-            }
-            // A previously sought reel can fail while the other is loading.
-            guard !reels.contains(where: { !$0.ready }) else { pause(); return }
-            listen(to: audible)
-            // Delay by one shot frame so both scheduled starts reach the media server before the shared deadline.
-            let clock = CMClockGetHostTimeClock()
-            let anchor = CMClockGetTime(clock) + TakeReviewTiming.shotTime(1)
-            let shotTime = TakeReviewTiming.shotTime(startFrame)
-            for reel in reels {
-                if let source = reel.timing.sourceTime(at: startFrame) {
-                    reel.player.setRate(1, time: source, atHostTime: anchor)
-                } else if shotTime < reel.timing.shotStart {
-                    reel.player.setRate(
-                        1,
-                        time: reel.timing.timeline.times[0],
-                        atHostTime: anchor + reel.timing.shotStart - shotTime
-                    )
+            @MainActor func startSegment(from segmentStart: Int) async -> CMTime? {
+                for reel in reels {
+                    let ready = await reel.waitUntilReady()
+                    guard revision == generation else { return nil }
+                    guard ready else { pause(); return nil }
+                    let time = reel.timing.sourceTime(at: segmentStart) ?? reel.timing.timeline.times[0]
+                    let completed = await reel.player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+                    guard revision == generation else { return nil }
+                    guard completed else { pause(); return nil }
                 }
+                // A previously sought reel can fail while the other is loading.
+                guard !reels.contains(where: { !$0.ready }) else { pause(); return nil }
+                listen(to: audible)
+                // Delay by one shot frame so both scheduled starts reach the media server before the shared deadline.
+                let clock = CMClockGetHostTimeClock()
+                let anchor = CMClockGetTime(clock) + TakeReviewTiming.shotTime(1)
+                let shotTime = TakeReviewTiming.shotTime(segmentStart)
+                for reel in reels {
+                    if let source = reel.timing.sourceTime(at: segmentStart) {
+                        reel.player.setRate(rate, time: source, atHostTime: anchor)
+                    } else if shotTime < reel.timing.shotStart {
+                        let delaySeconds = (reel.timing.shotStart - shotTime).seconds / Double(rate)
+                        reel.player.setRate(
+                            rate,
+                            time: reel.timing.timeline.times[0],
+                            atHostTime: anchor + CMTime(seconds: delaySeconds, preferredTimescale: 600_000_000)
+                        )
+                    }
+                }
+                return anchor
             }
+
+            let clock = CMClockGetHostTimeClock()
+            var segmentStart = startFrame
+            guard var anchor = await startSegment(from: segmentStart) else { return }
             while revision == generation {
-                let elapsed = CMClockGetTime(clock) - anchor
-                let tick = elapsed.convertScale(Int32(FrameGrid.fps), method: .roundTowardNegativeInfinity)
-                let current = startFrame + max(0, Int(tick.value))
-                guard current < frameCount else { scrub(to: frameCount - 1); return }
+                let elapsedSeconds = (CMClockGetTime(clock) - anchor).seconds * Double(rate)
+                let elapsedFrames = max(0, Int(floor(elapsedSeconds * Double(FrameGrid.fps))))
+                let current = segmentStart + elapsedFrames
+                let endFrame = looping ? loopWindow.upperBound : frameCount
+                if current >= endFrame {
+                    if looping {
+                        segmentStart = loopWindow.lowerBound
+                        frame = segmentStart
+                        guard let nextAnchor = await startSegment(from: segmentStart) else { return }
+                        anchor = nextAnchor
+                        continue
+                    } else {
+                        scrub(to: frameCount - 1)
+                        return
+                    }
+                }
                 frame = current
                 try? await Task.sleep(for: .milliseconds(10))
             }

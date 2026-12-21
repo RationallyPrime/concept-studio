@@ -15,6 +15,7 @@ struct SceneEdit: Codable, Equatable {
         var outFrameExclusive: Int?
         var finishSettings: SceneFinish.Settings?
         var bypassSceneFinish: Bool?
+        var crop: SceneCrop?
 
         var finishOverride: FinishOverride {
             get {
