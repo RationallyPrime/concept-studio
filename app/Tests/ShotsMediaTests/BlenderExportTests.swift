@@ -19,6 +19,7 @@ struct BlenderExportTests {
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
         scene.entities[0].name = "Nóra \"N\" Björk"
         scene.entities[1].name = "2nd walker"
+        scene.entities[3].name = "#materials"
         var squad = scene.entities[0]
         squad.id = "squad"
         squad.name = "2nd walker"

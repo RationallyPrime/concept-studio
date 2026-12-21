@@ -70,8 +70,10 @@ def set_up(folder):
     caches = set(bpy.data.cache_files)
     bpy.ops.wm.usd_import(filepath=str(layer))
 
-    for item in [item for item in scene.objects if item.name.startswith("_materials")]:
-        bpy.data.objects.remove(item)
+    # The layer's material folder arrives as an empty. Every other empty carries a ConceptStudio property.
+    for item in list(scene.objects):
+        if item.type == "EMPTY" and "conceptstudio_id" not in item and "conceptstudio_shot" not in item:
+            bpy.data.objects.remove(item)
     objects = list(scene.objects)
     shot = json.loads(
         next(item["conceptstudio_shot"] for item in objects if "conceptstudio_shot" in item)

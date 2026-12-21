@@ -26,7 +26,8 @@ struct ShotUSD {
 
     private let details: Details
     private let frames: [SceneFrame]
-    private var names: Set<String> = []
+    /// Taken names in lowercase. The material folder is beside the entities.
+    private var names: Set<String> = ["_materials"]
     private var materials: [RGB: String] = [:]
     private var lines: [String] = []
 
