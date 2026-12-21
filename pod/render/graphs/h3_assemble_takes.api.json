@@ -1,0 +1,50 @@
+{
+  "15": {
+    "inputs": {
+      "run_name": "cockpit",
+      "run_number": 1,
+      "next_free": false,
+      "draft": false,
+      "seed_from_run": false,
+      "validate_only": false,
+      "notes": "",
+      "project": "",
+      "scene": "",
+      "shot": "",
+      "seed": 42,
+      "crf": 15
+    },
+    "class_type": "MMH3Run",
+    "_meta": {
+      "title": "Run to assemble"
+    }
+  },
+  "86": {
+    "inputs": {
+      "source": "auto",
+      "selection": "all",
+      "enhancement_suffix": "auto",
+      "filename_prefix": "scene",
+      "seamless": false,
+      "embed_metadata": false,
+      "codec": "h264",
+      "crf": 18,
+      "loudnorm": false,
+      "compare": false,
+      "delete_latents": false,
+      "slate_frames": 72,
+      "run": [
+        "15",
+        0
+      ],
+      "options": [
+        "15",
+        1
+      ]
+    },
+    "class_type": "MMH3AssembleScene",
+    "_meta": {
+      "title": "Assemble the takes into one scene"
+    }
+  }
+}

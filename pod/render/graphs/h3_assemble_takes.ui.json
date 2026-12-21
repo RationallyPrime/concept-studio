@@ -1,0 +1,232 @@
+{
+  "id": "752bb61a-34e6-41c1-ab99-86dc8ff5464b",
+  "revision": 0,
+  "last_node_id": 87,
+  "last_link_id": 2,
+  "nodes": [
+    {
+      "id": 15,
+      "type": "MMH3Run",
+      "pos": [
+        24,
+        484
+      ],
+      "size": [
+        380,
+        448
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3Run"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "run",
+          "type": "MMH3_RUN",
+          "links": [
+            1
+          ]
+        },
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "title": "Run to assemble",
+      "widgets_values": [
+        "cockpit",
+        1,
+        "fixed",
+        false,
+        false,
+        false,
+        false,
+        "",
+        "",
+        "",
+        "",
+        42,
+        "fixed",
+        15
+      ],
+      "widgets_values_named": {
+        "run_name": "cockpit",
+        "run_number": 1,
+        "control_after_generate": "fixed",
+        "next_free": false,
+        "draft": false,
+        "seed_from_run": false,
+        "validate_only": false,
+        "notes": "",
+        "project": "",
+        "scene": "",
+        "shot": "",
+        "seed": 42,
+        "control_after_generate#1": "fixed",
+        "crf": 15
+      }
+    },
+    {
+      "id": 86,
+      "type": "MMH3AssembleScene",
+      "pos": [
+        512,
+        484
+      ],
+      "size": [
+        380,
+        362
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3AssembleScene"
+      },
+      "inputs": [
+        {
+          "name": "run",
+          "type": "MMH3_RUN",
+          "link": 1
+        },
+        {
+          "name": "external_audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "options",
+          "shape": 7,
+          "type": "MMH3_OPTIONS",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MMH3_RUN",
+          "type": "MMH3_RUN",
+          "links": null
+        }
+      ],
+      "title": "Assemble the takes into one scene",
+      "widgets_values": [
+        "auto",
+        "all",
+        "auto",
+        "scene",
+        false,
+        false,
+        "h264",
+        18,
+        false,
+        false,
+        false,
+        72
+      ],
+      "widgets_values_named": {
+        "source": "auto",
+        "selection": "all",
+        "enhancement_suffix": "auto",
+        "filename_prefix": "scene",
+        "seamless": false,
+        "embed_metadata": false,
+        "codec": "h264",
+        "crf": 18,
+        "loudnorm": false,
+        "compare": false,
+        "delete_latents": false,
+        "slate_frames": 72
+      }
+    },
+    {
+      "id": 87,
+      "type": "MarkdownNote",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        760,
+        300
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "About this graph",
+      "widgets_values": [
+        "## H3 assemble takes\nJoins a run's takes, in order, into one scene file.\n\n- `source` auto uses the enhanced takes if every selected take has them, otherwise the originals.\n- `seamless` joins without a cut where the takes were made as one; `loudnorm` brings each take to -16 LUFS first; `compare` also writes original beside enhanced.\n- `slate_frames` puts that many frames of a workflow spec sheet at the start (0 for none). `delete_latents` frees the saved latents afterwards, after which the takes can no longer be enhanced.\n\nTakes are read from the run folder named on the Run node; `next_free` stays off."
+      ],
+      "widgets_values_named": {
+        "text": "## H3 assemble takes\nJoins a run's takes, in order, into one scene file.\n\n- `source` auto uses the enhanced takes if every selected take has them, otherwise the originals.\n- `seamless` joins without a cut where the takes were made as one; `loudnorm` brings each take to -16 LUFS first; `compare` also writes original beside enhanced.\n- `slate_frames` puts that many frames of a workflow spec sheet at the start (0 for none). `delete_latents` frees the saved latents afterwards, after which the takes can no longer be enhanced.\n\nTakes are read from the run folder named on the Run node; `next_free` stays off."
+      },
+      "color": "#432",
+      "bgcolor": "#653"
+    }
+  ],
+  "links": [
+    [
+      1,
+      15,
+      0,
+      86,
+      0,
+      "MMH3_RUN"
+    ],
+    [
+      2,
+      15,
+      1,
+      86,
+      2,
+      "MMH3_OPTIONS"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "Inputs",
+      "bounding": [
+        0,
+        400,
+        428,
+        562
+      ],
+      "color": "#8A8",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "Output",
+      "bounding": [
+        488,
+        400,
+        428,
+        476
+      ],
+      "color": "#88A",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [
+        416,
+        110
+      ]
+    },
+    "frontendVersion": "1.62.3"
+  },
+  "version": 0.4
+}

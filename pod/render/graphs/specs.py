@@ -66,7 +66,7 @@ def repair_inpaint():
         "1",
         "UNETLoader",
         "H3 video model (FL2VA)",
-        {"unet_name": H3_FL2VA, "weight_dtype": "default"},
+        {"unet_name": COCKPIT_FL2VA, "weight_dtype": "default"},
         "Models",
     )
     node(
@@ -563,4 +563,496 @@ def remake_continue():
     }
 
 
-SPECS = [repair_inpaint, lambda: remake("swap"), lambda: remake("edit"), remake_continue]
+# The cockpit's own settings (fixed-graph.json): the 96 GB profile, Full 30-step preset, Sol + FETA + NAG.
+COCKPIT_FL2VA = "minimax_h3_fl2va_pruned_bf16.safetensors"
+COCKPIT_VIDEO_VAE = "minimax_h3_video_vae_int8_convrot.safetensors"
+
+
+def cockpit_models(n):
+    node(
+        n,
+        "41",
+        "MMH3Models",
+        "H3 models",
+        {
+            "unet_name": COCKPIT_FL2VA,
+            "weight_dtype": "default",
+            "clip_name": H3_TEXT_ENCODER,
+            "clip_type": "minimax",
+            "clip_device": "default",
+            "video_vae": COCKPIT_VIDEO_VAE,
+            "audio_vae": H3_AUDIO_VAE,
+        },
+        "Models",
+    )
+
+
+def cockpit_run(n, title):
+    node(
+        n,
+        "15",
+        "MMH3Run",
+        title,
+        {
+            "run_name": "cockpit",
+            "run_number": 1,
+            "next_free": False,
+            "draft": False,
+            "seed_from_run": False,
+            "validate_only": False,
+            "notes": "",
+            "project": "",
+            "scene": "",
+            "shot": "",
+            "seed": 42,
+            "crf": 15,
+        },
+        "Inputs",
+    )
+
+
+def cockpit_sampling(n):
+    node(
+        n,
+        "49",
+        "MMH3SpeedPreset",
+        "Speed preset (Full 30-step)",
+        {
+            "preset": "Full 30-step",
+            "preset.steps": 30,
+            "preset.refine_steps": 8,
+            "preset.sampler": "euler",
+            "preset.scheduler": "simple",
+            "preset.refine_sampler": "lcm",
+            "preset.refine_scheduler": "normal",
+            "preset.refine_denoise": 0.25,
+            "model": ["41", 0],
+            "options": ["15", 1],
+        },
+        "Sampling",
+    )
+    node(
+        n,
+        "50",
+        "MMH3VRAMProfile",
+        "VRAM profile (96 GB)",
+        {
+            "profile": "96 GB \u00b7 RTX PRO 6000",
+            "profile.feedforward_chunks": 4,
+            "profile.attention_head_chunks": 1,
+            "profile.tiled_vae": False,
+            "profile.tile_size": 1024,
+            "profile.tile_overlap": 64,
+            "profile.temporal_size": 64,
+            "profile.temporal_overlap": 8,
+            "profile.offload_text_encoder": True,
+            "profile.clear_allocator": True,
+            "model": ["49", 0],
+            "options": ["49", 1],
+        },
+        "Sampling",
+    )
+    node(
+        n,
+        "300",
+        "H3ForgeGuidance",
+        "Guidance (Sol, FETA, NAG)",
+        {
+            "model": ["50", 0],
+            "sparse_attention": "sol-attn",
+            "sol_tau": 1.3,
+            "sol_start_percent": 0.2,
+            "sol_end_percent": 1,
+            "sol_min_tokens": 12288,
+            "sol_extra_tokens": 256,
+            "sol_sink_conditioning": "exact_kv_and_rows",
+            "feta": True,
+            "feta_weight_per_frame": 0.25,
+            "feta_weight": -1,
+            "feta_max_gain": 2,
+            "feta_first_layer": 6,
+            "feta_last_layer": 42,
+            "feta_start_percent": 0,
+            "feta_end_percent": 1,
+            "nag": True,
+            "nag_mode": "lite",
+            "nag_scale": 7,
+            "nag_tau": 2.5,
+            "nag_alpha": 0.5,
+            "nag_sigma_end": 0.7,
+            "nag_first_block": 8,
+            "nag_last_block": 28,
+            "nag_video_strength": 1,
+            "nag_audio_strength": 0.5,
+        },
+        "Sampling",
+    )
+
+
+def enhance_saved_takes():
+    n = {}
+    cockpit_models(n)
+    cockpit_run(n, "Run to enhance (name and number of its folder)")
+    cockpit_sampling(n)
+    node(
+        n,
+        "140",
+        "MMH3EnhanceSettings",
+        "Enhance settings",
+        {
+            "refine": True,
+            "latent_upscale": "H3 latent 3D",
+            "latent_upscale.model": "minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors",
+            "latent_upscale.scale": 1.5,
+            "latent_upscale.offload": True,
+            "pixel_upscale": "RTX Video Super Resolution \u00b7 target size",
+            "pixel_upscale.width": 1920,
+            "pixel_upscale.height": 1080,
+            "pixel_upscale.quality": "HIGHBITRATE_ULTRA",
+            "interpolation": "RIFE / FILM",
+            "interpolation.model": "rife_v4.26_heavy.safetensors",
+            "interpolation.multiplier": 3,
+            "trim_interpolation_pad": True,
+            "hdr": "off",
+            "chunk_frames": 24,
+            "interpolate_first": False,
+            "options": ["50", 1],
+            "suffix": "auto",
+        },
+        "Sampling",
+    )
+    node(
+        n,
+        "81",
+        "MMH3EnhanceTakes",
+        "Enhance the run's takes",
+        {
+            "selection": "all",
+            "suffix": "auto",
+            "crf": 18,
+            "if_exists": "skip",
+            "run": ["15", 0],
+            "options": ["140", 0],
+            "model": ["300", 0],
+            "models": ["41", 1],
+        },
+        "Output",
+    )
+    note = (
+        "## H3 enhance saved takes\n"
+        "Gives takes that are already generated their finishing: a learned 3D latent upscale, a low-denoise refinement "
+        "pass at the new size, RTX Video Super Resolution to the target size, and RIFE interpolation. Every enhancement "
+        "starts from the take's saved original latent, never from a previous enhancement, and the original sound is kept.\n\n"
+        "1. **Run to enhance**: `run_name` and `run_number` name the folder under `output/MMH3_sequences` that holds the "
+        "takes. `next_free` stays off so it reads that folder instead of starting a new one.\n"
+        "2. **Enhance settings**: switch any step to `off`. Refinement off skips the diffusion pass; upscale and "
+        "interpolation still work. Refinement on with upscale off refines at native size.\n"
+        "3. **Speed preset** sets the refinement steps, sampler and denoise (8 steps, 0.25). **VRAM profile** is the "
+        "96 GB card's; pick yours.\n"
+        "4. `selection` is `all` or shots and ranges such as `1,3-5`. `if_exists` skip leaves takes that already "
+        "have this enhancement; use a new `suffix` to compare settings.\n\n"
+        "Settings are the cockpit's own (`fixed-graph.json`). NAG needs per-shot negatives, which the cockpit's shot "
+        "prompts carry, so on this graph only Sol and FETA act."
+    )
+    return {
+        "name": "h3_enhance_saved_takes",
+        "nodes": n,
+        "note": note,
+        "groups": ["Models", "Inputs", "Sampling", "Output"],
+    }
+
+
+def assemble_takes():
+    n = {}
+    cockpit_run(n, "Run to assemble")
+    node(
+        n,
+        "86",
+        "MMH3AssembleScene",
+        "Assemble the takes into one scene",
+        {
+            "source": "auto",
+            "selection": "all",
+            "enhancement_suffix": "auto",
+            "filename_prefix": "scene",
+            "seamless": False,
+            "embed_metadata": False,
+            "codec": "h264",
+            "crf": 18,
+            "loudnorm": False,
+            "compare": False,
+            "delete_latents": False,
+            "slate_frames": 72,
+            "run": ["15", 0],
+            "options": ["15", 1],
+        },
+        "Output",
+    )
+    note = (
+        "## H3 assemble takes\n"
+        "Joins a run's takes, in order, into one scene file.\n\n"
+        "- `source` auto uses the enhanced takes if every selected take has them, otherwise the originals.\n"
+        "- `seamless` joins without a cut where the takes were made as one; `loudnorm` brings each take to -16 LUFS first; "
+        "`compare` also writes original beside enhanced.\n"
+        "- `slate_frames` puts that many frames of a workflow spec sheet at the start (0 for none). "
+        "`delete_latents` frees the saved latents afterwards, after which the takes can no longer be enhanced.\n\n"
+        "Takes are read from the run folder named on the Run node; `next_free` stays off."
+    )
+    return {"name": "h3_assemble_takes", "nodes": n, "note": note, "groups": ["Inputs", "Output"]}
+
+
+def dialogue_replace():
+    n = {}
+    node(
+        n,
+        "1",
+        "StudioRepairDialogue",
+        "Replace a line of dialogue",
+        {"source": "take.mp4", "audio": "line.wav", "first_frame": 0, "end_frame": 48},
+        "Output",
+    )
+    note = (
+        "## H3 dialogue replacement\n"
+        "Lays a recorded line over a marked span of a take's soundtrack. Picture and every other sample of sound are "
+        "untouched, and the length stays the same.\n\n"
+        "- `source` is the take (one mono or stereo audio track starting with the picture), a file in ComfyUI's input folder.\n"
+        "- `audio` is the replacement as a mono or stereo PCM WAV that fills **exactly** the span: `(end_frame - first_frame) / 24` seconds.\n"
+        "- `first_frame` to `end_frame` is the span, end exclusive.\n\n"
+        "It runs ffmpeg only, with no model, and writes the new movie to the output folder."
+    )
+    return {"name": "h3_dialogue_replace", "nodes": n, "note": note, "groups": ["Output"]}
+
+
+def upscale_placement():
+    n = {}
+    node(
+        n,
+        "1",
+        "StudioUpscalePlacement",
+        "RTX Video Super Resolution on a clip",
+        {"source": "placement.mp4", "scale": 2},
+        "Output",
+    )
+    note = (
+        "## H3 pixel upscale of a finished clip\n"
+        "RTX Video Super Resolution on an already trimmed clip, by the multiplier on the node, with the sound kept. "
+        "Both sides of the result must be multiples of eight. Needs the RTX Video node pack and an RTX card."
+    )
+    return {"name": "h3_upscale_placement", "nodes": n, "note": note, "groups": ["Output"]}
+
+
+def interpolate_placement():
+    n = {}
+    node(
+        n,
+        "1",
+        "StudioInterpolatePlacement",
+        "RIFE / FILM interpolation of a clip",
+        {"source": "placement.mp4", "model_name": "rife_v4.26_heavy.safetensors", "multiplier": 2},
+        "Output",
+    )
+    note = (
+        "## H3 frame interpolation of a finished clip\n"
+        "Multiplies the frame rate of an already trimmed clip with RIFE or FILM (2x to 4x), keeping the sound. "
+        "`film_net_fp16`, `rife_v4.25` and `rife_v4.26` in lite, standard and heavy are the models the pod carries."
+    )
+    return {"name": "h3_interpolate_placement", "nodes": n, "note": note, "groups": ["Output"]}
+
+
+SAMPLE_SHOTS = (
+    '[{"text":"Rain falls on an empty train platform.","seconds":0,"seed_offset":0},'
+    '{"text":"The camera moves gently toward the station clock.","seconds":0,"seed_offset":0}]'
+)
+
+
+def generate(kind):
+    """The cockpit's generate path on its own: prompts, references, run, shot settings, long take, guidance, generate."""
+    n = {}
+    cockpit_models(n)
+    cockpit_run(n, "Run (name of the folder the takes go to)")
+    node(
+        n,
+        "18",
+        "MMH3ShotSettings",
+        "Shot settings",
+        {
+            "aspect_ratio": "16:9",
+            "aspect_ratio.megapixels": 0.5,
+            "seconds": 10,
+            "options": ["15", 1],
+        },
+        "Inputs",
+    )
+    node(
+        n,
+        "27",
+        "MMH3LongTake",
+        "Continuity (one take or relay)",
+        {
+            "continuity": "one take",
+            "continuity.overlap_seconds": 3,
+            "continuity.max_window_seconds": 33,
+            "continuity.refine_window_seconds": 15.5,
+            "continuity.stagger": True,
+            "continuity.freenoise": True,
+            "shot_count": 2,
+            "frozen_steps": 0,
+            "options": ["18", 4],
+        },
+        "Inputs",
+    )
+    node(
+        n,
+        "192",
+        "MMH3References",
+        "References (RefPacks, up to six)",
+        {
+            "item_1": "(none)",
+            "item_2": "(none)",
+            "item_3": "(none)",
+            "item_4": "(none)",
+            "item_5": "(none)",
+            "item_6": "(none)",
+            "labels": "",
+            "model": ["41", 0],
+        },
+        "Prompt",
+    )
+    node(
+        n,
+        "35",
+        "MMH3ShotPrompts",
+        "Shot prompts",
+        {
+            "first_shot": 1,
+            "style": "",
+            "soundscape": "",
+            "music": "",
+            "shots_json": SAMPLE_SHOTS,
+            "negative": "",
+            "draft_applied": "",
+        },
+        "Prompt",
+    )
+    cockpit_sampling(n)
+    n["49"]["inputs"]["model"] = ["192", 0]
+    n["49"]["inputs"]["options"] = ["27", 0]
+    node(
+        n,
+        "140",
+        "MMH3EnhanceSettings",
+        "Enhance settings (all off here)",
+        {
+            "refine": False,
+            "latent_upscale": "off",
+            "pixel_upscale": "off",
+            "interpolation": "off",
+            "trim_interpolation_pad": True,
+            "hdr": "off",
+            "chunk_frames": 24,
+            "interpolate_first": False,
+            "options": ["50", 1],
+            "suffix": "auto",
+        },
+        "Sampling",
+    )
+    gen = {
+        "width": 1344,
+        "height": 768,
+        "frames_per_shot": 243,
+        "base_seed": 42,
+        "crf": 18,
+        "if_exists": "skip",
+        "action": "generate",
+        "anchor_offset": 0,
+        "color_match": "off",
+        "color_match_strength": 1,
+        "run": ["15", 0],
+        "options": ["140", 0],
+        "model": ["300", 0],
+        "shots": ["35", 0],
+        "models": ["41", 1],
+        "references": ["192", 1],
+    }
+    what = "Writes the takes from the shot prompts, as one take or a relay, with RefPack references if any are chosen."
+    if kind == "frame":
+        node(
+            n,
+            "88",
+            "LoadImage",
+            "First frame (pins the first frame of shot 1)",
+            {"image": "first_frame.png"},
+            "Inputs",
+        )
+        gen["first_frame"] = ["88", 0]
+        what = "Image to video: the picture is pinned as the first frame of shot 1, and the prompts say what happens next."
+    elif kind == "anchor":
+        node(
+            n,
+            "88",
+            "LoadImage",
+            "Guide picture for a span of the take",
+            {"image": "guide.png"},
+            "Inputs",
+        )
+        node(
+            n, "106", "LoadAudio", "Guide sound for the same span", {"audio": "guide.wav"}, "Inputs"
+        )
+        gen.update(
+            {
+                "anchor_images": ["88", 0],
+                "anchor_audio": ["106", 0],
+                "anchor_frame": 96,
+                "anchor_frames": 22,
+            }
+        )
+        what = (
+            "Inside the shot: a still, a movement or a sound is placed at a frame of one H3 window (here 22 frames "
+            "starting at frame 96) and the model generates around it."
+        )
+    node(n, "71", "MMH3GenerateTakes", "Generate", gen, "Output")
+    title = {
+        "text": "H3 generate takes",
+        "frame": "H3 generate from a first frame",
+        "anchor": "H3 generate around a guided span",
+    }[kind]
+    note = (
+        f"## {title}\n{what}\n\n"
+        "This is the cockpit's generate path on its own, with the writer, enhance and assemble stations left out, so it "
+        "folds back by station. The shot prompts carry the negatives, which is how NAG gets its text; Sol and FETA act "
+        "as in the cockpit.\n\n"
+        "1. **Run**: `run_name` and `run_number` name the folder under `output/MMH3_sequences`. `next_free` is off, so a "
+        "run that already has takes is read, not duplicated; `if_exists` skip keeps takes that still match.\n"
+        "2. **Shot settings**, **Continuity**: aspect, megapixels and seconds for the shot; one take in overlapping windows, or a relay.\n"
+        "3. **References**: choose RefPacks (they appear once built or pulled); name each by its alias in the prompts.\n"
+        "4. **Shot prompts**: one box per shot in `shots_json` (text, seconds, seed_offset), plus `negative`.\n"
+        "5. **Speed preset** is Full 30-step; the cockpit's other presets (Turbo, Pika Flex) are on that node.\n\n"
+        "Finish the takes with the enhance and assemble graphs."
+    )
+    names = {
+        "text": "h3_generate_takes",
+        "frame": "h3_generate_from_frame",
+        "anchor": "h3_generate_guided_span",
+    }
+    return {
+        "name": names[kind],
+        "nodes": n,
+        "note": note,
+        "groups": ["Models", "Inputs", "Prompt", "Sampling", "Output"],
+    }
+
+
+SPECS = [
+    lambda: generate("text"),
+    lambda: generate("frame"),
+    lambda: generate("anchor"),
+    repair_inpaint,
+    lambda: remake("swap"),
+    lambda: remake("edit"),
+    remake_continue,
+    enhance_saved_takes,
+    assemble_takes,
+    dialogue_replace,
+    upscale_placement,
+    interpolate_placement,
+]

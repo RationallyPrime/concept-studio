@@ -1,0 +1,93 @@
+{
+  "id": "2522b607-8ada-4540-a6d8-a34658ac2a80",
+  "revision": 0,
+  "last_node_id": 2,
+  "last_link_id": 0,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "StudioInterpolatePlacement",
+      "pos": [
+        24,
+        484
+      ],
+      "size": [
+        380,
+        106
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "StudioInterpolatePlacement"
+      },
+      "inputs": [],
+      "outputs": [],
+      "title": "RIFE / FILM interpolation of a clip",
+      "widgets_values": [
+        "placement.mp4",
+        "rife_v4.26_heavy.safetensors",
+        2
+      ],
+      "widgets_values_named": {
+        "source": "placement.mp4",
+        "model_name": "rife_v4.26_heavy.safetensors",
+        "multiplier": 2
+      }
+    },
+    {
+      "id": 2,
+      "type": "MarkdownNote",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        760,
+        300
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "About this graph",
+      "widgets_values": [
+        "## H3 frame interpolation of a finished clip\nMultiplies the frame rate of an already trimmed clip with RIFE or FILM (2x to 4x), keeping the sound. `film_net_fp16`, `rife_v4.25` and `rife_v4.26` in lite, standard and heavy are the models the pod carries."
+      ],
+      "widgets_values_named": {
+        "text": "## H3 frame interpolation of a finished clip\nMultiplies the frame rate of an already trimmed clip with RIFE or FILM (2x to 4x), keeping the sound. `film_net_fp16`, `rife_v4.25` and `rife_v4.26` in lite, standard and heavy are the models the pod carries."
+      },
+      "color": "#432",
+      "bgcolor": "#653"
+    }
+  ],
+  "links": [],
+  "groups": [
+    {
+      "id": 1,
+      "title": "Output",
+      "bounding": [
+        0,
+        400,
+        428,
+        220
+      ],
+      "color": "#88A",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [
+        416,
+        110
+      ]
+    },
+    "frontendVersion": "1.62.3"
+  },
+  "version": 0.4
+}

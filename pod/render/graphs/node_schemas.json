@@ -1,0 +1,1595 @@
+{
+ "BasicGuider": {
+  "input": {
+   "optional": {},
+   "required": {
+    "conditioning": [
+     "CONDITIONING"
+    ],
+    "model": [
+     "MODEL"
+    ]
+   }
+  },
+  "output": [
+   "GUIDER"
+  ]
+ },
+ "CLIPLoader": {
+  "input": {
+   "optional": {
+    "device": [
+     "COMBO"
+    ]
+   },
+   "required": {
+    "clip_name": [
+     "COMBO"
+    ],
+    "type": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "CLIP"
+  ]
+ },
+ "ConditioningZeroOut": {
+  "input": {
+   "optional": {},
+   "required": {
+    "conditioning": [
+     "CONDITIONING"
+    ]
+   }
+  },
+  "output": [
+   "CONDITIONING"
+  ]
+ },
+ "CreateVideo": {
+  "input": {
+   "optional": {
+    "audio": [
+     "AUDIO"
+    ],
+    "bit_depth": [
+     "COMBO"
+    ],
+    "chroma_subsampling": [
+     "COMBO"
+    ],
+    "codec": [
+     "COMBO"
+    ],
+    "color_space": [
+     "COMBO"
+    ]
+   },
+   "required": {
+    "fps": [
+     "FLOAT",
+     {
+      "max": 120.0,
+      "min": 1.0
+     }
+    ],
+    "images": [
+     "IMAGE"
+    ]
+   }
+  },
+  "output": [
+   "VIDEO"
+  ]
+ },
+ "GetVideoComponents": {
+  "input": {
+   "optional": {},
+   "required": {
+    "video": [
+     "VIDEO"
+    ]
+   }
+  },
+  "output": [
+   "IMAGE",
+   "AUDIO",
+   "FLOAT",
+   "COMBO",
+   "COMBO"
+  ]
+ },
+ "H3ForgeGuidance": {
+  "input": {
+   "optional": {},
+   "required": {
+    "feta": [
+     "BOOLEAN"
+    ],
+    "feta_end_percent": [
+     "FLOAT",
+     {
+      "max": 1.0,
+      "min": 0.0
+     }
+    ],
+    "feta_first_layer": [
+     "INT",
+     {
+      "max": 49,
+      "min": 0
+     }
+    ],
+    "feta_last_layer": [
+     "INT",
+     {
+      "max": 49,
+      "min": 0
+     }
+    ],
+    "feta_max_gain": [
+     "FLOAT",
+     {
+      "max": 2.0,
+      "min": 1.0
+     }
+    ],
+    "feta_start_percent": [
+     "FLOAT",
+     {
+      "max": 1.0,
+      "min": 0.0
+     }
+    ],
+    "feta_weight": [
+     "FLOAT",
+     {
+      "max": 256.0,
+      "min": -1.0
+     }
+    ],
+    "feta_weight_per_frame": [
+     "FLOAT",
+     {
+      "max": 8.0,
+      "min": 0.0
+     }
+    ],
+    "model": [
+     "MODEL"
+    ],
+    "nag": [
+     "BOOLEAN"
+    ],
+    "nag_alpha": [
+     "FLOAT",
+     {
+      "max": 1.0,
+      "min": 0.0
+     }
+    ],
+    "nag_audio_strength": [
+     "FLOAT",
+     {
+      "max": 2.0,
+      "min": 0.0
+     }
+    ],
+    "nag_first_block": [
+     "INT",
+     {
+      "max": 49,
+      "min": 0
+     }
+    ],
+    "nag_last_block": [
+     "INT",
+     {
+      "max": 49,
+      "min": 0
+     }
+    ],
+    "nag_mode": [
+     "COMBO"
+    ],
+    "nag_scale": [
+     "FLOAT",
+     {
+      "max": 20.0,
+      "min": 1.0
+     }
+    ],
+    "nag_sigma_end": [
+     "FLOAT",
+     {
+      "max": 1.0,
+      "min": 0.0
+     }
+    ],
+    "nag_tau": [
+     "FLOAT",
+     {
+      "max": 10.0,
+      "min": 1.0
+     }
+    ],
+    "nag_video_strength": [
+     "FLOAT",
+     {
+      "max": 2.0,
+      "min": 0.0
+     }
+    ],
+    "sol_end_percent": [
+     "FLOAT",
+     {
+      "max": 1.0,
+      "min": 0.0
+     }
+    ],
+    "sol_extra_tokens": [
+     "INT",
+     {
+      "max": 256,
+      "min": 0
+     }
+    ],
+    "sol_min_tokens": [
+     "INT",
+     {
+      "max": 1048576,
+      "min": 0
+     }
+    ],
+    "sol_sink_conditioning": [
+     "COMBO"
+    ],
+    "sol_start_percent": [
+     "FLOAT",
+     {
+      "max": 1.0,
+      "min": 0.0
+     }
+    ],
+    "sol_tau": [
+     "FLOAT",
+     {
+      "max": 4.0,
+      "min": 0.0
+     }
+    ],
+    "sparse_attention": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "MODEL",
+   "STRING"
+  ]
+ },
+ "H3ForgeRenoiseStitch": {
+  "input": {
+   "optional": {
+    "source_images": [
+     "IMAGE"
+    ]
+   },
+   "required": {
+    "plan": [
+     "H3FORGE_RENOISE"
+    ],
+    "renoised_images": [
+     "IMAGE"
+    ]
+   }
+  },
+  "output": [
+   "IMAGE",
+   "MASK"
+  ]
+ },
+ "H3ForgeRenoiseWindow": {
+  "input": {
+   "optional": {
+    "audio": [
+     "AUDIO"
+    ],
+    "audio_vae": [
+     "VAE"
+    ],
+    "inpainted_frame_idx": [
+     "INT",
+     {
+      "max": 9999,
+      "min": -9999
+     }
+    ],
+    "inpainted_frames": [
+     "IMAGE"
+    ],
+    "mask": [
+     "MASK"
+    ],
+    "mask_sha256": [
+     "STRING"
+    ],
+    "renoise_audio": [
+     "BOOLEAN"
+    ]
+   },
+   "required": {
+    "context_frames": [
+     "INT",
+     {
+      "max": 480,
+      "min": 0
+     }
+    ],
+    "crop_to_window": [
+     "BOOLEAN"
+    ],
+    "denoise": [
+     "FLOAT",
+     {
+      "max": 1.0,
+      "min": 0.0
+     }
+    ],
+    "frame_end": [
+     "INT",
+     {
+      "max": 9999,
+      "min": -9999
+     }
+    ],
+    "frame_start": [
+     "INT",
+     {
+      "max": 9999,
+      "min": -9999
+     }
+    ],
+    "images": [
+     "IMAGE"
+    ],
+    "mask_feather": [
+     "INT",
+     {
+      "max": 256,
+      "min": 0
+     }
+    ],
+    "mask_grow": [
+     "INT",
+     {
+      "max": 256,
+      "min": 0
+     }
+    ],
+    "ramp_frames": [
+     "INT",
+     {
+      "max": 240,
+      "min": 0
+     }
+    ],
+    "vae": [
+     "VAE"
+    ]
+   }
+  },
+  "output": [
+   "LATENT",
+   "H3FORGE_RENOISE",
+   "INT",
+   "INT",
+   "INT",
+   "INT"
+  ]
+ },
+ "ImageFromBatch": {
+  "input": {
+   "optional": {},
+   "required": {
+    "batch_index": [
+     "INT",
+     {
+      "max": 16384,
+      "min": -16384
+     }
+    ],
+    "image": [
+     "IMAGE"
+    ],
+    "length": [
+     "INT",
+     {
+      "max": 4096,
+      "min": 1
+     }
+    ]
+   }
+  },
+  "output": [
+   "IMAGE"
+  ]
+ },
+ "KSampler": {
+  "input": {
+   "optional": {},
+   "required": {
+    "cfg": [
+     "FLOAT",
+     {
+      "max": 100.0,
+      "min": 0.0
+     }
+    ],
+    "denoise": [
+     "FLOAT",
+     {
+      "max": 1.0,
+      "min": 0.0
+     }
+    ],
+    "latent_image": [
+     "LATENT"
+    ],
+    "model": [
+     "MODEL"
+    ],
+    "negative": [
+     "CONDITIONING"
+    ],
+    "positive": [
+     "CONDITIONING"
+    ],
+    "sampler_name": [
+     "COMBO"
+    ],
+    "scheduler": [
+     "COMBO"
+    ],
+    "seed": [
+     "INT",
+     {
+      "max": 18446744073709551615,
+      "min": 0
+     }
+    ],
+    "steps": [
+     "INT",
+     {
+      "max": 10000,
+      "min": 1
+     }
+    ]
+   }
+  },
+  "output": [
+   "LATENT"
+  ]
+ },
+ "KSamplerSelect": {
+  "input": {
+   "optional": {},
+   "required": {
+    "sampler_name": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "SAMPLER"
+  ]
+ },
+ "LTXVSeparateAVLatent": {
+  "input": {
+   "optional": {},
+   "required": {
+    "av_latent": [
+     "LATENT"
+    ]
+   }
+  },
+  "output": [
+   "LATENT",
+   "LATENT"
+  ]
+ },
+ "LoadAudio": {
+  "input": {
+   "optional": {},
+   "required": {
+    "audio": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "AUDIO"
+  ]
+ },
+ "LoadImage": {
+  "input": {
+   "optional": {},
+   "required": {
+    "image": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "IMAGE",
+   "MASK"
+  ]
+ },
+ "LoadImageMask": {
+  "input": {
+   "optional": {},
+   "required": {
+    "channel": [
+     "COMBO"
+    ],
+    "image": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "MASK"
+  ]
+ },
+ "LoadVideo": {
+  "input": {
+   "optional": {},
+   "required": {
+    "file": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "VIDEO"
+  ]
+ },
+ "MMH3AssembleScene": {
+  "input": {
+   "optional": {
+    "codec": [
+     "COMBO"
+    ],
+    "compare": [
+     "BOOLEAN"
+    ],
+    "crf": [
+     "INT",
+     {
+      "max": 51,
+      "min": 0
+     }
+    ],
+    "delete_latents": [
+     "BOOLEAN"
+    ],
+    "embed_metadata": [
+     "BOOLEAN"
+    ],
+    "external_audio": [
+     "AUDIO"
+    ],
+    "loudnorm": [
+     "BOOLEAN"
+    ],
+    "options": [
+     "MMH3_OPTIONS"
+    ],
+    "seamless": [
+     "BOOLEAN"
+    ],
+    "slate_frames": [
+     "INT",
+     {
+      "max": 600,
+      "min": 0
+     }
+    ]
+   },
+   "required": {
+    "enhancement_suffix": [
+     "STRING"
+    ],
+    "filename_prefix": [
+     "STRING"
+    ],
+    "run": [
+     "MMH3_RUN"
+    ],
+    "selection": [
+     "STRING"
+    ],
+    "source": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "MMH3_RUN"
+  ]
+ },
+ "MMH3EnhanceSettings": {
+  "input": {
+   "optional": {
+    "suffix": [
+     "STRING"
+    ]
+   },
+   "required": {
+    "chunk_frames": [
+     "INT",
+     {
+      "max": 512,
+      "min": 8
+     }
+    ],
+    "hdr": [
+     "COMFY_DYNAMICCOMBO_V3"
+    ],
+    "interpolate_first": [
+     "BOOLEAN"
+    ],
+    "interpolation": [
+     "COMFY_DYNAMICCOMBO_V3"
+    ],
+    "latent_upscale": [
+     "COMFY_DYNAMICCOMBO_V3"
+    ],
+    "options": [
+     "MMH3_OPTIONS"
+    ],
+    "pixel_upscale": [
+     "COMFY_DYNAMICCOMBO_V3"
+    ],
+    "refine": [
+     "BOOLEAN"
+    ],
+    "trim_interpolation_pad": [
+     "BOOLEAN"
+    ]
+   }
+  },
+  "output": [
+   "MMH3_OPTIONS"
+  ]
+ },
+ "MMH3EnhanceTakes": {
+  "input": {
+   "optional": {
+    "audio_vae": [
+     "VAE"
+    ],
+    "if_exists": [
+     "COMBO"
+    ],
+    "models": [
+     "MMH3_MODELS"
+    ],
+    "text_encoder": [
+     "CLIP"
+    ],
+    "video_vae": [
+     "VAE"
+    ]
+   },
+   "required": {
+    "crf": [
+     "INT",
+     {
+      "max": 51,
+      "min": 0
+     }
+    ],
+    "model": [
+     "MODEL"
+    ],
+    "options": [
+     "MMH3_OPTIONS"
+    ],
+    "run": [
+     "MMH3_RUN"
+    ],
+    "selection": [
+     "STRING"
+    ],
+    "suffix": [
+     "STRING"
+    ]
+   }
+  },
+  "output": [
+   "MMH3_RUN"
+  ]
+ },
+ "MMH3GenerateTakes": {
+  "input": {
+   "optional": {
+    "action": [
+     "COMBO"
+    ],
+    "anchor_audio": [
+     "AUDIO"
+    ],
+    "anchor_frame": [
+     "INT",
+     {
+      "min": 0
+     }
+    ],
+    "anchor_frames": [
+     "INT",
+     {
+      "min": 0
+     }
+    ],
+    "anchor_images": [
+     "IMAGE"
+    ],
+    "anchor_offset": [
+     "INT",
+     {
+      "max": 48,
+      "min": 0
+     }
+    ],
+    "audio_vae": [
+     "VAE"
+    ],
+    "base_seed": [
+     "INT",
+     {
+      "max": 18446744073709551615,
+      "min": 0
+     }
+    ],
+    "color_match": [
+     "COMBO"
+    ],
+    "color_match_strength": [
+     "FLOAT",
+     {
+      "max": 2.0,
+      "min": 0.0
+     }
+    ],
+    "crf": [
+     "INT",
+     {
+      "max": 51,
+      "min": 0
+     }
+    ],
+    "first_frame": [
+     "IMAGE"
+    ],
+    "frames_per_shot": [
+     "INT",
+     {
+      "max": 3600,
+      "min": 5
+     }
+    ],
+    "height": [
+     "INT",
+     {
+      "max": 8192,
+      "min": 32
+     }
+    ],
+    "if_exists": [
+     "COMBO"
+    ],
+    "models": [
+     "MMH3_MODELS"
+    ],
+    "references": [
+     "MMH3_REFERENCES"
+    ],
+    "text_encoder": [
+     "CLIP"
+    ],
+    "video_vae": [
+     "VAE"
+    ],
+    "width": [
+     "INT",
+     {
+      "max": 8192,
+      "min": 32
+     }
+    ]
+   },
+   "required": {
+    "model": [
+     "MODEL"
+    ],
+    "options": [
+     "MMH3_OPTIONS"
+    ],
+    "run": [
+     "MMH3_RUN"
+    ],
+    "shots": [
+     "MMH3_SHOTS"
+    ]
+   }
+  },
+  "output": [
+   "MMH3_RUN"
+  ]
+ },
+ "MMH3LongTake": {
+  "input": {
+   "optional": {
+    "window_per_beat": [
+     "BOOLEAN"
+    ]
+   },
+   "required": {
+    "continuity": [
+     "COMFY_DYNAMICCOMBO_V3"
+    ],
+    "frozen_steps": [
+     "INT",
+     {
+      "max": 999,
+      "min": -1
+     }
+    ],
+    "options": [
+     "MMH3_OPTIONS"
+    ],
+    "shot_count": [
+     "INT",
+     {
+      "max": 999,
+      "min": 1
+     }
+    ]
+   }
+  },
+  "output": [
+   "MMH3_OPTIONS",
+   "INT",
+   "COMBO"
+  ]
+ },
+ "MMH3Models": {
+  "input": {
+   "optional": {},
+   "required": {
+    "audio_vae": [
+     "COMBO"
+    ],
+    "clip_device": [
+     "COMBO"
+    ],
+    "clip_name": [
+     "COMBO"
+    ],
+    "clip_type": [
+     "COMBO"
+    ],
+    "unet_name": [
+     "COMBO"
+    ],
+    "video_vae": [
+     "COMBO"
+    ],
+    "weight_dtype": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "MODEL",
+   "MMH3_MODELS"
+  ]
+ },
+ "MMH3References": {
+  "input": {
+   "optional": {
+    "end_frame": [
+     "IMAGE"
+    ],
+    "picture_1": [
+     "IMAGE"
+    ],
+    "picture_2": [
+     "IMAGE"
+    ],
+    "picture_3": [
+     "IMAGE"
+    ],
+    "picture_4": [
+     "IMAGE"
+    ],
+    "picture_5": [
+     "IMAGE"
+    ],
+    "picture_6": [
+     "IMAGE"
+    ],
+    "picture_7": [
+     "IMAGE"
+    ],
+    "picture_8": [
+     "IMAGE"
+    ],
+    "start_frame": [
+     "IMAGE"
+    ]
+   },
+   "required": {
+    "item_1": [
+     "COMBO"
+    ],
+    "item_2": [
+     "COMBO"
+    ],
+    "item_3": [
+     "COMBO"
+    ],
+    "item_4": [
+     "COMBO"
+    ],
+    "item_5": [
+     "COMBO"
+    ],
+    "item_6": [
+     "COMBO"
+    ],
+    "labels": [
+     "STRING"
+    ],
+    "model": [
+     "MODEL"
+    ]
+   }
+  },
+  "output": [
+   "MODEL",
+   "MMH3_REFERENCES",
+   "STRING"
+  ]
+ },
+ "MMH3Run": {
+  "input": {
+   "optional": {
+    "crf": [
+     "INT",
+     {
+      "max": 51,
+      "min": -1
+     }
+    ],
+    "draft": [
+     "BOOLEAN"
+    ],
+    "next_free": [
+     "BOOLEAN"
+    ],
+    "notes": [
+     "STRING"
+    ],
+    "project": [
+     "STRING"
+    ],
+    "run_number": [
+     "INT",
+     {
+      "max": 9999,
+      "min": 0
+     }
+    ],
+    "scene": [
+     "STRING"
+    ],
+    "seed": [
+     "INT",
+     {
+      "max": 18446744073709551615,
+      "min": -1
+     }
+    ],
+    "seed_from_run": [
+     "BOOLEAN"
+    ],
+    "shot": [
+     "STRING"
+    ],
+    "validate_only": [
+     "BOOLEAN"
+    ]
+   },
+   "required": {
+    "run_name": [
+     "STRING"
+    ]
+   }
+  },
+  "output": [
+   "MMH3_RUN",
+   "MMH3_OPTIONS"
+  ]
+ },
+ "MMH3ShotPrompts": {
+  "input": {
+   "optional": {
+    "draft": [
+     "MMH3_DRAFT"
+    ],
+    "draft_applied": [
+     "STRING"
+    ],
+    "negative": [
+     "STRING"
+    ],
+    "reference_sections": [
+     "STRING"
+    ],
+    "trigger_words": [
+     "STRING"
+    ]
+   },
+   "required": {
+    "first_shot": [
+     "INT",
+     {
+      "max": 10000,
+      "min": 0
+     }
+    ],
+    "music": [
+     "STRING"
+    ],
+    "shots_json": [
+     "STRING"
+    ],
+    "soundscape": [
+     "STRING"
+    ],
+    "style": [
+     "STRING"
+    ]
+   }
+  },
+  "output": [
+   "MMH3_SHOTS",
+   "STRING"
+  ]
+ },
+ "MMH3ShotSettings": {
+  "input": {
+   "optional": {
+    "options": [
+     "MMH3_OPTIONS"
+    ]
+   },
+   "required": {
+    "aspect_ratio": [
+     "COMFY_DYNAMICCOMBO_V3"
+    ],
+    "seconds": [
+     "FLOAT",
+     {
+      "max": 150.0,
+      "min": 0.2
+     }
+    ]
+   }
+  },
+  "output": [
+   "INT",
+   "INT",
+   "INT",
+   "FLOAT",
+   "MMH3_OPTIONS"
+  ]
+ },
+ "MMH3SpeedPreset": {
+  "input": {
+   "optional": {},
+   "required": {
+    "model": [
+     "MODEL"
+    ],
+    "options": [
+     "MMH3_OPTIONS"
+    ],
+    "preset": [
+     "COMFY_DYNAMICCOMBO_V3"
+    ]
+   }
+  },
+  "output": [
+   "MODEL",
+   "MMH3_OPTIONS"
+  ]
+ },
+ "MMH3VRAMProfile": {
+  "input": {
+   "optional": {},
+   "required": {
+    "model": [
+     "MODEL"
+    ],
+    "options": [
+     "MMH3_OPTIONS"
+    ],
+    "profile": [
+     "COMFY_DYNAMICCOMBO_V3"
+    ]
+   }
+  },
+  "output": [
+   "MODEL",
+   "MMH3_OPTIONS"
+  ]
+ },
+ "ManualSigmas": {
+  "input": {
+   "optional": {},
+   "required": {
+    "sigmas": [
+     "STRING"
+    ]
+   }
+  },
+  "output": [
+   "SIGMAS"
+  ]
+ },
+ "MiniMaxH3AddGuide": {
+  "input": {
+   "optional": {
+    "audio": [
+     "AUDIO"
+    ],
+    "audio_vae": [
+     "VAE"
+    ],
+    "image": [
+     "IMAGE"
+    ],
+    "vae": [
+     "VAE"
+    ]
+   },
+   "required": {
+    "frame_idx": [
+     "INT",
+     {
+      "max": 9999,
+      "min": -9999
+     }
+    ],
+    "latent": [
+     "LATENT"
+    ],
+    "positive": [
+     "CONDITIONING"
+    ]
+   }
+  },
+  "output": [
+   "CONDITIONING"
+  ]
+ },
+ "MiniMaxH3ImageToVideo": {
+  "input": {
+   "optional": {
+    "first_frame": [
+     "IMAGE"
+    ],
+    "last_frame": [
+     "IMAGE"
+    ]
+   },
+   "required": {
+    "clip": [
+     "CLIP"
+    ],
+    "height": [
+     "INT",
+     {
+      "max": 16384,
+      "min": 32
+     }
+    ],
+    "length": [
+     "INT",
+     {
+      "max": 3600,
+      "min": 5
+     }
+    ],
+    "prompt": [
+     "STRING"
+    ],
+    "vae": [
+     "VAE"
+    ],
+    "width": [
+     "INT",
+     {
+      "max": 16384,
+      "min": 32
+     }
+    ]
+   }
+  },
+  "output": [
+   "CONDITIONING",
+   "LATENT"
+  ]
+ },
+ "MiniMaxH3SigmaShift": {
+  "input": {
+   "optional": {},
+   "required": {
+    "model": [
+     "MODEL"
+    ],
+    "shift_audio": [
+     "FLOAT",
+     {
+      "max": 100.0,
+      "min": 0.01
+     }
+    ],
+    "shift_video": [
+     "FLOAT",
+     {
+      "max": 100.0,
+      "min": 0.01
+     }
+    ]
+   }
+  },
+  "output": [
+   "MODEL"
+  ]
+ },
+ "RemakeConditioning": {
+  "input": {
+   "optional": {
+    "audio": [
+     "AUDIO"
+    ],
+    "ref_2": [
+     "IMAGE"
+    ],
+    "ref_3": [
+     "IMAGE"
+    ],
+    "ref_4": [
+     "IMAGE"
+    ]
+   },
+   "required": {
+    "audio_vae": [
+     "VAE"
+    ],
+    "clip": [
+     "CLIP"
+    ],
+    "frames": [
+     "INT",
+     {
+      "max": 345,
+      "min": 90
+     }
+    ],
+    "pins": [
+     "STRING"
+    ],
+    "prompt": [
+     "STRING"
+    ],
+    "ref_1": [
+     "IMAGE"
+    ],
+    "short_edge": [
+     "INT",
+     {
+      "max": 736,
+      "min": 480
+     }
+    ],
+    "source": [
+     "IMAGE"
+    ],
+    "vae": [
+     "VAE"
+    ]
+   }
+  },
+  "output": [
+   "CONDITIONING",
+   "LATENT"
+  ]
+ },
+ "RemakeKeyframeUntil": {
+  "input": {
+   "optional": {},
+   "required": {
+    "keyframe_until": [
+     "FLOAT",
+     {
+      "max": 1.0,
+      "min": 0.0
+     }
+    ],
+    "model": [
+     "MODEL"
+    ]
+   }
+  },
+  "output": [
+   "MODEL"
+  ]
+ },
+ "RemakeNoise": {
+  "input": {
+   "optional": {},
+   "required": {
+    "positive": [
+     "CONDITIONING"
+    ],
+    "seed": [
+     "INT",
+     {
+      "max": 18446744073709551615,
+      "min": 0
+     }
+    ]
+   }
+  },
+  "output": [
+   "NOISE"
+  ]
+ },
+ "RemakePrefix": {
+  "input": {
+   "optional": {},
+   "required": {
+    "latent": [
+     "LATENT"
+    ],
+    "prefix": [
+     "IMAGE"
+    ],
+    "prefix_at": [
+     "INT",
+     {
+      "max": 100000,
+      "min": -1
+     }
+    ],
+    "prefix_frames": [
+     "INT",
+     {
+      "max": 323,
+      "min": 17
+     }
+    ],
+    "vae": [
+     "VAE"
+    ]
+   }
+  },
+  "output": [
+   "LATENT"
+  ]
+ },
+ "SamplerCustomAdvanced": {
+  "input": {
+   "optional": {},
+   "required": {
+    "guider": [
+     "GUIDER"
+    ],
+    "latent_image": [
+     "LATENT"
+    ],
+    "noise": [
+     "NOISE"
+    ],
+    "sampler": [
+     "SAMPLER"
+    ],
+    "sigmas": [
+     "SIGMAS"
+    ]
+   }
+  },
+  "output": [
+   "LATENT",
+   "LATENT"
+  ]
+ },
+ "SaveVideo": {
+  "input": {
+   "optional": {
+    "codec": [
+     "COMFY_DYNAMICCOMBO_V3"
+    ]
+   },
+   "required": {
+    "filename_prefix": [
+     "STRING"
+    ],
+    "format": [
+     "COMFY_DYNAMICCOMBO_V3"
+    ],
+    "video": [
+     "VIDEO"
+    ]
+   }
+  },
+  "output": [
+   "VIDEO"
+  ]
+ },
+ "StudioInterpolatePlacement": {
+  "input": {
+   "optional": {},
+   "required": {
+    "model_name": [
+     "COMBO"
+    ],
+    "multiplier": [
+     "INT",
+     {
+      "max": 4,
+      "min": 2
+     }
+    ],
+    "source": [
+     "STRING"
+    ]
+   }
+  },
+  "output": []
+ },
+ "StudioRepairDialogue": {
+  "input": {
+   "optional": {},
+   "required": {
+    "audio": [
+     "STRING"
+    ],
+    "end_frame": [
+     "INT",
+     {
+      "min": 1
+     }
+    ],
+    "first_frame": [
+     "INT",
+     {
+      "min": 0
+     }
+    ],
+    "source": [
+     "STRING"
+    ]
+   }
+  },
+  "output": []
+ },
+ "StudioUpscalePlacement": {
+  "input": {
+   "optional": {},
+   "required": {
+    "scale": [
+     "COMBO"
+    ],
+    "source": [
+     "STRING"
+    ]
+   }
+  },
+  "output": []
+ },
+ "TrimAudioDuration": {
+  "input": {
+   "optional": {},
+   "required": {
+    "audio": [
+     "AUDIO"
+    ],
+    "duration": [
+     "FLOAT",
+     {
+      "min": 0.0
+     }
+    ],
+    "start_index": [
+     "FLOAT",
+     {
+      "max": 18446744073709551615,
+      "min": -18446744073709551615
+     }
+    ]
+   }
+  },
+  "output": [
+   "AUDIO"
+  ]
+ },
+ "UNETLoader": {
+  "input": {
+   "optional": {},
+   "required": {
+    "unet_name": [
+     "COMBO"
+    ],
+    "weight_dtype": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "MODEL"
+  ]
+ },
+ "VAEDecode": {
+  "input": {
+   "optional": {},
+   "required": {
+    "samples": [
+     "LATENT"
+    ],
+    "vae": [
+     "VAE"
+    ]
+   }
+  },
+  "output": [
+   "IMAGE"
+  ]
+ },
+ "VAEDecodeAudio": {
+  "input": {
+   "optional": {},
+   "required": {
+    "samples": [
+     "LATENT"
+    ],
+    "vae": [
+     "VAE"
+    ]
+   }
+  },
+  "output": [
+   "AUDIO"
+  ]
+ },
+ "VAELoader": {
+  "input": {
+   "optional": {},
+   "required": {
+    "vae_name": [
+     "COMBO"
+    ]
+   }
+  },
+  "output": [
+   "VAE"
+  ]
+ }
+}

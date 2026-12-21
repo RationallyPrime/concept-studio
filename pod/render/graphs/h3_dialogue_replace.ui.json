@@ -1,0 +1,95 @@
+{
+  "id": "af93a05e-e765-435d-9f65-3f95f22056d3",
+  "revision": 0,
+  "last_node_id": 2,
+  "last_link_id": 0,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "StudioRepairDialogue",
+      "pos": [
+        24,
+        484
+      ],
+      "size": [
+        380,
+        130
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "StudioRepairDialogue"
+      },
+      "inputs": [],
+      "outputs": [],
+      "title": "Replace a line of dialogue",
+      "widgets_values": [
+        "take.mp4",
+        "line.wav",
+        0,
+        48
+      ],
+      "widgets_values_named": {
+        "source": "take.mp4",
+        "audio": "line.wav",
+        "first_frame": 0,
+        "end_frame": 48
+      }
+    },
+    {
+      "id": 2,
+      "type": "MarkdownNote",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        760,
+        300
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "About this graph",
+      "widgets_values": [
+        "## H3 dialogue replacement\nLays a recorded line over a marked span of a take's soundtrack. Picture and every other sample of sound are untouched, and the length stays the same.\n\n- `source` is the take (one mono or stereo audio track starting with the picture), a file in ComfyUI's input folder.\n- `audio` is the replacement as a mono or stereo PCM WAV that fills **exactly** the span: `(end_frame - first_frame) / 24` seconds.\n- `first_frame` to `end_frame` is the span, end exclusive.\n\nIt runs ffmpeg only, with no model, and writes the new movie to the output folder."
+      ],
+      "widgets_values_named": {
+        "text": "## H3 dialogue replacement\nLays a recorded line over a marked span of a take's soundtrack. Picture and every other sample of sound are untouched, and the length stays the same.\n\n- `source` is the take (one mono or stereo audio track starting with the picture), a file in ComfyUI's input folder.\n- `audio` is the replacement as a mono or stereo PCM WAV that fills **exactly** the span: `(end_frame - first_frame) / 24` seconds.\n- `first_frame` to `end_frame` is the span, end exclusive.\n\nIt runs ffmpeg only, with no model, and writes the new movie to the output folder."
+      },
+      "color": "#432",
+      "bgcolor": "#653"
+    }
+  ],
+  "links": [],
+  "groups": [
+    {
+      "id": 1,
+      "title": "Output",
+      "bounding": [
+        0,
+        400,
+        428,
+        244
+      ],
+      "color": "#88A",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [
+        416,
+        110
+      ]
+    },
+    "frontendVersion": "1.62.3"
+  },
+  "version": 0.4
+}

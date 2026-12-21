@@ -1,0 +1,272 @@
+{
+  "15": {
+    "inputs": {
+      "run_name": "cockpit",
+      "run_number": 1,
+      "next_free": false,
+      "draft": false,
+      "seed_from_run": false,
+      "validate_only": false,
+      "notes": "",
+      "project": "",
+      "scene": "",
+      "shot": "",
+      "seed": 42,
+      "crf": 15
+    },
+    "class_type": "MMH3Run",
+    "_meta": {
+      "title": "Run (name of the folder the takes go to)"
+    }
+  },
+  "18": {
+    "inputs": {
+      "aspect_ratio": "16:9",
+      "aspect_ratio.megapixels": 0.5,
+      "seconds": 10,
+      "options": [
+        "15",
+        1
+      ]
+    },
+    "class_type": "MMH3ShotSettings",
+    "_meta": {
+      "title": "Shot settings"
+    }
+  },
+  "27": {
+    "inputs": {
+      "continuity": "one take",
+      "continuity.overlap_seconds": 3,
+      "continuity.max_window_seconds": 33,
+      "continuity.refine_window_seconds": 15.5,
+      "continuity.stagger": true,
+      "continuity.freenoise": true,
+      "shot_count": 2,
+      "frozen_steps": 0,
+      "window_per_beat": false,
+      "options": [
+        "18",
+        4
+      ]
+    },
+    "class_type": "MMH3LongTake",
+    "_meta": {
+      "title": "Continuity (one take or relay)"
+    }
+  },
+  "35": {
+    "inputs": {
+      "first_shot": 1,
+      "style": "",
+      "soundscape": "",
+      "music": "",
+      "shots_json": "[{\"text\":\"Rain falls on an empty train platform.\",\"seconds\":0,\"seed_offset\":0},{\"text\":\"The camera moves gently toward the station clock.\",\"seconds\":0,\"seed_offset\":0}]",
+      "negative": "",
+      "draft_applied": ""
+    },
+    "class_type": "MMH3ShotPrompts",
+    "_meta": {
+      "title": "Shot prompts"
+    }
+  },
+  "41": {
+    "inputs": {
+      "unet_name": "minimax_h3_fl2va_pruned_bf16.safetensors",
+      "weight_dtype": "default",
+      "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+      "clip_type": "minimax",
+      "clip_device": "default",
+      "video_vae": "minimax_h3_video_vae_int8_convrot.safetensors",
+      "audio_vae": "minimax_h3_audio_vae_fp32.safetensors"
+    },
+    "class_type": "MMH3Models",
+    "_meta": {
+      "title": "H3 models"
+    }
+  },
+  "49": {
+    "inputs": {
+      "preset": "Full 30-step",
+      "preset.steps": 30,
+      "preset.refine_steps": 8,
+      "preset.sampler": "euler",
+      "preset.scheduler": "simple",
+      "preset.refine_sampler": "lcm",
+      "preset.refine_scheduler": "normal",
+      "preset.refine_denoise": 0.25,
+      "model": [
+        "192",
+        0
+      ],
+      "options": [
+        "27",
+        0
+      ]
+    },
+    "class_type": "MMH3SpeedPreset",
+    "_meta": {
+      "title": "Speed preset (Full 30-step)"
+    }
+  },
+  "50": {
+    "inputs": {
+      "profile": "96 GB · RTX PRO 6000",
+      "profile.feedforward_chunks": 4,
+      "profile.attention_head_chunks": 1,
+      "profile.tiled_vae": false,
+      "profile.tile_size": 1024,
+      "profile.tile_overlap": 64,
+      "profile.temporal_size": 64,
+      "profile.temporal_overlap": 8,
+      "profile.offload_text_encoder": true,
+      "profile.clear_allocator": true,
+      "model": [
+        "49",
+        0
+      ],
+      "options": [
+        "49",
+        1
+      ]
+    },
+    "class_type": "MMH3VRAMProfile",
+    "_meta": {
+      "title": "VRAM profile (96 GB)"
+    }
+  },
+  "71": {
+    "inputs": {
+      "width": 1344,
+      "height": 768,
+      "frames_per_shot": 243,
+      "base_seed": 42,
+      "crf": 18,
+      "if_exists": "skip",
+      "action": "generate",
+      "anchor_offset": 0,
+      "color_match": "off",
+      "color_match_strength": 1,
+      "anchor_frame": 0,
+      "anchor_frames": 0,
+      "run": [
+        "15",
+        0
+      ],
+      "options": [
+        "140",
+        0
+      ],
+      "model": [
+        "300",
+        0
+      ],
+      "shots": [
+        "35",
+        0
+      ],
+      "models": [
+        "41",
+        1
+      ],
+      "first_frame": [
+        "88",
+        0
+      ],
+      "references": [
+        "192",
+        1
+      ]
+    },
+    "class_type": "MMH3GenerateTakes",
+    "_meta": {
+      "title": "Generate"
+    }
+  },
+  "88": {
+    "inputs": {
+      "image": "first_frame.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "First frame (pins the first frame of shot 1)"
+    }
+  },
+  "140": {
+    "inputs": {
+      "refine": false,
+      "latent_upscale": "off",
+      "pixel_upscale": "off",
+      "interpolation": "off",
+      "trim_interpolation_pad": true,
+      "hdr": "off",
+      "chunk_frames": 24,
+      "interpolate_first": false,
+      "suffix": "auto",
+      "options": [
+        "50",
+        1
+      ]
+    },
+    "class_type": "MMH3EnhanceSettings",
+    "_meta": {
+      "title": "Enhance settings (all off here)"
+    }
+  },
+  "192": {
+    "inputs": {
+      "item_1": "(none)",
+      "item_2": "(none)",
+      "item_3": "(none)",
+      "item_4": "(none)",
+      "item_5": "(none)",
+      "item_6": "(none)",
+      "labels": "",
+      "model": [
+        "41",
+        0
+      ]
+    },
+    "class_type": "MMH3References",
+    "_meta": {
+      "title": "References (RefPacks, up to six)"
+    }
+  },
+  "300": {
+    "inputs": {
+      "sparse_attention": "sol-attn",
+      "sol_tau": 1.3,
+      "sol_start_percent": 0.2,
+      "sol_end_percent": 1,
+      "sol_min_tokens": 12288,
+      "sol_extra_tokens": 256,
+      "sol_sink_conditioning": "exact_kv_and_rows",
+      "feta": true,
+      "feta_weight_per_frame": 0.25,
+      "feta_weight": -1,
+      "feta_max_gain": 2,
+      "feta_first_layer": 6,
+      "feta_last_layer": 42,
+      "feta_start_percent": 0,
+      "feta_end_percent": 1,
+      "nag": true,
+      "nag_mode": "lite",
+      "nag_scale": 7,
+      "nag_tau": 2.5,
+      "nag_alpha": 0.5,
+      "nag_sigma_end": 0.7,
+      "nag_first_block": 8,
+      "nag_last_block": 28,
+      "nag_video_strength": 1,
+      "nag_audio_strength": 0.5,
+      "model": [
+        "50",
+        0
+      ]
+    },
+    "class_type": "H3ForgeGuidance",
+    "_meta": {
+      "title": "Guidance (Sol, FETA, NAG)"
+    }
+  }
+}
