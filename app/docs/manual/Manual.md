@@ -906,6 +906,20 @@ mkdir -p "$P/Exports"
 
 Inspection lists the saved shots, takes and placements. Frame counting begins at zero and the out frame is excluded. The export uses the saved cut without starting a render job.
 
+### Choose a take or trim from Terminal
+
+Two more commands change the saved cut without opening Studio. Take the scene, shot, take and placement identifiers and the revision from the inspection. Neither command starts a render job.
+
+```
+"$APP" production choose "$P" --scene "SCENE_ID" \
+  --shot "SHOT_ID" --take "TAKE_ID" --revision "REVISION"
+"$APP" production trim "$P" --scene "SCENE_ID" \
+  --placement "PLACEMENT_ID" --in-frame 12 \
+  --out-frame-exclusive 48 --revision "REVISION"
+```
+
+Choosing a take changes every placement of that shot. If existing trims would move, the command lists them and stops. Add `--accept-moved-trims` to continue. Add `--dry-run` to either command to see the resulting cut without saving it. With a revision, a command stops if the cut has changed since the inspection.
+
 ### Check a captioning job
 
 For captioning commands, run `"$APP" caption --help` in the same window. Use **validate** to check a job file and **show-prompt** to inspect one sample before running a batch.
