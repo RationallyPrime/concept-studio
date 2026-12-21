@@ -105,6 +105,7 @@ struct ShotWardrobePromptTests {
         plan.setSource(.previousShot, for: .first)
         plan.setSource(.blockout, for: .last)
         plan.fixedSeed = 72
+        plan.restyle = RestyleSource(shotID: original.id, takeID: UUID(), digest: "restyle")
         try ShotsDocumentFile.save(
             ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
         )
@@ -148,13 +149,12 @@ struct ShotWardrobePromptTests {
         #expect(test.source(for: .first) == .none && test.source(for: .last) == .none)
         #expect(test.routes == plan.routes && test.fixedSeed == plan.fixedSeed)
         #expect(test.h3BeatStarts == nil && test.controls["27.frozen_steps"] == nil)
-        #expect(test.writtenShot == plan.shotText(for: original))
+        #expect(test.writtenShot == plan.shotText(for: original) && test.restyle == nil)
         let take = try await saved.freezeTake(scene: current, shot: draft, plan: test, catalog: .bundled()) { _ in
             throw CancellationError()
         }
         let size = smaller ? ShotCanvas(width: 512, height: 288) : original.canvas
-        #expect(draft.canvas == size)
-        #expect(ShotFrame.resolution(for: take.request) == size)
+        #expect(draft.canvas == size && ShotFrame.resolution(for: take.request) == size)
         #expect(take.request.expectedFrameCount == ShotPlan.frameCount(seconds: 5))
         #expect(take.inputs.map(\.role) == ["refpack"])
         #expect(take.request.routes == plan.routes)
