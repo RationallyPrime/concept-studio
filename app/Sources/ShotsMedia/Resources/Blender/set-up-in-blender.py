@@ -72,7 +72,11 @@ def set_up(folder):
 
     # The layer's material folder arrives as an empty. Every other empty carries a ConceptStudio property.
     for item in list(scene.objects):
-        if item.type == "EMPTY" and "conceptstudio_id" not in item and "conceptstudio_shot" not in item:
+        if (
+            item.type == "EMPTY"
+            and "conceptstudio_id" not in item
+            and "conceptstudio_shot" not in item
+        ):
             bpy.data.objects.remove(item)
     objects = list(scene.objects)
     shot = json.loads(
