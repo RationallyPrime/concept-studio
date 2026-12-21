@@ -44,7 +44,7 @@ struct ShotStagingStep: View {
                 .id(guide)
                 .padding(.top, 8)
             Button("Direct a reveal…") { directing = true }
-                .disabled(shot.model != .h3)
+                .disabled(shot.model != .h3 || plan.restyle != nil)
                 .help(shot.model == .h3 ? "Compare four entrance timings in Blockout." : ShotReveal.needsH3)
                 .sheet(isPresented: $directing) {
                     ShotRevealSheet(
@@ -54,6 +54,10 @@ struct ShotStagingStep: View {
                 }
         } right: {
             ShotColumnHeading("Blocking", help: ShotStepHelp.blocking)
+            if plan.restyle != nil {
+                Text("Restyle follows the outlines in the chosen take for its full length.")
+                Button("Remove edge guide") { plan.restyle = nil }.disabled(store.isReadOnly)
+            }
             let followLabel = "Follow the blocking"
             HStack(spacing: 6) {
                 Toggle(followLabel, isOn: followBlocking)
@@ -61,7 +65,7 @@ struct ShotStagingStep: View {
                 Text(followLabel).fixedSize(horizontal: false, vertical: true)
                     .onTapGesture { followBlocking.wrappedValue.toggle() }
                     .accessibilityHidden(true)
-            }.disabled(shot.model == .ltx25 || !hasBlocking || store.isReadOnly)
+            }.disabled(plan.restyle != nil || shot.model == .ltx25 || !hasBlocking || store.isReadOnly)
             if followBlocking.wrappedValue {
                 Picker("Guide", selection: Binding(
                     get: { plan.blockingGuide ?? .pose },
