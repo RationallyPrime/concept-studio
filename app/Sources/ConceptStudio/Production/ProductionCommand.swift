@@ -10,13 +10,37 @@ import ShotsMedia
     Inspect prints JSON with scene and shot IDs, takes, saved cost estimates and the cut in playback order.
     A repeated placement does not repeat the cost. An absent estimate means unmeasured.
     Export writes one movie to an existing folder using the saved loudness target. Default is ProRes.
-    Close the project in Studio first. Neither command renders new takes or changes the edit.
+    For the installed app, open the project in Studio once, then close it. Export inside the project folder.
+    Neither command renders new takes or changes the edit.
     """
 
     static func run(_ arguments: [String]) async throws -> String {
         if arguments == ["--help"] { return usage }
         guard arguments.count >= 2, !arguments[1].isEmpty else { throw StudioError.message(usage) }
-        let url = URL(fileURLWithPath: arguments[1], isDirectory: true)
+        let folder = URL(fileURLWithPath: arguments[1], isDirectory: true).standardizedFileURL
+        let url = projectURL(folder, recents: RecentProjects(preferences: .standard))
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        do {
+            return try await execute(arguments, at: url)
+        } catch let error as CocoaError
+            where error.code == .fileReadNoPermission || error.code == .fileWriteNoPermission {
+            throw StudioError.message(
+                "Open this project in ConceptStudio with File → Open project, then close it and try again. "
+                    + "For export, choose an existing output folder inside the project."
+            )
+        }
+    }
+
+    /// Never follow a moved bookmark to a different project than the one named on the command line.
+    static func projectURL(_ folder: URL, recents: RecentProjects) -> URL {
+        guard let entry = recents.entries.first(where: { $0.path == folder.path }),
+              let grant = try? ProjectBookmark.resolve(entry.bookmark),
+              grant.url.standardizedFileURL.path == folder.path else { return folder }
+        return grant.url
+    }
+
+    private static func execute(_ arguments: [String], at url: URL) async throws -> String {
         if arguments.first == "inspect", arguments.count == 2 {
             return try await inspect(ProductionProject.open(at: url))
         }

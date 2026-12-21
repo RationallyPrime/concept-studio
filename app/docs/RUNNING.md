@@ -558,6 +558,8 @@ GPU cost records cover compute; storage is billed separately.
 
 ## Inspect and export a saved cut in Terminal
 
+The installed app runs in a sandbox. Open the exact project in Studio once to grant folder access, then close the project. Use a destination under that folder, for example `mkdir -p "$PROJECT/Exports"` and `--out "$PROJECT/Exports"`. The command reuses the matching Recent Projects permission for the duration of the operation.
+
 Save the edit and close the project in Studio. From the repository root, set
 `PROJECT` to the production folder containing `production.json`. The first
 command lists scene IDs, shots, chosen takes and every placement in order.
