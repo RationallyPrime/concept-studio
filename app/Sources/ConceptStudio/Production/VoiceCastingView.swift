@@ -483,6 +483,18 @@ private extension VoiceCastingView {
         guard importTask == nil, !readOnly else { return }
         let urls = ProjectAccess.chooseVoiceImports()
         guard !urls.isEmpty else { return }
+        errorText = ""
+        statusMessage = ""
+        let grantedFolders: [URL]
+        do {
+            grantedFolders = try VoiceCastingTransfer.requestFolderGrantsIfNeeded(for: urls)
+        } catch is CancellationError {
+            statusMessage = "Import cancelled."
+            return
+        } catch {
+            errorText = StudioSession.describe(error)
+            return
+        }
         let defaults = VoiceCastingTransfer.ImportDefaults(
             provider: .local,
             voiceID: "",
@@ -496,15 +508,14 @@ private extension VoiceCastingView {
         let expectedProjectID = currentProject.id
         let roleID = role.id
         let roleName = role.name
-        errorText = ""
-        statusMessage = ""
         importTask = Task {
             defer { importTask = nil }
             do {
                 let prepared = try await VoiceCastingTransfer.prepareFiles(
                     urls,
                     roleName: roleName,
-                    defaults: defaults
+                    defaults: defaults,
+                    grantedFolders: grantedFolders
                 )
                 try Task.checkCancellation()
                 guard var live = session.production,

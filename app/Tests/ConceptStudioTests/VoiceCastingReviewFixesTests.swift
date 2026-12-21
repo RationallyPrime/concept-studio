@@ -255,4 +255,89 @@ struct VoiceCastingReviewFixesTests {
             _ = try await task.value
         }
     }
+
+    @MainActor @Test func jsonImportRequestsContainingFolderGrantAndDeduplicatesExportedFolderSelection() async throws {
+        let srcRoot = temporaryTestDirectory("voice-grant-src")
+        let exportDir = temporaryTestDirectory("voice-grant-export")
+        let destRoot = temporaryTestDirectory("voice-grant-dest")
+        let unrelatedDir = temporaryTestDirectory("voice-grant-other")
+        defer {
+            for dir in [srcRoot, exportDir, destRoot, unrelatedDir] {
+                try? FileManager.default.removeItem(at: dir)
+            }
+        }
+        try FileManager.default.createDirectory(at: unrelatedDir, withIntermediateDirectories: true)
+
+        var src = try ProductionProject.create(at: srcRoot, name: "SandboxTest")
+        let role = src.newAsset(name: "Scout", role: .character)
+        try src.storeAsset(role)
+        let wav = VoiceCastingTests.makeWAV(amplitude: 0.25, seconds: 0.6)
+        let saved = try src.saveVoiceAudition(
+            VoiceAuditionResult(
+                audioData: wav,
+                sha256: VoiceCastingTests.sha256(wav),
+                request: VoiceAuditionRequest(
+                    provider: .gemini,
+                    voiceID: "Zephyr",
+                    lines: ["Check."],
+                    direction: "Low"
+                ),
+                provenance: VoiceAuditionProvenance(
+                    requestedModel: "gemini-3.8-flash-tts",
+                    returnedModel: "gemini-3.8-flash-tts",
+                    apiVersion: "v1beta"
+                ),
+                recordedAt: Date(),
+                audioFormat: VoiceWAV.inspect(wav)
+            ),
+            for: role.id
+        )
+        let updatedRole = try #require(src.assets.first { $0.id == role.id })
+        let pair = try VoiceCastingTransfer.exportRecording(
+            saved,
+            asset: updatedRole,
+            productionName: src.name,
+            from: srcRoot,
+            to: exportDir
+        )
+        let bundleDir = temporaryTestDirectory("voice-grant-bundle")
+        defer { try? FileManager.default.removeItem(at: bundleDir) }
+        let bundleURL = try VoiceCastingTransfer.exportRoleBundle(
+            asset: updatedRole,
+            productionName: src.name,
+            from: srcRoot,
+            to: bundleDir
+        )
+
+        // Standalone JSON sidecar or bundle requires a containing-folder grant.
+        let expectedPairFolder = exportDir.resolvingSymlinksInPath().standardizedFileURL
+        let expectedBundleFolder = bundleDir.resolvingSymlinksInPath().standardizedFileURL
+        #expect(try VoiceCastingTransfer.requiredFolderGrants(for: [pair.metadataURL]) == [expectedPairFolder])
+        #expect(try VoiceCastingTransfer.requiredFolderGrants(for: [bundleURL]) == [expectedBundleFolder])
+        // Explicitly selecting both audio + sidecar, or selecting the folder directly, needs no extra grant.
+        #expect(try VoiceCastingTransfer.requiredFolderGrants(for: [pair.audioURL, pair.metadataURL]).isEmpty)
+        #expect(try VoiceCastingTransfer.requiredFolderGrants(for: [bundleDir]).isEmpty)
+
+        // Granting an unrelated folder is refused; cancelling throws CancellationError; granting folder succeeds.
+        #expect(throws: StudioError.self) {
+            _ = try VoiceCastingTransfer.requestFolderGrantsIfNeeded(for: [bundleURL]) { _, _ in unrelatedDir }
+        }
+        #expect(throws: CancellationError.self) {
+            _ = try VoiceCastingTransfer.requestFolderGrantsIfNeeded(for: [bundleURL]) { _, _ in nil }
+        }
+        let granted = try VoiceCastingTransfer.requestFolderGrantsIfNeeded(for: [bundleURL]) { folder, _ in folder }
+        #expect(granted == [expectedBundleFolder])
+
+        // Importing the exported bundle folder directly prepares the bundle without duplicating its audio files.
+        let prepared = try await VoiceCastingTransfer.prepareFiles([bundleDir], roleName: "Scout")
+        var dest = try ProductionProject.create(at: destRoot, name: "Dest")
+        let destRole = dest.newAsset(name: "Scout", role: .character)
+        try dest.storeAsset(destRole)
+        for batch in prepared {
+            _ = try VoiceCastingTransfer.apply(batch, to: &dest, assetID: destRole.id)
+        }
+        let importedCount = try #require(ProductionProject.open(at: destRoot).assets.first?.voiceCasting?.recordings
+            .count)
+        #expect(importedCount == 1)
+    }
 }

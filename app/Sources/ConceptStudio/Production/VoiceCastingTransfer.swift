@@ -109,8 +109,13 @@ enum VoiceCastingTransfer {
         guard values.isRegularFile == true, values.isSymbolicLink != true else {
             throw StudioError.message("Choose an audio file to import.")
         }
-        let resolvedMetaURL = metadataURL ?? siblingJSON(for: audioURL)
-        let metadata = try resolvedMetaURL.flatMap(parseSidecarMetadata)
+        let metadata: ParsedMetadata? = if let metadataURL {
+            try parseSidecarMetadata(at: metadataURL)
+        } else if let sibling = siblingJSON(for: audioURL) {
+            try? parseSidecarMetadata(at: sibling)
+        } else {
+            nil
+        }
         let prepared = try await prepareAudio(audioURL: audioURL, metadata: metadata, defaults: defaults)
         return PreparedVoiceImport(recordings: [prepared])
     }
@@ -118,7 +123,8 @@ enum VoiceCastingTransfer {
     static func prepareJSON(
         jsonURL: URL,
         roleName: String,
-        defaults: ImportDefaults = ImportDefaults()
+        defaults: ImportDefaults = ImportDefaults(),
+        grantedAudioByPath: [String: URL] = [:]
     ) async throws -> PreparedVoiceImport {
         try Task.checkCancellation()
         let accessed = jsonURL.startAccessingSecurityScopedResource()
@@ -134,47 +140,19 @@ enum VoiceCastingTransfer {
                 bundleRoot: root,
                 folder: folder,
                 roleName: roleName,
-                defaults: defaults
+                defaults: defaults,
+                grantedAudioByPath: grantedAudioByPath
             )
         }
         let meta = ParsedMetadata(dictionary: root)
         let audioURL = try resolveAudioFile(
             for: meta,
             fallbackStem: jsonURL.deletingPathExtension().lastPathComponent,
-            in: folder
+            in: folder,
+            grantedAudioByPath: grantedAudioByPath
         )
         let prepared = try await prepareAudio(audioURL: audioURL, metadata: meta, defaults: defaults)
         return PreparedVoiceImport(recordings: [prepared])
-    }
-
-    static func prepareFiles(
-        _ urls: [URL],
-        roleName: String,
-        defaults: ImportDefaults = ImportDefaults()
-    ) async throws -> [PreparedVoiceImport] {
-        let jsonURLs = urls.filter { $0.pathExtension.lowercased() == "json" }
-        let audioURLs = urls.filter { $0.pathExtension.lowercased() != "json" }
-        var batches: [PreparedVoiceImport] = []
-        for audio in audioURLs {
-            try Task.checkCancellation()
-            let matchingJSON = jsonURLs.first {
-                $0.deletingPathExtension().lastPathComponent == audio.deletingPathExtension().lastPathComponent
-            }
-            try await batches.append(prepareLocalAudio(
-                audioURL: audio,
-                metadataURL: matchingJSON,
-                defaults: defaults
-            ))
-        }
-        for json in jsonURLs {
-            try Task.checkCancellation()
-            let alreadyPaired = audioURLs.contains {
-                $0.deletingPathExtension().lastPathComponent == json.deletingPathExtension().lastPathComponent
-            }
-            if alreadyPaired { continue }
-            try await batches.append(prepareJSON(jsonURL: json, roleName: roleName, defaults: defaults))
-        }
-        return batches
     }
 
     @discardableResult
@@ -335,7 +313,8 @@ private extension VoiceCastingTransfer {
         bundleRoot: [String: Any],
         folder: URL,
         roleName: String,
-        defaults: ImportDefaults
+        defaults: ImportDefaults,
+        grantedAudioByPath: [String: URL]
     ) async throws -> PreparedVoiceImport {
         let parsed = entries.map(ParsedMetadata.init(dictionary:))
         let roleMatches = parsed.filter { entry in
@@ -355,7 +334,12 @@ private extension VoiceCastingTransfer {
         var preparedRecordings: [PreparedVoiceRecording] = []
         for entry in selected {
             try Task.checkCancellation()
-            let audioURL = try resolveAudioFile(for: entry, fallbackStem: nil, in: folder)
+            let audioURL = try resolveAudioFile(
+                for: entry,
+                fallbackStem: nil,
+                in: folder,
+                grantedAudioByPath: grantedAudioByPath
+            )
             try await preparedRecordings.append(prepareAudio(
                 audioURL: audioURL,
                 metadata: entry,
@@ -393,6 +377,8 @@ private extension VoiceCastingTransfer {
         defaults: ImportDefaults
     ) async throws -> PreparedVoiceRecording {
         try Task.checkCancellation()
+        let accessed = audioURL.startAccessingSecurityScopedResource()
+        defer { if accessed { audioURL.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: audioURL)
         guard !data.isEmpty else { throw StudioError.message("The selected audio file is empty.") }
         let digest = try RunArtifacts.sha256(of: audioURL)
@@ -452,9 +438,13 @@ private extension VoiceCastingTransfer {
     static func resolveAudioFile(
         for metadata: ParsedMetadata,
         fallbackStem: String?,
-        in folder: URL
+        in folder: URL,
+        grantedAudioByPath: [String: URL] = [:]
     ) throws -> URL {
         if let filename = metadata.audioFilename?.trimmingCharacters(in: .whitespacesAndNewlines), !filename.isEmpty {
+            let expectedPath = folder.appendingPathComponent(filename).resolvingSymlinksInPath().standardizedFileURL
+                .path
+            if let granted = grantedAudioByPath[expectedPath] { return granted }
             guard let candidate = ReferenceAssetPaths.confinedURL(relativePath: filename, in: folder) else {
                 throw StudioError
                     .message("The referenced audio file “\(filename)” is missing beside the metadata file.")
@@ -464,6 +454,8 @@ private extension VoiceCastingTransfer {
         if let stem = fallbackStem {
             for ext in ["wav", "m4a", "mp3", "aiff", "aif", "flac", "caf"] {
                 let candidate = folder.appendingPathComponent("\(stem).\(ext)")
+                let expectedPath = candidate.resolvingSymlinksInPath().standardizedFileURL.path
+                if let granted = grantedAudioByPath[expectedPath] { return granted }
                 if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
             }
         }
@@ -472,7 +464,7 @@ private extension VoiceCastingTransfer {
 
     static func siblingJSON(for audioURL: URL) -> URL? {
         let candidate = audioURL.deletingPathExtension().appendingPathExtension("json")
-        return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
+        return FileManager.default.isReadableFile(atPath: candidate.path) ? candidate : nil
     }
 
     static func parseSidecarMetadata(at url: URL) throws -> ParsedMetadata? {
