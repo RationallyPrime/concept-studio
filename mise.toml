@@ -6,13 +6,23 @@
 # 0.0.87 accepts. ty is pre-1.0; a release that rejects correct code is held back here with its
 # reason rather than worked around in the code.
 #
+# Current holds:
+# - swiftformat held at 0.64.7 (2026-12-21). 0.64.8's redundantMemberwiseInit flags the explicit
+#   init of RepairMask (app/Sources/ConceptStudio/Production/RepairMask.swift) as redundant, but the
+#   struct has a `private(set) var approval`, which makes the synthesized memberwise init private;
+#   removing the init would break RepairMaskSheet.swift, which builds a RepairMask from another file.
+#   No upstream SwiftFormat issue found yet (0.64.8 changelog: "Fixed redundantMemberwiseInit handling
+#   of implicit nil defaults"; https://github.com/nicklockwood/SwiftFormat/releases/tag/0.64.8).
+#   0.64.8 also brings a new wrapArguments balancing (~150 files) and redundantThrows on 42 test
+#   functions, both mechanical; apply them when the pin moves. Revisit at the next SwiftFormat release.
+#
 # Xcode cannot come from mise; CI pins it in .github/workflows/ci.yml, and the version of mise
 # itself sits beside it there.
 
 [tools]
-uv = "0.13.13"
-ruff = "0.17.6"
-"pipx:ty" = "1.2.0"
+uv = "0.14.0"
+ruff = "0.17.8"
+"pipx:ty" = "1.5.0"
 swiftlint = "0.65.1"
 swiftformat = "0.64.7"
 # Runs scripts/blockout/ (the Shots content extractor); never needed at app runtime.

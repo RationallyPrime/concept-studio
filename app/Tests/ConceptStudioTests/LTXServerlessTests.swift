@@ -133,7 +133,28 @@ extension RunPodServerlessTests {
         #expect(!FileManager.default.fileExists(atPath: output.appendingPathComponent("take.mp4").path))
     }
 
-    @Test(arguments: ["recover", "cancel", "lostID", "wrongRevision", "gated"])
+    private func kitchenTake(
+        in project: inout ProductionProject,
+        draft: Bool
+    ) async throws -> (PrevisScene, TakeRecord) {
+        var scene = try project.createScene(named: "Kitchen")
+        // The delivered test movie is 512 × 960. Drafts and full takes round to different grids.
+        scene.shots[0].canvas = ShotCanvas(width: 512, height: 960)
+        try ShotsDocumentFile.save(
+            .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
+        )
+        try project.reloadScenes()
+        let shot = try #require(scene.shots.first)
+        var plan = ShotPlan(writtenShot: "In the kitchen she stops stirring. The clink stops with her.", fixedSeed: 42)
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(512.0 * 960 / 1_000_000)
+        if draft { plan.ltxDraftOnly = true }
+        let take = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
+            throw CancellationError()
+        }
+        return (scene, take)
+    }
+
+    @Test(arguments: ["recover", "draft", "cancel", "lostID", "wrongRevision", "gated"])
     func ltxUsesItsOwnQueueAndNeverResubmits(_ scenario: String) async throws {
         let root = temporaryTestDirectory()
         let preferences = IsolatedDefaults()
@@ -145,12 +166,7 @@ extension RunPodServerlessTests {
         let secrets = MemorySecretStore()
         var project = try ProductionProject.create(at: root)
         try project.saveDefaultRenderModel(.ltx25)
-        let scene = try project.createScene(named: "Kitchen")
-        let shot = try #require(scene.shots.first)
-        let plan = ShotPlan(writtenShot: "In the kitchen she stops stirring. The clink stops with her.", fixedSeed: 42)
-        let take = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
-            throw CancellationError()
-        }
+        let (scene, take) = try await kitchenTake(in: &project, draft: scenario == "draft")
         let session = openLTX(wire, root, preferences, secrets)
         let api = wire.lifecycle
         if scenario == "lostID" { await api.loseNextReply() }
@@ -171,7 +187,8 @@ extension RunPodServerlessTests {
         #expect(await api.runRequests == 1)
         let sent = try #require(await wire.body)
         #expect(try JSONValue(parsing: sent).objectValue?["input"]?.objectValue == take.ltxPayload(in: root))
-        if scenario == "recover" { try Self.validateWithWorker(sent, in: root) }
+        if scenario == "recover" || scenario == "draft" { try Self.validateWithWorker(sent, in: root) }
+        #expect((take.request.graph["upscale"] == nil) == (scenario == "draft"))
         let reopened = openLTX(wire, root, preferences, secrets)
         let row = try #require(reopened.compute.jobs.records.first)
         #expect(row.state == .unknown)
@@ -201,7 +218,7 @@ extension RunPodServerlessTests {
             reopened.checkComputeJob(row)
             await reopened.task?.value
             let restored = try ProductionProject.open(at: root)
-            let saved = try restored.takes(sceneID: scene.id, shotID: shot.id)
+            let saved = try restored.takes(sceneID: scene.id, shotID: take.shotID)
             let result = try #require(saved.first)
             #expect(saved.count == 1 && result.id == take.id)
             #expect(result.execution.warning == "Review sound.")
@@ -215,8 +232,9 @@ extension RunPodServerlessTests {
 }
 
 extension RunPodServerlessTests {
-    @Test(arguments: [false, true])
-    func ltxFrozenKeysReachTheWorkerInOrderAndSurviveReopening(paired: Bool) async throws {
+    @Test(arguments: ["first", "paired", "draft"])
+    func ltxFrozenKeysReachTheWorkerInOrderAndSurviveReopening(mode: String) async throws {
+        let paired = mode == "paired"
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -224,6 +242,7 @@ extension RunPodServerlessTests {
         let scene = try project.createScene(named: "Kitchen")
         let shot = try #require(scene.shots.first)
         var plan = ShotPlan(writtenShot: "She stops stirring as the spoon knocks against the cup.", fixedSeed: 42)
+        if mode == "draft" { plan.ltxDraftOnly = true }
         for endpoint in ShotFrameEndpoint.allCases where endpoint == .first || paired {
             let context = try #require(CGContext(
                 data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
@@ -254,6 +273,11 @@ extension RunPodServerlessTests {
         let replay = try opened.replay(take)
         #expect(try replay.ltxPayload(in: root)["assets"] == input["assets"])
         #expect(replay.inputs.map(\.digest) == frozen.inputs.map(\.digest))
+        if !paired {
+            var tampered = take
+            tampered.request.ltxSingleStageDraft = mode != "draft"
+            #expect(throws: StudioError.self) { try tampered.ltxPayload(in: root) }
+        }
         if paired {
             var wide = take
             let canvas = ShotCanvas(width: 6208, height: 2592)

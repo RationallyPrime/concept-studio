@@ -41,6 +41,9 @@ INGREDIENTS_BACKBONES = {
 }
 INGREDIENTS_ADAPTER = "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"
 INGREDIENTS_MIN_FRAMES = 121
+# LTXVEmptyLatentAudio.frames_number on the pinned ComfyUI worker.
+AUDIO_FRAME_LIMIT = 1000
+MAX_SHOT_FRAMES = (AUDIO_FRAME_LIMIT - 1) // 8 * 8 + 1
 PIXEL_UPSCALE_ADAPTER = "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
 
 
@@ -247,6 +250,13 @@ def is_single_stage_draft(graph: dict) -> bool:
     )
 
 
+def _check_frames(frames: int, minimum: int = 9) -> None:
+    if not minimum <= frames <= MAX_SHOT_FRAMES or (frames - 1) % 8:
+        raise ValueError(
+            f"Invalid LTX frame count. Expected {minimum} to {MAX_SHOT_FRAMES} on the 8k+1 grid."
+        )
+
+
 def _check_positive_number(value: object, label: str) -> int | float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"Invalid {label}.")
@@ -342,8 +352,7 @@ def _validate_ingredients(payload: dict, input_dir: Path | None = None) -> dict:
         return value
 
     frames = field("video", "length", int)
-    if not INGREDIENTS_MIN_FRAMES <= frames <= 257 or (frames - 1) % 8:
-        raise ValueError("Ingredients requires 121 to 257 frames on LTX's 8k+1 grid.")
+    _check_frames(frames, INGREDIENTS_MIN_FRAMES)
     expected["audio"]["inputs"]["frames_number"] = frames
     expected["sheetRepeat"]["inputs"]["amount"] = frames
     for axis in ("width", "height"):
@@ -415,8 +424,7 @@ def _validate_pixel_upscale(payload: dict, input_dir: Path | None = None) -> dic
         return value
 
     frames = field("video", "length", int)
-    if not 9 <= frames <= 257 or (frames - 1) % 8:
-        raise ValueError("Invalid LTX Pixel 2x frame count.")
+    _check_frames(frames)
     expected["audio"]["inputs"]["frames_number"] = frames
     for axis in ("width", "height"):
         pixels = field("video", axis, int)
@@ -576,8 +584,7 @@ def validate(payload: dict, input_dir: Path | None = None) -> dict:
         return value
 
     frames = field("video", "length", int)
-    if not 9 <= frames <= 257 or (frames - 1) % 8:
-        raise ValueError("Invalid LTX frame count.")
+    _check_frames(frames)
     expected["audio"]["inputs"]["frames_number"] = frames
     # ShotFrame caps the longest full-size preset at 16 MP in 1536:640, rounded to 64.
     for axis in ("width", "height"):
@@ -742,51 +749,24 @@ def draft_inventory() -> list[tuple[Path, str, str]]:
     return [(snapshot / name, name, files[name]) for name in sorted(required)]
 
 
-def _link_verified_entries(
-    entries: list[tuple[Path, str, str]], root: Path, deadline: float
-) -> None:
-    for source, name, digest in entries:
-        if not source.is_file() or not source.stat().st_size:
-            raise ValueError(f"Missing LTX weight {name}.")
-        blob = source.resolve()
-        if blob.parent.name == "blobs" and worker.SHA256.fullmatch(blob.name):
-            actual = blob.name
-        else:
-            checksum = hashlib.sha256()
-            with source.open("rb") as handle:
-                for block in iter(lambda: handle.read(4 * 1024 * 1024), b""):
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("LTX staging timed out.")
-                    checksum.update(block)
-            actual = checksum.hexdigest()
-        if actual != digest:
-            raise ValueError(f"Wrong LTX digest for {name}.")
-        target = root / "models" / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.symlink_to(source)
-
-
 def link_weights(
     root: Path,
-    deadline: float,
     *,
     ingredients: str | None = None,
     pixel_upscale: str | None = None,
     draft: bool = False,
 ) -> None:
     if ingredients is not None:
-        _link_verified_entries(ingredients_inventory(ingredients), root, deadline)
-        return
-    if pixel_upscale is not None:
-        _link_verified_entries(pixel_upscale_inventory(pixel_upscale), root, deadline)
-        return
-    if draft:
-        _link_verified_entries(draft_inventory(), root, deadline)
-        return
-    snapshot, files = inventory()
-    _link_verified_entries(
-        [(snapshot / name, name, digest) for name, digest in files.items()], root, deadline
-    )
+        entries = ingredients_inventory(ingredients)
+    elif pixel_upscale is not None:
+        entries = pixel_upscale_inventory(pixel_upscale)
+    elif draft:
+        entries = draft_inventory()
+    else:
+        snapshot, files = inventory()
+        entries = [(snapshot / name, name, digest) for name, digest in files.items()]
+    for source, name, digest in entries:
+        worker.link_weight(source, root / "models" / name, digest)
 
 
 def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> str | None:
@@ -855,9 +835,9 @@ def handler(job: dict) -> Iterator[dict]:
         graph = validate(job["input"], root / "input")
         yield {"phase": "staging"}
         if is_ingredients(graph):
-            link_weights(root, deadline, ingredients=ingredients_backbone(graph))
+            link_weights(root, ingredients=ingredients_backbone(graph))
         elif is_pixel_upscale(graph):
-            link_weights(root, deadline, pixel_upscale=ingredients_backbone(graph))
+            link_weights(root, pixel_upscale=ingredients_backbone(graph))
             source_asset = job["input"]["assets"]["source"]
             if "url" in source_asset:
                 target = root / "input" / graph["source"]["inputs"]["file"]
@@ -865,9 +845,9 @@ def handler(job: dict) -> Iterator[dict]:
                 worker.fetch(source_asset, target)
                 worker.verify(target, source_asset["sha256"], source_asset["bytes"])
         elif is_single_stage_draft(graph):
-            link_weights(root, deadline, draft=True)
+            link_weights(root, draft=True)
         else:
-            link_weights(root, deadline)
+            link_weights(root)
         if "adapter" in job["input"]:
             asset = job["input"]["adapter"]
             target = root / "models/loras" / graph["adapter0"]["inputs"]["lora_name"]

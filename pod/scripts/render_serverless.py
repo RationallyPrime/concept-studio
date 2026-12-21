@@ -50,13 +50,28 @@ def snapshot() -> Path:
     return CACHE / ("models--" + REPO.replace("/", "--")) / "snapshots" / revision
 
 
+def link_weight(source: Path, target: Path, digest: str, size: int | None = None) -> None:
+    """Link a release-pinned mount without reading model bytes on paid GPU time."""
+    if (
+        not source.is_file()
+        or not (length := source.stat().st_size)
+        or (size is not None and length != size)
+    ):
+        raise ValueError(f"Missing or incomplete cached model {target.name}.")
+    blob = source.resolve()
+    if blob.parent.name == "blobs" and blob.name != digest:
+        raise ValueError(f"Cached model digest mismatch for {target.name}.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.symlink_to(source)
+
+
 def link_models(cache: Path, models: Path, required: Path) -> None:
     """Resolve the exact mounted snapshot, including on a variant-specific endpoint."""
     if not (cache / "inventory.json").is_file():
         raise ValueError(f"Missing render cache inventory at {cache}. Check the model reference.")
     inventory = (cache / "inventory.json").read_bytes()
     pin = os.getenv("RENDER_INVENTORY_SHA256")
-    if pin and hashlib.sha256(inventory).hexdigest() != pin:
+    if not pin or cache != snapshot() or hashlib.sha256(inventory).hexdigest() != pin:
         raise ValueError("Mounted inventory differs from the release.")
     for entry in json.loads(inventory):
         name = Path(entry["path"])
@@ -66,23 +81,7 @@ def link_models(cache: Path, models: Path, required: Path) -> None:
             continue
         if name.parent == Path("diffusion_models") and name != required:
             continue
-        source = cache / name
-        if not source.is_file() or source.stat().st_size != entry["bytes"]:
-            raise ValueError(f"Missing or incomplete cached model {name}.")
-        # RunPod mounts flat files from an immutable revision. A second full read of these
-        # weights cost 249 s on Blackwell. Trust that mount only with the release inventory.
-        # Still check LFS addresses when present and hash unpinned flat copies.
-        blob = source.resolve()
-        if blob.parent.name == "blobs" and SHA256.fullmatch(blob.name):
-            if blob.name != entry["sha256"]:
-                raise ValueError(f"Cached model digest mismatch for {name}.")
-        elif not pin or cache != snapshot():
-            with source.open("rb") as file:
-                if hashlib.file_digest(file, "sha256").hexdigest() != entry["sha256"]:
-                    raise ValueError(f"Cached model digest mismatch for {name}.")
-        target = models / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.symlink_to(source)
+        link_weight(cache / name, models / name, entry["sha256"], entry["bytes"])
     if not (models / required).is_file():
         raise ValueError("The selected model is absent from this endpoint's cache.")
 

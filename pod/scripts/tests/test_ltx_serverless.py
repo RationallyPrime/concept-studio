@@ -28,18 +28,16 @@ def ltx(monkeypatch, tmp_path):
     monkeypatch.setattr(module, "WEIGHTS", weights)
     snapshot, files = module.inventory()
     rows = weights.read_text()
-    for file, digest in files.items():
+    for file in files:
         target = snapshot / file
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(file.encode())
-        rows = rows.replace(digest, hashlib.sha256(file.encode()).hexdigest())
-    for source, name, digest in module.ingredients_inventory(
+    for source, name, _ in module.ingredients_inventory("bf16") + module.pixel_upscale_inventory(
         "bf16"
-    ) + module.pixel_upscale_inventory("bf16"):
+    ):
         source.parent.mkdir(parents=True, exist_ok=True)
         if not source.exists():
             source.write_bytes(name.encode())
-        rows = rows.replace(digest, hashlib.sha256(source.read_bytes()).hexdigest())
     small = tmp_path / "weights.txt"
     small.write_text(rows)
     monkeypatch.setattr(module, "WEIGHTS", small)
@@ -200,15 +198,43 @@ def test_no_other_recipes_or_inputs(ltx, job, change):
         next(ltx.handler(job))
 
 
-def test_wrong_revision_and_corrupt_weight_do_not_start_comfy(ltx, job, monkeypatch):
+def test_wrong_revision_and_empty_weight_do_not_start_comfy(ltx, job, monkeypatch):
     snapshot, files = ltx.inventory()
     monkeypatch.setenv("RENDER_REVISION", "0" * 40)
     with pytest.raises(ValueError, match="revision"):
         list(ltx.handler(job))
     monkeypatch.delenv("RENDER_REVISION")
-    (snapshot / next(iter(files))).write_bytes(b"wrong bytes")
-    with pytest.raises(ValueError, match="digest"):
+    (snapshot / next(iter(files))).write_bytes(b"")
+    with pytest.raises(ValueError, match="incomplete"):
         list(ltx.handler(job))
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"draft": True},
+        {"ingredients": "bf16"},
+        {"ingredients": "int8"},
+        {"pixel_upscale": "int8"},
+        {"pixel_upscale": "bf16"},
+    ],
+)
+def test_pinned_models_are_linked_without_reading_weight_bytes(ltx, tmp_path, monkeypatch, options):
+    original = Path.open
+
+    def metadata_only(path, *args, **kwargs):
+        if path.suffix == ".safetensors":
+            pytest.fail(f"Staging opened {path.name} before the model loader")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", metadata_only)
+    for take in ("cold", "repeat"):
+        root = tmp_path / take
+        ltx.link_weights(root, **options)
+        linked = list((root / "models").rglob("*.safetensors"))
+        assert len(linked) == (4 if options.get("draft") else 5)
+        assert all(path.is_symlink() and path.is_file() for path in linked)
 
 
 def test_startup_timeout_releases_staged_weights(ltx, job, monkeypatch):
@@ -915,3 +941,21 @@ def test_f26_pixel_upscale_refusals_fail_before_comfy(ltx, job, monkeypatch, fau
     monkeypatch.setattr(ltx.worker, "render", lambda *args, **kwargs: pytest.fail("started Comfy"))
     with pytest.raises(ValueError):
         list(ltx.handler(request))
+
+
+@pytest.mark.parametrize("frames", [265, 481, 721, 993, 480, 1001])
+def test_render_lengths_share_the_shot_clock(ltx, job, frames):
+    pixel, _ = pixel_upscale_job(ltx, job, frames=frames, inline=True)
+    for request in (
+        draft_job(ltx, job, frames=frames),
+        ingredients_job(ltx, job, frames=frames),
+        pixel,
+    ):
+        payload = request["input"]
+        if frames in (480, 1001):
+            with pytest.raises(ValueError, match="frame count"):
+                ltx.validate(payload)
+        else:
+            graph = ltx.validate(payload)
+            assert graph["video"]["inputs"]["length"] == frames
+            assert graph["audio"]["inputs"]["frames_number"] == frames
