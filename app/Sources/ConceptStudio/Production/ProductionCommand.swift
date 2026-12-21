@@ -1,17 +1,29 @@
 import Foundation
+import PrevisCore
 import ShotsMedia
 
 /// Headless access to the saved edit. Uses the same cut, gap checks, mix and delivery as the window.
 @MainActor enum ProductionCommand {
-    static let usage = """
+    nonisolated static let usage = """
     ConceptStudio production inspect PROJECT
+    ConceptStudio production choose PROJECT --scene ID --shot ID --take ID [--accept-moved-trims]
+    ConceptStudio production trim PROJECT --scene ID --placement ID --in-frame N --out-frame-exclusive M
     ConceptStudio production export PROJECT --scene ID --out FOLDER [--codec prores|h264]
+    ConceptStudio production spend PROJECT
 
     Inspect prints JSON with scene and shot IDs, takes, saved cost estimates and the cut in playback order.
     A repeated placement does not repeat the cost. An absent estimate means unmeasured.
+    Each scene has a revision that names its saved cut. Add --revision R to choose, trim or export
+    to stop if the cut has changed since that inspection.
+    Choose selects a delivered take for a shot. Every placement of that shot then plays it. Trims move to
+    the same moment in the new take. When any would move, choose lists them and waits for --accept-moved-trims.
+    Trim sets which of the take's own frames one placement plays. Frames count from zero and M is excluded.
+    Choose and trim print the scene after the change. Add --dry-run to see that result without saving it.
     Export writes one movie to an existing folder using the saved loudness target. Default is ProRes.
     For the installed app, open the project in Studio once, then close it. Export inside the project folder.
-    Neither command renders new takes or changes the edit.
+    Spend prints the estimates saved with each attempt, as Render costs shows them in Studio. One job is one
+    line however often its take is placed. Attempts still waiting in Studio's Compute queue are not listed.
+    No command renders a take or spends anything.
     """
 
     static func run(_ arguments: [String]) async throws -> String {
@@ -41,109 +53,161 @@ import ShotsMedia
     }
 
     private static func execute(_ arguments: [String], at url: URL) async throws -> String {
-        if arguments.first == "inspect", arguments.count == 2 {
-            return try await inspect(ProductionProject.open(at: url))
+        let project = try ProductionProject.open(at: url)
+        let rest = arguments.dropFirst(2)
+        switch arguments[0] {
+        case "inspect":
+            guard rest.isEmpty else { throw StudioError.message(usage) }
+            return try await ProductionInspection.json(ProductionInspection.project(project))
+        case "spend":
+            guard rest.isEmpty else { throw StudioError.message(usage) }
+            return try ProductionInspection.json(ProductionInspection.spend(project))
+        case "choose":
+            return try await choose(Options(
+                rest, values: ["--scene", "--shot", "--take", "--revision"],
+                flags: ["--accept-moved-trims", "--dry-run"]
+            ), in: project)
+        case "trim":
+            return try await trim(Options(
+                rest, values: ["--scene", "--placement", "--in-frame", "--out-frame-exclusive", "--revision"],
+                flags: ["--dry-run"]
+            ), in: project)
+        case "export":
+            return try await export(Options(rest, values: ["--scene", "--out", "--codec", "--revision"]), in: project)
+        default: throw StudioError.message(usage)
         }
-        guard arguments.first == "export", arguments.count == 6 || arguments.count == 8,
-              arguments[2] == "--scene", arguments[4] == "--out", !arguments[5].isEmpty,
-              arguments.count == 6 || arguments[6] == "--codec" else { throw StudioError.message(usage) }
+    }
+
+    /// The app asks before a new take moves existing trims. Here the caller confirms with a flag instead.
+    private static func choose(_ options: Options, in project: ProductionProject) async throws -> String {
+        let scene = try scene(options.required("--scene"), in: project)
+        guard let take = try UUID(uuidString: options.required("--take")) else {
+            throw StudioError.message("Use a take ID from production inspect.")
+        }
+        let choice = try await project.prepareChoice(
+            sceneID: scene.id, shotID: options.required("--shot"), takeID: take
+        )
+        try require(options["--revision"], names: choice.original)
+        let save = !options.has("--dry-run")
+        if save {
+            guard choice.affected.isEmpty || options.has("--accept-moved-trims") else {
+                throw StudioError.message(
+                    "Choosing this take moves these trims:\n" + choice.affected.joined(separator: "\n")
+                        + "\nAdd --accept-moved-trims to choose it, or --dry-run to see the resulting cut."
+                )
+            }
+            try project.requireWritableScene(scene.id)
+            try project.commitChoice(choice)
+        }
+        return try await report(
+            scene, from: choice.original, to: choice.proposed, movedTrims: choice.affected, saved: save, in: project
+        )
+    }
+
+    /// The same check and save as the editor's trim fields, which show the last frame included.
+    private static func trim(_ options: Options, in project: ProductionProject) async throws -> String {
+        let scene = try scene(options.required("--scene"), in: project)
+        guard let id = try UUID(uuidString: options.required("--placement")) else {
+            throw StudioError.message("Use a placement ID from production inspect.")
+        }
+        guard let first = try Int(options.required("--in-frame")),
+              let end = try Int(options.required("--out-frame-exclusive")) else {
+            throw StudioError.message("Give both frames as whole numbers.")
+        }
+        let edit = try project.edit(for: scene.id)
+        try require(options["--revision"], names: edit)
+        let cut = try await project.resolveCut(scene: scene, edit: edit)
+        guard let item = cut.placements.first(where: { $0.id == id }) else {
+            throw StudioError.message("Use a placement ID from production inspect.")
+        }
+        guard item.url != nil else {
+            throw StudioError.message("This placement has no movie to trim. " + (item.issue ?? ""))
+        }
+        var updated = edit
+        try updated.trim(id, first: first, last: end - 1, frameCount: item.frameCount)
+        let save = !options.has("--dry-run")
+        if save {
+            try project.requireWritableScene(scene.id)
+            try project.saveEdit(updated, replacing: edit, for: scene.id)
+        }
+        return try await report(scene, from: edit, to: updated, movedTrims: [], saved: save, in: project)
+    }
+
+    private static func export(_ options: Options, in project: ProductionProject) async throws -> String {
         let codec: SceneCodec
-        switch arguments.count == 6 ? "prores" : arguments[7] {
+        switch options["--codec"] ?? "prores" {
         case "prores": codec = .proRes
         case "h264": codec = .h264
         default: throw StudioError.message(usage)
         }
-        let project = try ProductionProject.open(at: url)
-        try project.requireNotBroken(arguments[3])
-        guard let scene = project.scenes.first(where: { $0.id == arguments[3] }) else {
-            throw StudioError.message("Use a scene ID from production inspect.")
-        }
+        let scene = try scene(options.required("--scene"), in: project)
+        let folder = try options.required("--out")
         let edit = try project.edit(for: scene.id)
+        try require(options["--revision"], names: edit)
         let cut = try await project.resolveCut(scene: scene, edit: edit)
         try SceneExport.validate(cut, mode: .movie, allowGaps: false)
         let mix = try await SceneLoudness.measure(cut, target: edit.loudness ?? .noChange)
         let output = try await SceneExport.write(
             cut, mode: .movie, codec: codec, gainDB: mix.gainDB, allowGaps: false,
-            to: URL(fileURLWithPath: arguments[5], isDirectory: true)
+            to: URL(fileURLWithPath: folder, isDirectory: true)
         )
         return output.path
     }
 
-    private static func inspect(_ project: ProductionProject) async throws -> String {
-        struct Attempt: Encodable {
-            let id: UUID
-            let state: ComputeJob.State
-            let estimatedCost: Double?
-            let currency: String
-            let basis: String
-            let serverlessDelayMS: Int?
-            let serverlessExecutionMS: Int?
+    private static func scene(_ id: String, in project: ProductionProject) throws -> PrevisScene {
+        try project.requireNotBroken(id)
+        guard let scene = project.scenes.first(where: { $0.id == id }) else {
+            throw StudioError.message("Use a scene ID from production inspect.")
         }
-        struct ShotSummary: Encodable {
-            let id: String
-            let name: String
-            let chosenTakeID: String?
-            let takes: [Attempt]
-            let unreadableTakes: Int
-        }
-        struct Placement: Encodable {
-            let id: UUID
-            let shotID: String
-            let inFrame: Int
-            let outFrameExclusive: Int
-            let issue: String?
-            let finish: String?
-        }
-        struct Scene: Encodable {
-            let id: String
-            let name: String
-            let loudness: String
-            let shots: [ShotSummary]
-            let placements: [Placement]
-        }
-        struct Inspection: Encodable {
-            let name: String
-            var scenes: [Scene] = []
-            let unreadableScenes: [String: String]
-        }
-        var result = Inspection(
-            name: project.name,
-            unreadableScenes: Dictionary(uniqueKeysWithValues: project.brokenScenes.map { ($0.id, $0.reason) })
-        )
-        for scene in project.scenes {
-            let edit = try project.edit(for: scene.id)
-            let cut = try await project.resolveCut(scene: scene, edit: edit)
-            let shots = try scene.shots.map { shot in
-                let records = try project.readableTakes(sceneID: scene.id, shotID: shot.id)
-                let takes = records.takes.map { take in
-                    Attempt(
-                        id: take.id, state: take.execution.state, estimatedCost: take.cost.gpuCost,
-                        currency: take.cost.currency, basis: take.cost.basis,
-                        serverlessDelayMS: take.cost.serverlessDelayMS,
-                        serverlessExecutionMS: take.cost.serverlessExecutionMS
-                    )
+        return scene
+    }
+
+    private static func require(_ revision: String?, names edit: SceneEdit) throws {
+        guard let revision, try revision != edit.revision() else { return }
+        throw StudioError.message("The saved cut has changed since that revision. Inspect it again first.")
+    }
+
+    private static func report(
+        _ scene: PrevisScene, from original: SceneEdit, to edit: SceneEdit, movedTrims: [String], saved: Bool,
+        in project: ProductionProject
+    ) async throws -> String {
+        try await ProductionInspection.json(ProductionInspection.Change(
+            saved: saved, previousRevision: original.revision(), movedTrims: movedTrims,
+            scene: ProductionInspection.scene(scene, edit: edit, in: project)
+        ))
+    }
+
+    /// `--name value` pairs and bare flags after the project folder, in any order, each at most once.
+    private struct Options {
+        private var values: [String: String] = [:]
+        private var flags: Set<String> = []
+
+        init(
+            _ arguments: ArraySlice<String>,
+            values allowed: Set<String>,
+            flags allowedFlags: Set<String> = []
+        ) throws {
+            var rest = arguments
+            while let name = rest.popFirst() {
+                if allowedFlags.contains(name), flags.insert(name).inserted { continue }
+                guard allowed.contains(name), values[name] == nil, let value = rest.popFirst(), !value.isEmpty else {
+                    throw StudioError.message(ProductionCommand.usage)
                 }
-                return ShotSummary(
-                    id: shot.id, name: shot.name, chosenTakeID: edit.chosenTakeByShot[shot.id],
-                    takes: takes, unreadableTakes: records.unreadable
-                )
+                values[name] = value
             }
-            let placements = zip(edit.placements, cut.placements).map { saved, resolved in
-                Placement(
-                    id: resolved.id, shotID: saved.shotID, inFrame: resolved.inFrame,
-                    outFrameExclusive: resolved.outFrameExclusive, issue: resolved.issue, finish: resolved.finishStatus
-                )
-            }
-            result.scenes.append(Scene(
-                id: scene.id, name: scene.name, loudness: (edit.loudness ?? .noChange).rawValue,
-                shots: shots, placements: placements
-            ))
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let json = try String(data: encoder.encode(result), encoding: .utf8) else {
-            throw StudioError.message("The saved cut could not be encoded as UTF-8.")
+
+        subscript(name: String) -> String? {
+            values[name]
         }
-        return json
+
+        func has(_ flag: String) -> Bool {
+            flags.contains(flag)
+        }
+
+        func required(_ name: String) throws -> String {
+            guard let value = values[name] else { throw StudioError.message(ProductionCommand.usage) }
+            return value
+        }
     }
 }

@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 @testable import ConceptStudio
 import Foundation
+import Testing
 
 /// Local media fixtures have an exact 24 fps timebase and never require a hardware encoder.
 enum ProductionMovieFixture {
@@ -78,5 +79,59 @@ enum ProductionMovieFixture {
         take.execution.state = .done
         try project.saveTake(take, sceneID: sceneID)
         return take
+    }
+
+    /// One shot placed twice on its chosen nine-frame take (numbered 0–8), with a delivered four-frame take
+    /// (numbered 8–11) left unused. The first placement plays source frames 2–5 and the second plays 1–2.
+    struct RepeatedTake {
+        let project: ProductionProject
+        let sceneID: String
+        let shotID: String
+        let chosen: UUID
+        let unused: UUID
+        let first: UUID
+        let second: UUID
+    }
+
+    @MainActor static func repeatedTake(at folder: URL) async throws -> RepeatedTake {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var project = try ProductionProject.create(at: folder)
+        let scene = try project.createScene(named: "Repeated take")
+        let shot = try #require(scene.shots.first)
+        let chosen = try await deliver(in: project, sceneID: scene.id, shotID: shot.id, frames: 9)
+        let unused = try await deliver(in: project, sceneID: scene.id, shotID: shot.id, frames: 4)
+        try await project.commitChoice(project.prepareChoice(sceneID: scene.id, shotID: shot.id, takeID: chosen.id))
+        let placements = [
+            SceneEdit.Placement(placementID: UUID(), shotID: shot.id, inFrame: 2, outFrameExclusive: 6),
+            SceneEdit.Placement(placementID: UUID(), shotID: shot.id, inFrame: 1, outFrameExclusive: 3),
+        ]
+        try project.updatePlacements(for: scene.id, edit: project.edit(for: scene.id), placements: placements)
+        return RepeatedTake(
+            project: project, sceneID: scene.id, shotID: shot.id, chosen: chosen.id, unused: unused.id,
+            first: placements[0].placementID, second: placements[1].placementID
+        )
+    }
+
+    /// The number each frame of a numbered movie carries in its four bands, in playback order.
+    static func frameNumbers(_ movie: URL) async throws -> [Int] {
+        let asset = AVURLAsset(url: movie)
+        let reader = try AVAssetReader(asset: asset)
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 32,
+        ])
+        reader.add(output)
+        #expect(reader.startReading())
+        var numbers: [Int] = []
+        while let buffer = output.copyNextSampleBuffer()?.imageBuffer {
+            CVPixelBufferLockBaseAddress(buffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            let base = try #require(CVPixelBufferGetBaseAddress(buffer)).assumingMemoryBound(to: UInt8.self)
+            let row = CVPixelBufferGetBytesPerRow(buffer) * 16
+            let bits = [8, 24, 40, 56].map { base[row + $0 * 4 + 1] > 127 }
+            numbers.append(bits.enumerated().reduce(0) { $0 + ($1.element ? 1 << $1.offset : 0) })
+        }
+        return numbers
     }
 }

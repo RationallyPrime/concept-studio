@@ -590,6 +590,62 @@ The command prints the new movie path. Errors go to standard error with a
 nonzero exit status. Neither command opens the studio window, requests a
 render, or changes a selection.
 
+Each placement reports two pairs of frames. `inFrame` and `outFrameExclusive`
+count the chosen take's own frames. `timelineStartFrame` and
+`timelineEndFrameExclusive` count the cut's 24 fps frames. `takeID` is the take
+the placement plays, and `sourceFrameCount` is that take's length. A take has
+one choice per shot, so two placements of a shot always play the same take.
+
+Each scene also has a `revision` that names its saved cut. Pass it back as
+`--revision` to `choose`, `trim` or `export`. The command then stops if the cut
+has changed since you inspected it, for example in Studio.
+
+### Render costs in Terminal
+
+```bash
+swift run --package-path app ConceptStudio production spend "$PROJECT"
+```
+
+This prints the Render costs report from Studio as JSON: one line per render
+attempt, repair or finish, with `estimatedCost`, `state` and whether it is the
+chosen take. `knownEstimate` is the sum of the amounts that are known.
+`perChosenTake` is absent while any amount is unknown. One job is one line,
+however often its take is placed and even if it was recorded twice. The amounts
+are estimates from execution time or observed rental spend. Startup, idle and
+storage costs are excluded; check the provider for confirmed charges. The report
+is read from the receipts in the project. An attempt that is still waiting in
+Studio's Compute queue and has no receipt yet is not listed.
+
+In `production inspect`, a take that ran on a dedicated rental also shows what
+was approved for it: `approvedHourlyRate`, `appliedJobCap` and
+`authorizedCeiling`. They are absent when none was recorded.
+
+### Choose a take and trim a placement in Terminal
+
+These two commands change the saved cut. They use the same checks and the same
+save as the Take review and Edit screens. Neither renders a take or spends
+anything. Close the project in Studio first.
+
+```bash
+swift run --package-path app ConceptStudio production choose "$PROJECT" --scene "$SCENE_ID" --shot "$SHOT_ID" --take "$TAKE_ID"
+swift run --package-path app ConceptStudio production trim "$PROJECT" --scene "$SCENE_ID" --placement "$PLACEMENT_ID" --in-frame 12 --out-frame-exclusive 48
+```
+
+`choose` selects a delivered take from the shot's `takes`. Every placement of
+that shot then plays it. Existing trims move to the same moment in the new
+take. When that applies, the command lists the placements and stops, as Studio
+asks before replacing a take. Repeat it with `--accept-moved-trims` to go ahead.
+
+`trim` sets which source frames one placement plays, by placement ID. Frames
+count from zero and the out frame is excluded, as in the inspection. Studio's
+trim fields show the last frame included, so 12 to 47 there is 12 and 48 here.
+A placement whose movie is missing cannot be trimmed.
+
+Both print the scene as it is after the change, with `saved`, the
+`previousRevision` and, for `choose`, `movedTrims`. Add `--dry-run` to see the
+result without saving. Changing a take or a trim leaves an existing finish out
+of date; the placement's `finish` says so, and export then uses the source take.
+
 ## Building and distribution
 
 Build your own copy from the repository root with Xcode installed:
