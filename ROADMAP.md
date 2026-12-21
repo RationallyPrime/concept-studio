@@ -163,6 +163,14 @@ The assistant reads the project's cast, locations, approved takes, rehearsal, ca
 
 **Screening test** · Rehearse all four for free. Approve two. Get exactly two new takes and keep the original scene intact. A question about the scene must never start a render.
 
+**Show me where it breaks · Editorial review player (proposed).** “Watch the cut overnight. In the morning, take me straight to each problem and show me what else we shot.”
+
+Today the director can mark a frame in Edit, give a Director’s note and compare takes. In a separate local review of *The Daggers*, a player paired timecoded notes with the cut, alternate performances and a voiceover audition. A tighter crop covered a jump between takes while keeping the original delivery. That comparison is the reference for the in-app experience.
+
+On request, have the assistant review a saved cut and prepare a session the director can reopen. Each note plays the moment with a little context on both sides. Loop it, slow it down, then switch between the original and an alternative from the production’s own takes. Audition a trim, crop or sound change in place. Where a repair needs rendering, mark the frames, show the cost and wait for approval. Let the director accept, revise or dismiss each suggestion separately. Keep the source takes intact.
+
+**Screening test** · Open yesterday’s cut and jump to a visible seam. Compare two framings over identical dialogue. Accept the close-up, dismiss a proposed take swap and try the closing voiceover without committing it. Reopen the edit and verify only the approved frames changed, the sound and duration match, and no render ran. If the cut has moved since review, show what changed before applying an old note.
+
 ### 09 · Who Called Action?
 *Native ConceptStudio CLI · Saved cuts*
 
