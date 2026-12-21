@@ -40,6 +40,18 @@ public extension SceneCut {
             .map { (item, $0.frame) }
     }
 
+    /// Whether `span` can become a part of its own inside `item`, cut off before it, after it or both, with the
+    /// parts still adding up to the length `item` had.
+    func keepsLength(dividing item: Placement, around span: Range<Int>) -> Bool {
+        let times = item.frameTimes
+        let cuts = [item.inFrame, span.lowerBound, span.upperBound, item.outFrameExclusive]
+        guard cuts == cuts.sorted(), item.inFrame >= 0, item.outFrameExclusive < times.count else { return false }
+        let frames = zip(cuts, cuts.dropFirst()).filter { $0 < $1 }.reduce(0.0) { sum, part in
+            sum + Self.editFrames(times[part.1] - times[part.0], grid: editFrameDuration)
+        }
+        return CMTimeMultiplyByFloat64(editFrameDuration, multiplier: frames) == item.duration
+    }
+
     /// Every source frame the cut between two joined parts can move to.
     func positions(between first: Placement, and second: Placement) -> [Int] {
         guard first.outFrameExclusive == second.inFrame else { return [] }

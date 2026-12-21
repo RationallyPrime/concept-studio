@@ -15,7 +15,17 @@ extension EditorialReviewEngine {
         revision = try EditorialReviewRevision.digest(of: latestEdit)
         drift = session.baseline.diff(against: latestEdit, cut: latestCut, scene: scene)
         cutLoaded = false
-        await ensureCutLoaded()
+        // The reloaded cut replaces whatever was in the player, so an audition or alternate take cannot stay
+        // selected over it: go back to the same note in the cut, or to the full cut.
+        let selected: UUID? = switch activeMode {
+        case .fullCut: nil
+        case let .noteInCut(noteID), let .alternative(noteID, _): noteID
+        }
+        if let selected, session.notes.contains(where: { $0.id == selected }) {
+            await selectNote(selected)
+        } else {
+            await playFullCut()
+        }
     }
 
     /// Re-anchors the review baseline after the director has inspected what moved in the cut.
@@ -101,8 +111,13 @@ extension EditorialReviewEngine {
 
         let (diskEdit, diskCut) = try await verifyFreshCut(for: note)
         try project.requireWritableScene(scene.id)
+        // Changes made elsewhere since review are still waiting to be inspected. Other notes keep being
+        // compared against the cut they were written for, so this accept must not move that baseline.
+        let changedElsewhere = session.baseline.diff(against: diskEdit, cut: diskCut, scene: scene).isStale
         let detail = try await commitAlternative(alternative, diskEdit: diskEdit, diskCut: diskCut, history: history)
-        try await advanceSessionAfterAccept(noteIndex: noteIndex, noteID: noteID, detail: detail)
+        try await advanceSessionAfterAccept(
+            noteIndex: noteIndex, noteID: noteID, detail: detail, keepingBaseline: changedElsewhere
+        )
     }
 
     /// Applies a reversible crop to either the whole placement or ONLY the approved sub-span
@@ -137,6 +152,14 @@ extension EditorialReviewEngine {
             return updated
         }
 
+        // Each part is rounded to the edit's frame grid on its own, as when splitting by hand in Edit.
+        guard cut.keepsLength(dividing: resolved, around: span) else {
+            throw StudioError.message(
+                "Cropping only frames \(span.lowerBound)–\(span.upperBound - 1) would change the scene’s length: " +
+                    "this take’s frames do not meet the edit’s frame grid there. " +
+                    "Crop the whole placement, or frames that start and end on an edit frame."
+            )
+        }
         var targetID = audition.placementID
         if span.lowerBound > resolved.inFrame {
             targetID = try updated.split(resolved, at: span.lowerBound)
@@ -224,7 +247,9 @@ extension EditorialReviewEngine {
         }
     }
 
-    private func advanceSessionAfterAccept(noteIndex: Int, noteID: UUID, detail: String) async throws {
+    private func advanceSessionAfterAccept(
+        noteIndex: Int, noteID: UUID, detail: String, keepingBaseline: Bool
+    ) async throws {
         let afterEdit = try project.edit(for: scene.id)
         let afterCut = try await project.resolveCut(scene: scene, edit: afterEdit)
         edit = afterEdit
@@ -233,9 +258,24 @@ extension EditorialReviewEngine {
 
         let priorBaseline = session.baseline
         let newBaseline = try EditorialReviewBaseline.capture(edit: afterEdit, cut: afterCut, scene: scene)
-        session.baseline = newBaseline
         session.notes[noteIndex].decision = .accepted(detail: detail, at: Date())
         session.notes[noteIndex].baselineRevision = newBaseline.revision
+        if !keepingBaseline {
+            session.baseline = newBaseline
+            reanchorNotes(except: noteIndex, from: priorBaseline, to: newBaseline)
+        }
+        session.updatedAt = Date()
+        try project.saveEditorialReview(session, for: scene.id)
+        drift = session.baseline.diff(against: afterEdit, cut: afterCut, scene: scene)
+        cutLoaded = false
+        await selectNote(noteID, autoplay: false)
+    }
+
+    /// After an accepted edit with nothing else changed since review, notes on placements it left alone are
+    /// current against the new cut and follow their placement along the timeline.
+    private func reanchorNotes(
+        except noteIndex: Int, from priorBaseline: EditorialReviewBaseline, to newBaseline: EditorialReviewBaseline
+    ) {
         for idx in session.notes.indices where idx != noteIndex {
             let note = session.notes[idx]
             guard let pid = note.placementID,
@@ -260,10 +300,5 @@ extension EditorialReviewEngine {
             session.notes[idx].baselineRevision = newBaseline.revision
             session.notes[idx].alternatives = note.alternatives.map { $0.slid(byTimelineFrames: slide) }
         }
-        session.updatedAt = Date()
-        try project.saveEditorialReview(session, for: scene.id)
-        drift = session.baseline.diff(against: afterEdit, cut: afterCut, scene: scene)
-        cutLoaded = false
-        await selectNote(noteID, autoplay: false)
     }
 }

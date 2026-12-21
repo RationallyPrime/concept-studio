@@ -67,6 +67,8 @@ final class EditorialReviewEngine {
     /// Measured clock of the alternate take in the player. Its window counts that take's own frames, at any
     /// cadence; nil while the 24 fps cut is loaded.
     @ObservationIgnored private var activeTakeMedia: TakeMedia?
+    /// Counts selections. A picture that finishes loading after a newer selection began is dropped.
+    @ObservationIgnored private(set) var selectionGeneration = 0
     /// Whether the audition voice was last told to play, so playback only acts when it crosses a cue boundary.
     @ObservationIgnored private var auditionAudioSounding = false
 
@@ -167,7 +169,7 @@ final class EditorialReviewEngine {
 
     func playFullCut(autoplay: Bool = false) async {
         pause()
-        await ensureCutLoaded()
+        guard await ensureCutLoaded(for: beginSelection()) else { return }
         clearAuditionState()
         activeMode = .fullCut
         activeWindow = 0 ..< totalCutFrames
@@ -179,7 +181,7 @@ final class EditorialReviewEngine {
     func selectNote(_ noteID: UUID, autoplay: Bool = false) async {
         guard let note = session.notes.first(where: { $0.id == noteID }) else { return }
         pause()
-        await ensureCutLoaded()
+        guard await ensureCutLoaded(for: beginSelection()) else { return }
         clearAuditionState()
         activeMode = .noteInCut(noteID: noteID)
         activeWindow = note.playbackWindow(cutFrameCount: totalCutFrames)
@@ -193,17 +195,18 @@ final class EditorialReviewEngine {
               let alternative = note.alternatives.first(where: { $0.id == alternativeID }) else { return }
         pause()
         lastNotice = nil
+        let selection = beginSelection()
         switch alternative {
         case let .unusedTake(alt):
-            await loadUnusedTake(alt, for: note, autoplay: autoplay)
+            loadUnusedTake(alt, for: note, autoplay: autoplay)
         case let .cropAudition(alt):
-            await loadCropAudition(alt, for: note, autoplay: autoplay)
+            await loadCropAudition(alt, for: note, autoplay: autoplay, selection: selection)
         case let .trimAudition(alt):
-            await loadTrimAudition(alt, for: note, autoplay: autoplay)
+            await loadTrimAudition(alt, for: note, autoplay: autoplay, selection: selection)
         case let .audioAudition(alt):
-            await loadAudioAudition(alt, for: note, autoplay: autoplay)
+            await loadAudioAudition(alt, for: note, autoplay: autoplay, selection: selection)
         case let .proposedRepair(repair):
-            await ensureCutLoaded()
+            guard await ensureCutLoaded(for: selection) else { return }
             clearAuditionState()
             activeMode = .alternative(noteID: noteID, alternativeID: alternativeID)
             activeWindow = note.playbackWindow(cutFrameCount: totalCutFrames)
@@ -286,21 +289,31 @@ final class EditorialReviewEngine {
         }
     }
 
-    func ensureCutLoaded() async {
+    private func beginSelection() -> Int {
+        selectionGeneration += 1
+        return selectionGeneration
+    }
+
+    /// Puts the saved cut in the player for `selection`. False when a newer selection began while it loaded:
+    /// the caller then leaves the player and the selection to that newer one.
+    private func ensureCutLoaded(for selection: Int) async -> Bool {
         let expectedTag = "cut:\(revision)"
         if cutLoaded, loadedSourceTag == expectedTag {
             player.isMuted = false
-            return
+            return true
         }
         do {
             let item = try await SceneMovie.playerItem(cut)
+            guard selection == selectionGeneration else { return false }
             player.replaceCurrentItem(with: item)
             player.isMuted = false
             cutLoaded = true
             loadedSourceTag = expectedTag
         } catch {
+            guard selection == selectionGeneration else { return false }
             lastNotice = StudioSession.describe(error)
         }
+        return true
     }
 
     private func installObserver() {
@@ -319,7 +332,7 @@ private extension EditorialReviewEngine {
         _ alt: EditorialAlternative.UnusedTake,
         for note: EditorialReviewNote,
         autoplay: Bool
-    ) async {
+    ) {
         do {
             let take = try project.take(sceneID: scene.id, shotID: alt.shotID, id: alt.takeID)
             guard let output = take.completedMovie, let media = output.media else {
@@ -348,12 +361,14 @@ private extension EditorialReviewEngine {
     func loadCropAudition(
         _ alt: EditorialAlternative.CropAudition,
         for note: EditorialReviewNote,
-        autoplay: Bool
+        autoplay: Bool,
+        selection: Int
     ) async {
         do {
             let previewEdit = try applyCrop(alt, to: edit, cut: cut)
             let previewCut = try await project.resolveCut(scene: scene, edit: previewEdit).withCanvas(cut.size)
             let item = try await SceneMovie.playerItem(previewCut)
+            guard selection == selectionGeneration else { return }
             player.replaceCurrentItem(with: item)
             clearAuditionState()
             activeCropAudition = alt
@@ -365,6 +380,7 @@ private extension EditorialReviewEngine {
             seekToFrame(activeWindow.lowerBound)
             if autoplay { play() }
         } catch {
+            guard selection == selectionGeneration else { return }
             lastNotice = StudioSession.describe(error)
         }
     }
@@ -372,7 +388,8 @@ private extension EditorialReviewEngine {
     func loadTrimAudition(
         _ alt: EditorialAlternative.TrimAudition,
         for note: EditorialReviewNote,
-        autoplay: Bool
+        autoplay: Bool,
+        selection: Int
     ) async {
         do {
             guard let resolved = cut.placements.first(where: { $0.id == alt.placementID }) else {
@@ -387,6 +404,7 @@ private extension EditorialReviewEngine {
             )
             let previewCut = try await project.resolveCut(scene: scene, edit: previewEdit).withCanvas(cut.size)
             let item = try await SceneMovie.playerItem(previewCut)
+            guard selection == selectionGeneration else { return }
             player.replaceCurrentItem(with: item)
             clearAuditionState()
             activeTrimAudition = alt
@@ -406,6 +424,7 @@ private extension EditorialReviewEngine {
             seekToFrame(activeWindow.lowerBound)
             if autoplay { play() }
         } catch {
+            guard selection == selectionGeneration else { return }
             lastNotice = StudioSession.describe(error)
         }
     }
@@ -413,7 +432,8 @@ private extension EditorialReviewEngine {
     func loadAudioAudition(
         _ alt: EditorialAlternative.AudioAudition,
         for note: EditorialReviewNote,
-        autoplay: Bool
+        autoplay: Bool,
+        selection: Int
     ) async {
         do {
             guard let url = ReferenceAssetPaths.confinedURL(
@@ -423,7 +443,7 @@ private extension EditorialReviewEngine {
                     "Restore the audition audio file (\(alt.relativeAudioPath)) inside the production."
                 )
             }
-            await ensureCutLoaded()
+            guard await ensureCutLoaded(for: selection) else { return }
             clearAuditionState()
             let voice = AVPlayer(playerItem: AVPlayerItem(url: url))
             voice.actionAtItemEnd = .pause

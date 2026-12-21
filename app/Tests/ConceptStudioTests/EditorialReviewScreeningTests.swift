@@ -103,6 +103,44 @@ struct EditorialReviewScreeningTests {
         #expect(!reopened.drift.isStale)
     }
 
+    @Test func acceptingOneNoteKeepsAnotherNoteStaleAfterItsPlacementWasEditedElsewhere() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene)
+        defer { engine.tearDown() }
+
+        var session = engine.session
+        let first = try #require(session.notes.firstIndex(where: { $0.placementID == f.p1 }))
+        let second = try #require(session.notes.firstIndex(where: { $0.placementID == f.p2 }))
+        let shortenP1 = EditorialAlternative.trimAudition(.init(
+            id: UUID(), label: "Leave P1 early", placementID: f.p1, inFrame: 2, outFrameExclusive: 4
+        ))
+        let oldP2Trim = EditorialAlternative.trimAudition(.init(
+            id: UUID(), label: "Only frame 1 of P2", placementID: f.p2, inFrame: 1, outFrameExclusive: 2
+        ))
+        session.notes[first].alternatives.append(shortenP1)
+        session.notes[second].alternatives.append(oldP2Trim)
+        try await engine.replaceSession(session)
+
+        // Someone opens P2 up to source frames 0–2 outside the review. The note's frames 1–2 are still inside.
+        let reviewed = try f.project.edit(for: f.scene.id)
+        var widened = reviewed
+        try widened.trim(f.p2, first: 0, last: 2, frameCount: 9)
+        try f.project.saveEdit(widened, replacing: reviewed, for: f.scene.id)
+
+        try await engine.accept(alternativeID: shortenP1.id, in: session.notes[first].id)
+        #expect(engine.cutRows.map(\.outFrameExclusive) == [4, 3])
+
+        // The P2 note was never rechecked: it stays stale, the change stays listed, and its old trim is refused.
+        #expect(engine.staleness(for: engine.session.notes[second]).isStale)
+        #expect(engine.drift.isStale && engine.drift.changes.contains { $0.contains("1–2") && $0.contains("0–2") })
+        let disk = try Data(contentsOf: f.project.editURL(for: f.scene.id))
+        await #expect(throws: StudioError.self) {
+            try await engine.accept(alternativeID: oldP2Trim.id, in: session.notes[second].id)
+        }
+        #expect(try Data(contentsOf: f.project.editURL(for: f.scene.id)) == disk)
+    }
+
     @Test func onRequestAssistantReviewDistinguishesProposedRepairsAndNeverStartsARender() async throws {
         let f = try await RepeatedTakeReviewFixture.make()
         defer { try? FileManager.default.removeItem(at: f.root) }

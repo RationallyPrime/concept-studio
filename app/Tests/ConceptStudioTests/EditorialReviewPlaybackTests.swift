@@ -13,22 +13,7 @@ struct EditorialReviewPlaybackTests {
         let f = try await RepeatedTakeReviewFixture.make()
         defer { try? FileManager.default.removeItem(at: f.root) }
 
-        // Record the unused four-frame take as delivered at 30 fps, as a finished or imported take can be.
-        var alternate = f.take2
-        let delivered = try #require(alternate.completedMovie)
-        let measured = try #require(delivered.media)
-        let stamps = (0 ..< 4).map { Double($0) / 30 }
-        alternate.outputs = [TakeOutput(
-            server: delivered.server, role: delivered.role, relativePath: delivered.relativePath,
-            format: delivered.format, byteCount: delivered.byteCount, digest: delivered.digest,
-            downloadedAt: delivered.downloadedAt,
-            media: TakeMedia(
-                startSeconds: 0, frameCount: 4, frameRateNumerator: 30, frameRateDenominator: 1,
-                durationSeconds: 4.0 / 30, presentationTimes: stamps, width: measured.width,
-                height: measured.height, audioTracks: measured.audioTracks
-            )
-        )]
-        try f.project.saveTake(alternate, sceneID: f.scene.id)
+        let stamps = try recordUnusedTakeAt30fps(f)
 
         let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene, contextFrames: 1)
         defer { engine.tearDown() }
@@ -57,6 +42,74 @@ struct EditorialReviewPlaybackTests {
         // Back in the cut, frames are on the 24 fps timeline again.
         await engine.selectNote(note2.id)
         #expect(engine.currentTime == TakeReviewTiming.shotTime(engine.activeWindow.lowerBound))
+    }
+
+    @Test func refreshingTheCutLeavesTheAlternateTakeAndReturnsToTheNoteOnTheCutClock() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        _ = try recordUnusedTakeAt30fps(f)
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene, contextFrames: 1)
+        defer { engine.tearDown() }
+        let note2 = try #require(engine.session.notes.first(where: { $0.placementID == f.p2 }))
+        let compare = try #require(note2.alternatives.first { if case .unusedTake = $0 { true } else { false } })
+        await engine.selectAlternative(compare.id, in: note2.id)
+        #expect(engine.activeAlternativeTakeID == f.take2.id)
+
+        try await engine.reloadFromDisk()
+        #expect(engine.activeMode == .noteInCut(noteID: note2.id) && engine.activeAlternativeTakeID == nil)
+        #expect(engine.activeWindow == 3 ..< 6)
+        // The cut is in the player again, so frames are 24 fps timeline frames, not the take's 30 fps ones.
+        engine.scrub(to: 5)
+        #expect(engine.currentFrame == 5 && engine.currentTime == TakeReviewTiming.shotTime(5))
+    }
+
+    @Test func aSlowAuditionLoadDoesNotOverrideANewerSelection() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene, contextFrames: 1)
+        defer { engine.tearDown() }
+        var session = engine.session
+        let index = try #require(session.notes.firstIndex(where: { $0.placementID == f.p1 }))
+        let note = session.notes[index]
+        let tighter = EditorialAlternative.cropAudition(.init(
+            id: UUID(), label: "Tighter", placementID: f.p1, sourceStartFrame: nil, sourceEndFrameExclusive: nil,
+            crop: .centered(zoom: 1.5)
+        ))
+        session.notes[index].alternatives.append(tighter)
+        try await engine.replaceSession(session)
+
+        // The audition starts building its composition; the director clicks "In the cut" before it is ready.
+        let started = engine.selectionGeneration
+        let audition = Task { await engine.selectAlternative(tighter.id, in: note.id, autoplay: true) }
+        while engine.selectionGeneration == started {
+            await Task.yield()
+        }
+        #expect(engine.activeCropAudition == nil, "The audition must still be loading for this to test anything.")
+        await engine.selectNote(note.id)
+        await audition.value
+
+        #expect(engine.activeMode == .noteInCut(noteID: note.id))
+        #expect(engine.activeCropAudition == nil && !engine.playing)
+    }
+
+    /// Record the unused four-frame take as delivered at 30 fps, as a finished or imported take can be.
+    private func recordUnusedTakeAt30fps(_ f: RepeatedTakeReviewFixture) throws -> [Double] {
+        var alternate = f.take2
+        let delivered = try #require(alternate.completedMovie)
+        let measured = try #require(delivered.media)
+        let stamps = (0 ..< 4).map { Double($0) / 30 }
+        alternate.outputs = [TakeOutput(
+            server: delivered.server, role: delivered.role, relativePath: delivered.relativePath,
+            format: delivered.format, byteCount: delivered.byteCount, digest: delivered.digest,
+            downloadedAt: delivered.downloadedAt,
+            media: TakeMedia(
+                startSeconds: 0, frameCount: 4, frameRateNumerator: 30, frameRateDenominator: 1,
+                durationSeconds: 4.0 / 30, presentationTimes: stamps, width: measured.width,
+                height: measured.height, audioTracks: measured.audioTracks
+            )
+        )]
+        try f.project.saveTake(alternate, sceneID: f.scene.id)
+        return stamps
     }
 
     @Test func acceptedTrimSlidesALaterMomentNoteAndLeavesANoteOnTheTrimmedPlacementStale() async throws {

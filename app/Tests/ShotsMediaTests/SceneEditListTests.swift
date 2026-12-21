@@ -177,7 +177,7 @@ struct SceneEditListTests {
             ["0s", "21/500s", "0s", "21/500s"])
     }
 
-    @Test func croppedPlacementKeepsItsFramingInTheEditListOverAWholeUncroppedCopy() async throws {
+    @Test @MainActor func croppedPlacementKeepsItsFramingInTheEditListOverAWholeUncroppedCopy() async throws {
         let folder = try scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = try #require(try await fixture(in: folder).placements.first?.source)

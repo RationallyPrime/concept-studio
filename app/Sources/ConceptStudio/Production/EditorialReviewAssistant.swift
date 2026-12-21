@@ -104,6 +104,8 @@ enum EditorialReviewAssistant {
     or alternate performances already shot in this production.
     You cannot edit the project, quote a price, or start any render.
     For each note, reference an existing 0-based placementIndex.
+    startOffsetFrames and endOffsetFrames count 24 fps timeline frames from the start of that placement \
+    (end exclusive); null covers the whole placement.
     - Use kind="unused_take" ONLY with an exact takeID listed under that placement's unusedTakes.
     - Use kind="crop" with normalized 0..1 cropX, cropY, cropWidth, cropHeight when a tighter framing over \
       identical dialogue could hide a seam or tighten a beat.
@@ -280,8 +282,8 @@ enum EditorialReviewAssistant {
 
         let localStart = max(0, min(timeline.count - 1, item.startOffsetFrames ?? 0))
         let localEnd = max(localStart + 1, min(timeline.count, item.endOffsetFrames ?? timeline.count))
-        let sourceStart = max(resolved.inFrame, min(resolved.outFrameExclusive - 1, resolved.inFrame + localStart))
-        let sourceEnd = max(sourceStart + 1, min(resolved.outFrameExclusive, resolved.inFrame + localEnd))
+        let source = sourceFrames(showing: localStart ..< localEnd, of: timeline.count, in: resolved)
+        let sourceStart = source.lowerBound, sourceEnd = source.upperBound
 
         let alternatives = item.alternatives.compactMap { alt in
             convertAlternative(
@@ -311,6 +313,26 @@ enum EditorialReviewAssistant {
             decision: .pending,
             baselineRevision: baselineRevision
         )
+    }
+
+    /// The source frames a placement shows over `offsets`, counted in timeline frames from its start. A take
+    /// at another cadence does not advance one source frame per timeline frame, so read its measured times.
+    private static func sourceFrames(
+        showing offsets: Range<Int>, of timelineCount: Int, in resolved: SceneCut.Placement
+    ) -> Range<Int> {
+        let frames = resolved.inFrame ..< resolved.outFrameExclusive
+        let times = resolved.frameTimes
+        guard timelineCount > 0, resolved.inFrame >= 0, resolved.outFrameExclusive < times.count else {
+            let start = max(frames.lowerBound, min(frames.upperBound - 1, frames.lowerBound + offsets.lowerBound))
+            return start ..< max(start + 1, min(frames.upperBound, frames.lowerBound + offsets.upperBound))
+        }
+        func instant(_ offset: Int) -> Double {
+            resolved.range.start.seconds + resolved.range.duration.seconds * Double(offset) / Double(timelineCount)
+        }
+        // Half a millisecond allows for frame times a container rounded.
+        let start = frames.last { times[$0].seconds <= instant(offsets.lowerBound) + 0.0005 } ?? frames.lowerBound
+        let end = frames.first { times[$0].seconds >= instant(offsets.upperBound) - 0.0005 } ?? frames.upperBound
+        return start ..< max(start + 1, end)
     }
 
     private static func convertAlternative(
