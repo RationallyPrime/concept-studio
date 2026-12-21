@@ -466,6 +466,10 @@ Open **Edit** and play the cut from the beginning. Check the first and last fram
 - **Each shot as its own finished clip** gives you separate files if another editor wants to work shot by shot.
 - **Edit list for Final Cut or Resolve** gives you a timeline and media to take into another editor. Keep the folder together. If you deliberately leave a shot unfinished, use the named, timed gap option when offered.
 
+### Save a storyboard
+
+**Save storyboard…** under **Export** makes a PDF of the cut to print or send. Each placement gets a board with its first picture, its time and length, your direction, the lines spoken in it, sound and music. A shot without a take shows its opening picture or its blocking, so you can do this before you render anything. The text in the file can be searched and copied.
+
 ### Finish only what needs it
 
 **Upscale 2×** makes a larger picture. **Smooth motion to 48 fps** creates intermediate frames inside shots. Choose one GPU finish for the trimmed shots and queue it from the placement options. Check the price in **Compute**.
