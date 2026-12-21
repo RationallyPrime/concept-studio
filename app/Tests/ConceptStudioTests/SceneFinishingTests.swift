@@ -1,4 +1,5 @@
 import AVFoundation
+import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
@@ -44,7 +45,9 @@ struct SceneFinishingTests {
             self.edit = copy
         }
 
-        func deliverFinish() async throws -> URL {
+        /// The stock finished movie is lossless 4:4:4, which macOS reads timing from but cannot decode;
+        /// `finished-1-5-48fps-decodable` is the same eight frames re-encoded for a test that looks at pictures.
+        func deliverFinish(movie: String = "finished-1-5-48fps") async throws -> URL {
             let output = try #require(source.playableOutput)
             let media = try #require(output.media)
             let finish = SceneFinish(
@@ -68,7 +71,7 @@ struct SceneFinishingTests {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let url = folder.appendingPathComponent("finished.mov")
             let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .appending(path: "Fixtures/Production/finished-1-5-48fps.mov")
+                .appending(path: "Fixtures/Production/\(movie).mov")
             try FileManager.default.copyItem(at: file, to: url)
             take.outputs = try await [.init(
                 server: .init(filename: "finished.mov", subfolder: "", type: "output"),
@@ -320,5 +323,47 @@ struct SceneFinishingTests {
         #expect(records.map { $0.finish?.targetRate } == [48, 24])
         #expect(records.map { $0.request.graph["71"]?.objectValue?["class_type"]?.stringValue }
             == ["StudioInterpolatePlacement", "StudioUpscalePlacement"])
+    }
+}
+
+/// Keeps the pictures an editorial review request carried.
+private actor ReviewPictureRecorder: ModelClient {
+    nonisolated let requestedModel = "editorial-review-fixture"
+    private(set) var pictures: [Data] = []
+
+    func request(
+        instructions _: String, messages: [ChatMessage], output _: OutputRequest, settings _: RequestSettings,
+        onPartialText _: (@Sendable (String) async -> Void)?
+    ) async throws -> ModelReply {
+        pictures = messages.flatMap(\.content).compactMap { part in
+            if case let .image(data, _) = part { return data }
+            return nil
+        }
+        return ModelReply(text: """
+        {"summary": "One placement.", "notes": [{
+          "placementIndex": 0, "title": "Opening", "body": "Check the first frame.",
+          "startOffsetFrames": null, "endOffsetFrames": null, "alternatives": []
+        }]}
+        """, servedModel: requestedModel)
+    }
+}
+
+extension SceneFinishingTests {
+    /// The placement is trimmed to start at frame 1 of its take, and its collected finish starts at zero.
+    @Test func assistantReviewOfATrimmedFinishedPlacementSeesTheFinishedMoviesFirstFrame() async throws {
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let f = try await Fixture(in: directory, trimmed: true)
+        let finished = try await f.deliverFinish(movie: "finished-1-5-48fps-decodable")
+        let project = try ProductionProject.open(at: directory)
+        let cut = try await project.resolveCut(scene: f.scene, edit: f.edit)
+        #expect(cut.placements.first?.url == finished)
+
+        let recorder = ReviewPictureRecorder()
+        _ = try await EditorialReviewAssistant.reviewCut(
+            project: project, scene: f.scene, edit: f.edit, cut: cut, using: ResolvedEndpoint(client: recorder)
+        )
+        let first = try await MediaEditor.png(MediaEditor.frame(url: finished, at: .zero, pixels: 512).image)
+        #expect(await recorder.pictures == [first])
     }
 }

@@ -258,14 +258,14 @@ private extension EditorialReviewSheet {
     func playerTimeReadout(_ engine: EditorialReviewEngine) -> some View {
         let minFrame = Double(engine.activeWindow.lowerBound)
         let maxFrame = Double(max(engine.activeWindow.lowerBound + 1, engine.activeWindow.upperBound - 1))
-        let startTC = EditorialReviewRevision.timecode(frame: engine.activeWindow.lowerBound)
-        let endTC = EditorialReviewRevision.timecode(frame: engine.activeWindow.upperBound)
+        let startTC = engine.timecode(ofFrame: engine.activeWindow.lowerBound)
+        let endTC = engine.timecode(ofFrame: engine.activeWindow.upperBound)
         return VStack(alignment: .leading, spacing: 6) {
             Text(engine.activeSourceLabel)
                 .font(.callout.bold())
                 .foregroundStyle(InstantPrint.frameText)
             HStack {
-                Text(EditorialReviewRevision.timecode(frame: engine.currentFrame))
+                Text(engine.timecode(ofFrame: engine.currentFrame))
                     .font(.title3.bold().monospacedDigit())
                 Spacer()
                 let low = engine.activeWindow.lowerBound

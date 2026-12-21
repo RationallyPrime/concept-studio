@@ -215,7 +215,7 @@ enum EditorialReviewAssistant {
                 chosenTake: chosenTake,
                 unused: unused
             ))
-            if let image = await sampleOpeningImage(resolved: resolved, chosenTake: chosenTake) {
+            if let image = await sampleOpeningImage(resolved: resolved) {
                 content.append(.text("Placement \(index) (\(resolved.name)) opening frame \(resolved.inFrame):"))
                 content.append(image)
             }
@@ -255,16 +255,11 @@ enum EditorialReviewAssistant {
         return row
     }
 
-    private static func sampleOpeningImage(
-        resolved: SceneCut.Placement,
-        chosenTake: TakeRecord?
-    ) async -> UserContent? {
+    /// The first picture a placement plays, read on the clock of the movie it resolves to. A collected finish
+    /// is its own movie starting at zero, so the original take's timestamp for the in-point is wrong there.
+    private static func sampleOpeningImage(resolved: SceneCut.Placement) async -> UserContent? {
         guard let url = resolved.url,
-              let media = chosenTake?.completedMovie?.media,
-              media.presentationTimes.indices.contains(resolved.inFrame),
-              let sample = try? await MediaEditor.frame(
-                  url: url, at: media.time(ofSourceFrame: resolved.inFrame), pixels: 512
-              ),
+              let sample = try? await MediaEditor.frame(url: url, at: resolved.range.start, pixels: 512),
               let png = try? MediaEditor.png(sample.image) else { return nil }
         return .image(data: png, mediaType: "image/png")
     }
