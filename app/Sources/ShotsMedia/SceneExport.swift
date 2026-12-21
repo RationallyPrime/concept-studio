@@ -3,12 +3,15 @@ import Foundation
 
 public enum SceneExport {
     /// Keep staging and publication on the granted volume. A set of clips becomes visible in one rename.
+    /// `lines` adds an .srt file: beside a movie and beside each clip under the same name, or in the edit
+    /// list's folder. Nothing is written where nobody speaks.
     public static func write(
         _ cut: SceneCut,
         mode: SceneExportMode,
         codec: SceneCodec,
         gainDB: Double,
         allowGaps: Bool,
+        lines: [UUID: [SceneSubtitles.Line]] = [:],
         to folder: URL
     ) async throws -> URL {
         try Task.checkCancellation()
@@ -19,7 +22,10 @@ public enum SceneExport {
         case .fcpxml: ""
         }
         let stem = fileName(cut.name) + (mode == .clips ? " clips" : mode == .fcpxml ? " edit list" : "")
-        return try await publish(stem: stem, ext: ext, in: folder) { payload in
+        let subtitles = SceneSubtitles(cut, lines: lines)
+        return try await publish(
+            stem: stem, ext: ext, subtitles: mode == .movie ? subtitles : nil, in: folder
+        ) { payload in
             switch mode {
             case .movie:
                 try await SceneMovie.write(cut, codec: codec, gainDB: gainDB, to: payload)
@@ -39,9 +45,12 @@ public enum SceneExport {
                         placements: [placement]
                     )
                     try await SceneMovie.write(clip, codec: codec, gainDB: gainDB, to: url)
+                    try SceneSubtitles(clip, lines: lines).write(beside: url)
                 }
             case .fcpxml:
-                try await writeEditList(cut, codec: codec, gainDB: gainDB, name: fileName(cut.name), to: payload)
+                let name = fileName(cut.name)
+                try await writeEditList(cut, codec: codec, gainDB: gainDB, name: name, to: payload)
+                try subtitles.write(beside: payload.appendingPathComponent(name + ".fcpxml"))
             }
         }
     }
@@ -86,9 +95,11 @@ public enum SceneExport {
             .write(to: folder.appendingPathComponent(name + ".fcpxml"))
     }
 
+    /// Subtitles are found by name, so they take the same numbered name as the movie or the next one is tried.
     static func publish(
         stem: String,
         ext: String,
+        subtitles: SceneSubtitles? = nil,
         in folder: URL,
         write: (URL) async throws -> Void
     ) async throws -> URL {
@@ -98,18 +109,29 @@ public enum SceneExport {
         defer { try? files.removeItem(at: stage) }
         let completed = stage.appendingPathComponent(ext.isEmpty ? "export" : "export." + ext)
         try await write(completed)
+        try subtitles?.write(beside: completed)
+        let sidecar = SceneSubtitles.url(beside: completed)
+        let hasSidecar = files.fileExists(atPath: sidecar.path)
         var number = 1
         while true {
             try Task.checkCancellation()
             let base = number == 1 ? stem : "\(stem) (\(number))"
             let url = folder.appendingPathComponent(ext.isEmpty ? base : base + "." + ext)
-            // moveItem checks existence separately from rename. Two simultaneous exports must both survive.
-            let status = renamex_np(completed.path, url.path, UInt32(RENAME_EXCL))
-            if status == 0 { return url }
-            let code = errno
-            guard code == EEXIST else { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+            let beside = SceneSubtitles.url(beside: url)
+            if try !hasSidecar || moveIfFree(sidecar, to: beside) {
+                if try moveIfFree(completed, to: url) { return url }
+                if hasSidecar { try files.moveItem(at: beside, to: sidecar) }
+            }
             number += 1
         }
+    }
+
+    /// moveItem checks existence separately from rename. Two simultaneous exports must both survive.
+    private static func moveIfFree(_ source: URL, to destination: URL) throws -> Bool {
+        if renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return true }
+        let code = errno
+        guard code == EEXIST else { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+        return false
     }
 
     /// A new failure after the preview was loaded needs fresh disclosure, even for an edit list with gaps.

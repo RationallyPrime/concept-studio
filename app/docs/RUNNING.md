@@ -586,7 +586,9 @@ Frame numbers start at zero and the out frame is excluded. The command
 uses the saved loudness target, trims and current finishes. Missing or
 unreadable media appears as an issue in the JSON and prevents export.
 The output folder must already exist. Omit `--codec h264` for ProRes 422.
-The command prints the new movie path. Errors go to standard error with a
+The command prints the new movie path. Add `--subtitles` to write the spoken
+lines beside the movie as an `.srt` file with the same name; its path is the
+second line printed. The command stops if nobody speaks in the cut. Errors go to standard error with a
 nonzero exit status. Neither command opens the studio window, requests a
 render, or changes a selection.
 
