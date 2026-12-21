@@ -31,7 +31,7 @@ struct ShotsShotSettings: View {
                     Text("Scene cut · \(seconds, specifier: "%.2f") s (\(frames) frames)")
                         .font(.caption)
                 }
-                if !FrameGrid.trainedRange.contains(shot.frameCount) {
+                if shot.model == .h3, !FrameGrid.trainedRange.contains(shot.frameCount) {
                     Label(
                         "The model was trained on 124–362 frames; other lengths may look worse.",
                         systemImage: "exclamationmark.triangle"
