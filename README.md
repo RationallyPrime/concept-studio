@@ -1,47 +1,54 @@
 # ConceptStudio
 
-**ConceptStudio is a native Mac app for making films and training model adapters.**
-A production keeps the cast, wardrobe and locations together across scenes. Block a shot, render several takes, compare them on the same frame and cut the one you choose into the scene.
+A native Mac app for directing generative films. Rehearse the camera move, render a few performances and cut between them. Keep the cast, clothes, props and locations together so the next scene starts with familiar faces.
 
-## Where to start on `main`
-
-- **Train an adapter** to teach a model a person, object, style or movement. Bring in photos or clips, review AI captions and train a LoRA on a rented GPU. On supported recipes, compare sample pictures as training progresses and protect a checkpoint before the trainer removes it.
-- **Start a scene** to work with a project’s **Cast & World**. An H3 RefPack gives the model reference pictures, clips or sound at render time without training an adapter. Bring in an existing pack or adapter from Hugging Face, or build your own. Use still references to make or edit a picture with H3 Image and try it as the first frame of a shot.
-
-Choose the render model for each shot in **Setup**. H3 supports RefPacks, long takes across overlapping windows and repairs to part of a take. LTX-2.5 makes shorter clips with sound on a pod, optionally guided by the first frame or by both the first and last frames. Takes from both models can share a cut. An H3 take, repair or finish can also run as a single pay-per-job render on [RunPod Serverless](app/docs/SERVERLESS-RENDER.md) without renting a pod, and RefPacks build the same way. Export a finished scene as one movie, or as a Final Cut edit list (FCPXML) with clean copies of the chosen takes. [What’s been tested](app/docs/APP-STATUS.md#training-and-filmmaking-on-main)
-
-| Make every caption count | Watch your model learn |
-| --- | --- |
-| ![Review captions beside your training images](docs/images/readme-review.png) | ![Follow training with live learning curves](docs/images/readme-monitor.png) |
-
-**[Roadmap · The Reykjavík Festival of Impossible Shots](ROADMAP.md)** — Why a teaspoon, a windowpane suit and a fifteen-metre dragon are on the same call sheet.
+**[Download the latest Mac installer](https://github.com/RationallyPrime/concept-studio/releases/latest)** · [User manual](app/docs/manual/Manual.md) · [Build from source](#build-from-source) · [Roadmap](ROADMAP.md)
 
 ## Install on macOS
 
-The [signed, notarised installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v0.7.0) is **v0.7.0** for Apple Silicon Macs running macOS 15 or later. Open the disk image and drag **ConceptStudio** into **Applications**. Click the strip under **The demo project** to try training with 24 practice photos and simulated cloud services, free of charge.
+You'll need an Apple silicon Mac running macOS 15 or later. Download the signed, notarised disk image from the release page, open it and drag **ConceptStudio** into **Applications**. To check which version you have, select the app in Finder and press ⌘I.
 
-The production and checkpoint workflows described here are in the [0.9 source](#build-from-source). The v0.7.0 installer predates them. In Finder, select the app and press ⌘I to check your installed version. On current source builds, **Open the demo** starts the training walkthrough. See [first launch and reporting](app/docs/RUNNING.md#before-you-start) before connecting accounts.
+This page describes **0.9 on the main branch**. The [release notes](https://github.com/RationallyPrime/concept-studio/releases) list the features in each download.
 
-## What it does
+## Make your first cut
 
-- **Prepare and restore your training set.** Drag folders, images, or clips from Finder straight onto Images, drop a reference photo onto a concept, browse your Apple Photos Smart Albums, User Albums, and folders right inside the app (with optional on-device face matching inside any album, live per-item progress that skips unreadable items without aborting the batch, and Apple's system Photos picker one click away for People search or Limited access), or pull from a Hugging Face dataset URL down to a specific subfolder. On-device checks cluster exact and near-duplicates (*keep the best of each group*), flag blurry faces, warn about readable text or logos, and bring exposure and colour outliers into line without modifying your originals. Drag a crop around your subject, paint a loss mask to exclude unwanted regions, trim video clips to the exact frame grid your model expects, or upscale and restore low-resolution images and clips with SeedVR2 on a cloud GPU (side-by-side preview, one-click *Put back original*).
-- **Built-in AI assistance, mapping, and review.** Use **Draft boundary with AI** in the Concept editor—describe your goal in plain English to draft what the trigger holds versus what captions describe, then review and confirm. Ask your chosen vision model to review up to 48 sampled photos or clips before you spend on training, returning concrete advice on dataset quality and variety. Identify your subject across photos with local face matching on your Mac or **9-up numbered contact sheets**, confirm matches in batches with Undo, and set uncertain samples aside as *Not sure* (`⌘/`). Captions follow a swappable [Agent Skill](https://agentskills.io) with eight model-specific profiles: stream captions live, add a second model to review and revise them, compare two captioning models side by side, and triage prints in Review—click a print to edit beside the media, double-click or press Space for full-size view, Shift-click to select a range or ⌘-click to add or remove individual prints, filter to **Not final**, advance automatically on **Mark final**, undo a single-sample re-caption in one click, and lock finished captions as **Final**.
-- **Use the AI you already have—no API key needed to start.** Choose **Continue with ChatGPT** to sign in with an eligible ChatGPT plan through your browser (no API key required; never silently falls back to API-key billing). Connect **OpenRouter** with one-click browser sign-in and live in-app credit tracking, or use **Vercel AI Gateway** or **Pydantic AI Gateway** to access major providers behind one account. Direct keys for Google Gemini (native video), Anthropic Claude, and OpenAI also work—or point at your own **vLLM** server, or spin up a captioning model on a rented 32 GB GPU directly from the app.
-- **Learn as you go with a dual-layer glossary.** **233 searchable definitions** are woven into every screen—via a **Definitions** button on every screen (including Shots), inline definition strips beside complex controls (evaluation reports, upscaling, loss masks, and advanced training controls), and clickable terms in the built-in training guide. Switch any entry between **`Plain language`** (for newcomers) and **`Show me the good stuff`** (deeper mechanics, related terms, and cited papers).
-- **Tested recipes out of the box, full control when you want it.** The seven verified recipes cover **FLUX.1-dev**, **Z-Image**, **Qwen-Image-2.1**, **Krea 2**, **LTX-2.3**, **LTX-2.5**, and **MiniMax H3** (stills or clips, with optional audio training). The separate H3 Image *training* recipe remains unverified. Turn on **Advanced user** in Settings to access 19 additional models and one additional trainer pairing (26 models and 27 pairings in total), full training controls, multi-concept LoRAs, custom captioning servers, and key-only SSH + `rsync` (cloud GPU training always runs on ConceptStudio's pre-built, vetted container images). Measure what you taught with matched base-vs-LoRA renders on fixed seeds—scored for identity, bleed, style similarity, and prompt adherence—and run portable comparisons later on a fresh GPU from any saved or published LoRA.
-- **Native Mac craft, money safety, and privacy.** Sandboxed macOS 15 app with zero subprocesses; credentials are stored in your Mac’s Keychain and kept out of project folders. For pod self-stop, the app prefers a provider-injected key and sends an account key only to a verified Secure Cloud GPU running an official ConceptStudio image. Compare live RunPod hourly prices before renting, set per-run and whole-pod spending caps plus an idle stop, keep stopped GPUs with their model caches, and review unsaved outputs before deleting a GPU disk. A lower rental limit set with podctl also applies in the Mac app. *(Watchdog-capable ConceptStudio pod images on verified Secure Cloud GPUs—or pods provisioned with a pod-scoped RunPod stop key—enforce spending caps and idle stops directly on the cloud GPU even if your Mac sleeps or ConceptStudio closes, keeping any finished LoRA on the pod's disk until you reconnect. Community Cloud GPUs and older pod images enforce pod-level stops from your Mac while ConceptStudio stays open, which also stays active as a fallback.)* Sign in with Hugging Face in your browser with private-by-default publishing—or upload up to 20 GiB straight from your Mac to the GPU without a dataset account. Adult-content projects get explicit captioning guidance and locked-private publishing.
+In *City Lights*, Nora steps onto a rooftop. Do you want the audience to see the skyline first or catch the look on her face? Try both cuts on your Mac, free of charge.
 
-| Choose a cloud GPU before renting | Look up a term while you work |
+1. Go to **Help → ConceptStudio Help → User manual** and choose **Download City Lights**. Unzip the practice project in Finder.
+2. Choose **File → Open project…**, select the unpacked folder and open **Rooftop scene**.
+3. Under **Arrival → Takes**, compare the three framings. Choose one, open **Edit** and play the cut from *Skyline* through *Arrival* to *Railing*.
+
+![Two framings of Nora on the rooftop in City Lights, compared at the same point in the shot](docs/images/readme-city-lights.png)
+
+## From a first shot to a finished scene
+
+| In the studio | What you can do |
 | --- | --- |
-| ![Cloud GPU choices and hourly prices before rental](docs/images/readme-cloud-gpu.png) | ![Definitions open beside the Review contact sheet](docs/images/readme-glossary.png) |
+| **Cast & World** | Pair a character with different outfits and places. Collect pictures, clips or sound in a reusable H3 reference pack (RefPack). |
+| **Blockout** | Place people and objects, move the camera and play through the staging before paying for a render. |
+| **Setup** | Describe the action. Guide it with a first or last frame, or build a longer take. Choose MiniMax H3 or LTX-2.5 per shot under **Advanced**. |
+| **Takes** | Compare performances, keep a section or try another look. **Restyle…** makes a new shot from a chosen H3 take and leaves the original cut intact. |
+| **Edit** | Split and trim shots, check the sound and export an H.264 or ProRes movie, separate clips or a timeline with media for Final Cut or Resolve. |
 
-## Proven in practice
+### Rendering and costs
 
-ConceptStudio runs full training workflows end to end and is backed by 2,700+ automated tests across the Swift app and the Python pod services. Highlights from recorded runs: a **10,004-step Qwen-Image-2.1** run through the signed, notarised Mac app (including 40 generated and captioned class images, private Hugging Face publication, and automatic idle stop) finished in **1 h 19 min for US$3.99** of GPU compute; **3,000-step MiniMax H3** runs trained 69-image likeness adapters in ~72 min for ~US$3 alongside verified H3 clip training without audio supervision; and **LTX-2.3** and **LTX-2.5** trained and rendered matched video comparisons on a **32 GB RTX 5090**. In a single-run benchmark on 69 confirmed multi-subject photos, **3 × 3 contact-sheet mapping** matched exact concept presence on **68 of 69** photos in 174 s (2.32× faster than single-image requests at 63 of 69 in 405 s), while local Mac face matching processed all 69 photos in **6.00 s**—decisive and correct on 30 of 69, with zero false-positive match bands across 60 confirmed absences. Full receipts live in [APP-STATUS.md](app/docs/APP-STATUS.md), [CORE-STATUS.md](app/docs/CORE-STATUS.md), and [POD-STATUS.md](pod/docs/POD-STATUS.md).
+Plan and edit locally. For a new render, connect your own accounts and check the cost in **Compute**. [RunPod Serverless](app/docs/SERVERLESS-RENDER.md) handles individual H3 jobs, LTX-2.5 drafts and RefPack builds. For a longer session you can rent a GPU by the hour. A rental costs money while it sits idle. Check that your takes have reached the Mac before stopping it. [Accounts, storage and spending limits](app/docs/RUNNING.md)
+
+### Train an adapter
+
+Choose **Open the demo** in Welcome to practise with 24 sample photos and simulated cloud services. For your own project, bring in images or video from Finder, Photos or Hugging Face. Check for duplicates, crop or mask the subject, review the captions and train a LoRA to teach a model a person, object, movement or style. On supported recipes you can compare samples as training progresses and keep a promising checkpoint.
+
+| Review captions beside the pictures | Track a training run |
+| --- | --- |
+| ![Training pictures and their captions](docs/images/readme-review.png) | ![Learning curves during training](docs/images/readme-monitor.png) |
+
+### Work from Terminal
+
+The [native commands](app/docs/manual/Manual.md#optional-appendix-for-terminal-users) can inspect a saved edit, choose a take, trim a placement and export a scene. Open the project folder once in the app to grant access, then close it before changing the cut from Terminal.
 
 ## Build from source
 
-Requires **macOS 15 or later** and Xcode:
+Requires **macOS 15 or later** and Xcode with Swift 6.1 or later.
 
 ```sh
 git clone https://github.com/RationallyPrime/concept-studio.git
@@ -54,7 +61,7 @@ open app/dist/ConceptStudio.app
 
 ## Explore the project
 
-- [App brief](app/docs/APP-BRIEF.md) · [Running guide](app/docs/RUNNING.md) · [Models, recipes & licences](docs/model-table.md) · [Retired Python CLI](docs/CLI.md)
+- [App brief](app/docs/APP-BRIEF.md) · [Running guide](app/docs/RUNNING.md) · [Models, recipes & licences](docs/model-table.md)
 - [Mapping benchmark](app/docs/MAPPING-BENCHMARK.md) · [Clip caption benchmark](app/docs/CLIP-CAPTION-BENCHMARK.md) · [Engineering](docs/ENGINEERING.md) · [GPU services](pod/README.md)
 - [Captioning contract](app/docs/CORE-SPEC.md) · [Pod contract](pod/docs/POD-SPEC.md) · [Decision log](docs/ADR-LOG.md)
 - [App status](app/docs/APP-STATUS.md) · [Captioning status](app/docs/CORE-STATUS.md) · [GPU status](pod/docs/POD-STATUS.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md)

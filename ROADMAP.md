@@ -13,7 +13,9 @@ This is the roadmap. Each film starts with something a director should be able t
 
 **Crew rule** · Every substantial pull request must update this file in the same PR. [Authors and reviewers](AGENTS.md) keep the screening test honest.
 
-**Which print have I got?** The [public release](https://github.com/RationallyPrime/concept-studio/releases/latest) at this screening is 0.7.0. The private 0.9 build 202612151318 came from [ecc37454](https://github.com/RationallyPrime/concept-studio/commit/ecc37454). “On main” means the source is there. A screening records what somebody actually tried.
+**Which print have I got?** [Latest installer and release notes](https://github.com/RationallyPrime/concept-studio/releases/latest) · [Older builds](https://github.com/RationallyPrime/concept-studio/releases). “On main” means the source is there. A screening records what somebody actually tried.
+
+**21 December · The 0.9 programme.** The [README](README.md) now starts with a first cut in City Lights. The project, menu names and editing exercise match [chapter 7](app/docs/manual/Manual.md#open-the-city-lights-practice-project). The 0.9 release is waiting for native voice casting and [editorial review](https://github.com/RationallyPrime/concept-studio/pull/369). Build from the merged source, check the bundled manual and practice project, then verify the signed and notarised disk image before publishing.
 
 ## Running order
 
