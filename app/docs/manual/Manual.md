@@ -272,6 +272,17 @@ Find *Leather jacket* and *Burgundy turtleneck* under **Outfits**. Separating cl
 
 To isolate a person from a background, open the picture menu and choose **Crop picture…** or **Cut onto white**. Compare against the original before approving the result.
 
+### Audition and choose character voices
+
+In **Cast & World**, choose **Voice casting…** (or **Open voice casting…** on a character page) to audition voices for each character role.
+
+1. Select a character role and enter the audition lines, direction and language.
+2. Search or filter voices by provider (**Gemini** `gemini-3.8-flash-tts` or **OpenAI** full-size `gpt-realtime-2.1`, using the API keys already saved in **Settings**). Demo mode stays offline and never calls a provider; read-only productions allow playback and export without modifying the project.
+3. Compare saved readings at matched playback levels (**Matched level (−16 LUFS)**), step with **← Previous** and **Next voice →**, turn on **Auto-play** to listen through the filtered list, and star favourites to keep a per-role shortlist.
+4. Set **Choose voice for** separately from **Approve performance**. Each saved recording keeps its original audio file, lines, direction, voice ID, provider, requested and returned model, API version, timestamp, audio format and SHA-256 digest inside the production folder so it plays on another Mac without calling the provider. Use **Import…** and **Export…** to bring in or share local audio files and JSON metadata.
+
+To control where voice casting appears, open **Settings** and set **Voice casting** to **Enabled** (the default), **Advanced only** (shown only when **Advanced user** is on) or **Disabled**. Hiding voice casting removes its controls from every entry point while preserving saved voices, recordings, approvals and playback outside casting.
+
 [Contents](#contents)
 
 ---

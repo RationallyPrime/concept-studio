@@ -7,6 +7,8 @@ struct CastWorldView: View {
 
     @Environment(\.colorScheme) private var scheme
     @State private var makingStills = false
+    @State private var showingVoiceCasting = false
+    @State private var castingRoleID: UUID?
     @State private var adding = false
     @State private var importing = false
     @State private var importingHub = false
@@ -23,7 +25,13 @@ struct CastWorldView: View {
                         Spacer()
                         CastLink("Add…") { adding = true }
                     }
-                    List(selection: $session.castSelection) {
+                    List(selection: Binding(
+                        get: { showingVoiceCasting ? nil : session.castSelection },
+                        set: { newValue in
+                            showingVoiceCasting = false
+                            session.castSelection = newValue
+                        }
+                    )) {
                         ForEach(CastGroup.allCases, id: \.self) { group in
                             let assets = project.assets.filter { CastGroup(role: $0.role) == group }
                             if !assets.isEmpty {
@@ -54,18 +62,35 @@ struct CastWorldView: View {
                         }
                     }.listStyle(.plain).scrollContentBackground(.hidden)
                     Divider()
+                    if session.showsVoiceCasting {
+                        CastLink("Voice casting…") { openVoiceCasting(in: project) }
+                    }
                     CastLink("H3 Image on rental…") { makingStills = true }
                     CastLink("Bring in from another project…") { importing = true }
                     CastLink("Import from Hugging Face…") { importingHub = true }
                 }
                 .padding(12).frame(minWidth: 170, idealWidth: 232, maxWidth: 254, maxHeight: .infinity, alignment: .top)
-                if let asset = project.assets.first(where: { $0.id == session.castSelection }) {
+                if session.showsVoiceCasting, showingVoiceCasting {
+                    VoiceCastingView(
+                        session: session,
+                        project: project,
+                        selectedRoleID: $castingRoleID,
+                        onClose: {
+                            if let roleID = castingRoleID { session.castSelection = roleID }
+                            showingVoiceCasting = false
+                        }
+                    )
+                } else if let asset = project.assets.first(where: { $0.id == session.castSelection }) {
                     CastAssetPage(
                         session: session,
                         asset: asset,
                         project: project,
                         build: records.first { $0.slug == asset.slug },
-                        refresh: { revision += 1 }
+                        refresh: { revision += 1 },
+                        onOpenVoiceCasting: session.showsVoiceCasting ? {
+                            castingRoleID = asset.id
+                            showingVoiceCasting = true
+                        } : nil
                     )
                     .id(asset.id)
                 } else {
@@ -126,7 +151,20 @@ struct CastWorldView: View {
             .sheet(isPresented: $importing) {
                 CastAssetCopySheet(session: session) { asset in session.castSelection = asset.id; revision += 1 }
             }
+            .onChange(of: session.showsVoiceCasting) { _, visible in
+                if !visible { showingVoiceCasting = false }
+            }
         }
+    }
+
+    private func openVoiceCasting(in project: ProductionProject) {
+        if let selected = project.assets.first(where: { $0.id == session.castSelection }),
+           selected.role == .character || selected.voiceCasting != nil {
+            castingRoleID = selected.id
+        } else {
+            castingRoleID = project.characterAssets.first?.id
+        }
+        showingVoiceCasting = true
     }
 
     private func status(of asset: ProductionAsset) -> String {

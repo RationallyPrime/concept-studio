@@ -128,10 +128,21 @@ struct ProductionProject: Identifiable {
     }
 
     mutating func saveAssets(_ assets: [ProductionAsset]) throws {
+        try requireWritable()
         var updated = record
         updated.assets = assets
         try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
         record = updated
+    }
+
+    var isWritable: Bool {
+        let recordURL = ProjectFolderKind.production.recordURL(in: directory)
+        return FileManager.default.isWritableFile(atPath: directory.path)
+            && FileManager.default.isWritableFile(atPath: recordURL.path)
+    }
+
+    func requireWritable() throws {
+        guard isWritable else { throw StudioError.message("This production is read-only.") }
     }
 
     func shotsURL(for sceneID: SceneID) -> URL {

@@ -30,6 +30,10 @@ public struct SceneLoudness: Sendable {
         return try await measure(composition, target: target)
     }
 
+    public static func measure(url: URL, target: LoudnessTarget = .minus16) async throws -> Self {
+        try await measure(AVURLAsset(url: url), target: target)
+    }
+
     static func measure(_ asset: AVAsset, target: LoudnessTarget) async throws -> Self {
         try await withTaskExecutorPreference(SceneReadExecutor.shared) {
             try Task.checkCancellation()
