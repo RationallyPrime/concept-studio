@@ -42,9 +42,10 @@ extension EditorialReviewEngine {
                 session.notes[index].timelineEndFrameExclusive = snap.timelineEndFrameExclusive
                 session.notes[index].sourceStartFrame = snap.inFrame
                 session.notes[index].sourceEndFrameExclusive = snap.outFrameExclusive
-            } else {
+            } else if session.notes[index].placementID == nil {
                 session.notes[index].baselineRevision = session.baseline.revision
             }
+            // A note whose placement left the cut has nothing to be anchored to: it stays stale.
         }
         try project.saveEditorialReview(session, for: scene.id)
         drift = session.baseline.diff(against: edit, cut: cut, scene: scene)
@@ -109,6 +110,13 @@ extension EditorialReviewEngine {
             )
         }
 
+        // A trim or crop edits the placement it names. After a split that can be another part than the one the
+        // note now sits on, and applying it there would cut the wrong frames.
+        if let target = alternative.placementID, let placed = note.placementID, target != placed {
+            throw StudioError.message(
+                "This suggestion was written before its placement was split. Ask for a new review of this part."
+            )
+        }
         let (diskEdit, diskCut) = try await verifyFreshCut(for: note)
         try project.requireWritableScene(scene.id)
         // Changes made elsewhere since review are still waiting to be inspected. Other notes keep being
@@ -305,8 +313,10 @@ extension EditorialReviewEngine {
             target = own
         } else if let own, plays(own) {
             target = own
-        } else if let before, holds(before.sourceRange) {
-            // The edit split the placement: the frames now belong to one of the parts it made.
+        } else if accepted, let before, holds(before.sourceRange) {
+            // The accepted crop split the placement: its frames now belong to one of the parts it made.
+            // Another note left on a split placement is not moved to a part, because its trim or crop
+            // suggestions were written for the whole placement; it reports stale instead.
             target = current.placements.first { part in
                 part.shotID == before.shotID && plays(part)
                     && !prior.placements.contains { $0.placementID == part.placementID }

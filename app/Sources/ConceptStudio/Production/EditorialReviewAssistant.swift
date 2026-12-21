@@ -96,6 +96,7 @@ enum EditorialReviewAssistant {
         let baseline: EditorialReviewBaseline
         let content: [UserContent]
         let unusedTakesByShot: [ShotID: [TakeRecord]]
+        let chosenMediaByShot: [ShotID: TakeMedia]
     }
 
     private static let systemInstructions = """
@@ -156,8 +157,7 @@ enum EditorialReviewAssistant {
                 ordinal: offset + 1,
                 edit: edit,
                 cut: cut,
-                unusedTakesByShot: prepared.unusedTakesByShot,
-                baselineRevision: prepared.baseline.revision,
+                prepared: prepared,
                 contextFrames: contextFrames
             )
         }
@@ -193,6 +193,7 @@ enum EditorialReviewAssistant {
             "Placements in playback order (0-based placementIndex):",
         ]
         var unusedTakesByShot: [ShotID: [TakeRecord]] = [:]
+        var chosenMediaByShot: [ShotID: TakeMedia] = [:]
 
         for (index, pair) in zip(edit.placements, cut.placements).enumerated() {
             let (saved, resolved) = pair
@@ -203,6 +204,7 @@ enum EditorialReviewAssistant {
             let unused = delivered.filter { $0.id.uuidString != chosenID }
             unusedTakesByShot[saved.shotID] = unused
             let chosenTake = chosenID.flatMap { id in delivered.first { $0.id.uuidString == id } }
+            chosenMediaByShot[saved.shotID] = chosenTake?.completedMovie?.media
 
             lines.append(placementSummaryLine(
                 index: index,
@@ -221,7 +223,10 @@ enum EditorialReviewAssistant {
         let trimmedFocus = focusNote.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedFocus.isEmpty { lines.append("Director focus: \(trimmedFocus)") }
         content.insert(.text(lines.joined(separator: "\n")), at: 0)
-        return PreparedContext(baseline: baseline, content: content, unusedTakesByShot: unusedTakesByShot)
+        return PreparedContext(
+            baseline: baseline, content: content, unusedTakesByShot: unusedTakesByShot,
+            chosenMediaByShot: chosenMediaByShot
+        )
     }
 
     private static func placementSummaryLine(
@@ -269,8 +274,7 @@ enum EditorialReviewAssistant {
         ordinal: Int,
         edit: SceneEdit,
         cut: SceneCut,
-        unusedTakesByShot: [ShotID: [TakeRecord]],
-        baselineRevision: String,
+        prepared: PreparedContext,
         contextFrames: Int
     ) -> EditorialReviewNote? {
         guard edit.placements.indices.contains(item.placementIndex) else { return nil }
@@ -278,7 +282,7 @@ enum EditorialReviewAssistant {
         let resolved = cut.placements[item.placementIndex]
         let timeline = EditorialReviewRevision.timelineRange(of: resolved)
         let chosenID = edit.chosenTakeByShot[saved.shotID]
-        let unused = unusedTakesByShot[saved.shotID] ?? []
+        let unused = prepared.unusedTakesByShot[saved.shotID] ?? []
 
         let localStart = max(0, min(timeline.count - 1, item.startOffsetFrames ?? 0))
         let localEnd = max(localStart + 1, min(timeline.count, item.endOffsetFrames ?? timeline.count))
@@ -291,6 +295,7 @@ enum EditorialReviewAssistant {
                 saved: saved,
                 resolved: resolved,
                 chosenID: chosenID,
+                chosenMedia: prepared.chosenMediaByShot[saved.shotID],
                 unused: unused,
                 defaultSourceRange: sourceStart ..< sourceEnd
             )
@@ -311,7 +316,7 @@ enum EditorialReviewAssistant {
             sourceEndFrameExclusive: sourceEnd,
             alternatives: alternatives,
             decision: .pending,
-            baselineRevision: baselineRevision
+            baselineRevision: prepared.baseline.revision
         )
     }
 
@@ -343,6 +348,7 @@ enum EditorialReviewAssistant {
         saved: SceneEdit.Placement,
         resolved: SceneCut.Placement,
         chosenID: String?,
+        chosenMedia: TakeMedia?,
         unused: [TakeRecord],
         defaultSourceRange: Range<Int>
     ) -> EditorialAlternative? {
@@ -353,8 +359,12 @@ enum EditorialReviewAssistant {
             guard let rawID = alt.takeID, let takeUUID = UUID(uuidString: rawID),
                   let match = unused.first(where: { $0.id == takeUUID }),
                   let media = match.completedMovie?.media else { return nil }
-            let start = max(0, min(alt.inFrame ?? resolved.inFrame, max(0, media.frameCount - 1)))
-            let end = max(start + 1, min(alt.outFrameExclusive ?? resolved.outFrameExclusive, media.frameCount))
+            // With no frames named, compare the moments the placement plays, as choosing the take would keep.
+            let matching = TakeChoice.matching(
+                resolved.inFrame ..< resolved.outFrameExclusive, of: chosenMedia, in: media
+            )
+            let start = max(0, min(alt.inFrame ?? matching.lowerBound, max(0, media.frameCount - 1)))
+            let end = max(start + 1, min(alt.outFrameExclusive ?? matching.upperBound, media.frameCount))
             return .unusedTake(.init(
                 id: UUID(),
                 label: label,

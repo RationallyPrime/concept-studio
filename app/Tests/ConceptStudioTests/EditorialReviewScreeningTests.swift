@@ -141,6 +141,75 @@ struct EditorialReviewScreeningTests {
         #expect(try Data(contentsOf: f.project.editURL(for: f.scene.id)) == disk)
     }
 
+    @Test func aCropThatSplitsAPlacementLeavesOtherNotesAndOldTrimsOffItsParts() async throws {
+        let s = try await makeScreeningSetup()
+        defer { try? FileManager.default.removeItem(at: s.root) }
+        let engine = try await EditorialReviewEngine.open(project: s.project, scene: s.scene)
+        defer { engine.tearDown() }
+        let placementID = try #require(s.note1.placementID)
+
+        // Both trims were written for the whole nine-frame placement, before the crop on frames 3–5 split it.
+        let trimWhole = EditorialAlternative.trimAudition(.init(
+            id: UUID(), label: "Drop the last frame", placementID: placementID, inFrame: 0, outFrameExclusive: 8
+        ))
+        let trimTail = EditorialAlternative.trimAudition(.init(
+            id: UUID(), label: "Keep only the tail", placementID: placementID, inFrame: 6, outFrameExclusive: 9
+        ))
+        var session = engine.session
+        session.notes[0].alternatives.append(trimWhole)
+        let tailNote = EditorialReviewNote(
+            id: UUID(), ordinal: 4, title: "Frame 7", body: "One frame in what becomes the tail.",
+            placementID: placementID, shotID: s.shot.id, expectedTakeID: s.chosen.id.uuidString,
+            timelineStartFrame: 7, timelineEndFrameExclusive: 8, contextBeforeFrames: 0, contextAfterFrames: 0,
+            sourceStartFrame: 7, sourceEndFrameExclusive: 8, alternatives: [trimTail], decision: .pending,
+            baselineRevision: session.baseline.revision
+        )
+        session.notes.append(tailNote)
+        try await engine.replaceSession(session)
+
+        try await engine.accept(alternativeID: s.cropAlt.id, in: s.note1.id)
+        #expect(engine.cutRows.map(\.inFrame) == [0, 3, 6])
+        let split = try Data(contentsOf: s.project.editURL(for: s.scene.id))
+
+        // The other note still names the original placement, now only the head, so it is stale and its trim
+        // cannot turn the head into a second copy of the tail.
+        let kept = try #require(engine.session.notes.first(where: { $0.id == tailNote.id }))
+        #expect(kept.placementID == placementID && engine.staleness(for: kept).isStale)
+        await #expect(throws: StudioError.self) {
+            try await engine.accept(alternativeID: trimTail.id, in: tailNote.id)
+        }
+        // The accepted note moved to the cropped part; its older whole-placement trim is refused there too.
+        try engine.reopen(noteID: s.note1.id)
+        await #expect(throws: StudioError.self) {
+            try await engine.accept(alternativeID: trimWhole.id, in: s.note1.id)
+        }
+        #expect(try Data(contentsOf: s.project.editURL(for: s.scene.id)) == split)
+    }
+
+    @Test func acknowledgingCutChangesKeepsANoteStaleWhenItsPlacementWasRemoved() async throws {
+        let f = try await RepeatedTakeReviewFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene)
+        defer { engine.tearDown() }
+        let orphan = try #require(engine.session.notes.first(where: { $0.placementID == f.p2 }))
+        let swap = try #require(orphan.alternatives.first { if case .unusedTake = $0 { true } else { false } })
+
+        // P2 is deleted from the cut outside the review; P1 still uses the same shot and take.
+        let reviewed = try f.project.edit(for: f.scene.id)
+        try f.project.updatePlacements(
+            for: f.scene.id, edit: reviewed, placements: reviewed.placements.filter { $0.placementID == f.p1 }
+        )
+        try await engine.acknowledgeCutChanges()
+        #expect(!engine.drift.isStale)
+
+        let after = try #require(engine.session.notes.first(where: { $0.id == orphan.id }))
+        #expect(engine.staleness(for: after).isStale)
+        await #expect(throws: StudioError.self) {
+            try await engine.accept(alternativeID: swap.id, in: orphan.id)
+        }
+        #expect(try f.project.edit(for: f.scene.id).chosenTakeByShot[f.shot.id] == f.take1.id.uuidString)
+    }
+
     @Test func onRequestAssistantReviewDistinguishesProposedRepairsAndNeverStartsARender() async throws {
         let f = try await RepeatedTakeReviewFixture.make()
         defer { try? FileManager.default.removeItem(at: f.root) }

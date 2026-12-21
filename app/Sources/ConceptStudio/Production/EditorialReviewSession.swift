@@ -311,6 +311,16 @@ enum EditorialAlternative: Codable, Equatable, Identifiable {
         return false
     }
 
+    /// The placement a trim, crop or repair was written for. Take comparisons and sound auditions have none.
+    var placementID: UUID? {
+        switch self {
+        case let .cropAudition(value): value.placementID
+        case let .trimAudition(value): value.placementID
+        case let .proposedRepair(value): value.placementID
+        case .unusedTake, .audioAudition: nil
+        }
+    }
+
     /// The same alternative after its note moved along the timeline. Only a sound audition is cued in
     /// timeline frames; the others point at source frames, which do not move.
     func slid(byTimelineFrames delta: Int) -> Self {
@@ -468,21 +478,21 @@ struct EditorialReviewSession: Codable, Equatable, Identifiable {
             let chosenID = edit.chosenTakeByShot[saved.shotID]
             let takes = (try? project.readableTakes(sceneID: scene.id, shotID: saved.shotID).takes) ?? []
             var alternatives: [EditorialAlternative] = []
+            let chosenMedia = takes.first { $0.id.uuidString == chosenID }?.completedMovie?.media
             for (takeIndex, take) in takes.enumerated() where take.completedMovie != nil {
                 guard take.id.uuidString != chosenID else { continue }
                 let takeLabel = take.runName.map { "Take \(takeIndex + 1) · \($0)" } ?? "Take \(takeIndex + 1)"
+                // Compare the moments the placement plays, which is also what accepting this take would keep.
                 let altFrames = take.completedMovie?.media.map { media in
-                    let clampedStart = min(resolved.inFrame, max(0, media.frameCount - 1))
-                    let clampedEnd = max(clampedStart + 1, min(resolved.outFrameExclusive, media.frameCount))
-                    return (clampedStart, clampedEnd)
+                    TakeChoice.matching(resolved.inFrame ..< resolved.outFrameExclusive, of: chosenMedia, in: media)
                 }
                 alternatives.append(.unusedTake(.init(
                     id: UUID(),
                     label: "Compare \(takeLabel)",
                     shotID: saved.shotID,
                     takeID: take.id,
-                    sourceStartFrame: altFrames?.0,
-                    sourceEndFrameExclusive: altFrames?.1
+                    sourceStartFrame: altFrames?.lowerBound,
+                    sourceEndFrameExclusive: altFrames?.upperBound
                 )))
             }
 

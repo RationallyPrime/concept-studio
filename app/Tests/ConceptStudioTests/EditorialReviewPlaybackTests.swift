@@ -24,7 +24,8 @@ struct EditorialReviewPlaybackTests {
         })
 
         await engine.selectAlternative(compare.id, in: note2.id)
-        #expect(engine.activeWindow == 1 ..< 3 && engine.currentFrame == 1)
+        // P2 plays 1/24–3/24 s of the chosen take: frames 1–3 of the 30 fps one, as choosing it would trim it.
+        #expect(engine.activeWindow == 1 ..< 4 && engine.currentFrame == 1)
         #expect(abs(engine.currentTime.seconds - stamps[1]) < 1e-6)
 
         engine.step(1)
@@ -32,12 +33,12 @@ struct EditorialReviewPlaybackTests {
         engine.step(-1)
 
         engine.play()
-        engine.handlePlaybackTime(CMTime(value: 2, timescale: 30))
-        #expect(engine.playing && engine.currentFrame == 2)
-        // Frame 3 starts at 3/30 s; the 24 fps grid would have let the window run on to 3/24 s.
         engine.handlePlaybackTime(CMTime(value: 3, timescale: 30))
-        #expect(!engine.playing && engine.currentFrame == 2)
-        #expect(abs(engine.currentTime.seconds - stamps[2]) < 1e-6)
+        #expect(engine.playing && engine.currentFrame == 3)
+        // The take ends at 4/30 s; the 24 fps grid would have let the window run on to 4/24 s.
+        engine.handlePlaybackTime(CMTime(value: 4, timescale: 30))
+        #expect(!engine.playing && engine.currentFrame == 3)
+        #expect(abs(engine.currentTime.seconds - stamps[3]) < 1e-6)
 
         // Back in the cut, frames are on the 24 fps timeline again.
         await engine.selectNote(note2.id)
