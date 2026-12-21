@@ -107,12 +107,20 @@ extension ProductionProject {
     ) async throws -> [TakeInput] {
         let endpoints = ShotFrameEndpoint.allCases
         let renderKeys = endpoints.contains { plan.source(for: $0) == .blockout }
+        if plan.restyle != nil, shot.model != .h3 || plan.branches.contains(.controlVideo) {
+            throw StudioError.message("Use H3 with the Restyle guide alone or remove that guide in Staging.")
+        }
         let follow = shot.model == .h3 && plan.branches.contains(.controlVideo)
         let layout = plan.blockingGuide == .layout
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temporary) }
 
         var inputs: [TakeInput] = []
+        if let source = plan.restyle {
+            try await inputs.append(source.guide(
+                project: self, sceneID: scene.id, frames: shot.frameCount, temporary: temporary
+            ))
+        }
         var package: ExportedPackage?
         if renderKeys || follow {
             package = try await exportBlocking(

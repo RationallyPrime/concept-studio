@@ -106,6 +106,7 @@ struct ShotPlan: Codable, Equatable {
     // Distinguishes explicit requests either side of 15 s that land on the same H3 grid point.
     var requestedSeconds: Double?
     /// Follow uses pose unless the director chose projected boxes.
+    var restyle: RestyleSource?
     var blockingGuide: BlockingGuide?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]
     // Absent sources mean None.
@@ -154,7 +155,8 @@ struct ShotPlan: Codable, Equatable {
     }
 
     var renderBranches: Set<H3CockpitGraph.Branch> {
-        branches.union(ShotFrameEndpoint.allCases.filter { source(for: $0) != .none }.map(\.branch))
+        branches.union(restyle == nil ? [] : [.controlVideo])
+            .union(ShotFrameEndpoint.allCases.filter { source(for: $0) != .none }.map(\.branch))
     }
 
     func resolvingBlocking(for shot: Shot, in scene: PrevisScene) -> ShotPlan {

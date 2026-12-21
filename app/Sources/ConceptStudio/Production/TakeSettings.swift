@@ -190,6 +190,20 @@ extension StudioSession {
         } catch { errorMessage = Self.describe(error) }
     }
 
+    func restyle(_ take: TakeRecord, in sceneID: SceneID, style: String) {
+        guard let production, let store = sceneShots, let scene = store.currentScene,
+              scene.id == sceneID, let last = scene.shots.last else { return }
+        do {
+            guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
+            let draft = try production.restyleDraft(
+                from: take, in: scene, style: style, adapterFolder: adapterLibrary.resolve
+            )
+            try openDraft(draft, after: last.id, in: sceneID, project: production, store: store)
+            message = "Restyle draft ready. Check the prompt and references for the new look before rendering."
+            if !draft.missing.isEmpty { errorMessage = draft.missing.joined(separator: "\n") }
+        } catch { errorMessage = Self.describe(error) }
+    }
+
     /// Append the test so a later shot's "previous shot" still points at the original.
     func makeScreenTest(for shotID: ShotID, plan: ShotPlan, frame: ShotFrameChoice? = nil) {
         guard let production, let store = sceneShots, let scene = store.currentScene,

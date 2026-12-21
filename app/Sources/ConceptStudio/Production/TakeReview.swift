@@ -242,7 +242,7 @@ struct TakeReview: View {
     }
 
     private var sentGuide: Bool {
-        source?.sentGuide != nil
+        source?.controlInput != nil
     }
 
     /// The take behind A that was rendered from the blocking.

@@ -33,7 +33,7 @@ struct LongTakeCoverage: Equatable {
     let writtenBy: UUID?
 
     enum Follow: Equatable {
-        case off, everyFrame
+        case off, everyFrame, edges
         /// Follow the blocking is on, but there is no blocking to send.
         case nothingToFollow
     }
@@ -78,7 +78,7 @@ struct LongTakeCoverage: Equatable {
                 written: written.flatMap { $0.indices.contains(index) ? $0[index] : nil }
             )
         }
-        let follow: Follow = !plan.branches.contains(.controlVideo) ? .off
+        let follow: Follow = plan.restyle != nil ? .edges : !plan.branches.contains(.controlVideo) ? .off
             : shot.hasBlocking(in: scene) ? .everyFrame : .nothingToFollow
         return Self(
             windows: windows, referenceLimit: limits.map(\.referenceTokens).max() ?? 0,
@@ -254,6 +254,7 @@ extension LongTakeCoverage {
             notes.append("Not counted: \(unmeasured.formatted(.list(type: .and))). The pack does not give its size.")
         }
         switch follow {
+        case .edges: notes.append("The edge guide follows the chosen take.")
         case .everyFrame: notes.append("The blocking guide covers every frame.")
         case .off: notes.append("No blocking guide is sent.")
         case .nothingToFollow:
