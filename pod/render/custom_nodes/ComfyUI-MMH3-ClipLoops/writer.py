@@ -846,6 +846,30 @@ def has_all_weights(folder):
     return any(folder.glob("*.safetensors"))
 
 
+def model_status():
+    """What the node says about each listed model."""
+    status = {}
+    for name in model_choices():
+        size, note = CATALOGUE.get(name.removeprefix("Qwen-VL/"), (None, ""))
+        folder = local_folder(name)
+        on_vllm = False
+        if folder and has_all_weights(folder):
+            place, on_vllm = "On this machine.", vllm_server.needs_vllm(folder)
+        elif size:
+            place, on_vllm = (
+                f"Downloads on first run, about {size} GB. On a kit pod the sync then keeps it in the kit.",
+                True,
+            )
+        else:
+            place = "Some of its weight files are missing."
+        if on_vllm:
+            place += " Runs on vLLM." + (
+                "" if vllm_server.installed() else " First use installs it, a few minutes."
+            )
+        status[name] = f"{place} {note}".strip()
+    return status
+
+
 def fetch(repo):
     from huggingface_hub import HfApi, snapshot_download
 
