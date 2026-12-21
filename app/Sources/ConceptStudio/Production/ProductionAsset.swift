@@ -23,6 +23,8 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     var pictures: [ProductionPicture] = []
     /// Movement or sound saved from a take.
     var clip: ProductionClip?
+    /// Portable voice casting auditions, chosen voice, shortlist and approved performance.
+    var voiceCasting: CharacterVoiceCasting?
 
     var id: UUID {
         assetID
@@ -323,6 +325,11 @@ extension ProductionProject {
             if let clip = source.clip {
                 copy.clip = try copyClip(
                     clip.source(in: original), clip.excerpt, sha256: clip.sha256, assetID: copy.id, written: &written
+                )
+            }
+            if let voiceCasting = source.voiceCasting {
+                copy.voiceCasting = try copyVoiceCasting(
+                    voiceCasting, from: original, toAssetID: copy.id, written: &written
                 )
             }
             for adapter in source.hubAdapters {

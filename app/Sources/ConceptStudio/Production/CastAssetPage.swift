@@ -8,6 +8,7 @@ struct CastAssetPage: View {
     let project: ProductionProject
     let build: ReferenceAssetRecord?
     let refresh: () -> Void
+    var onOpenVoiceCasting: (() -> Void)?
 
     @State private var editing = false
     @State private var pictureStart: PictureStart?
@@ -67,6 +68,7 @@ struct CastAssetPage: View {
                     refPackSection.frame(maxWidth: .infinity, alignment: .leading)
                     adapterSection.frame(maxWidth: .infinity, alignment: .leading)
                 }
+                CastAssetVoiceSection(session: session, asset: asset, project: project, onOpen: onOpenVoiceCasting)
                 refPackTextSection
                 if let clip = asset.clip {
                     CastClipPrint(clip: clip, project: project)

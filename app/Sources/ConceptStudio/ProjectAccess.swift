@@ -115,6 +115,14 @@ enum ProjectAccess {
         panel.allowsMultipleSelection = true
         return panel.runModal() == .OK ? panel.urls : []
     }
+
+    static func chooseVoiceImports() -> [URL] {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .json]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Import"
+        return panel.runModal() == .OK ? panel.urls : []
+    }
 }
 
 /// Intercept a named existing folder before NSSavePanel offers to overwrite it. The session

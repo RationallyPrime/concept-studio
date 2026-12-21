@@ -92,6 +92,14 @@ final class StudioSession {
         didSet { preferences.set(advancedUser, forKey: "ConceptStudio.advancedUser") }
     }
 
+    var voiceCastingAvailability = VoiceCastingAvailability.enabled {
+        didSet { preferences.set(voiceCastingAvailability.rawValue, forKey: VoiceCastingAvailability.preferenceKey) }
+    }
+
+    var showsVoiceCasting: Bool {
+        voiceCastingAvailability.isVisible(advancedUser: advancedUser)
+    }
+
     var demoMode = false
     var workspace = StudioWorkspace.training
     let compute: ComputeService
@@ -301,6 +309,7 @@ final class StudioSession {
         shotPromptProvider = preferences.string(forKey: "shotPromptProvider") ?? ""
         shotPromptModel = preferences.string(forKey: "shotPromptModel") ?? ""
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
+        voiceCastingAvailability = VoiceCastingAvailability.load(from: preferences)
         self.secrets = secrets
         self.demoDirectory = demoDirectory
         self.adapterLibrary = adapterLibrary

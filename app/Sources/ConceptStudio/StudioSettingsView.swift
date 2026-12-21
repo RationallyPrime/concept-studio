@@ -65,6 +65,16 @@ struct StudioSettingsView: View {
                             + "and unverified recipes."
                     )
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Picker("Voice casting", selection: $session.voiceCastingAvailability) {
+                            ForEach(VoiceCastingAvailability.allCases) { option in
+                                Text(option.title).tag(option)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        Text(session.voiceCastingAvailability.summary)
+                            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    }
                     Divider()
                     AppUpdateSettings()
                     TelemetrySettingsSection(telemetry: StudioTelemetry.shared)
