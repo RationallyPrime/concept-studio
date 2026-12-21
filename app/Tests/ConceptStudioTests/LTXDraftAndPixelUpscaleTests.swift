@@ -67,7 +67,7 @@ extension LTXClipTests {
         #expect(ShotFrame.resolution(for: request) == canvas)
         let draftTake = TakeRecord(takeID: UUID(), shotID: shot.id, sceneRevision: 1, request: request, inputs: inputs)
         #expect(draftTake.isLTXSingleStageDraft)
-        #expect(throws: StudioError.self) { _ = try draftTake.serverlessVariant }
+        #expect(try draftTake.serverlessVariant == .ltx25)
 
         var restoredShot = shot
         restoredShot.canvas = ShotCanvas(width: 1024, height: 576)

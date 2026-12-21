@@ -41,6 +41,9 @@ INGREDIENTS_BACKBONES = {
 }
 INGREDIENTS_ADAPTER = "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"
 INGREDIENTS_MIN_FRAMES = 121
+# LTXVEmptyLatentAudio.frames_number on the pinned ComfyUI worker.
+AUDIO_FRAME_LIMIT = 1000
+MAX_SHOT_FRAMES = (AUDIO_FRAME_LIMIT - 1) // 8 * 8 + 1
 PIXEL_UPSCALE_ADAPTER = "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
 
 
@@ -247,6 +250,13 @@ def is_single_stage_draft(graph: dict) -> bool:
     )
 
 
+def _check_frames(frames: int, minimum: int = 9) -> None:
+    if not minimum <= frames <= MAX_SHOT_FRAMES or (frames - 1) % 8:
+        raise ValueError(
+            f"Invalid LTX frame count. Expected {minimum} to {MAX_SHOT_FRAMES} on the 8k+1 grid."
+        )
+
+
 def _check_positive_number(value: object, label: str) -> int | float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"Invalid {label}.")
@@ -342,8 +352,7 @@ def _validate_ingredients(payload: dict, input_dir: Path | None = None) -> dict:
         return value
 
     frames = field("video", "length", int)
-    if not INGREDIENTS_MIN_FRAMES <= frames <= 257 or (frames - 1) % 8:
-        raise ValueError("Ingredients requires 121 to 257 frames on LTX's 8k+1 grid.")
+    _check_frames(frames, INGREDIENTS_MIN_FRAMES)
     expected["audio"]["inputs"]["frames_number"] = frames
     expected["sheetRepeat"]["inputs"]["amount"] = frames
     for axis in ("width", "height"):
@@ -415,8 +424,7 @@ def _validate_pixel_upscale(payload: dict, input_dir: Path | None = None) -> dic
         return value
 
     frames = field("video", "length", int)
-    if not 9 <= frames <= 257 or (frames - 1) % 8:
-        raise ValueError("Invalid LTX Pixel 2x frame count.")
+    _check_frames(frames)
     expected["audio"]["inputs"]["frames_number"] = frames
     for axis in ("width", "height"):
         pixels = field("video", axis, int)
@@ -576,8 +584,7 @@ def validate(payload: dict, input_dir: Path | None = None) -> dict:
         return value
 
     frames = field("video", "length", int)
-    if not 9 <= frames <= 257 or (frames - 1) % 8:
-        raise ValueError("Invalid LTX frame count.")
+    _check_frames(frames)
     expected["audio"]["inputs"]["frames_number"] = frames
     # ShotFrame caps the longest full-size preset at 16 MP in 1536:640, rounded to 64.
     for axis in ("width", "height"):
