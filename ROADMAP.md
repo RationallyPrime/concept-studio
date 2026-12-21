@@ -13,9 +13,13 @@ This is the roadmap. Each film starts with something a director should be able t
 
 **Crew rule** · Every substantial pull request must update this file in the same PR. [Authors and reviewers](AGENTS.md) keep the screening test honest.
 
-**Which print have I got?** The [public release](https://github.com/RationallyPrime/concept-studio/releases/latest) at this screening is 0.7.0. The private 0.9 build 202612151318 came from [ecc37454](https://github.com/RationallyPrime/concept-studio/commit/ecc37454). “On main” means the source is there. A screening records what somebody actually tried.
+**Which print have I got?** [Latest installer and release notes](https://github.com/RationallyPrime/concept-studio/releases/latest) · [Older builds](https://github.com/RationallyPrime/concept-studio/releases). “On main” means the source is there. A screening records what somebody actually tried.
+
+**21 December · The 0.9 programme.** The [README](README.md) now starts with a first cut in City Lights. The project, menu names and editing exercise match [chapter 7](app/docs/manual/Manual.md#open-the-city-lights-practice-project). The 0.9 release is waiting for native voice casting and [editorial review](https://github.com/RationallyPrime/concept-studio/pull/369). Build from the merged source, check the bundled manual and practice project, then verify the signed and notarised disk image before publishing.
 
 ## Running order
+
+**21 December · The kit pod runs this repository's cockpit.** The cockpit pack's [browser extension](pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/web/mmh3_cockpit.js) and its four `/mmh3` routes (run status, writer model status, saved speed presets) are back in the pack, so the owner's own kit pods can install H3Forge and ClipLoops from here and still open the cockpit graph in ComfyUI's UI. The app never loads them. [Fixtures](pod/render/tests/cliploops/test_cockpit_web.py) check that every route the extension calls is served and that a saved speed preset round-trips. Not yet screened: a kit pod booting this pack and opening the v4 cockpit graph. The boot script change lands separately in the private production repository.
 
 **16 December · Where the take lands.** New managed render rentals override the template’s volume. Studio downloads completed takes to the Mac. Stop erases any files that remain only on the pod. Studio names pending renders before a manual stop and defers its own idle stop during collection. The pod’s independent idle timer and spending limit still apply. Existing rentals keep their disk settings. A Secure Cloud RTX PRO 6000 returned no mounts despite a 10 GB template. The [watchdog](app/Sources/ConceptStudio/Resources/Cockpit/pod_watchdog.py) still enforces spending and idle stops. A missing expected mount still fails closed on retained rentals.
 

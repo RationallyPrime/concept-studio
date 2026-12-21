@@ -10,6 +10,7 @@ import comfy.utils
 import folder_paths
 import nodes
 import torch
+from aiohttp import web
 from comfy.nested_tensor import NestedTensor
 from comfy_api.latest import Types
 from comfy_extras.nodes_audio import VAEDecodeAudio
@@ -29,6 +30,7 @@ from comfy_extras.nodes_minimax_h3 import (
 )
 from comfy_extras.nodes_video import CreateVideo
 from safetensors.torch import load_file, save_file
+from server import PromptServer
 
 from .assemble import MMH3AssembleScene
 from .canvas import draft_canvas, exact_scale
@@ -40,7 +42,10 @@ from .cockpit import (
     MMH3ShotSettings,
     MMH3SpeedPreset,
     MMH3VRAMProfile,
+    delete_speed_preset,
     format_prompt_file,
+    save_speed_preset,
+    saved_presets,
     seconds_to_frames,
 )
 from .frames import (
@@ -88,6 +93,7 @@ from .runs import (
     run_base,
     run_directory,
     run_path,
+    run_status,
     save_frame,
     saved_indices,
     shot_stem,
@@ -117,6 +123,7 @@ from .takes import (
 )
 from .writer import (
     MMH3ShotPromptWriter,
+    model_status,
     reference_prompts_for,
     resolve_aliases,
 )
@@ -2160,6 +2167,47 @@ class MMH3EnhanceTakes:
             extra_pnginfo,
             **({"reference": True} if reference else {}),
         )
+
+
+# The cockpit's browser extension (web/mmh3_cockpit.js) and the routes it calls. Kept so the cockpit graph works in
+# ComfyUI's own UI on a kit pod; the app submits its fixed graph directly and never loads them.
+WEB_DIRECTORY = "./web"
+
+
+@PromptServer.instance.routes.get("/mmh3/run")
+async def run_info(request):
+    try:
+        return web.json_response(run_status(request.query.get("name", "")))
+    except ValueError as error:
+        return web.json_response({"error": str(error)}, status=400)
+
+
+@PromptServer.instance.routes.get("/mmh3/llm_models")
+async def llm_models(request):
+    return web.json_response(model_status())
+
+
+@PromptServer.instance.routes.get("/mmh3/speed_presets")
+async def speed_presets(request):
+    return web.json_response(saved_presets())
+
+
+@PromptServer.instance.routes.post("/mmh3/speed_presets")
+async def save_preset(request):
+    try:
+        body = await request.json()
+        return web.json_response({"name": save_speed_preset(body["name"], body["values"])})
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        return web.json_response({"error": str(error)}, status=400)
+
+
+@PromptServer.instance.routes.delete("/mmh3/speed_presets")
+async def delete_preset(request):
+    try:
+        delete_speed_preset(request.query.get("name", ""))
+        return web.json_response({})
+    except ValueError as error:
+        return web.json_response({"error": str(error)}, status=400)
 
 
 NODE_CLASS_MAPPINGS = {

@@ -17,6 +17,7 @@ from comfy_api.latest import io
 from comfy_extras.nodes_minimax_h3 import MiniMaxH3SigmaShift, align_frame_count
 
 from .canvas import grid_canvas
+from .runs import write_json
 
 Options = io.Custom("MMH3_OPTIONS")
 FIELD_LABEL = re.compile(
@@ -616,6 +617,38 @@ def clean_preset(values, defaults):
     return clean
 
 
+PRESET_NAME = re.compile(r"[\w .+()-]{1,60}")
+
+
+def built_in_presets():
+    """The built-in speed presets by name, with Custom's settings as the defaults a saved preset starts from."""
+    built_ins = fixed_graph()["choices"]["49"]["preset"].copy()
+    built_ins["Custom"] = built_ins.pop("*")
+    return built_ins
+
+
+def save_speed_preset(name, values):
+    name = str(name).strip()
+    if not PRESET_NAME.fullmatch(name):
+        raise ValueError("A preset name takes 1 to 60 letters, numbers, spaces and . + ( ) _ -")
+    built_ins = built_in_presets()
+    if name.casefold() in {built_in.casefold() for built_in in built_ins}:
+        raise ValueError(f'"{name}" is a built-in preset. Choose another name.')
+    clean = clean_preset(values, built_ins["Custom"])
+    path = presets_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, {**saved_presets(), name: clean})
+    return name
+
+
+def delete_speed_preset(name):
+    presets = saved_presets()
+    if name not in presets:
+        raise ValueError(f'No saved preset is called "{name}".')
+    del presets[name]
+    write_json(presets_file(), presets)
+
+
 def saved_options(built_ins):
     options = []
     for name, values in sorted(saved_presets().items(), key=lambda item: item[0].casefold()):
@@ -657,8 +690,7 @@ class MMH3SpeedPreset(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
-        built_ins = fixed_graph()["choices"]["49"]["preset"].copy()
-        built_ins["Custom"] = built_ins.pop("*")
+        built_ins = built_in_presets()
         return io.Schema(
             node_id="MMH3SpeedPreset",
             display_name="MMH3 • Speed preset",
