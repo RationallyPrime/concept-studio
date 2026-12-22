@@ -100,7 +100,7 @@ struct LTXClipTests {
         #expect(take.request.reviewedPrompt == manual)
         #expect(take.request.beats.map(\.text) == [manual])
         #expect(take.request.controls["prompt.text"] == .string(manual))
-        #expect(!take.request.reviewedPrompt.contains("Photorealistic live-action"))
+        #expect(!take.request.reviewedPrompt.contains(ShotStyle.photorealistic.tag))
         #expect(!take.request.reviewedPrompt.contains("Ignored H3 node 35"))
         #expect(!take.request.reviewedPrompt.contains("Cube. A matte blue cube."))
         #expect(take.execution.modelRevisions?["Lightricks/LTX-2.5"]?.count == 40)

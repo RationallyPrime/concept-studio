@@ -61,7 +61,7 @@ struct ShotStepNavigationTests {
         #expect(takes.first?.inputs.isEmpty == true)
         if step == .setup {
             let fields = try #require(takes.first?.request.controls)
-            #expect(fields["35.style"]?.stringValue == "Photorealistic live-action, cinematic")
+            #expect(fields["35.style"]?.stringValue == ShotStyle.photorealistic.tag)
             #expect(fields["35.soundscape"]?.stringValue == "The hinges creak.")
             #expect(fields["35.music"]?.stringValue == "A low cello note.")
         }
