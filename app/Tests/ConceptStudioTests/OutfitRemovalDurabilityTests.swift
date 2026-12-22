@@ -126,6 +126,26 @@ struct OutfitRemovalDurabilityTests {
         #expect(reopened.plan.outfit(wornBy: "ava") == nil)
     }
 
+    /// Ava's appearance puts the Suit on, so removing her takes it along and undo brings its exact settings back.
+    @Test func undoingACharactersRemovalRestoresTheOutfitTheyLeftWith() throws {
+        let setup = try fixture()
+        defer { try? FileManager.default.removeItem(at: setup.root) }
+        try setup.store.perform(.setShotReferenceAssets(setup.shot.id, ["ava", "room"]))
+        var project = setup.project
+        var ava = try #require(project.assets.first { $0.slug == "ava" })
+        ava.wears = ["suit"]
+        try project.storeAsset(ava)
+        let shot = try #require(setup.store.currentShot)
+        var plan = try project.plan(sceneID: setup.scene.id, shot: shot)
+        #expect(plan.routes == setup.routes)
+        try plan.removeAssignment("ava", from: shot, in: setup.store, project: project, persist: setup.persist)
+        #expect(plan.routes == [setup.routes[2]])
+        setup.store.undo()
+        #expect(try setup.freshOpen().plan.routes == setup.routes)
+        setup.store.redo()
+        #expect(try setup.freshOpen().plan.routes == [setup.routes[2]])
+    }
+
     @Test func aPlanOnlyRouteNeverNeedsASecondWrite() throws {
         let setup = try fixture(bound: false)
         defer { try? FileManager.default.removeItem(at: setup.root) }

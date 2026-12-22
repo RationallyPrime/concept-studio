@@ -27,6 +27,35 @@ struct StillBatchTests {
         return (project, draft)
     }
 
+    @Test func aPictureDressesPeopleTheWayAShotDoes() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var (project, draft) = try fitting(root)
+        var ava = try #require(project.assets.first { $0.slug == "ava" })
+        ava.wears = ["suit"]
+        try project.storeAsset(ava)
+        draft.dress(in: project)
+        #expect(draft.routes.map(\.slug) == ["ava", "suit", "room"])
+
+        // Taking Ava out takes off the suit nobody asked for on its own.
+        var without = draft
+        without.remove(ava, in: project)
+        #expect(without.routes.map(\.slug) == ["room"])
+
+        var guest = project.newAsset(name: "Guest", role: .character)
+        guest.wears = ["suit"]
+        try project.storeAsset(guest)
+        _ = try writeTestRefPackBuild(
+            in: root, slug: guest.slug, name: guest.name, role: .character, buildID: "one",
+            imageCount: 1, includeAudio: false, seedByte: 9
+        )
+        draft.routes.append(ShotRoute(slug: guest.slug, buildID: "one"))
+        draft.dress(in: project)
+        #expect { try draft.freeze(in: project, quote: quote) } throws: {
+            $0.localizedDescription.contains("Ava and Guest both wear Suit")
+        }
+    }
+
     private func files(_ batch: StillBatch) -> [CockpitComfyMovie] {
         batch.seeds.indices.map {
             CockpitComfyMovie(filename: "still-\(batch.id.uuidString)_\($0).png", subfolder: "", type: "output")

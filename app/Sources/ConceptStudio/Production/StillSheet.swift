@@ -143,11 +143,10 @@ struct StillSheet: View {
                     if asset.role == .outfit, people.count == 1, let person = people.first {
                         assign(asset, to: person.slug)
                     }
+                    draft.dress(in: project)
                 } else {
-                    assign(nil, to: asset.slug)
-                    draft.routes.removeAll { $0.slug == asset.slug }
+                    draft.remove(asset, in: project)
                 }
-                dress()
                 error = nil
             })) {
                 Text(asset.title)
@@ -177,20 +176,9 @@ struct StillSheet: View {
         }
     }
 
-    /// People wear what their appearance says. Outfits chosen here stay chosen.
-    private func dress() {
+    private func assign(_ asset: ProductionAsset, to wearer: String) {
         var plan = ShotPlan(routes: draft.routes)
-        let chosen = Set(draft.routes.filter { project.wearer(of: $0) == nil }.map(\.slug))
-        plan.dress(from: project.assets, keeping: chosen) { slug in
-            let build = project.refPackBuilds(slug: slug).first { $0.artifact(for: .refpackVisual) != nil }
-            return ShotRoute(slug: slug, buildID: build?.buildDirectory.lastPathComponent)
-        }
-        draft.routes = plan.routes
-    }
-
-    private func assign(_ asset: ProductionAsset?, to wearer: String) {
-        var plan = ShotPlan(routes: draft.routes)
-        plan.assignOutfit(asset?.slug, to: wearer, assets: project.assets)
+        plan.assignOutfit(asset.slug, to: wearer, assets: project.assets)
         draft.routes = plan.routes
     }
 

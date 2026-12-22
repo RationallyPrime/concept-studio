@@ -21,11 +21,14 @@ extension ShotPlan {
               let index = routes.firstIndex(where: { $0.slug == slug }) else {
             throw ShotsEditingError.missing("shot assignment")
         }
-        let change = AssignmentRemoval(
+        var change = AssignmentRemoval(
             folder: project.directory, sceneID: scene.id, shotID: shot.id, route: routes[index], index: index,
             bound: shot.referenceAssetSlugs.contains(slug)
         )
         let updated = try change.apply(to: self, in: project, scene: scene, shot: shot, undo: false)
+        change.dependents = routes.enumerated().filter { _, route in
+            route.slug != slug && !updated.routes.contains { $0.slug == route.slug }
+        }.map { ($0.offset, $0.element) }
         let remaining = shot.referenceAssetSlugs.filter { $0 != slug }
         let prepared = change.prepared(before: self, after: updated, undo: false)
         try store.perform(
@@ -66,6 +69,8 @@ private struct AssignmentRemoval {
     let route: ShotRoute
     let index: Int
     let bound: Bool
+    /// Outfits that left with whoever wore them, with their own settings.
+    var dependents: [(index: Int, route: ShotRoute)] = []
 
     /// Save the exact route in its original position before touching shots.json. Either value of
     /// the shot's asset list now gives a complete plan, even if the second write never happens.
@@ -100,7 +105,10 @@ private struct AssignmentRemoval {
             if let wearer = route.wornBy, plan.outfit(wornBy: wearer) != nil {
                 throw StudioError.message("Set Wears to None before restoring the previous outfit.")
             }
-            updated.routes.insert(route, at: min(index, plan.routes.count))
+            let returning = dependents.filter { item in !plan.routes.contains { $0.slug == item.route.slug } }
+            for item in (returning + [(index, route)]).sorted(by: { $0.index < $1.index }) {
+                updated.routes.insert(item.route, at: min(item.index, updated.routes.count))
+            }
         } else {
             if let issue = project.removalIssue(for: route, plan: plan, in: scene) { throw StudioError.message(issue) }
             guard let current = plan.routes.firstIndex(of: route) else {
@@ -264,16 +272,7 @@ extension ProductionProject {
         if Set(plan.routes.map(\.slug)).count != plan.routes.count {
             issues.append("Choose one route per participant.")
         }
-        let cast = assets.filter { asset in plan.routes.contains { $0.slug == asset.slug } }
-        for outfit in cast where outfit.role == .outfit {
-            let wearers = cast.filter { $0.wears?.contains(outfit.slug) == true }
-            if wearers.count > 1 {
-                issues.append(
-                    wearers.map(\.name).formatted(.list(type: .and)) + " both wear \(outfit.title) in this shot. "
-                        + "Give one of them another outfit in Cast & World."
-                )
-            }
-        }
+        issues += sharedOutfitIssues(in: plan.routes)
         if shot.model == .ltx25 { return issues }
         if let prompt = try? plan.renderPrompt(for: shot, sceneRevision: scene.revision),
            let context = try? renderContext(scene: scene, shot: shot, plan: plan) {
@@ -287,6 +286,17 @@ extension ProductionProject {
             )
         }
         return issues
+    }
+
+    /// One outfit reference dresses one person.
+    func sharedOutfitIssues(in routes: [ShotRoute]) -> [String] {
+        let cast = assets.filter { asset in routes.contains { $0.slug == asset.slug } }
+        return cast.filter { $0.role == .outfit }.compactMap { outfit in
+            let wearers = cast.filter { $0.wears?.contains(outfit.slug) == true }
+            guard wearers.count > 1 else { return nil }
+            return wearers.map(\.name).formatted(.list(type: .and)) + " both wear \(outfit.title). "
+                + "Give one of them another outfit in Cast & World."
+        }
     }
 
     func routeIssue(

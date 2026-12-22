@@ -207,6 +207,7 @@ struct StillDraft: Equatable {
             guard routes.allSatisfy({ $0.method == .refpack && $0.buildID != nil }) else {
                 throw StudioError.message("Choose a saved H3 RefPack build for each reference.")
             }
+            if let issue = project.sharedOutfitIssues(in: routes).first { throw StudioError.message(issue) }
             let selection = try project.resolvedRefPackSelection(for: routes, verifyDigests: true, visualsOnly: true)
             let map = try ReferenceAssetSafetensors.previewSceneMap(entries: selection.entries, bundleName: "image")
             try Self.checkPictures(map, routes: routes)
@@ -229,6 +230,28 @@ struct StillDraft: Equatable {
         )
         _ = try batch.graph()
         return batch
+    }
+
+    /// People wear what their appearance says. Outfits chosen for the picture itself stay chosen.
+    mutating func dress(in project: ProductionProject) {
+        var plan = ShotPlan(routes: routes)
+        let chosen = Set(routes.filter { project.wearer(of: $0) == nil }.map(\.slug))
+        plan.dress(from: project.assets, keeping: chosen) { slug in
+            let build = project.refPackBuilds(slug: slug).first { $0.artifact(for: .refpackVisual) != nil }
+            return ShotRoute(slug: slug, buildID: build?.buildDirectory.lastPathComponent)
+        }
+        routes = plan.routes
+    }
+
+    /// Takes someone or something out. What an appearance put on them goes too.
+    mutating func remove(_ asset: ProductionAsset, in project: ProductionProject) {
+        if asset.wears == nil {
+            var plan = ShotPlan(routes: routes)
+            plan.assignOutfit(nil, to: asset.slug, assets: project.assets)
+            routes = plan.routes
+        }
+        routes.removeAll { $0.slug == asset.slug }
+        dress(in: project)
     }
 
     static func checkPictures(_ map: SceneReferenceMap, routes: [ShotRoute]) throws {
