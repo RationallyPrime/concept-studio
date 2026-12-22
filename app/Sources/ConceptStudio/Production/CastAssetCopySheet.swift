@@ -31,7 +31,7 @@ struct CastAssetCopySheet: View {
                 } else {
                     List(assets, selection: $selection) { asset in
                         HStack {
-                            Text(asset.name)
+                            Text(asset.title)
                             Text(asset.role.title).foregroundStyle(.secondary)
                             Spacer()
                             Text("\(asset.pictures.count) pictures").foregroundStyle(.secondary)

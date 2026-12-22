@@ -65,7 +65,7 @@ struct LTXClipTests {
         let scene = try project.createScene(named: "After")
         var asset = ProductionAsset(assetID: UUID(), slug: "cube", name: "Cube", role: .item)
         asset.description = "A matte blue cube."
-        try project.saveAssets([asset])
+        try project.storeAsset(asset)
         let opened = try ProductionProject.open(at: root)
         #expect(opened.defaultRenderModel == .ltx25)
         #expect(opened.scenes.first { $0.name == "Before" }?.shots.first?.model == .h3)
@@ -129,7 +129,7 @@ struct LTXClipTests {
         var shot = try #require(scene.shots.first)
         shot.setRenderModel(.ltx25)
         let asset = ProductionAsset(assetID: UUID(), slug: "cube", name: "Cube", role: .item)
-        try project.saveAssets([asset])
+        try project.storeAsset(asset)
         var plan = ShotPlan(writtenShot: "A cube moves.")
         func issues() -> [String] {
             project.routeIssues(scene: scene, shot: shot, plan: plan) { _ in throw CancellationError() }
@@ -271,7 +271,9 @@ extension LTXClipTests {
         marcus.description = "Tall man with weathered hands and a charcoal linen shirt."
         var coat = ProductionAsset(assetID: UUID(), slug: "red-coat", name: "Red Wool Coat", role: .outfit)
         coat.description = "Knee-length red wool coat with brass buttons."
-        try project.saveAssets([elena, marcus, coat])
+        for asset in [elena, marcus, coat] {
+            try project.storeAsset(asset)
+        }
 
         let created = try project.createScene(named: "Kitchen F06")
         let baseDoc = ShotsSamples.twoPersonWalk(small: true)

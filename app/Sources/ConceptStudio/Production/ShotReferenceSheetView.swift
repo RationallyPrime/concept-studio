@@ -340,11 +340,11 @@ struct ShotReferenceSheetEditor: View {
             let visualAssets = project.assets.filter { $0.role.defaultMediaKind == .image && !$0.pictures.isEmpty }
             ForEach(visualAssets) { asset in
                 if asset.pictures.count == 1, let picture = asset.pictures.first {
-                    Button("\(asset.name) (\(picture.name))") {
+                    Button("\(asset.title) (\(picture.name))") {
                         addAssetPanel(asset: asset, picture: picture)
                     }
                 } else {
-                    Menu(asset.name) {
+                    Menu(asset.title) {
                         ForEach(asset.pictures) { picture in
                             Button(picture.name) { addAssetPanel(asset: asset, picture: picture) }
                         }

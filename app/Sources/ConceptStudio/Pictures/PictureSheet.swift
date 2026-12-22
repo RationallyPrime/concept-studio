@@ -207,7 +207,7 @@ struct PictureSheet: View {
                 if let project = session.production {
                     Menu("Cast & World") {
                         ForEach(project.assets.filter { !$0.pictures.isEmpty }) { asset in
-                            Menu(asset.name) {
+                            Menu(asset.title) {
                                 ForEach(asset.pictures) { picture in
                                     Button(picture.name) {
                                         do { try sources.append(PictureSource(

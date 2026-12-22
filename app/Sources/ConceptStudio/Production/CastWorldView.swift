@@ -49,6 +49,9 @@ struct CastWorldView: View {
                                             }
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(asset.name).font(.callout.weight(.semibold))
+                                                if let appearance = asset.appearance {
+                                                    Text(appearance).font(.caption)
+                                                }
                                                 Text(status(of: asset)).font(.caption)
                                                     .foregroundStyle(asset.picturesNeedingCut
                                                         .isEmpty ? AnyShapeStyle(.secondary) :
@@ -88,7 +91,7 @@ struct CastWorldView: View {
                         build: records.first { $0.slug == asset.slug },
                         refresh: { revision += 1 },
                         onOpenVoiceCasting: session.showsVoiceCasting ? {
-                            castingRoleID = asset.id
+                            castingRoleID = project.voiceOwner(of: asset).id
                             showingVoiceCasting = true
                         } : nil
                     )
@@ -160,7 +163,7 @@ struct CastWorldView: View {
     private func openVoiceCasting(in project: ProductionProject) {
         if let selected = project.assets.first(where: { $0.id == session.castSelection }),
            selected.role == .character || selected.voiceCasting != nil {
-            castingRoleID = selected.id
+            castingRoleID = project.voiceOwner(of: selected).id
         } else {
             castingRoleID = project.characterAssets.first?.id
         }

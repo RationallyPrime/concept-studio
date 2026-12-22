@@ -233,8 +233,14 @@ enum VoiceAudioInspector {
 }
 
 extension ProductionProject {
+    /// One per Character. A voice belongs to the person, whatever they are wearing.
     var characterAssets: [ProductionAsset] {
-        assets.filter { $0.role == .character }
+        entries.map { $0.appearances[0] }.filter { $0.role == .character }
+    }
+
+    /// The entry's first appearance holds the voice for all of them.
+    func voiceOwner(of asset: ProductionAsset) -> ProductionAsset {
+        entry(of: asset)?.appearances[0] ?? asset
     }
 
     mutating func updateVoiceCasting(
