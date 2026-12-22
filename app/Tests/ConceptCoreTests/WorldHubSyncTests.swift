@@ -166,6 +166,56 @@ struct WorldHubSyncUploadTests {
         #expect(!deleteResult.deletedFiles.contains("Lore/Lanternfall.md"))
     }
 
+    @Test("explicitDeletes removes published RefPack sources even when includeRefPackSources stays false")
+    func explicitDeleteHonorsExcludedRefPackSources() async throws {
+        let (root, files) = try WorldHubFixture.makeSampleWorldFolder()
+        let publishedSource = ".conceptstudio/reference-assets/sources/amara/build-1/1.png"
+        let keptRemoteSource = ".conceptstudio/reference-assets/sources/amara/build-1/sources.json"
+        let remoteTree: [JSONValue] = files.sorted { $0.key < $1.key }.map { path, data in
+            let suffix = Sources.suffix(of: path).lowercased()
+            let isLFS = Sources.imageSuffixes.contains(suffix) || suffix == ".safetensors"
+            return WorldHubFixture.treeItem(path, data: data, lfs: isLFS)
+        } + [
+            WorldHubFixture.treeItem(publishedSource, data: Data([9, 8, 7]), lfs: true),
+            WorldHubFixture.treeItem(keptRemoteSource, data: Data("{}".utf8), lfs: false),
+        ]
+
+        let transport = StubTransport { request in
+            switch Hub.route(request) {
+            case "POST /api/repos/create": HTTPResponse(status: 409)
+            case "GET /api/datasets/ns/name": try StubTransport.json(["private": true])
+            case "GET /api/datasets/ns/name/revision/main":
+                try StubTransport.json(["sha": WorldHubFixture.commitA])
+            case "GET /api/datasets/ns/name/tree/\(WorldHubFixture.commitA)":
+                WorldHubFixture.treeResponse(remoteTree)
+            case Hub.preuploadRoute: try WorldHubFixture.realisticPreupload(request)
+            case Hub.commitRoute:
+                try StubTransport.json(["commitOid": WorldHubFixture.commitB, "commitUrl": Hub.commitURL])
+            default: HTTPResponse(status: 404)
+            }
+        }
+
+        let result = try await WorldHubSync.uploadFolder(
+            root,
+            to: RepoID(Hub.repo),
+            client: Hub.client(transport),
+            options: WorldHubUploadOptions(
+                expectedParentCommit: WorldHubFixture.commitA,
+                includeRefPackSources: false,
+                explicitDeletes: [publishedSource],
+                message: "Remove previously published training picture"
+            )
+        )
+        #expect(result.changed)
+        #expect(result.uploadedFiles.isEmpty)
+        #expect(result.deletedFiles == [publishedSource])
+        #expect(result.skippedExcludedFiles.contains(publishedSource))
+        let commitReq = try #require(await transport.requests.last)
+        let lines = try Hub.commitLines(commitReq)
+        #expect(lines.map(\.key) == ["header", "deletedFile"])
+        #expect(lines[1].value["path"] as? String == publishedSource)
+    }
+
     @Test("includeRefPackSources opts in to uploading training sources beside a RefPack")
     func optInRefPackSources() async throws {
         let (root, _) = try WorldHubFixture.makeSampleWorldFolder()

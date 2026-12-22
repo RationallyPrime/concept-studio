@@ -433,12 +433,15 @@ public enum WorldHubSync {
         var deleted: [String] = []
         let sortedRemote = remote.sorted { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }
         for entry in sortedRemote where !localPaths.contains(entry.path) {
-            if isProtectedRemotePath(entry.path)
-                || isExcludedByPolicy(relativePath: entry.path, includeRefPackSources: includeRefPackSources) {
+            if isProtectedRemotePath(entry.path) {
                 continue
             }
-            let allowedByScope = deletionScope == .managedWorldPathsOnly && isManagedWorldPath(entry.path)
-            if allowedByScope || explicitDeletes.contains(entry.path) {
+            let explicit = explicitDeletes.contains(entry.path)
+            let excluded = isExcludedByPolicy(
+                relativePath: entry.path, includeRefPackSources: includeRefPackSources
+            )
+            let allowedByScope = deletionScope == .managedWorldPathsOnly && !excluded && isManagedWorldPath(entry.path)
+            if allowedByScope || explicit {
                 operations.append(.delete(path: entry.path))
                 deleted.append(entry.path)
             }
