@@ -16,9 +16,11 @@ public enum ShotsCommandLine {
            --plate-sample blocks the built-in throne-room sample over your image, to see a plate export.
            shots-export --document <shots.json> --shot <id> [--plates <dir>] [--frame N] --fit-check <picture.png>
            --block places the shots a briefs file describes and saves them into the document; it exports nothing.
+           shots-export --document <shots.json> --shot <id> [--plates <dir>] --blender --out <dir>
+           --blender writes a folder to open in Blender instead of a shot package. --sample and --blockout take it too.
            --fit-check writes one picture: the selected frame (default 0) over its plate with the set pieces showing
            faintly and names on the stand-ins, to check how the camera match and the set pieces sit.
-    Writes one validated shot package and prints its path.
+    Writes one validated shot package, or one Blender folder, and prints its path.
 
     """
 
@@ -30,6 +32,14 @@ public enum ShotsCommandLine {
             let job = try Job(arguments: arguments)
             let catalog = try ContentCatalog.bundled()
             let (scene, shotID) = try job.shot(catalog: catalog)
+            if job.blender {
+                let folder = try await BlenderExporter(catalog: catalog).export(
+                    scene: scene, shotID: shotID, options: job.options,
+                    to: URL(fileURLWithPath: job.out, isDirectory: true)
+                )
+                FileHandle.standardOutput.write(Data((folder.path + "\n").utf8))
+                return 0
+            }
             let package = try await ShotExporter(catalog: catalog).export(
                 scene: scene,
                 shotID: shotID,
@@ -201,6 +211,7 @@ struct Job {
     var options = ExportOptions.standard
     var frameCount: Int?
     var canvas: ShotCanvas?
+    var blender = false
 
     private static let valueOptions: Set = [
         "--out",
@@ -223,6 +234,8 @@ struct Job {
         while let argument = remaining.popFirst() {
             if argument == "--sample" {
                 sample = true
+            } else if argument == "--blender" {
+                blender = true
             } else if Self.valueOptions.contains(argument) {
                 guard let value = remaining.popFirst() else { throw UsageError("\(argument) needs a value.") }
                 values[argument] = value
@@ -249,7 +262,7 @@ struct Job {
         if case .blockout = input {
             frameCount = try values["--frames"].map(Self.frameCount)
             canvas = try values["--canvas"].map(Self.canvas)
-            options = try values["--passes"].map(Self.passes) ?? .standard
+            options = try Self.blockoutOptions(passes: values["--passes"], blender: blender)
         } else if let option = ["--scene", "--frames", "--canvas", "--passes"].first(where: { values[$0] != nil }) {
             throw UsageError("\(option) applies to Blockout input only.")
         } else if input == .sample, values["--shot"] != nil {
@@ -257,6 +270,12 @@ struct Job {
         } else if case .plateSample = input, values["--shot"] != nil {
             throw UsageError("--plate-sample exports the sample's one shot, so it takes no --shot.")
         }
+    }
+
+    private static func blockoutOptions(passes: String?, blender: Bool) throws -> ExportOptions {
+        guard let passes else { return .standard }
+        if blender { throw UsageError("--passes are videos of a shot package, so --blender takes none.") }
+        return try Self.passes(passes)
     }
 
     /// Exactly one way of saying what to export.

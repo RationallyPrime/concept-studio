@@ -198,7 +198,7 @@ public struct Mat4: Hashable, Sendable {
         return Mat4(inv.map { $0 / det })
     }
 
-    static func translation(_ t: Vec3) -> Mat4 {
+    public static func translation(_ t: Vec3) -> Mat4 {
         Mat4([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t.x, t.y, t.z, 1])
     }
 
@@ -206,7 +206,7 @@ public struct Mat4: Hashable, Sendable {
         Mat4([s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1])
     }
 
-    static func rotation(_ q: Quat) -> Mat4 {
+    public static func rotation(_ q: Quat) -> Mat4 {
         let (x, y, z, w) = (q.x, q.y, q.z, q.w)
         return Mat4([
             1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0,
