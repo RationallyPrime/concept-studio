@@ -79,6 +79,13 @@ struct WorldEntry: Identifiable, Codable, Equatable, Sendable {
         }) else { throw StudioError.message("“\(name)” already has an appearance called “\(title)”.") }
     }
 
+    /// The same entry with each appearance changed in a way that keeps its identity, name and kind.
+    func mapAppearances(_ change: (ProductionAsset) throws -> ProductionAsset) rethrows -> Self {
+        var copy = self
+        copy.appearances = try appearances.map(change)
+        return copy
+    }
+
     private mutating func rename(_ name: String) {
         for index in appearances.indices {
             appearances[index].name = name

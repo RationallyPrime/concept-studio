@@ -65,6 +65,7 @@ struct CastWorldView: View {
                         }
                     }.listStyle(.plain).scrollContentBackground(.hidden)
                     Divider()
+                    CastWorldControls(session: session, project: project, revision: revision)
                     if session.showsVoiceCasting {
                         CastLink("Voice casting…") { openVoiceCasting(in: project) }
                     }

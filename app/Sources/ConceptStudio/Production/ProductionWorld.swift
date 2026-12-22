@@ -1,0 +1,293 @@
+import ConceptCore
+import Foundation
+import ShotsMedia
+
+/// Which World a film belongs to, and exactly which version of it the film holds.
+///
+/// The film keeps its own copy of the World's entries, so it opens, renders and travels as one folder. What it took
+/// is remembered here, and that is how a change made in this film or in the World is told apart.
+struct WorldPin: Codable, Equatable, Sendable {
+    let worldID: UUID
+    var name: String
+    var version: String
+    /// Each entry's fingerprint in that version, by entry ID.
+    var entries: [String: String] = [:]
+    /// World reference names this film had already given to something else, and the name used here instead.
+    var slugs: [String: String] = [:]
+}
+
+enum WorldMembership: Equatable, Sendable {
+    /// Only in this film.
+    case own
+    case shared
+    /// Shared, and changed in this film since.
+    case changed
+}
+
+/// A folder holding entries and their media: a film, or one World version.
+private struct EntryStore {
+    let folder: URL
+    /// The World's reference names, as used in this folder.
+    var slugs: [String: String] = [:]
+    private let builds: [String: [ReferenceAssetRecord]]
+
+    init(folder: URL, slugs: [String: String] = [:]) {
+        self.folder = folder
+        self.slugs = slugs
+        builds = Dictionary(
+            grouping: ReferenceAssetCatalog.builds(in: ReferenceAssetCatalog.folder(inProject: folder)), by: \.slug
+        )
+    }
+
+    func local(_ slug: String) -> String {
+        slugs[slug] ?? slug
+    }
+
+    /// What the World keeps of an entry held here: its own reference names, the chosen voice, and nothing about the
+    /// film's auditions or the takes its pictures came from.
+    func canon(_ entry: WorldEntry) -> WorldEntry {
+        let names = Dictionary(slugs.map { ($0.value, $0.key) }) { first, _ in first }
+        return entry.mapAppearances { appearance in
+            var copy = appearance.renamingSlugs { names[$0] ?? $0 }
+            copy.voiceCasting = appearance.voiceCasting?.chosenVoice.map { voice in
+                var casting = CharacterVoiceCasting()
+                casting.chosenVoice = VoiceChoice(
+                    provider: voice.provider, voiceID: voice.voiceID, chosenAt: Date(timeIntervalSinceReferenceDate: 0)
+                )
+                return casting
+            }
+            copy.clip = nil
+            for index in copy.pictures.indices {
+                copy.pictures[index].excerpt = nil
+            }
+            return copy
+        }
+    }
+
+    /// Changes when the entry's text, pictures or RefPacks do. Picture files are never rewritten under one name.
+    func fingerprint(_ canon: WorldEntry) throws -> String {
+        let packs = canon.appearances.flatMap { appearance in
+            (builds[local(appearance.slug)] ?? []).filter(\.hasRefPack)
+                .map { appearance.slug + "/" + $0.buildDirectory.lastPathComponent }
+        }
+        return try WorldVersion.digest(WorldVersion.data(canon) + Data(packs.sorted().joined(separator: "\n").utf8))
+    }
+
+    /// Copies an entry's files here from another store. A file already here is the same file.
+    func receive(_ canon: WorldEntry, from source: EntryStore) throws {
+        let files = FileManager.default
+        for appearance in canon.appearances {
+            for path in appearance.pictures.flatMap({ [$0.original, $0.approvedCut].compactMap(\.self) }) {
+                guard let from = ReferenceAssetCatalog.safeRelativeURL(path, base: source.folder),
+                      let target = ReferenceAssetCatalog.safeRelativeURL(path, base: folder),
+                      files.fileExists(atPath: from.path) else {
+                    throw StudioError.message("A picture of “\(appearance.title)” is missing. Add it again.")
+                }
+                guard !files.fileExists(atPath: target.path) else { continue }
+                try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try files.copyItem(at: from, to: target)
+                if let receipt = PictureReceipt.read(from) { try receipt.write(beside: target) }
+            }
+            for adapter in appearance.hubAdapters
+                where ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: folder) == nil {
+                if let file = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: source.folder) {
+                    try adapter.install(file, into: folder)
+                }
+            }
+            let held = Set((builds[local(appearance.slug)] ?? []).map(\.buildDirectory.lastPathComponent))
+            // The library lists the newest first, and a build is filed after the ones it replaced.
+            for build in (source.builds[source.local(appearance.slug)] ?? []).reversed()
+                where !held.contains(build.buildDirectory.lastPathComponent) {
+                try ProjectReferenceLibrary.importBuild(
+                    build, from: source.folder, as: local(appearance.slug), into: folder, asAdditionalBuild: true
+                )
+            }
+        }
+    }
+}
+
+extension ProductionProject {
+    /// Where each entry stands against the World version this film holds.
+    func worldMembership() throws -> [UUID: WorldMembership] {
+        guard let world else { return [:] }
+        let store = EntryStore(folder: directory, slugs: world.slugs)
+        return try Dictionary(uniqueKeysWithValues: entries.map { entry in
+            guard let taken = world.entries[entry.id.uuidString] else { return (entry.id, .own) }
+            return try (entry.id, store.fingerprint(store.canon(entry)) == taken ? .shared : .changed)
+        })
+    }
+
+    /// Turns this film's Characters, Locations and Artifacts into a World other films can use.
+    mutating func makeWorld(named name: String, in library: WorldLibrary) throws {
+        try requireWritable()
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard world == nil else { throw StudioError.message("This film already belongs to a World.") }
+        guard !title.isEmpty else { throw StudioError.message("Enter a name for the World.") }
+        guard !entries.isEmpty else { throw StudioError.message("Add a character, location or artifact first.") }
+        let pin = WorldPin(worldID: UUID(), name: title, version: "")
+        try saveWorld(
+            entries: entries, materials: materials,
+            pin: write(entries, over: nil, pin: pin, note: "Started from \(self.name)", in: library)
+        )
+    }
+
+    /// Saves the chosen entries as the World's next version, and moves this film to it.
+    mutating func saveToWorld(_ ids: Set<UUID>, note: String, in library: WorldLibrary) throws {
+        try requireWritable()
+        guard let pin = world else { throw StudioError.message("Choose a World for this film first.") }
+        let chosen = entries.filter { ids.contains($0.id) }
+        guard !chosen.isEmpty else { throw StudioError.message("Choose what to save to “\(pin.name)”.") }
+        guard library.world(pin.worldID)?.versions.last?.id == pin.version else {
+            throw StudioError.message("“\(pin.name)” has a newer version. Update this film, then save your changes.")
+        }
+        let base = try library.open(pin.version, of: pin.worldID)
+        try saveWorld(
+            entries: entries, materials: materials, pin: write(chosen, over: base, pin: pin, note: note, in: library)
+        )
+    }
+
+    /// Joins a World. Its entries arrive beside the film's own.
+    mutating func useWorld(_ id: UUID, version: String, in library: WorldLibrary) throws {
+        guard world == nil else { throw StudioError.message("This film already belongs to a World.") }
+        let opened = try library.open(version, of: id)
+        try take(opened, version: version, pin: WorldPin(worldID: id, name: opened.manifest.name, version: ""))
+    }
+
+    /// Brings in the World's newest version. An entry changed in this film stays as it is here, and its name is
+    /// returned. Finished takes keep what they were made with.
+    @discardableResult
+    mutating func updateFromWorld(in library: WorldLibrary) throws -> [String] {
+        guard let pin = world, let latest = library.world(pin.worldID)?.versions.last else {
+            throw StudioError.message("This film’s World isn’t on this Mac.")
+        }
+        return try take(library.open(latest.id, of: pin.worldID), version: latest.id, pin: pin)
+    }
+
+    /// Moves this film, and no other, to any version of its World. It keeps what was changed here, as an update does.
+    @discardableResult
+    mutating func useWorldVersion(_ version: String, in library: WorldLibrary) throws -> [String] {
+        guard let pin = world else { throw StudioError.message("Choose a World for this film first.") }
+        return try take(library.open(version, of: pin.worldID), version: version, pin: pin)
+    }
+
+    /// Replaces one entry's changes in this film with the World's own copy of it.
+    mutating func undoChanges(to entry: UUID, in library: WorldLibrary) throws {
+        guard let pin = world else { throw StudioError.message("Choose a World for this film first.") }
+        try take(library.open(pin.version, of: pin.worldID), version: pin.version, pin: pin, replacing: entry)
+    }
+
+    @discardableResult
+    private mutating func take(
+        _ opened: WorldVersion, version: String, pin: WorldPin, replacing replaced: UUID? = nil
+    ) throws -> [String] {
+        try requireWritable()
+        var pin = pin
+        var entries = entries
+        var kept: [String] = []
+        var arriving: [WorldEntry] = []
+        let world = EntryStore(folder: opened.folder)
+        let film = EntryStore(folder: directory, slugs: pin.slugs)
+        var taken: [String: String] = [:]
+        for entry in opened.entries {
+            let key = entry.id.uuidString
+            let fingerprint = try world.fingerprint(world.canon(entry))
+            taken[key] = fingerprint
+            guard let current = self.entries.first(where: { $0.id == entry.id }) else {
+                arriving.append(entry)
+                continue
+            }
+            let here = try film.fingerprint(film.canon(current))
+            if here == fingerprint { continue }
+            if here == pin.entries[key] || entry.id == replaced {
+                arriving.append(entry)
+            } else { kept.append(current.name) }
+        }
+
+        // A name this film already uses for something else gets a new one here. The shots that use it don't move.
+        var used = Dictionary(assets.map { ($0.slug.lowercased(), $0.id) }) { first, _ in first }
+        for appearance in arriving.flatMap(\.appearances) where !assets.contains(where: { $0.id == appearance.id }) {
+            if used[appearance.slug.lowercased()] != nil {
+                pin.slugs[appearance.slug] = ProjectReferenceLibrary.uniqueSlug(
+                    for: appearance.slug, in: directory, occupiedSlugs: Array(used.keys)
+                )
+            }
+            used[(pin.slugs[appearance.slug] ?? appearance.slug).lowercased()] = appearance.id
+        }
+
+        let target = EntryStore(folder: directory, slugs: pin.slugs)
+        for entry in arriving {
+            try target.receive(entry, from: world)
+            let current = entries.firstIndex { $0.id == entry.id }
+            let local = entry.mapAppearances { appearance in
+                var copy = appearance.renamingSlugs(target.local)
+                let old = current.flatMap { entries[$0].appearances.first { $0.id == appearance.id } }
+                copy.voiceCasting = Self.casting(old?.voiceCasting, voice: appearance.voiceCasting?.chosenVoice)
+                return copy
+            }
+            if let current { entries[current] = local } else { entries.append(local) }
+        }
+        pin.name = opened.manifest.name
+        pin.version = version
+        pin.entries = taken
+        try saveWorld(entries: entries, materials: materials, pin: pin)
+        return kept
+    }
+
+    /// The World says who speaks. The film's auditions and approved reading stay its own.
+    private static func casting(_ film: CharacterVoiceCasting?, voice: VoiceChoice?) -> CharacterVoiceCasting? {
+        guard film != nil || voice != nil else { return nil }
+        var casting = film ?? CharacterVoiceCasting()
+        if casting.chosenVoice?.catalogKey != voice?.catalogKey { casting.chosenVoice = voice }
+        return casting
+    }
+
+    /// Writes a complete version folder, files it and returns the pin that matches it.
+    private func write(
+        _ chosen: [WorldEntry], over base: WorldVersion?, pin: WorldPin, note: String, in library: WorldLibrary
+    ) throws -> WorldPin {
+        var pin = pin
+        let rest = (base?.entries ?? []).filter { entry in !chosen.contains { $0.id == entry.id } }
+        let restSlugs = Set(rest.flatMap(\.appearances).map { $0.slug.lowercased() })
+        let named = Set(pin.slugs.values)
+        for appearance in chosen.flatMap(\.appearances)
+            where !named.contains(appearance.slug) && restSlugs.contains(appearance.slug.lowercased()) {
+            var number = 2
+            while restSlugs.contains("\(appearance.slug.lowercased())-\(number)") {
+                number += 1
+            }
+            pin.slugs["\(appearance.slug)-\(number)"] = appearance.slug
+        }
+        let film = EntryStore(folder: directory, slugs: pin.slugs)
+        let canon = chosen.map(film.canon)
+
+        let staged = try library.staging()
+        defer { try? FileManager.default.removeItem(at: staged) }
+        let empty = EntryStore(folder: staged)
+        for entry in canon {
+            try empty.receive(entry, from: film)
+        }
+        if let base {
+            let previous = EntryStore(folder: base.folder)
+            for entry in rest {
+                try empty.receive(entry, from: previous)
+            }
+        }
+        let everything = canon + rest
+        let files = FileManager.default
+        try files.createDirectory(at: staged.appendingPathComponent("entries"), withIntermediateDirectories: true)
+        try AtomicFile.write(
+            WorldVersion.data(WorldVersion.Manifest(worldID: pin.worldID, name: pin.name)),
+            to: WorldVersion.manifestURL(in: staged)
+        )
+        let store = EntryStore(folder: staged)
+        pin.entries = [:]
+        for entry in everything {
+            try AtomicFile.write(WorldVersion.data(entry), to: WorldVersion.entryURL(entry.id, in: staged))
+            pin.entries[entry.id.uuidString] = try store.fingerprint(entry)
+        }
+        let content = pin.entries.sorted { $0.key < $1.key }.map { $0.key + $0.value }.joined(separator: "\n")
+        pin.version = String(WorldVersion.digest(Data((pin.name + "\n" + content).utf8)).prefix(40))
+        try library.add(staged, as: pin.version, note: note)
+        return pin
+    }
+}

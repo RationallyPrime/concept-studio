@@ -56,9 +56,10 @@ private struct ProductionRecord: Codable {
     var defaultRenderModel: ShotRenderModel?
     /// Scenes in story order. A scene missing from it comes after the ones it lists, by name.
     var storyboard: [SceneID]?
+    var world: WorldPin?
 
     private enum CodingKeys: String, CodingKey {
-        case version, projectID, name, entries, materials, defaultRenderModel, storyboard
+        case version, projectID, name, entries, materials, defaultRenderModel, storyboard, world
     }
 
     private enum FlatKeys: String, CodingKey {
@@ -89,6 +90,7 @@ private struct ProductionRecord: Codable {
             entries = try box.decode([WorldEntry].self, forKey: .entries)
             materials = try box.decode([ProductionAsset].self, forKey: .materials)
             storyboard = try box.decodeIfPresent([SceneID].self, forKey: .storyboard)
+            world = try box.decodeIfPresent(WorldPin.self, forKey: .world)
         }
     }
 }
@@ -183,11 +185,21 @@ struct ProductionProject: Identifiable {
         record = updated
     }
 
+    /// The exact World version this film uses. Nil while the film's entries are only its own.
+    var world: WorldPin? {
+        record.world
+    }
+
     mutating func saveWorld(entries: [WorldEntry], materials: [ProductionAsset]) throws {
+        try saveWorld(entries: entries, materials: materials, pin: record.world)
+    }
+
+    mutating func saveWorld(entries: [WorldEntry], materials: [ProductionAsset], pin: WorldPin?) throws {
         try requireWritable()
         var updated = record
         updated.entries = entries
         updated.materials = materials
+        updated.world = pin
         try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
         record = updated
     }

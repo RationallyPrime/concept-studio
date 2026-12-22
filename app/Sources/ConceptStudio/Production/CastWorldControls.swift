@@ -1,0 +1,230 @@
+import SwiftUI
+
+/// The World this film belongs to, and what can be done with it.
+struct CastWorldControls: View {
+    let session: StudioSession
+    let project: ProductionProject
+    /// Changes when a RefPack is built or imported, which the project itself doesn't record.
+    let revision: Int
+    @State private var membership: [UUID: WorldMembership] = [:]
+    @State private var worlds: [WorldLibrary.World] = []
+    @State private var action: Action?
+
+    enum Action: Identifiable {
+        case make, save([UUID: WorldMembership]), update, use(WorldLibrary.World), versions(WorldLibrary.World)
+
+        var id: String {
+            switch self {
+            case .make: "make"
+            case .save: "save"
+            case .update: "update"
+            case let .use(world): world.id.uuidString
+            case .versions: "versions"
+            }
+        }
+    }
+
+    private struct Key: Equatable {
+        let entries: [WorldEntry]
+        let world: WorldPin?
+        let revision: Int
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let pin = project.world {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("World").font(.caption).foregroundStyle(.secondary)
+                    Text(pin.name).font(.callout.weight(.semibold))
+                    Text(status(pin)).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }.accessibilityElement(children: .combine)
+                if hasUpdate(pin) { CastLink("Update from \(pin.name)…") { action = .update } }
+                if unsaved > 0 { CastLink("Save to \(pin.name)…") { action = .save(membership) } }
+                if let world = worlds.first(where: { $0.id == pin.worldID }) {
+                    CastLink("Earlier versions…") { action = .versions(world) }
+                }
+            } else {
+                if !project.entries.isEmpty { CastLink("Make a World from this film…") { action = .make } }
+                if !worlds.isEmpty {
+                    Menu {
+                        ForEach(worlds) { world in Button(world.name) { action = .use(world) } }
+                    } label: {
+                        Text("Use a World…").font(.system(size: 13, weight: .semibold)).underline()
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .tint(StudioStyle.accent)
+                }
+            }
+        }
+        .task(id: Key(entries: project.entries, world: project.world, revision: revision)) { await load() }
+        .sheet(item: $action) { action in
+            if case let .versions(world) = action {
+                CastWorldVersions(session: session, world: world, membership: membership) { Task { await load() } }
+            } else {
+                CastWorldSheet(session: session, project: project, action: action) { Task { await load() } }
+            }
+        }
+    }
+
+    private var unsaved: Int {
+        membership.values.count { $0 != .shared }
+    }
+
+    private func hasUpdate(_ pin: WorldPin) -> Bool {
+        worlds.first { $0.id == pin.worldID }?.versions.last.map { $0.id != pin.version } ?? false
+    }
+
+    private func status(_ pin: WorldPin) -> String {
+        if hasUpdate(pin) { return "A newer version is ready." }
+        let own = membership.values.count { $0 == .own }, changed = membership.values.count { $0 == .changed }
+        let parts = [
+            changed > 0 ? "\(changed) changed here" : nil, own > 0 ? "\(own) only in this film" : nil,
+        ].compactMap(\.self)
+        return parts.isEmpty ? "Up to date" : parts.joined(separator: " · ")
+    }
+
+    private func load() async {
+        let project = project, library = session.worldLibrary
+        (worlds, membership) = await Task.detached(priority: .userInitiated) {
+            (library.worlds(), (try? project.worldMembership()) ?? [:])
+        }.value
+    }
+}
+
+private struct CastWorldSheet: View {
+    let session: StudioSession
+    let project: ProductionProject
+    let action: CastWorldControls.Action
+    let finished: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var note = ""
+    @State private var chosen: Set<UUID> = []
+    @State private var working = false
+    @State private var problem: String?
+    @State private var kept: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.title2.weight(.semibold))
+            Text(explanation).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !kept.isEmpty {
+                Label(
+                    kept.formatted(.list(type: .and)) + " changed both here and in the World. This film kept its own.",
+                    systemImage: "person.2"
+                ).fixedSize(horizontal: false, vertical: true)
+            } else {
+                fields
+            }
+            if let problem { StudioNotice(problem, symbol: "exclamationmark.triangle") }
+            HStack {
+                if kept.isEmpty {
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working)
+                }
+                Spacer()
+                if working { ProgressView().controlSize(.small) }
+                Button(kept.isEmpty ? confirm : "Done") { kept.isEmpty ? run() : dismiss() }
+                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                    .disabled(working || !ready)
+            }
+        }
+        .padding(24).frame(width: 440).interactiveDismissDisabled(working)
+        .onAppear {
+            if case .make = action { name = project.name }
+            if case let .save(membership) = action {
+                chosen = Set(membership.filter { $0.value == .changed }.keys)
+            }
+        }
+    }
+
+    @ViewBuilder private var fields: some View {
+        switch action {
+        case .make:
+            TextField("Name", text: $name)
+        case let .save(membership):
+            ForEach(project.entries.filter { membership[$0.id] != .shared }) { entry in
+                Toggle(isOn: Binding(
+                    get: { chosen.contains(entry.id) },
+                    set: { if $0 { chosen.insert(entry.id) } else { chosen.remove(entry.id) } }
+                )) {
+                    Text(entry.name)
+                    Text(membership[entry.id] == .own ? "New to the World" : "Changed in this film")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            TextField("What changed", text: $note, prompt: Text("For example, Nora’s scar"))
+        case .update, .use, .versions:
+            EmptyView()
+        }
+    }
+
+    private var title: String {
+        switch action {
+        case .make: "Make a World"
+        case .save: "Save to \(project.world?.name ?? "World")"
+        case .update: "Update from \(project.world?.name ?? "World")"
+        case let .use(world), let .versions(world): "Use \(world.name)"
+        }
+    }
+
+    private var explanation: String {
+        switch action {
+        case .make:
+            "Other films can then use these characters, locations and artifacts. Scenes, takes, voice auditions, "
+                + "styles, clips and sounds stay in this film."
+        case .save:
+            "This makes a new version. Other films keep the version they have until you update them."
+        case .update:
+            "Anything you changed in this film stays as it is here. Finished takes don’t change."
+        case .use, .versions:
+            "Its characters, locations and artifacts are added beside the ones this film already has."
+        }
+    }
+
+    private var confirm: String {
+        switch action {
+        case .make: "Make World"
+        case .save: "Save"
+        case .update: "Update"
+        case .use, .versions: "Use World"
+        }
+    }
+
+    private var ready: Bool {
+        switch action {
+        case .make: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .save: !chosen.isEmpty
+        case .update, .use, .versions: true
+        }
+    }
+
+    private func run() {
+        guard session.flushShots(), let current = session.production, current.id == project.id else { return }
+        let library = session.worldLibrary, action = action, name = name, note = note, chosen = chosen
+        working = true
+        problem = nil
+        Task {
+            defer { working = false }
+            do {
+                let (changed, kept) = try await Task.detached(priority: .userInitiated) {
+                    var changed = current
+                    var kept: [String] = []
+                    switch action {
+                    case .make: try changed.makeWorld(named: name, in: library)
+                    case .save: try changed.saveToWorld(chosen, note: note, in: library)
+                    case .update: kept = try changed.updateFromWorld(in: library)
+                    case let .use(world), let .versions(world):
+                        guard let latest = world.versions.last else { break }
+                        try changed.useWorld(world.id, version: latest.id, in: library)
+                    }
+                    return (changed, kept)
+                }.value
+                if session.production?.id == changed.id { session.production = changed }
+                finished()
+                self.kept = kept
+                if kept.isEmpty { dismiss() }
+            } catch { problem = StudioSession.describe(error) }
+        }
+    }
+}
