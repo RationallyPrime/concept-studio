@@ -78,7 +78,7 @@ struct ShotRouteEditor: View {
             if asset?.role == .character {
                 field("Wears", help: ShotStepHelp.wears, selection: $wornOutfit) {
                     Text("None").tag(nil as String?)
-                    ForEach(outfits) { outfit in Text(outfit.name).tag(Optional(outfit.slug)) }
+                    ForEach(outfits) { outfit in Text(outfit.title).tag(Optional(outfit.slug)) }
                 }
             }
             Button("Open asset") {

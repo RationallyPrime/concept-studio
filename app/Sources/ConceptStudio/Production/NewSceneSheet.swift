@@ -161,7 +161,7 @@ struct NewSceneSheet: View {
                                         style: .init(lineWidth: 1, dash: [3])
                                     ) }
                                 }.frame(width: 92, height: 58).clipped()
-                                Text(asset.name).fontWeight(.semibold).lineLimit(1)
+                                Text(asset.title).fontWeight(.semibold).lineLimit(1)
                                 Text(asset.kindLabel).foregroundStyle(InstantPrint.inkSecondary).lineLimit(1)
                             }
                             .font(.system(size: 11.5)).foregroundStyle(InstantPrint.ink)

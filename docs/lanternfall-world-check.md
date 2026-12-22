@@ -20,7 +20,7 @@ Two independent projects contain material for the same world. The source invento
 The source projects have 13 library entries. Nine from the main film map to Characters, Locations or Artifacts. Its style study stays with the film. One early entry maps to a Location. The remaining two groups of seven pictures stay with the drafts until their subjects are identified.
 
 - Follow the 49 pictures and seven compiled packs by their IDs and content. Every pack has a receipt, but all seven receipts have an empty source list. The original build manifests and file digests identify 18 input pictures that are also in the reference gallery. A publish preview must make the inclusion of those pictures clear even when training folders are excluded.
-- Pick a barefoot appearance for a character who normally wears shoes. Keep the shoes in the scene as an Artifact. Changing the camera or rewriting the action must leave the character barefoot.
+- Start with the shoes assigned to a character in the scene. In a second scene leave the same shoes on the stairs as an Artifact with no wearer. Changing the camera or rewriting the action must leave the character barefoot.
 - Keep three selected voices attached to their Characters. All 42 earlier recordings, including the six auditions for the uncast role, stay with the film. Check that a World-only export contains no private recordings, auditions or usage data.
 - Open a film with a pinned World version and disconnect. Confirm that its chosen references still resolve from the complete cached version. A missing build must not be replaced with a different one.
 

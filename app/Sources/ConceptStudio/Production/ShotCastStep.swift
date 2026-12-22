@@ -40,7 +40,7 @@ struct ShotCastStep: View {
             let unbound = project.assets.filter { asset in !plan.routes.contains { $0.slug == asset.slug } }
             Menu {
                 ForEach(unbound) { asset in
-                    Button(asset.name) {
+                    Button(asset.title) {
                         do {
                             try store.perform(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
                             plan.routes.append(project.defaultRoute(for: asset.slug, model: shot.model))
@@ -160,7 +160,7 @@ struct ShotCastStep: View {
                 .frame(width: 32, height: 32).background(InstantPrint.chip)
                 .clipShape(RoundedRectangle(cornerRadius: 5)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(asset?.name ?? route.slug).font(.callout).lineLimit(2)
+                    Text(asset?.title ?? route.slug).font(.callout).lineLimit(2)
                     if let tagPreview {
                         Text(tagPreview).font(.caption2.monospaced()).foregroundStyle(.secondary)
                     }
@@ -233,7 +233,7 @@ private struct ShotCastPreview: View {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 5) {
-                        Text(asset.name).font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                        Text(asset.title).font(.title3.weight(.semibold)).foregroundStyle(.primary)
                             .accessibilityAddTraits(.isHeader)
                         ShotInfo(ShotStepHelp.pictures)
                     }

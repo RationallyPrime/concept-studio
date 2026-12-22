@@ -213,7 +213,7 @@ private struct FittingEditor: View {
                 if let production = session.production {
                     ForEach(production.assets.filter { $0.role == role }) { asset in
                         ForEach(asset.pictures) { picture in
-                            Button("\(asset.name) · \(picture.name)") {
+                            Button("\(asset.title) · \(picture.name)") {
                                 do {
                                     selection.wrappedValue = try .init(
                                         url: picture.source(in: production.directory), asset: asset

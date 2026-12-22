@@ -94,7 +94,7 @@ struct HubArtifactImportSheet: View {
     @ViewBuilder private func details(_ item: HubArtifactImport) -> some View {
         Picker("Asset", selection: $destination) {
             Text("Create new asset").tag(nil as UUID?)
-            ForEach(project.assets) { Text($0.name).tag(Optional($0.id)) }
+            ForEach(project.assets) { Text($0.title).tag(Optional($0.id)) }
         }
         if existing == nil {
             TextField("Asset name", text: $name).textFieldStyle(.roundedBorder)

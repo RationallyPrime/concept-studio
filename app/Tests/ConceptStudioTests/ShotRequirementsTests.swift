@@ -12,7 +12,9 @@ import Testing
         var scene = try project.createScene(named: "Kitchen")
         let coat = project.newAsset(name: "Coat", role: .outfit)
         let actor = project.newAsset(name: "Actor", role: .character)
-        try project.saveAssets([coat, actor])
+        for asset in [coat, actor] {
+            try project.storeAsset(asset)
+        }
         var shot = scene.shots[0]
         shot.resize(frames: 362)
         shot.guideFrames = [12, 360]

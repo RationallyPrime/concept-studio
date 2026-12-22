@@ -44,18 +44,56 @@ struct SceneEdit: Codable, Equatable {
     var chosenTakeByShot: [ShotID: String] = [:]
 }
 
-/// Project membership comes from the committed scene folders. Names and blocking come from PrevisCore.
-struct ProductionProject: Identifiable {
-    private struct Record: Codable {
-        var version = 1
-        let projectID: UUID
-        var name: String
-        var assets: [ProductionAsset] = []
-        var defaultRenderModel: ShotRenderModel?
+/// What `production.json` holds.
+private struct ProductionRecord: Codable {
+    static let currentVersion = 2
+
+    var version = Self.currentVersion
+    let projectID: UUID
+    var name: String
+    var entries: [WorldEntry] = []
+    var materials: [ProductionAsset] = []
+    var defaultRenderModel: ShotRenderModel?
+
+    private enum CodingKeys: String, CodingKey {
+        case version, projectID, name, entries, materials, defaultRenderModel
     }
 
+    private enum FlatKeys: String, CodingKey {
+        case assets
+    }
+
+    init(projectID: UUID, name: String) {
+        self.projectID = projectID
+        self.name = name
+    }
+
+    /// Version 1 kept one flat list. Each of its assets becomes an entry with one appearance, or film material.
+    /// The file itself changes only when the project is next saved.
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        version = try box.decode(Int.self, forKey: .version)
+        projectID = try box.decode(UUID.self, forKey: .projectID)
+        name = try box.decode(String.self, forKey: .name)
+        guard (1 ... Self.currentVersion).contains(version) else { return }
+        defaultRenderModel = try box.decodeIfPresent(ShotRenderModel.self, forKey: .defaultRenderModel)
+        if version == 1 {
+            let flat = try decoder.container(keyedBy: FlatKeys.self)
+            for asset in try flat.decodeIfPresent([ProductionAsset].self, forKey: .assets) ?? [] {
+                if let entry = WorldEntry(asset) { entries.append(entry) } else { materials.append(asset) }
+            }
+            version = Self.currentVersion
+        } else {
+            entries = try box.decode([WorldEntry].self, forKey: .entries)
+            materials = try box.decode([ProductionAsset].self, forKey: .materials)
+        }
+    }
+}
+
+/// Project membership comes from the committed scene folders. Names and blocking come from PrevisCore.
+struct ProductionProject: Identifiable {
     let directory: URL
-    private var record: Record
+    private var record: ProductionRecord
     private(set) var scenes: [PrevisScene] = []
     /// Scene folders whose files cannot be read. Listed read-only; the folders are never written.
     private(set) var brokenScenes: [BrokenScene] = []
@@ -73,8 +111,23 @@ struct ProductionProject: Identifiable {
         record.name
     }
 
+    /// The Characters, Locations and Artifacts, each with its appearances.
+    var entries: [WorldEntry] {
+        record.entries
+    }
+
+    /// The film's own reference material: styles, movement clips, sounds and loose references.
+    var materials: [ProductionAsset] {
+        record.materials
+    }
+
+    func entry(of asset: ProductionAsset) -> WorldEntry? {
+        entries.first { $0.appearances.contains { $0.id == asset.id } }
+    }
+
+    /// Everything a shot can bind to by slug: every appearance, then the film's material.
     var assets: [ProductionAsset] {
-        record.assets
+        record.entries.flatMap(\.appearances) + record.materials
     }
 
     private var scenesDirectory: URL {
@@ -93,7 +146,7 @@ struct ProductionProject: Identifiable {
         } else {
             try files.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        let project = Self(directory: directory, record: Record(projectID: UUID(), name: title))
+        let project = Self(directory: directory, record: ProductionRecord(projectID: UUID(), name: title))
         // Publish once. Another creator must never overwrite a production's identity.
         let staging = directory.appendingPathComponent(".production-\(UUID().uuidString)")
         defer { try? files.removeItem(at: staging) }
@@ -107,8 +160,8 @@ struct ProductionProject: Identifiable {
             throw StudioError.message("Choose a production project folder containing production.json.")
         }
         let data = try Data(contentsOf: ProjectFolderKind.production.recordURL(in: directory))
-        let record = try JSONDecoder().decode(Record.self, from: data)
-        guard record.version == 1 else {
+        let record = try JSONDecoder().decode(ProductionRecord.self, from: data)
+        guard record.version == ProductionRecord.currentVersion else {
             throw StudioError.message("This production uses an unsupported project version (\(record.version)).")
         }
         var project = Self(directory: directory, record: record)
@@ -127,10 +180,11 @@ struct ProductionProject: Identifiable {
         record = updated
     }
 
-    mutating func saveAssets(_ assets: [ProductionAsset]) throws {
+    mutating func saveWorld(entries: [WorldEntry], materials: [ProductionAsset]) throws {
         try requireWritable()
         var updated = record
-        updated.assets = assets
+        updated.entries = entries
+        updated.materials = materials
         try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
         record = updated
     }

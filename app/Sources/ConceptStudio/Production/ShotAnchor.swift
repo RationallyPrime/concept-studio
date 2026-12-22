@@ -174,10 +174,10 @@ struct ShotAnchorButton: View {
                 Text("None").tag(nil as UUID?)
                 ForEach(project.assets) { asset in
                     if let clip = asset.clip, clip.excerpt.kind == .movement {
-                        Text(asset.name + " · " + clip.excerpt.rangeLabel).tag(Optional(asset.id))
+                        Text(asset.title + " · " + clip.excerpt.rangeLabel).tag(Optional(asset.id))
                     }
                     ForEach(asset.pictures, id: \.id) { still in
-                        Text(asset.name + " · " + still.name).tag(Optional(still.id))
+                        Text(asset.title + " · " + still.name).tag(Optional(still.id))
                     }
                 }
             }
@@ -185,7 +185,7 @@ struct ShotAnchorButton: View {
                 Text("None").tag(nil as UUID?)
                 ForEach(project.assets) { asset in
                     if let clip = asset.clip, clip.excerpt.kind == .sound {
-                        Text(asset.name + " · " + clip.excerpt.rangeLabel).tag(Optional(asset.id))
+                        Text(asset.title + " · " + clip.excerpt.rangeLabel).tag(Optional(asset.id))
                     }
                 }
             }

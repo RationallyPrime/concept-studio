@@ -185,7 +185,7 @@ struct CastAssetVoiceSection: View {
     @State private var player = VoiceCastingPlayer()
 
     private var casting: CharacterVoiceCasting {
-        asset.voiceCasting ?? CharacterVoiceCasting()
+        project.voiceOwner(of: asset).voiceCasting ?? CharacterVoiceCasting()
     }
 
     var body: some View {

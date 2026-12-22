@@ -30,7 +30,9 @@ struct LTXPromptReviewRegressionTests {
         elenaMirror.adapterID = sharedAdapterID
         var unused = ProductionAsset(assetID: UUID(), slug: "unused", name: "Unused", role: .character)
         unused.adapterID = sharedAdapterID
-        try project.saveAssets([elena, elenaMirror, unused])
+        for asset in [elena, elenaMirror, unused] {
+            try project.storeAsset(asset)
+        }
 
         let scene = try project.createScene(named: "Shared Adapter")
         let shot = scene.shots[0]

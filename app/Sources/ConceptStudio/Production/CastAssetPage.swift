@@ -64,6 +64,7 @@ struct CastAssetPage: View {
                             : .system(size: 36, weight: .bold)).accessibilityAddTraits(.isHeader)
                     Text(assetSubtitle).font(.callout).foregroundStyle(.secondary)
                 }
+                CastAppearances(session: session, asset: asset, project: project)
                 HStack(alignment: .top, spacing: 24) {
                     refPackSection.frame(maxWidth: .infinity, alignment: .leading)
                     adapterSection.frame(maxWidth: .infinity, alignment: .leading)

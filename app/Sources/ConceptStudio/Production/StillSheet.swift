@@ -149,9 +149,9 @@ struct StillSheet: View {
                 }
                 error = nil
             })) {
-                Text(asset.name)
+                Text(asset.title)
                 Text(builds.isEmpty ? "Needs a visual RefPack" : asset.role.title).foregroundStyle(.secondary)
-            }.accessibilityLabel(asset.name).disabled(builds.isEmpty)
+            }.accessibilityLabel(asset.title).disabled(builds.isEmpty)
             if let route {
                 if builds.count > 1 {
                     Picker("Build", selection: Binding(get: { route.buildID ?? "" }, set: { value in
@@ -167,7 +167,7 @@ struct StillSheet: View {
                 if asset.role == .outfit {
                     Picker("Worn by", selection: Binding(get: { route.wornBy ?? "" }, set: { assign(asset, to: $0) })) {
                         if route.wornBy == nil { Text("Select a character").tag("") }
-                        ForEach(people) { Text($0.name).tag($0.slug) }
+                        ForEach(people) { Text($0.title).tag($0.slug) }
                     }
                 }
             }

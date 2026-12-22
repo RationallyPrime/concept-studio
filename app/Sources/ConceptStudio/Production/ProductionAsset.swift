@@ -4,10 +4,15 @@ import Foundation
 import PrevisCore
 import ShotsMedia
 
+/// One appearance of a World entry, or one piece of the film's reference material.
 struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     let assetID: UUID
+    /// Permanent. Shots, RefPacks and saved takes find this appearance by it.
     let slug: String
+    /// The entry's name, the same for all its appearances.
     var name: String
+    /// What sets this appearance apart, such as “Travelling cloak”. Nil for an entry's first, unnamed appearance.
+    var appearance: String?
     var role: ReferenceAssetRole
     var description = ""
     /// True when the captioner wrote `description` (or a build used it as the RefPack text); false or absent
@@ -28,6 +33,11 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
 
     var id: UUID {
         assetID
+    }
+
+    /// Tells two appearances of the same entry apart wherever one is chosen. Prompts use `name`.
+    var title: String {
+        appearance.map { "\(name) · \($0)" } ?? name
     }
 
     var kindLabel: String {
@@ -109,15 +119,75 @@ struct ProductionPicture: Identifiable, Codable, Equatable, Sendable {
 
 extension ProductionProject {
     mutating func storeAsset(_ asset: ProductionAsset) throws {
-        var updated = assets
-        if let index = updated.firstIndex(where: { $0.id == asset.id }) {
-            updated[index] = asset
+        var entries = entries
+        var materials = materials
+        let refiled = WorldEntry(asset)
+        if let index = materials.firstIndex(where: { $0.id == asset.id }) {
+            if let refiled {
+                materials.remove(at: index)
+                entries.append(refiled)
+            } else { materials[index] = asset }
+        } else if let index = entries.firstIndex(where: { $0.appearances.contains { $0.id == asset.id } }) {
+            if refiled?.kind == entries[index].kind {
+                try entries[index].update(asset)
+            } else if entries[index].appearances.count > 1 {
+                throw StudioError.message("“\(asset.name)” has other appearances, so its role can’t change.")
+            } else if let refiled {
+                entries[index] = refiled
+            } else {
+                entries.remove(at: index)
+                materials.append(asset)
+            }
         } else {
-            guard !updated.contains(where: { $0.slug.caseInsensitiveCompare(asset.slug) == .orderedSame })
-            else { throw StudioError.message("Another asset already uses this reference slug.") }
-            updated.append(asset)
+            try requireFreeSlug(asset.slug)
+            if let refiled { entries.append(refiled) } else { materials.append(asset) }
         }
-        try saveAssets(updated)
+        try saveWorld(entries: entries, materials: materials)
+    }
+
+    private func requireFreeSlug(_ slug: String) throws {
+        guard !assets.contains(where: { $0.slug.caseInsensitiveCompare(slug) == .orderedSame })
+        else { throw StudioError.message("Another asset already uses this reference slug.") }
+    }
+
+    /// Adds an appearance that starts as a copy of one the entry already has, so changing one thing is quick.
+    /// It has its own pictures and no RefPack: a RefPack belongs to the pictures it was built from.
+    @discardableResult
+    mutating func addAppearance(named name: String, copying sourceID: UUID) throws -> ProductionAsset {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { throw StudioError.message("Enter a name for this appearance.") }
+        var entries = entries
+        guard let index = entries.firstIndex(where: { $0.appearances.contains { $0.id == sourceID } }),
+              let source = entries[index].appearances.first(where: { $0.id == sourceID }) else {
+            throw StudioError.message("Choose a character, location or artifact in Cast & World.")
+        }
+        var copy = newAsset(name: "\(source.name) \(title)", role: source.role)
+        copy.name = source.name
+        copy.appearance = title
+        copy.description = source.description
+        copy.descriptionByCaptioner = source.descriptionByCaptioner
+        copy.adapterID = source.adapterID
+        copy.importedAdapters = source.importedAdapters
+        var written: [URL] = []
+        do {
+            for picture in source.pictures {
+                var copied = try copyPicture(
+                    picture.source(in: directory, useCut: false),
+                    cut: picture.approvedCut.map { _ in try picture.source(in: directory) },
+                    name: picture.name, assetID: copy.id, written: &written
+                )
+                copied.excerpt = picture.excerpt
+                copy.pictures.append(copied)
+            }
+            try entries[index].add(copy)
+            try saveWorld(entries: entries, materials: materials)
+            return copy
+        } catch {
+            for file in written {
+                try? FileManager.default.removeItem(at: file)
+            }
+            throw error
+        }
     }
 
     func newAsset(name: String, role: ReferenceAssetRole) -> ProductionAsset {
@@ -297,6 +367,7 @@ extension ProductionProject {
             assetID: UUID(),
             slug: slug,
             name: source.name,
+            appearance: source.appearance,
             role: source.role,
             description: source.description,
             descriptionByCaptioner: source.descriptionByCaptioner,
@@ -327,7 +398,10 @@ extension ProductionProject {
                     clip.source(in: original), clip.excerpt, sha256: clip.sha256, assetID: copy.id, written: &written
                 )
             }
-            if let voiceCasting = source.voiceCasting {
+            // A character's first appearance holds the voice for all of them.
+            let owner = source.role == .character
+                ? (try? ProductionProject.open(at: original))?.voiceOwner(of: source) : nil
+            if let voiceCasting = source.voiceCasting ?? owner?.voiceCasting {
                 copy.voiceCasting = try copyVoiceCasting(
                     voiceCasting, from: original, toAssetID: copy.id, written: &written
                 )
