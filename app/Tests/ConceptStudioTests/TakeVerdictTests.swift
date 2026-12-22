@@ -75,8 +75,10 @@ import Testing
         #expect(project.changedAppearances(since: take) == ["Coat · Dry has changed."])
         #expect(try project.replay(take).appearances == take.appearances)
 
-        try project.makeWorld(named: "Old House", in: WorldLibrary(root: root.appendingPathComponent("Worlds")))
+        try project.saveToWorld(
+            Set(project.entries.map(\.id)), note: "", in: WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        )
         let shared = project.appearances(for: plan.routes)
-        #expect(shared.count == 2 && shared.allSatisfy { $0.worldVersion == project.world?.version })
+        #expect(shared.count == 2 && shared.allSatisfy { $0.worldVersion == project.world.version })
     }
 }

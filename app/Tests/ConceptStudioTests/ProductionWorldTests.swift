@@ -23,7 +23,7 @@ struct ProductionWorldTests {
         try Data([1, 2]).write(to: picture)
         try film.addPictures([picture], cuts: [:], to: nora.id)
         _ = try writeTestRefPackBuild(in: film.directory, slug: nora.slug, name: "Nora", role: .character)
-        try film.makeWorld(named: "City", in: library)
+        try film.saveToWorld(Set(film.entries.map(\.id)), note: "Start", named: "City", in: library)
         return film
     }
 
@@ -42,12 +42,12 @@ struct ProductionWorldTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
         let first = try city(in: root, library)
-        let pin = try #require(first.world)
+        let pin = first.world
         #expect(try Set(first.worldMembership().values) == [.shared])
 
         var second = try film("Second", in: root)
         try second.useWorld(pin.worldID, version: pin.version, in: library)
-        #expect(second.world?.version == pin.version)
+        #expect(second.world.version == pin.version)
         let nora = try entry("Nora", in: second).appearances[0]
         let picture = try #require(nora.pictures.first)
         #expect(try Data(contentsOf: picture.source(in: second.directory)) == Data([1, 2]))
@@ -70,7 +70,7 @@ struct ProductionWorldTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
         var first = try city(in: root, library)
-        let start = try #require(first.world)
+        let start = first.world
         var second = try film("Second", in: root)
         try second.useWorld(start.worldID, version: start.version, in: library)
 
@@ -79,7 +79,7 @@ struct ProductionWorldTests {
         #expect(try first.worldMembership()[nora.id] == .changed)
         try first.saveToWorld([nora.id], note: "Scar", in: library)
         #expect(try first.worldMembership()[nora.id] == .shared)
-        #expect(library.world(start.worldID)?.versions.map(\.note) == ["Started from First", "Scar"])
+        #expect(library.world(start.worldID)?.versions.map(\.note) == ["Started with the film", "Start", "Scar"])
         #expect(try library.open(start.version, of: start.worldID).entries.first { $0.name == "Nora" }?
             .appearances[0].description == "")
 
@@ -90,7 +90,7 @@ struct ProductionWorldTests {
         #expect(try second.updateFromWorld(in: library) == [])
         let updated = try entry("Nora", in: second).appearances[0]
         #expect(updated.description == "Now with a scar." && updated.voiceCasting?.lines == ["Kept in this film."])
-        #expect(second.world?.version == first.world?.version)
+        #expect(second.world.version == first.world.version)
     }
 
     @Test func twoFilmsThatChangeTheSamePersonNeverOverwriteEachOther() throws {
@@ -98,7 +98,7 @@ struct ProductionWorldTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
         var first = try city(in: root, library)
-        let pin = try #require(first.world)
+        let pin = first.world
         var second = try film("Second", in: root)
         try second.useWorld(pin.worldID, version: pin.version, in: library)
         try change("Nora", in: &first, to: "Scar.")
@@ -124,16 +124,16 @@ struct ProductionWorldTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
         var film = try city(in: root, library)
-        let start = try #require(film.world)
+        let start = film.world
         try change("Nora", in: &film, to: "Scar.")
         try film.saveToWorld([entry("Nora", in: film).id], note: "Scar", in: library)
         try change("Coat", in: &film, to: "Torn.")
 
         #expect(try film.useWorldVersion(start.version, in: library) == ["Coat"])
-        #expect(film.world?.version == start.version)
+        #expect(film.world.version == start.version)
         #expect(try entry("Nora", in: film).appearances[0].description == "")
         #expect(try entry("Coat", in: film).appearances[0].description == "Torn.")
-        #expect(library.world(start.worldID)?.versions.count == 2)
+        #expect(library.world(start.worldID)?.versions.count == 3)
         // The World has moved on, so this film can't save over it from an older version.
         let coat = try entry("Coat", in: film).id
         #expect(throws: StudioError.self) { try film.saveToWorld([coat], note: "", in: library) }
@@ -150,7 +150,7 @@ struct ProductionWorldTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
         let first = try city(in: root, library)
-        let pin = try #require(first.world)
+        let pin = first.world
         var second = try film("Second", in: root)
         let own = second.newAsset(name: "Nora", role: .character)
         let coat = second.newAsset(name: "Coat", role: .outfit)
@@ -179,7 +179,7 @@ struct ProductionWorldTests {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
-        let pin = try #require(city(in: root, library).world)
+        let pin = try city(in: root, library).world
         let good = try library.open(pin.version, of: pin.worldID)
         let staged = try library.staging()
         try FileManager.default.removeItem(at: staged)
@@ -190,21 +190,58 @@ struct ProductionWorldTests {
         try text.replacingOccurrences(of: "Cast & World/\(nora.id.uuidString)/pictures/", with: "scenes/../")
             .write(to: file, atomically: true, encoding: .utf8)
         #expect(throws: StudioError.self) { try library.add(staged, as: "abc123", note: "Downloaded") }
-        #expect(library.world(pin.worldID)?.versions.count == 1)
+        #expect(library.world(pin.worldID)?.versions.count == 2)
         #expect(throws: StudioError.self) { try library.open("abc123", of: pin.worldID) }
     }
 
-    @Test func aFilmMovedToAnotherMacKeepsItsCastAndCanLeaveTheWorld() throws {
+    @Test func everyFilmHasAWorldFromTheStart() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        let film = try film("Harbour", in: root)
+        #expect(film.world.name == "Harbour" && film.world.isNew)
+        #expect(try ProductionProject.open(at: film.directory).world == film.world)
+        try library.start(film.world)
+        try library.start(film.world)
+        let world = try #require(library.world(film.world.worldID))
+        #expect(world.versions.map(\.id) == [film.world.version] && world.isEmpty)
+
+        // A film saved before Worlds gets the same one each time it opens.
+        let record = ProjectFolderKind.production.recordURL(in: film.directory)
+        var saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? [String: Any])
+        saved["world"] = nil
+        try JSONSerialization.data(withJSONObject: saved).write(to: record)
+        #expect(try ProductionProject.open(at: film.directory).world == film.world)
+    }
+
+    @Test func aFilmMovesToAnotherWorldAndKeepsItsOwnCast() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        let first = try city(in: root, library)
+        var second = try film("Second", in: root)
+        let guest = second.newAsset(name: "Guest", role: .character)
+        try second.storeAsset(guest)
+        try second.saveToWorld([guest.id], note: "", in: library)
+        let left = second.world
+        try second.useWorld(first.world.worldID, version: first.world.version, in: library)
+        #expect(second.world == first.world && second.entries.count == 3)
+        #expect(try second.worldMembership()[guest.id] == .own)
+        #expect(library.world(left.worldID)?.versions.last?.id == left.version)
+    }
+
+    @Test func aFilmMovedToAnotherMacKeepsItsWorldGoingThere() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var film = try city(in: root, WorldLibrary(root: root.appendingPathComponent("Worlds")))
         let elsewhere = WorldLibrary(root: root.appendingPathComponent("Another Mac"))
-        let nora = try entry("Nora", in: film)
+        let nora = try entry("Nora", in: film), pin = film.world
         #expect(throws: StudioError.self) { try film.updateFromWorld(in: elsewhere) }
         #expect(throws: StudioError.self) { try film.saveToWorld([nora.id], note: "", in: elsewhere) }
-        try film.leaveWorld()
-        #expect(film.world == nil && film.entries.count == 2 && film.refPackBuilds(slug: "nora").count == 1)
-        try film.makeWorld(named: "City again", in: elsewhere)
-        #expect(elsewhere.worlds().map(\.name) == ["City again"])
+        try film.restoreWorld(in: elsewhere)
+        #expect(film.world == pin && elsewhere.worlds().map(\.name) == ["City"])
+        try change("Nora", in: &film, to: "Scar.")
+        try film.saveToWorld([nora.id], note: "Scar", in: elsewhere)
+        #expect(elsewhere.world(pin.worldID)?.versions.count == 2)
     }
 }

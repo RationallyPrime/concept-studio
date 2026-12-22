@@ -77,10 +77,10 @@ extension ProductionProject {
     }
 
     private func appearance(_ asset: ProductionAsset, buildID: String?) -> TakeAppearance {
-        let shared = entry(of: asset).flatMap { world?.entries[$0.id.uuidString] } != nil
+        let shared = entry(of: asset).flatMap { world.entries[$0.id.uuidString] } != nil
         return TakeAppearance(
             assetID: asset.id, slug: asset.slug, title: asset.title, version: asset.version, buildID: buildID,
-            worldVersion: shared ? world?.version : nil
+            worldVersion: shared ? world.version : nil
         )
     }
 

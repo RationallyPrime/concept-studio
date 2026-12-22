@@ -301,7 +301,7 @@ final class StudioSession {
         secrets: any SecretStore,
         demoDirectory: URL = DemoProject.defaultDirectory,
         adapterLibrary: AdapterLibrary = AdapterLibrary(),
-        worldLibrary: WorldLibrary = WorldLibrary(),
+        worldLibrary: WorldLibrary? = nil,
         computeURL: URL,
         telemetry: StudioTelemetry = .shared
     ) {
@@ -316,6 +316,7 @@ final class StudioSession {
         self.demoDirectory = demoDirectory
         self.adapterLibrary = adapterLibrary
         self.worldLibrary = worldLibrary
+            ?? WorldLibrary(root: computeURL.deletingLastPathComponent().appendingPathComponent("Worlds"))
         self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences, secrets: secrets)
         self.openRouter = openRouter ?? OpenRouterConnection(secrets: secrets)
         self.huggingFace = huggingFace ?? HuggingFaceConnection(secrets: secrets)

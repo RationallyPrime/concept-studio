@@ -22,7 +22,7 @@ struct CastWorldVersions: View {
                         row(version.note.isEmpty ? "Saved" : version.note, detail: version.date.formatted(
                             date: .abbreviated, time: .shortened
                         )) {
-                            if session.production?.world?.version == version.id {
+                            if session.production?.world.version == version.id {
                                 Text("In this film").foregroundStyle(.secondary)
                             } else {
                                 Button("Use") { run { try $0.useWorldVersion(version.id, in: $1) } }

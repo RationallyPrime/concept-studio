@@ -14,6 +14,44 @@ struct WorldPin: Codable, Equatable, Sendable {
     var entries: [String: String] = [:]
     /// World reference names this film had already given to something else, and the name used here instead.
     var slugs: [String: String] = [:]
+
+    /// The World a film gets when it is made. It has the film's name and nothing in it yet.
+    static func new(_ film: UUID, name: String) -> Self {
+        Self(worldID: film, name: name, version: WorldVersion.contentID(name: name, entries: [:]))
+    }
+
+    var isNew: Bool {
+        self == .new(worldID, name: name)
+    }
+}
+
+extension WorldVersion {
+    /// Names a version by what is in it.
+    static func contentID(name: String, entries: [String: String]) -> String {
+        let content = entries.sorted { $0.key < $1.key }.map { $0.key + $0.value }.joined(separator: "\n")
+        return String(digest(Data((name + "\n" + content).utf8)).prefix(40))
+    }
+}
+
+extension WorldLibrary {
+    /// Files the World of a film that was just made, or made before Worlds.
+    func start(_ pin: WorldPin) throws {
+        guard pin.isNew, world(pin.worldID) == nil else { return }
+        let staged = try staging()
+        defer { try? FileManager.default.removeItem(at: staged) }
+        try AtomicFile.write(
+            WorldVersion.data(WorldVersion.Manifest(worldID: pin.worldID, name: pin.name)),
+            to: WorldVersion.manifestURL(in: staged)
+        )
+        try add(staged, as: pin.version, note: "Started with the film")
+    }
+}
+
+extension WorldLibrary.World {
+    /// Nothing has been saved to it yet.
+    var isEmpty: Bool {
+        versions.count == 1 && versions[0].id == WorldVersion.contentID(name: name, entries: [:])
+    }
 }
 
 enum WorldMembership: Equatable, Sendable {
@@ -109,7 +147,7 @@ private struct EntryStore {
 extension ProductionProject {
     /// Where each entry stands against the World version this film holds.
     func worldMembership() throws -> [UUID: WorldMembership] {
-        guard let world else { return [:] }
+        let world = world
         let store = EntryStore(folder: directory, slugs: world.slugs)
         return try Dictionary(uniqueKeysWithValues: entries.map { entry in
             guard let taken = world.entries[entry.id.uuidString] else { return (entry.id, .own) }
@@ -117,24 +155,13 @@ extension ProductionProject {
         })
     }
 
-    /// Turns this film's Characters, Locations and Artifacts into a World other films can use.
-    mutating func makeWorld(named name: String, in library: WorldLibrary) throws {
-        try requireWritable()
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard world == nil else { throw StudioError.message("This film already belongs to a World.") }
-        guard !title.isEmpty else { throw StudioError.message("Enter a name for the World.") }
-        guard !entries.isEmpty else { throw StudioError.message("Add a character, location or artifact first.") }
-        let pin = WorldPin(worldID: UUID(), name: title, version: "")
-        try saveWorld(
-            entries: entries, materials: materials,
-            pin: write(entries, over: nil, pin: pin, note: "Started from \(self.name)", in: library)
-        )
-    }
-
     /// Saves the chosen entries as the World's next version, and moves this film to it.
-    mutating func saveToWorld(_ ids: Set<UUID>, note: String, in library: WorldLibrary) throws {
+    mutating func saveToWorld(
+        _ ids: Set<UUID>, note: String, named name: String? = nil, in library: WorldLibrary
+    ) throws {
         try requireWritable()
-        guard let pin = world else { throw StudioError.message("Choose a World for this film first.") }
+        try library.start(world)
+        var pin = world
         let chosen = entries.filter { ids.contains($0.id) }
         guard !chosen.isEmpty else { throw StudioError.message("Choose what to save to “\(pin.name)”.") }
         guard let latest = library.world(pin.worldID)?.versions.last else { throw Self.missing(pin) }
@@ -142,23 +169,28 @@ extension ProductionProject {
             throw StudioError.message("“\(pin.name)” has a newer version. Update this film, then save your changes.")
         }
         let base = try library.open(pin.version, of: pin.worldID)
+        if let name {
+            pin.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !pin.name.isEmpty else { throw StudioError.message("Enter a name for the World.") }
+        }
         try saveWorld(
             entries: entries, materials: materials, pin: write(chosen, over: base, pin: pin, note: note, in: library)
         )
     }
 
-    /// Joins a World. Its entries arrive beside the film's own.
-    mutating func useWorld(_ id: UUID, version: String, in library: WorldLibrary) throws {
-        guard world == nil else { throw StudioError.message("This film already belongs to a World.") }
+    /// Moves the film to another World. That World's entries arrive beside everything the film already has.
+    @discardableResult
+    mutating func useWorld(_ id: UUID, version: String, in library: WorldLibrary) throws -> [String] {
+        guard world.worldID != id else { throw StudioError.message("This film already uses “\(world.name)”.") }
         let opened = try library.open(version, of: id)
-        try take(opened, version: version, pin: WorldPin(worldID: id, name: opened.manifest.name, version: ""))
+        return try take(opened, version: version, pin: WorldPin(worldID: id, name: opened.manifest.name, version: ""))
     }
 
     /// Brings in the World's newest version. An entry changed in this film stays as it is here, and its name is
     /// returned. Finished takes keep what they were made with.
     @discardableResult
     mutating func updateFromWorld(in library: WorldLibrary) throws -> [String] {
-        guard let pin = world else { throw StudioError.message("Choose a World for this film first.") }
+        let pin = world
         guard let latest = library.world(pin.worldID)?.versions.last else { throw Self.missing(pin) }
         return try take(library.open(latest.id, of: pin.worldID), version: latest.id, pin: pin)
     }
@@ -166,13 +198,20 @@ extension ProductionProject {
     /// Moves this film, and no other, to any version of its World. It keeps what was changed here, as an update does.
     @discardableResult
     mutating func useWorldVersion(_ version: String, in library: WorldLibrary) throws -> [String] {
-        guard let pin = world else { throw StudioError.message("Choose a World for this film first.") }
+        let pin = world
         return try take(library.open(version, of: pin.worldID), version: version, pin: pin)
     }
 
-    /// Keeps everything the World brought as this film's own. The World and other films don't change.
-    mutating func leaveWorld() throws {
-        try saveWorld(entries: entries, materials: materials, pin: nil)
+    /// Files this film's own copy of a World whose versions aren't on this Mac, so it can be saved to and shared here.
+    mutating func restoreWorld(in library: WorldLibrary) throws {
+        try requireWritable()
+        guard library.world(world.worldID) == nil else { return }
+        let held = entries.filter { world.entries[$0.id.uuidString] != nil }
+        guard !held.isEmpty else { return try library.start(world) }
+        try saveWorld(
+            entries: entries, materials: materials,
+            pin: write(held, over: nil, pin: world, note: "Restored from \(name)", in: library)
+        )
     }
 
     private static func missing(_ pin: WorldPin) -> StudioError {
@@ -181,7 +220,7 @@ extension ProductionProject {
 
     /// Replaces one entry's changes in this film with the World's own copy of it.
     mutating func undoChanges(to entry: UUID, in library: WorldLibrary) throws {
-        guard let pin = world else { throw StudioError.message("Choose a World for this film first.") }
+        let pin = world
         try take(library.open(pin.version, of: pin.worldID), version: pin.version, pin: pin, replacing: entry)
     }
 
@@ -294,8 +333,7 @@ extension ProductionProject {
             try AtomicFile.write(WorldVersion.data(entry), to: WorldVersion.entryURL(entry.id, in: staged))
             pin.entries[entry.id.uuidString] = try store.fingerprint(entry)
         }
-        let content = pin.entries.sorted { $0.key < $1.key }.map { $0.key + $0.value }.joined(separator: "\n")
-        pin.version = String(WorldVersion.digest(Data((pin.name + "\n" + content).utf8)).prefix(40))
+        pin.version = WorldVersion.contentID(name: pin.name, entries: pin.entries)
         try library.add(staged, as: pin.version, note: note)
         return pin
     }

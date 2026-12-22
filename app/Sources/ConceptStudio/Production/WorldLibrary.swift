@@ -100,14 +100,7 @@ struct WorldLibrary: Sendable {
         var versions: [Version] = []
     }
 
-    static let defaultURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("ConceptStudio/Worlds", isDirectory: true)
-
     let root: URL
-
-    init(root: URL = WorldLibrary.defaultURL) {
-        self.root = root
-    }
 
     func worlds() -> [World] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
