@@ -216,6 +216,71 @@ struct WorldHubSyncUploadTests {
         #expect(lines[1].value["path"] as? String == publishedSource)
     }
 
+    @Test("uploadFolder reports only Hub-accepted files when preupload ignores paths, and skips all-ignored commits")
+    func preuploadIgnoredFilesExcludedFromResult() async throws {
+        let root = try Fixtures.tempDirectory()
+        try WorldHubFixture.writeFile(Data("{\"name\":\"Lanternfall\"}\n".utf8), relativePath: "world.json", in: root)
+        try WorldHubFixture.writeFile(Data("ignored".utf8), relativePath: "entries/blocked.json", in: root)
+
+        let partialTransport = StubTransport { request in
+            switch Hub.route(request) {
+            case "POST /api/repos/create": HTTPResponse(status: 409)
+            case "GET /api/datasets/ns/name": try StubTransport.json(["private": true])
+            case "GET /api/datasets/ns/name/revision/main":
+                try StubTransport.json(["sha": WorldHubFixture.commitA])
+            case "GET /api/datasets/ns/name/tree/\(WorldHubFixture.commitA)": WorldHubFixture.treeResponse([])
+            case Hub.preuploadRoute:
+                try StubTransport.json(["files": [
+                    ["path": "entries/blocked.json", "uploadMode": "regular", "shouldIgnore": true],
+                    ["path": "world.json", "uploadMode": "regular", "shouldIgnore": false],
+                ]])
+            case Hub.commitRoute:
+                try StubTransport.json(["commitOid": WorldHubFixture.commitB, "commitUrl": Hub.commitURL])
+            default: HTTPResponse(status: 404)
+            }
+        }
+        let partial = try await WorldHubSync.uploadFolder(
+            root,
+            to: RepoID(Hub.repo),
+            client: Hub.client(partialTransport),
+            options: WorldHubUploadOptions(expectedParentCommit: WorldHubFixture.commitA)
+        )
+        #expect(partial.changed)
+        #expect(partial.uploadedFiles == ["world.json"])
+        #expect(partial.skippedExcludedFiles == ["entries/blocked.json"])
+
+        let allIgnoredTransport = StubTransport { request in
+            switch Hub.route(request) {
+            case "POST /api/repos/create": return HTTPResponse(status: 409)
+            case "GET /api/datasets/ns/name": return try StubTransport.json(["private": true])
+            case "GET /api/datasets/ns/name/revision/main":
+                return try StubTransport.json(["sha": WorldHubFixture.commitA])
+            case "GET /api/datasets/ns/name/tree/\(WorldHubFixture.commitA)":
+                return WorldHubFixture.treeResponse([])
+            case Hub.preuploadRoute:
+                return try StubTransport.json(["files": [
+                    ["path": "entries/blocked.json", "uploadMode": "regular", "shouldIgnore": true],
+                    ["path": "world.json", "uploadMode": "regular", "shouldIgnore": true],
+                ]])
+            default:
+                Issue.record("No commit should be sent when Hub ignores every file: \(Hub.route(request))")
+                return HTTPResponse(status: 500)
+            }
+        }
+        let ignoredAll = try await WorldHubSync.uploadFolder(
+            root,
+            to: RepoID(Hub.repo),
+            client: Hub.client(allIgnoredTransport),
+            options: WorldHubUploadOptions(expectedParentCommit: WorldHubFixture.commitA)
+        )
+        #expect(!ignoredAll.changed)
+        #expect(ignoredAll.uploadedFiles.isEmpty)
+        #expect(ignoredAll.skippedExcludedFiles == ["entries/blocked.json", "world.json"])
+    }
+}
+
+@Suite("World folder Hub sync policies and guards")
+struct WorldHubSyncPolicyTests {
     @Test("includeRefPackSources opts in to uploading training sources beside a RefPack")
     func optInRefPackSources() async throws {
         let (root, _) = try WorldHubFixture.makeSampleWorldFolder()

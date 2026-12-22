@@ -177,7 +177,7 @@ public enum WorldHubSync {
             )
         }
 
-        let result = try await client.executeCommit(
+        let execution = try await client.executeCommitDetailed(
             HubClient.CommitParameters(
                 repo: repo,
                 operations: diff.operations,
@@ -188,16 +188,31 @@ public enum WorldHubSync {
                 createPR: options.createPR,
                 skipPreflight: true
             ),
+            skipIfEmptyAfterIgnore: true,
             onProgress: onProgress
         )
+        let excluded = Array(Set(scan.excluded + execution.ignoredPaths))
+            .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        guard let result = execution.result else {
+            return WorldHubUploadResult(
+                commitOID: baseCommit,
+                commitURL: nil,
+                pullRequestURL: nil,
+                uploadedFiles: [],
+                deletedFiles: [],
+                skippedUnchangedFiles: diff.unchanged,
+                skippedExcludedFiles: excluded,
+                changed: false
+            )
+        }
         return WorldHubUploadResult(
             commitOID: result.commitOID,
             commitURL: result.commitURL,
             pullRequestURL: result.pullRequestURL,
-            uploadedFiles: diff.added,
+            uploadedFiles: execution.uploadedPaths,
             deletedFiles: diff.deleted,
             skippedUnchangedFiles: diff.unchanged,
-            skippedExcludedFiles: scan.excluded,
+            skippedExcludedFiles: excluded,
             changed: true
         )
     }
@@ -277,6 +292,7 @@ public enum WorldHubSync {
         )
         scan.included.sort { $0.relativePath.utf8.lexicographicallyPrecedes($1.relativePath.utf8) }
         scan.excluded.sort { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        try validateNoCaseCollisions(paths: scan.included.map(\.relativePath), context: "World folder")
         return scan
     }
 

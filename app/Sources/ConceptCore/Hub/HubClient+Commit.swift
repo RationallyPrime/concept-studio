@@ -19,6 +19,12 @@ extension HubClient {
         let skipPreflight: Bool
     }
 
+    struct CommitExecution {
+        let result: CommitResult?
+        let uploadedPaths: [String]
+        let ignoredPaths: [String]
+    }
+
     /// An LFS batch action `{href, header?}`.
     struct LFSAction {
         let href: URL
@@ -49,6 +55,20 @@ extension HubClient {
         _ params: CommitParameters,
         onProgress: @escaping HubProgressHandler
     ) async throws -> CommitResult {
+        let execution = try await executeCommitDetailed(
+            params, skipIfEmptyAfterIgnore: false, onProgress: onProgress
+        )
+        guard let result = execution.result else {
+            throw HubError.malformed("commit produced no result")
+        }
+        return result
+    }
+
+    func executeCommitDetailed(
+        _ params: CommitParameters,
+        skipIfEmptyAfterIgnore: Bool,
+        onProgress: @escaping HubProgressHandler
+    ) async throws -> CommitExecution {
         guard !params.operations.isEmpty else {
             throw HubError.malformed("a commit needs at least one operation")
         }
@@ -57,12 +77,24 @@ extension HubClient {
         let modes = try await preupload(
             repo: params.repo, revision: params.revision, adds: adds, createPR: params.createPR
         )
-        let (lines, lfsObjects) = try buildCommitPayload(
+        let payload = try buildCommitPayload(
             params: params, adds: adds, modes: modes, onProgress: onProgress
         )
-        try await uploadLFS(repo: params.repo, objects: lfsObjects, onProgress: onProgress)
-        onProgress(HubProgress(phase: .committing, total: params.operations.count))
-        return try await sendCommit(params, lines: lines)
+        if skipIfEmptyAfterIgnore, payload.lines.count <= 1 {
+            return CommitExecution(
+                result: nil,
+                uploadedPaths: payload.uploadedPaths,
+                ignoredPaths: payload.ignoredPaths
+            )
+        }
+        try await uploadLFS(repo: params.repo, objects: payload.lfsObjects, onProgress: onProgress)
+        onProgress(HubProgress(phase: .committing, total: payload.lines.count - 1))
+        let result = try await sendCommit(params, lines: payload.lines)
+        return CommitExecution(
+            result: result,
+            uploadedPaths: payload.uploadedPaths,
+            ignoredPaths: payload.ignoredPaths
+        )
     }
 
     private func validateCommitTarget(_ params: CommitParameters) async throws {
@@ -88,12 +120,19 @@ extension HubClient {
         }
     }
 
+    private struct BuiltCommitPayload {
+        let lines: [JSONValue]
+        let lfsObjects: [(oid: String, source: CommitSource)]
+        let uploadedPaths: [String]
+        let ignoredPaths: [String]
+    }
+
     private func buildCommitPayload(
         params: CommitParameters,
         adds: [CommitSource],
         modes: [String: UploadMode],
         onProgress: HubProgressHandler
-    ) throws -> (lines: [JSONValue], lfsObjects: [(oid: String, source: CommitSource)]) {
+    ) throws -> BuiltCommitPayload {
         var headerValue: JSONObject = [
             "summary": .string(params.message),
             "description": .string(params.description),
@@ -107,6 +146,8 @@ extension HubClient {
         // In operation order, so upload progress walks the files the way the caller listed them.
         var lfsObjects: [(oid: String, source: CommitSource)] = []
         var lfsOIDs: Set<String> = []
+        var uploadedPaths: [String] = []
+        var ignoredPaths: [String] = []
         var hashed = 0
         var next = adds.startIndex // `adds` holds the add operations in order
         for operation in params.operations {
@@ -114,7 +155,11 @@ extension HubClient {
             case .add, .addFile:
                 let add = adds[next]
                 next += 1
-                guard let mode = modes[add.path] else { continue }
+                guard let mode = modes[add.path] else {
+                    ignoredPaths.append(add.path)
+                    continue
+                }
+                uploadedPaths.append(add.path)
                 switch mode {
                 case .regular:
                     try lines.append(.object(["key": .string("file"), "value": .object([
@@ -139,7 +184,12 @@ extension HubClient {
                 lines.append(.object(["key": .string("deletedFile"), "value": .object(["path": .string(path)])]))
             }
         }
-        return (lines, lfsObjects)
+        return BuiltCommitPayload(
+            lines: lines,
+            lfsObjects: lfsObjects,
+            uploadedPaths: uploadedPaths,
+            ignoredPaths: ignoredPaths
+        )
     }
 
     private func sendCommit(_ params: CommitParameters, lines: [JSONValue]) async throws -> CommitResult {

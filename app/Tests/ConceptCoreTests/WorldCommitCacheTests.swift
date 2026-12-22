@@ -170,6 +170,14 @@ struct WorldCommitCacheTests {
                 WorldHubFixture.treeItem("World.json", data: Data("a".utf8), lfs: false),
                 WorldHubFixture.treeItem("world.json", data: Data("b".utf8), lfs: false),
             ],
+            [
+                WorldHubFixture.treeItem("Art/a.png", data: Data("a".utf8), lfs: false),
+                WorldHubFixture.treeItem("art/b.png", data: Data("b".utf8), lfs: false),
+            ],
+            [
+                WorldHubFixture.treeItem("Art", data: Data("a".utf8), lfs: false),
+                WorldHubFixture.treeItem("art/b.png", data: Data("b".utf8), lfs: false),
+            ],
         ]
         for badTree in unsafeTrees {
             let badTransport = StubTransport { request in

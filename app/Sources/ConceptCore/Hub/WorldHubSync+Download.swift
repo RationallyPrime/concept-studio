@@ -131,8 +131,32 @@ extension WorldHubSync {
         return (parent.appendingPathComponent(destination.lastPathComponent, isDirectory: true), true)
     }
 
+    static func validateNoCaseCollisions(paths: [String], context: String) throws {
+        var seenFiles: Set<String> = []
+        var directorySpellings: [String: String] = [:]
+        for path in paths {
+            guard seenFiles.insert(path.lowercased()).inserted else {
+                throw HubError.malformed("\(context) contains duplicate or case-colliding path '\(path)'.")
+            }
+            let segments = path.split(separator: "/").map(String.init)
+            var prefix = ""
+            for segment in segments.dropLast() {
+                prefix = prefix.isEmpty ? segment : "\(prefix)/\(segment)"
+                let lowerPrefix = prefix.lowercased()
+                if let existing = directorySpellings[lowerPrefix], existing != prefix {
+                    throw HubError.malformed(
+                        "\(context) has case-colliding directories '\(existing)' and '\(prefix)'."
+                    )
+                }
+                directorySpellings[lowerPrefix] = prefix
+            }
+        }
+        for path in paths where directorySpellings[path.lowercased()] != nil {
+            throw HubError.malformed("\(context) has a file/directory path collision at '\(path)'.")
+        }
+    }
+
     private static func validateRemoteTree(_ files: [HubFile]) throws -> [HubFile] {
-        var seen: Set<String> = []
         for file in files {
             guard HubArtifactLocation.validPath(file.path) else {
                 throw HubError.malformed("Remote commit contains an unsafe file path '\(file.path)'.")
@@ -140,9 +164,6 @@ extension WorldHubSync {
             let segments = file.path.split(separator: "/")
             guard !segments.contains(".git") else {
                 throw HubError.malformed("Remote commit contains a reserved '.git' path '\(file.path)'.")
-            }
-            guard seen.insert(file.path.lowercased()).inserted else {
-                throw HubError.malformed("Remote commit contains duplicate or case-colliding path '\(file.path)'.")
             }
             guard file.size >= 0 else {
                 throw HubError.malformed("Remote file '\(file.path)' has a negative size (\(file.size)).")
@@ -153,6 +174,7 @@ extension WorldHubSync {
                 throw HubError.malformed("Remote file '\(file.path)' has an invalid digest '\(file.oid)'.")
             }
         }
+        try validateNoCaseCollisions(paths: files.map(\.path), context: "Remote commit")
         return files.sorted { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }
     }
 
