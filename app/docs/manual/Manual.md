@@ -476,6 +476,8 @@ For a review copy, try **Loudness to −16 LUFS**. LUFS measures perceived loudn
 
 Choose **Export scene**. If Studio lists missing media, restore those movies or choose replacement takes. Open **Model & media provenance** and choose **Save receipt…** if you need a separate record of the sources and processing.
 
+If anybody speaks in the scene, you can tick **Subtitles as an .srt file**. The file is saved beside the movie under the same name, so most players find it. Each clip gets its own, and an edit list has one for the whole scene. Subtitles use the lines the chosen takes were made from, and follow your trims. They are timed to the marks in Blockout, so a voice that comes in early or late will not match exactly. Watch the scene once with them on.
+
 Click **Choose folder…** and wait for the export to finish. Open the result in Finder. Play the whole file, including the tail of the sound. Keep the production folder for revisions. It holds your shot settings and earlier takes.
 
 [Contents](#contents)
@@ -943,7 +945,7 @@ mkdir -p "$P/Exports"
   --out "$P/Exports" --codec h264
 ```
 
-Inspection lists the saved shots, takes and placements. Frame counting begins at zero and the out frame is excluded. The export uses the saved cut without starting a render job.
+Inspection lists the saved shots, takes and placements. Frame counting begins at zero and the out frame is excluded. The export uses the saved cut without starting a render job. Add `--subtitles` to save the spoken lines as an .srt file beside the movie.
 
 ### Check render costs
 

@@ -17,6 +17,8 @@ struct SceneExportSheet: View {
     @State private var allowGaps = false
     @State private var writing: Task<Void, Never>?
     @State private var provenance: SceneDeliveryProvenance?
+    @State private var spoken = SceneSpokenLines()
+    @AppStorage("ConceptStudio.exportSubtitles") private var includesSubtitles = false
 
     private var provenanceTaskKey: String {
         guard let project, let scene, let edit else { return "" }
@@ -50,6 +52,7 @@ struct SceneExportSheet: View {
             if let provenance {
                 SceneDeliveryProvenanceSection(report: provenance)
             }
+            subtitles
             Picker("Loudness target", selection: $target) {
                 ForEach(LoudnessTarget.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.disabled(writing != nil)
@@ -80,6 +83,7 @@ struct SceneExportSheet: View {
                 provenance = nil
                 return
             }
+            spoken = (try? project.spokenLines(in: scene, edit: edit)) ?? SceneSpokenLines()
             provenance = project.deliveryProvenance(
                 scene: scene, edit: edit, cut: cut, exportMode: mode, exportCodec: codec
             )
@@ -87,6 +91,25 @@ struct SceneExportSheet: View {
         .task(id: canMeasure ? target : nil) { await measure() }
         .onDisappear { writing?.cancel() }
         .interactiveDismissDisabled(writing != nil)
+    }
+
+    @ViewBuilder private var subtitles: some View {
+        let count = SceneSubtitles(cut, lines: spoken.lines).cues.count
+        if count > 0 {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(isOn: $includesSubtitles) {
+                    Text("Subtitles as an .srt file") + Text(count == 1 ? " · 1 line" : " · \(count) lines")
+                        .foregroundStyle(InstantPrint.inkSecondary)
+                }.disabled(writing != nil)
+                Group {
+                    Text("Timed to the marks in Blockout, not to the voices. Watch the scene once with them on.")
+                    if !spoken.borrowed.isEmpty {
+                        Text("Older takes kept no lines. Using Blockout’s lines as they are now for "
+                            + spoken.borrowed.formatted() + ".")
+                    }
+                }.font(.caption).foregroundStyle(InstantPrint.inkSecondary)
+            }.fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var summary: String {
@@ -158,7 +181,8 @@ struct SceneExportSheet: View {
             }
             do {
                 let output = try await SceneExport.write(
-                    cut, mode: mode, codec: codec, gainDB: measure.gainDB, allowGaps: allowGaps, to: folder
+                    cut, mode: mode, codec: codec, gainDB: measure.gainDB, allowGaps: allowGaps,
+                    lines: includesSubtitles ? spoken.lines : [:], to: folder
                 )
                 if let project, let scene, let provenance {
                     _ = try? project.saveLocalDeliveryProvenanceReceipt(

@@ -114,6 +114,8 @@ The app already has [region, span and dialogue repairs](app/Sources/ConceptStudi
 
 **Undo in Edit.** Trims, removals, repeats, moves, added shots, take choices, repairs used from a note, finishing and loudness [can be undone and redone](app/Sources/ConceptStudio/Production/SceneEditHistory.swift) with ⌘Z or the button above the cut. A step applies only if the saved edit is the one it left behind, so it never overwrites a change it did not record. The history lasts while the production is open. Still to do: a pass by hand on the kitchen edit.
 
+**What did she say?** Export can save the spoken lines [as subtitles](app/Sources/ShotsMedia/SceneSubtitles.swift), an .srt file beside the movie, beside each clip, or in the edit list’s folder. `production export --subtitles` does the same from Terminal. The words are [the ones the chosen take was made from](app/Sources/ConceptStudio/Production/SceneSpokenLines.swift), with a repaired line in place of the one it replaced. They follow trims, repeats and splits, and a line that is mostly cut away is left out. [Tests](app/Tests/ShotsMediaTests/SceneSubtitlesTests.swift) cover each of those, finished takes, two people at once, long speeches and names already in use. Times come from the marks in Blockout, not from listening, and a line without a recording gets an estimated length. Still to do: watch a scene of real takes with them on, and open the file in Final Cut or Resolve.
+
 ### 04 · There Is Only One Ball
 *One uninterrupted minute · Continuity test*
 
