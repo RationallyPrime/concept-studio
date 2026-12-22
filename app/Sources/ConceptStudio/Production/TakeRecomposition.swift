@@ -162,6 +162,7 @@ extension ProductionProject {
         )
         child.origin = "recompose"
         child.parentTakeID = takeID
+        child.appearances = parent.appearances
         child.recomposition = recomposition
         child.cues = parent.cues
         child.cost.gpuCost = 0

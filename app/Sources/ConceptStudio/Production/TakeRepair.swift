@@ -166,6 +166,7 @@ extension ProductionProject {
         )
         child.origin = "repair"
         child.parentTakeID = parentID
+        child.appearances = parent.appearances
         child.repair = repair
         return child
     }

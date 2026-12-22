@@ -86,6 +86,7 @@ extension ProductionProject {
         )
         take.setup = scene.pinnedBlocking(for: shot.id)
             .map { .init(shot: shot, blocking: $0, plan: plan, cast: cast) }
+        take.appearances = appearances(for: plan.routes)
         take.cues = try shot.cues(in: scene, sending: take.sentGuide, drawnFrom: renderScene, catalog: catalog)
         take.execution.modelRevisions = revisions
         if let name = plan.runName, !name.isEmpty {
@@ -240,6 +241,7 @@ extension ProductionProject {
         take.execution.modelRevisions = original.execution.modelRevisions
         take.origin = "replay"
         take.setup = original.setup
+        take.appearances = original.appearances
         take.cues = original.cues
         take.parentTakeID = original.takeID
         return take

@@ -23,6 +23,7 @@ struct ShotTakesStep: View {
     @State private var styling: TakeRecord?
     @State private var newLook = ""
     @State private var showOriginal = false
+    @State private var verdicts: [UUID: TakeVerdict] = [:]
 
     private var index: Int? {
         takes.firstIndex { $0.id == selected } ?? takes.firstIndex { $0.id == liveTakeID } ?? takes.indices.last
@@ -93,6 +94,11 @@ struct ShotTakesStep: View {
                     detail("Seed", String(take.request.seed))
                 }
                 .font(.callout)
+                if take.completedMovie != nil {
+                    TakeVerdictPanel(
+                        project: project, sceneID: scene.id, take: take, readOnly: readOnly, saved: loadVerdicts
+                    ).id(take.id)
+                }
                 if take.runName == "" {
                     Text("A run name could not be generated for this take.").font(.callout).foregroundStyle(.secondary)
                 }
@@ -114,11 +120,18 @@ struct ShotTakesStep: View {
                 }
             }
         }
+        .task(id: takes.map(\.id)) { loadVerdicts() }
         .onChange(of: index.map { takes[$0].id }) { showOriginal = false }
         .onChange(of: liveTakeID) { old, _ in
             // Keep this attempt in view when its live feed closes and its movie lands.
             if selected == nil, let old { selected = old }
         }
+    }
+
+    private func loadVerdicts() {
+        verdicts = Dictionary(uniqueKeysWithValues: takes.compactMap { take in
+            (try? project.verdict(sceneID: scene.id, take: take)).map { (take.id, $0) }
+        })
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
@@ -176,6 +189,11 @@ struct ShotTakesStep: View {
                     } else if take.id.uuidString == chosen {
                         Label("Chosen", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(InstantPrint.developerButton).font(.caption)
+                    } else if let verdict = verdicts[take.id] {
+                        Label(
+                            verdict.decision == .approved ? "Approved" : "Rejected",
+                            systemImage: verdict.decision == .approved ? "hand.thumbsup" : "hand.thumbsdown"
+                        ).font(.caption).foregroundStyle(.secondary).help(verdict.reason)
                     }
                 }
             }
