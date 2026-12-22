@@ -122,10 +122,13 @@ struct ProductionHome: View {
                 Spacer()
                 link("New scene…") { session.showingNewScene = true }
             }
-            ForEach(project.scenes) { scene in
+            ForEach(Array(project.scenes.enumerated()), id: \.element.id) { index, scene in
                 let row = summary.scenes[scene.id]
                 Divider()
                 HStack(spacing: 14) {
+                    Text("\(index + 1)").font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(StudioStyle.supportingText).frame(width: 22, alignment: .trailing)
+                        .accessibilityLabel("Scene \(index + 1)")
                     VStack(alignment: .leading, spacing: 2) {
                         Text(scene.name).font(.system(size: 14, weight: .semibold)).lineLimit(2)
                         if let row {
@@ -149,6 +152,7 @@ struct ProductionHome: View {
                     }
                     let storyboard = row?.facts.storyboard ?? true
                     link(storyboard ? "Plan shots" : "Open") { session.openScene(scene.id, edit: !storyboard) }
+                    if project.scenes.count > 1 { SceneOrderMenu(session: session, project: project, index: index) }
                 }.padding(.vertical, 3)
             }
             // Broken scenes are listed with their reason and no way in: they stay as they are on disk.
