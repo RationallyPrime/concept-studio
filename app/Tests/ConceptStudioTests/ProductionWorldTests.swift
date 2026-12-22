@@ -193,4 +193,18 @@ struct ProductionWorldTests {
         #expect(library.world(pin.worldID)?.versions.count == 1)
         #expect(throws: StudioError.self) { try library.open("abc123", of: pin.worldID) }
     }
+
+    @Test func aFilmMovedToAnotherMacKeepsItsCastAndCanLeaveTheWorld() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var film = try city(in: root, WorldLibrary(root: root.appendingPathComponent("Worlds")))
+        let elsewhere = WorldLibrary(root: root.appendingPathComponent("Another Mac"))
+        let nora = try entry("Nora", in: film)
+        #expect(throws: StudioError.self) { try film.updateFromWorld(in: elsewhere) }
+        #expect(throws: StudioError.self) { try film.saveToWorld([nora.id], note: "", in: elsewhere) }
+        try film.leaveWorld()
+        #expect(film.world == nil && film.entries.count == 2 && film.refPackBuilds(slug: "nora").count == 1)
+        try film.makeWorld(named: "City again", in: elsewhere)
+        #expect(elsewhere.worlds().map(\.name) == ["City again"])
+    }
 }

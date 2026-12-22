@@ -137,7 +137,8 @@ extension ProductionProject {
         guard let pin = world else { throw StudioError.message("Choose a World for this film first.") }
         let chosen = entries.filter { ids.contains($0.id) }
         guard !chosen.isEmpty else { throw StudioError.message("Choose what to save to “\(pin.name)”.") }
-        guard library.world(pin.worldID)?.versions.last?.id == pin.version else {
+        guard let latest = library.world(pin.worldID)?.versions.last else { throw Self.missing(pin) }
+        guard latest.id == pin.version else {
             throw StudioError.message("“\(pin.name)” has a newer version. Update this film, then save your changes.")
         }
         let base = try library.open(pin.version, of: pin.worldID)
@@ -157,9 +158,8 @@ extension ProductionProject {
     /// returned. Finished takes keep what they were made with.
     @discardableResult
     mutating func updateFromWorld(in library: WorldLibrary) throws -> [String] {
-        guard let pin = world, let latest = library.world(pin.worldID)?.versions.last else {
-            throw StudioError.message("This film’s World isn’t on this Mac.")
-        }
+        guard let pin = world else { throw StudioError.message("Choose a World for this film first.") }
+        guard let latest = library.world(pin.worldID)?.versions.last else { throw Self.missing(pin) }
         return try take(library.open(latest.id, of: pin.worldID), version: latest.id, pin: pin)
     }
 
@@ -168,6 +168,15 @@ extension ProductionProject {
     mutating func useWorldVersion(_ version: String, in library: WorldLibrary) throws -> [String] {
         guard let pin = world else { throw StudioError.message("Choose a World for this film first.") }
         return try take(library.open(version, of: pin.worldID), version: version, pin: pin)
+    }
+
+    /// Keeps everything the World brought as this film's own. The World and other films don't change.
+    mutating func leaveWorld() throws {
+        try saveWorld(entries: entries, materials: materials, pin: nil)
+    }
+
+    private static func missing(_ pin: WorldPin) -> StudioError {
+        .message("“\(pin.name)” isn’t on this Mac. This film still has its own copy of everything it uses.")
     }
 
     /// Replaces one entry's changes in this film with the World's own copy of it.

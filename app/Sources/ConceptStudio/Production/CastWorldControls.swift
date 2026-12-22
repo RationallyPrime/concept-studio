@@ -8,6 +8,7 @@ struct CastWorldControls: View {
     let revision: Int
     @State private var membership: [UUID: WorldMembership] = [:]
     @State private var worlds: [WorldLibrary.World] = []
+    @State private var loaded = false
     @State private var action: Action?
 
     enum Action: Identifiable {
@@ -40,9 +41,11 @@ struct CastWorldControls: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }.accessibilityElement(children: .combine)
                 if hasUpdate(pin) { CastLink("Update from \(pin.name)…") { action = .update } }
-                if unsaved > 0 { CastLink("Save to \(pin.name)…") { action = .save(membership) } }
+                if unsaved > 0, isHere(pin) { CastLink("Save to \(pin.name)…") { action = .save(membership) } }
                 if let world = worlds.first(where: { $0.id == pin.worldID }) {
                     CastLink("Earlier versions…") { action = .versions(world) }
+                } else if loaded {
+                    CastLink("Leave \(pin.name)") { leave() }
                 }
             } else {
                 if !project.entries.isEmpty { CastLink("Make a World from this film…") { action = .make } }
@@ -71,11 +74,16 @@ struct CastWorldControls: View {
         membership.values.count { $0 != .shared }
     }
 
+    private func isHere(_ pin: WorldPin) -> Bool {
+        worlds.contains { $0.id == pin.worldID }
+    }
+
     private func hasUpdate(_ pin: WorldPin) -> Bool {
         worlds.first { $0.id == pin.worldID }?.versions.last.map { $0.id != pin.version } ?? false
     }
 
     private func status(_ pin: WorldPin) -> String {
+        if loaded, !isHere(pin) { return "Not on this Mac. The film has its own copy of everything it uses." }
         if hasUpdate(pin) { return "A newer version is ready." }
         let own = membership.values.count { $0 == .own }, changed = membership.values.count { $0 == .changed }
         let parts = [
@@ -84,11 +92,21 @@ struct CastWorldControls: View {
         return parts.isEmpty ? "Up to date" : parts.joined(separator: " · ")
     }
 
+    /// Without the World's versions there is nothing to save to or go back to, so the film can stop using it.
+    private func leave() {
+        guard var current = session.production, current.id == project.id else { return }
+        do {
+            try current.leaveWorld()
+            session.production = current
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
     private func load() async {
         let project = project, library = session.worldLibrary
         (worlds, membership) = await Task.detached(priority: .userInitiated) {
             (library.worlds(), (try? project.worldMembership()) ?? [:])
         }.value
+        loaded = true
     }
 }
 
