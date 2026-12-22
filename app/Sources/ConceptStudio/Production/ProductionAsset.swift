@@ -121,13 +121,26 @@ extension ProductionProject {
     mutating func storeAsset(_ asset: ProductionAsset) throws {
         var entries = entries
         var materials = materials
+        let refiled = WorldEntry(asset)
         if let index = materials.firstIndex(where: { $0.id == asset.id }) {
-            materials[index] = asset
+            if let refiled {
+                materials.remove(at: index)
+                entries.append(refiled)
+            } else { materials[index] = asset }
         } else if let index = entries.firstIndex(where: { $0.appearances.contains { $0.id == asset.id } }) {
-            try entries[index].update(asset)
+            if refiled?.kind == entries[index].kind {
+                try entries[index].update(asset)
+            } else if entries[index].appearances.count > 1 {
+                throw StudioError.message("“\(asset.name)” has other appearances, so its role can’t change.")
+            } else if let refiled {
+                entries[index] = refiled
+            } else {
+                entries.remove(at: index)
+                materials.append(asset)
+            }
         } else {
             try requireFreeSlug(asset.slug)
-            if let entry = WorldEntry(asset) { entries.append(entry) } else { materials.append(asset) }
+            if let refiled { entries.append(refiled) } else { materials.append(asset) }
         }
         try saveWorld(entries: entries, materials: materials)
     }
@@ -385,7 +398,10 @@ extension ProductionProject {
                     clip.source(in: original), clip.excerpt, sha256: clip.sha256, assetID: copy.id, written: &written
                 )
             }
-            if let voiceCasting = source.voiceCasting {
+            // A character's first appearance holds the voice for all of them.
+            let owner = source.role == .character
+                ? (try? ProductionProject.open(at: original))?.voiceOwner(of: source) : nil
+            if let voiceCasting = source.voiceCasting ?? owner?.voiceCasting {
                 copy.voiceCasting = try copyVoiceCasting(
                     voiceCasting, from: original, toAssetID: copy.id, written: &written
                 )

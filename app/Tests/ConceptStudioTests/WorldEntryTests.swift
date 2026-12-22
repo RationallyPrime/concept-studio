@@ -63,14 +63,39 @@ struct WorldEntryTests {
         #expect(try ProductionProject.open(at: project.directory).entries == project.entries)
     }
 
-    @Test func anAppearanceCannotChangeKind() throws {
+    @Test func bringingInALaterAppearanceKeepsTheCharactersVoice() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root.appendingPathComponent("First"))
+        let nora = project.newAsset(name: "Nora", role: .character)
+        try project.storeAsset(nora)
+        try project.setChosenVoice(VoiceChoice(provider: .gemini, voiceID: "Zephyr", chosenAt: Date()), for: nora.id)
+        let wet = try project.addAppearance(named: "Soaked coat", copying: nora.id)
+
+        var other = try ProductionProject.create(at: root.appendingPathComponent("Second"))
+        let copied = try other.copyAsset(wet, from: project.directory, build: nil)
+        #expect(copied.title == "Nora · Soaked coat")
+        #expect(other.voiceOwner(of: copied).voiceCasting?.chosenVoice?.voiceID == "Zephyr")
+    }
+
+    @Test func changingARoleMovesAnEntryButNeverSplitsItsAppearances() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
-        var lantern = project.newAsset(name: "Lantern", role: .item)
-        try project.storeAsset(lantern)
-        lantern.role = .location
-        #expect(throws: StudioError.self) { try project.storeAsset(lantern) }
-        #expect(project.entries.first?.kind == .artifact)
+        var spires = project.newAsset(name: "The Hanging Spires", role: .style)
+        try project.storeAsset(spires)
+        #expect(project.entries.isEmpty)
+        spires.role = .location
+        try project.storeAsset(spires)
+        #expect(project.materials.isEmpty && project.entries.map(\.kind) == [.location])
+        #expect(project.assets.map(\.slug) == [spires.slug])
+        spires.role = .item
+        try project.storeAsset(spires)
+        #expect(try ProductionProject.open(at: root).entries.map(\.kind) == [.artifact])
+
+        try project.addAppearance(named: "Restored", copying: spires.id)
+        spires.role = .style
+        #expect(throws: StudioError.self) { try project.storeAsset(spires) }
+        #expect(project.entries.first?.appearances.count == 2 && project.materials.isEmpty)
     }
 }
