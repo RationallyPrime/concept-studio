@@ -57,6 +57,13 @@ import Testing
         #expect(take.appearances?.allSatisfy { $0.buildID == "build-1" } == true)
         #expect(project.changedAppearances(since: take) == [])
 
+        // A route that names no build sends the newest one, and the take says which that was.
+        var open = plan
+        for index in open.routes.indices {
+            open.routes[index].buildID = nil
+        }
+        #expect(project.appearances(for: open.routes).allSatisfy { $0.buildID == "build-1" })
+
         // The label is not something a render sees.
         coat.appearance = "Dry"
         try project.storeAsset(coat)

@@ -37,13 +37,12 @@ extension ProductionAsset {
             let description: String
             let adapterID: UUID?
             let importedAdapters: [UUID]
-            let wears: [String]?
             let pictures: [[String]]
             let clip: String?
         }
         let seen = Seen(
             name: name, role: role, description: description, adapterID: adapterID,
-            importedAdapters: hubAdapters.map(\.id), wears: wears,
+            importedAdapters: hubAdapters.map(\.id),
             pictures: pictures.map { picture in
                 [picture.original, picture.approvedCut].compactMap(\.self).map { ($0 as NSString).lastPathComponent }
             },
@@ -57,15 +56,28 @@ extension ProductionAsset {
 }
 
 extension ProductionProject {
+    /// A RefPack route without a chosen build sends the newest one, so that is the build recorded.
     func appearances(for routes: [ShotRoute]) -> [TakeAppearance] {
         routes.compactMap { route in
-            assets.first { $0.slug == route.slug }.map {
-                TakeAppearance(
-                    assetID: $0.id, slug: $0.slug, title: $0.title, version: $0.version,
-                    buildID: route.method == .refpack ? route.buildID : nil
-                )
+            assets.first { $0.slug == route.slug }.map { asset in
+                let build = route.method == .refpack ? try? refPackRecord(for: route, asset: asset) : nil
+                return appearance(asset, buildID: build?.buildDirectory.lastPathComponent)
             }
         }
+    }
+
+    /// A reference sheet is what LTX sees, whatever the shot's own list says. It carries no RefPack.
+    func appearances(in panels: [ShotReferenceSheet.ApprovedPanel]) -> [TakeAppearance] {
+        let used = Set(panels.compactMap { panel -> String? in
+            if case let .assetPicture(slug, _) = panel.source { slug } else { nil }
+        })
+        return assets.filter { used.contains($0.slug) }.map { appearance($0, buildID: nil) }
+    }
+
+    private func appearance(_ asset: ProductionAsset, buildID: String?) -> TakeAppearance {
+        TakeAppearance(
+            assetID: asset.id, slug: asset.slug, title: asset.title, version: asset.version, buildID: buildID
+        )
     }
 
     /// The appearances that have changed since the take was made. Nil when the take never recorded them.
