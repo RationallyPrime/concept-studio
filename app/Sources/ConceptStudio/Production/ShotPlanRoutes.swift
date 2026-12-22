@@ -8,9 +8,6 @@ extension ShotPlan {
         if let entity = scene.entities.first(where: { $0.referenceAssetSlug == slug }) {
             return "Linked to \(entity.name) across this scene. Clear its Reference asset in Blockout first."
         }
-        if outfit(wornBy: slug) != nil {
-            return "Set Wears to None or remove the outfit before removing this character."
-        }
         return nil
     }
 
@@ -105,12 +102,16 @@ private struct AssignmentRemoval {
             }
             updated.routes.insert(route, at: min(index, plan.routes.count))
         } else {
-            if let issue = plan.removalIssue(for: route.slug, in: scene) { throw StudioError.message(issue) }
+            if let issue = project.removalIssue(for: route, plan: plan, in: scene) { throw StudioError.message(issue) }
             guard let current = plan.routes.firstIndex(of: route) else {
                 throw StudioError.message("This assignment changed. Review Cast & References before removing it.")
             }
             updated.routes.remove(at: current)
         }
+        var next = shot
+        next.referenceAssetSlugs.removeAll { $0 == route.slug }
+        if undo, bound { next.referenceAssetSlugs.append(route.slug) }
+        project.dress(&updated, for: next, in: scene)
         let tags = ShotPromptCompiler.nativeTags(in: plan.shotText(for: shot))
         if route.method == .refpack, !tags.isEmpty {
             let before = try project.renderContext(scene: scene, shot: shot, plan: plan).references
@@ -132,6 +133,18 @@ private struct AssignmentRemoval {
 }
 
 extension ProductionProject {
+    func removalIssue(for route: ShotRoute, plan: ShotPlan, in scene: PrevisScene) -> String? {
+        if let issue = plan.removalIssue(for: route.slug, in: scene) { return issue }
+        if let person = wearer(of: route) {
+            return "\(person.title) wears this. Change what they wear in Cast & World, or use another appearance."
+        }
+        // An outfit put on in the shot itself, before appearances said what is worn.
+        if plan.outfit(wornBy: route.slug) != nil, assets.first(where: { $0.slug == route.slug })?.wears == nil {
+            return "Remove the outfit before removing this character."
+        }
+        return nil
+    }
+
     func refPackBuilds(slug: String) -> [ReferenceAssetRecord] {
         ReferenceAssetCatalog.builds(in: ReferenceAssetCatalog.folder(inProject: directory)).filter {
             $0.slug == slug && $0.hasRefPack && $0.receipt.modelFamily == "minimax-h3"
@@ -250,6 +263,16 @@ extension ProductionProject {
         issues += plan.routes.compactMap { routeIssue(for: $0, model: shot.model, adapterFolder: adapterFolder) }
         if Set(plan.routes.map(\.slug)).count != plan.routes.count {
             issues.append("Choose one route per participant.")
+        }
+        let cast = assets.filter { asset in plan.routes.contains { $0.slug == asset.slug } }
+        for outfit in cast where outfit.role == .outfit {
+            let wearers = cast.filter { $0.wears?.contains(outfit.slug) == true }
+            if wearers.count > 1 {
+                issues.append(
+                    wearers.map(\.name).formatted(.list(type: .and)) + " both wear \(outfit.title) in this shot. "
+                        + "Give one of them another outfit in Cast & World."
+                )
+            }
         }
         if shot.model == .ltx25 { return issues }
         if let prompt = try? plan.renderPrompt(for: shot, sceneRevision: scene.revision),

@@ -42,7 +42,7 @@ struct StillSheet: View {
 
     private var people: [ProductionAsset] {
         project.assets.filter { asset in
-            asset.role == .character && draft.routes.contains { $0.slug == asset.slug }
+            asset.role == .character && asset.wears == nil && draft.routes.contains { $0.slug == asset.slug }
         }
     }
 
@@ -147,6 +147,7 @@ struct StillSheet: View {
                     assign(nil, to: asset.slug)
                     draft.routes.removeAll { $0.slug == asset.slug }
                 }
+                dress()
                 error = nil
             })) {
                 Text(asset.title)
@@ -164,7 +165,9 @@ struct StillSheet: View {
                         }
                     }
                 }
-                if asset.role == .outfit {
+                if let person = project.wearer(of: route) {
+                    Text("Worn by \(person.title)").foregroundStyle(.secondary)
+                } else if asset.role == .outfit {
                     Picker("Worn by", selection: Binding(get: { route.wornBy ?? "" }, set: { assign(asset, to: $0) })) {
                         if route.wornBy == nil { Text("Select a character").tag("") }
                         ForEach(people) { Text($0.title).tag($0.slug) }
@@ -172,6 +175,17 @@ struct StillSheet: View {
                 }
             }
         }
+    }
+
+    /// People wear what their appearance says. Outfits chosen here stay chosen.
+    private func dress() {
+        var plan = ShotPlan(routes: draft.routes)
+        let chosen = Set(draft.routes.filter { project.wearer(of: $0) == nil }.map(\.slug))
+        plan.dress(from: project.assets, keeping: chosen) { slug in
+            let build = project.refPackBuilds(slug: slug).first { $0.artifact(for: .refpackVisual) != nil }
+            return ShotRoute(slug: slug, buildID: build?.buildDirectory.lastPathComponent)
+        }
+        draft.routes = plan.routes
     }
 
     private func assign(_ asset: ProductionAsset?, to wearer: String) {

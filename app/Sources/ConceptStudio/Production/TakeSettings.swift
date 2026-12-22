@@ -69,7 +69,9 @@ extension ProductionProject {
             draft.missing.append("Frame: check its shape and size. This take’s own could not be brought back exactly.")
         }
         let placed = Set(scene.entities.compactMap(\.referenceAssetSlug) + draft.shot.referenceAssetSlugs)
-        draft.shot.referenceAssetSlugs += draft.plan.routes.map(\.slug).filter { !placed.contains($0) }
+        // An outfit that follows an appearance is not the shot's own reference.
+        draft.shot.referenceAssetSlugs += draft.plan.routes
+            .filter { !placed.contains($0.slug) && wearer(of: $0) == nil }.map(\.slug)
         draft.rename(id: id, name: name)
         draft.fit(scene)
         for route in draft.plan.routes {

@@ -183,6 +183,36 @@ struct ShotPlan: Codable, Equatable {
         }
     }
 
+    /// Puts on what each character's appearance says they wear, and takes off what it doesn't. An outfit the shot
+    /// itself asks for stays as a reference when nobody wears it.
+    mutating func dress(from assets: [ProductionAsset], keeping bound: Set<String>, route: (String) -> ShotRoute) {
+        let stated = assets.filter { $0.role == .character && $0.wears != nil }
+        let cast = stated.filter { person in routes.contains { $0.slug == person.slug } }
+        var dropped: Set<String> = []
+        for index in routes.indices {
+            guard let wearer = stated.first(where: { $0.slug == routes[index].wornBy }) else { continue }
+            guard cast.contains(wearer), wearer.wears?.contains(routes[index].slug) == true else {
+                routes[index].wornBy = nil
+                if !bound.contains(routes[index].slug) { dropped.insert(routes[index].slug) }
+                continue
+            }
+        }
+        for person in cast {
+            for slug in person.wears ?? [] where assets.contains(where: { $0.slug == slug && $0.role == .outfit }) {
+                dropped.remove(slug)
+                if let index = routes.firstIndex(where: { $0.slug == slug }) {
+                    guard !cast.contains(where: { $0.slug == routes[index].wornBy }) else { continue }
+                    routes[index].wornBy = person.slug
+                } else {
+                    var outfit = route(slug)
+                    outfit.wornBy = person.slug
+                    routes.append(outfit)
+                }
+            }
+        }
+        routes.removeAll { dropped.contains($0.slug) }
+    }
+
     static let style = H3CockpitFieldAddress(node: "35", input: "style")
 
     var stylePreset: ShotStyle? {
@@ -333,7 +363,18 @@ extension ProductionProject {
                 plan.routes.append(defaultRoute(for: slug, model: shot.model))
             }
         }
+        dress(&plan, for: shot, in: scene)
         return plan
+    }
+
+    func dress(_ plan: inout ShotPlan, for shot: Shot, in scene: PrevisScene?) {
+        let bound = Set((scene?.entities.compactMap(\.referenceAssetSlug) ?? []) + shot.referenceAssetSlugs)
+        plan.dress(from: assets, keeping: bound) { defaultRoute(for: $0, model: shot.model) }
+    }
+
+    /// A character has to say what they wear in Cast & World before a shot can follow it.
+    func wearer(of route: ShotRoute) -> ProductionAsset? {
+        assets.first { $0.slug == route.wornBy && $0.wears != nil }
     }
 
     private static func storedPlan(at url: URL) throws -> ShotPlan {

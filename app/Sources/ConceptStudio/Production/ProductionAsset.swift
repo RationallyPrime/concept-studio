@@ -14,6 +14,9 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     /// What sets this appearance apart, such as “Travelling cloak”. Nil for an entry's first, unnamed appearance.
     var appearance: String?
     var role: ReferenceAssetRole
+    /// The outfits a character wears in this appearance, by slug. Empty means none, whatever a shot says.
+    /// Nil for an appearance that has never said, whose shots keep the outfits they were saved with.
+    var wears: [String]?
     var description = ""
     /// True when the captioner wrote `description` (or a build used it as the RefPack text); false or absent
     /// when it is the user's own notes, which a build sends to the captioner to rewrite.
@@ -164,6 +167,7 @@ extension ProductionProject {
         var copy = newAsset(name: "\(source.name) \(title)", role: source.role)
         copy.name = source.name
         copy.appearance = title
+        copy.wears = source.wears
         copy.description = source.description
         copy.descriptionByCaptioner = source.descriptionByCaptioner
         copy.adapterID = source.adapterID

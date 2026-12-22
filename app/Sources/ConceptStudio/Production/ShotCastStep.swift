@@ -43,7 +43,12 @@ struct ShotCastStep: View {
                     Button(asset.title) {
                         do {
                             try store.perform(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
-                            plan.routes.append(project.defaultRoute(for: asset.slug, model: shot.model))
+                            var updated = plan
+                            updated.routes.append(project.defaultRoute(for: asset.slug, model: shot.model))
+                            var next = shot
+                            next.referenceAssetSlugs.append(asset.slug)
+                            project.dress(&updated, for: next, in: store.currentScene)
+                            plan = updated
                             selected = asset.slug
                         } catch { session.errorMessage = StudioSession.describe(error) }
                     }
@@ -96,16 +101,12 @@ struct ShotCastStep: View {
                         }
                     ),
                     takeVariant: takeVariant, model: shot.model,
-                    outfits: plan.routes.compactMap { route in
-                        project.assets.first { $0.slug == route.slug && $0.role == .outfit }
+                    worn: plan.routes.filter { $0.wornBy == slug }.compactMap { route in
+                        project.assets.first { $0.slug == route.slug }?.title
                     },
-                    wornOutfit: Binding(
-                        get: { plan.outfit(wornBy: slug) },
-                        set: { plan.assignOutfit($0, to: slug, assets: project.assets) }
-                    ),
                     clips: usageReport?.usages(forSlug: slug).compactMap(\.group.videos).flatMap(\.self) ?? []
                 ).id(slug + ":" + shot.model.rawValue).disabled(store.isReadOnly)
-                if let scene = store.currentScene, let issue = plan.removalIssue(for: slug, in: scene) {
+                if let scene = store.currentScene, let issue = project.removalIssue(for: route, plan: plan, in: scene) {
                     Text(issue).font(.caption).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Button("Remove from shot") { remove(slug) }

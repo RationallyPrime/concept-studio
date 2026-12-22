@@ -27,8 +27,8 @@ struct ShotRouteEditor: View {
     @Binding var route: ShotRoute
     let takeVariant: H3VideoVariant
     let model: ShotRenderModel
-    let outfits: [ProductionAsset]
-    @Binding var wornOutfit: String?
+    /// The outfits this character wears in the shot.
+    let worn: [String]
     /// The selected pack's clips as this shot will send them.
     var clips: [ShotVideoReference] = []
     @State private var checkpoints: [String: [String]] = [:]
@@ -76,9 +76,12 @@ struct ShotRouteEditor: View {
                 adapterSettings
             }
             if asset?.role == .character {
-                field("Wears", help: ShotStepHelp.wears, selection: $wornOutfit) {
-                    Text("None").tag(nil as String?)
-                    ForEach(outfits) { outfit in Text(outfit.title).tag(Optional(outfit.slug)) }
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 5) {
+                        Text("Wears").font(.callout.weight(.semibold))
+                        ShotInfo(ShotStepHelp.wears)
+                    }
+                    Text(worn.isEmpty ? "No outfit" : worn.formatted(.list(type: .and)))
                 }
             }
             Button("Open asset") {

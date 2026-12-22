@@ -375,7 +375,7 @@ extension StillBatchTests {
         func persist(_ plan: ShotPlan) throws {
             try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         }
-        #expect(plan.removalIssue(for: "ava", in: scene)?.contains("Wears") == true)
+        #expect(project.removalIssue(for: draft.routes[0], plan: plan, in: scene)?.contains("outfit") == true)
         #expect(throws: StudioError.self) {
             try plan.removeAssignment("ava", from: shot, in: store, project: project, persist: persist)
         }

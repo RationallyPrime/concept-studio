@@ -17,7 +17,41 @@ struct CastAppearances: View {
     var body: some View {
         if let entry = project.entry(of: asset) {
             controls(for: entry)
+            if asset.role == .character { wardrobe }
         }
+    }
+
+    private var wardrobe: some View {
+        let outfits = project.assets.filter { $0.role == .outfit }
+        let worn = outfits.filter { asset.wears?.contains($0.slug) == true }
+        return HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text("Wears").font(.callout.weight(.semibold))
+            Text(asset.wears == nil ? "Not chosen. Earlier shots keep their own outfits."
+                : worn.isEmpty ? "No outfit" : worn.map(\.title).formatted(.list(type: .and)))
+                .foregroundStyle(asset.wears == nil ? .secondary : .primary)
+            Menu("Change") {
+                ForEach(outfits) { outfit in
+                    Toggle(outfit.title, isOn: Binding(
+                        get: { asset.wears?.contains(outfit.slug) == true },
+                        set: {
+                            wear($0 ? worn.map(\.slug) + [outfit.slug] : worn.map(\.slug).filter { $0 != outfit.slug })
+                        }
+                    ))
+                }
+                if !outfits.isEmpty { Divider() }
+                Button("No outfit") { wear([]) }
+            }.fixedSize().accessibilityLabel("Change what \(asset.name) wears")
+        }
+    }
+
+    private func wear(_ outfits: [String]) {
+        guard var current = session.production,
+              var changed = current.assets.first(where: { $0.id == asset.id }) else { return }
+        changed.wears = outfits
+        do {
+            try current.storeAsset(changed)
+            session.production = current
+        } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
     private func controls(for entry: WorldEntry) -> some View {
