@@ -3,16 +3,18 @@ import ShotsMedia
 
 enum ShotStyle: String, CaseIterable {
     case photorealistic = "Photorealistic"
-    case cgCinematic = "CG Cinematic"
-    case threeDCinematic = "3d Cinematic"
-    case easternRealism = "Eastern Realism"
+    case eastAsianRealism = "East Asian realism"
+    case threeDCG = "3D CG"
+    case cinematicCG = "Cinematic CG"
 
+    /// What the Style menu's choice puts in the style field: the keywords the Singularity V2 model card
+    /// suggests for that style, verbatim. https://huggingface.co/WarmBloodAban/Minimax-h3_Singularity
     var tag: String {
         switch self {
-        case .photorealistic: "Photorealistic live-action, cinematic"
-        case .cgCinematic: "Cinematic CG animation"
-        case .threeDCinematic: "Cinematic 3D animation"
-        case .easternRealism: "East Asian realist live-action cinema"
+        case .photorealistic: "photorealistic, natural lighting, realistic textures"
+        case .eastAsianRealism: "East Asian realism, realistic East Asian aesthetics, natural lighting"
+        case .threeDCG: "3D CG, detailed materials, stylized 3D rendering"
+        case .cinematicCG: "cinematic CG, cinematic lighting, film-quality rendering"
         }
     }
 }
