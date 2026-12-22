@@ -153,7 +153,7 @@ struct ProductionHomeSummary {
             let usage = scenes == 0 ? "" : "Used by \(scenes) \(scenes == 1 ? "scene" : "scenes"). "
             return Waiting(
                 area: "Cast & World",
-                title: "\(asset.name): \(count) reference \(count == 1 ? "picture needs" : "pictures need") a cut",
+                title: "\(asset.title): \(count) reference \(count == 1 ? "picture needs" : "pictures need") a cut",
                 reason: usage + "A background left in a picture can replace the room in a take.",
                 link: "Review pictures",
                 action: .cast(asset.id)
