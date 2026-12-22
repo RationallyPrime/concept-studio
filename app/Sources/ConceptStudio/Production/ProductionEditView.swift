@@ -208,6 +208,9 @@ private struct SceneEditView: View {
                         .font(.caption).foregroundStyle(InstantPrint.frameMuted).monospacedDigit()
                 }
             }
+            SceneStoryboardButton(session: session, project: project, scene: scene, edit: edit, cut: cut) {
+                lastExport = $0
+            }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
