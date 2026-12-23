@@ -7,7 +7,7 @@ struct WorldHubLink: Codable, Equatable, Sendable {
     /// The dataset as this Mac last sent or fetched it. A publish goes through only on top of this.
     var head: String?
     var commits: [String: String] = [:]
-    /// Versions sent as pull requests, and where to read them.
+    /// The version last sent as a pull request, and where to read it.
     var proposed: [String: URL] = [:]
 }
 
@@ -18,10 +18,12 @@ struct WorldHubCommit: Codable, Equatable, Sendable {
 }
 
 extension WorldLibrary.World {
-    /// The newest version isn't on Hugging Face, neither published nor proposed.
+    /// The newest version isn't what the dataset holds, and hasn't been proposed either. Going back to an older
+    /// version counts, even one that was published once.
     var isUnsent: Bool {
         guard let latest = versions.last?.id else { return false }
-        return hub?.commits[latest] == nil && hub?.proposed[latest] == nil
+        guard let hub, let head = hub.head else { return true }
+        return hub.commits[latest] != head && hub.proposed[latest] == nil
     }
 
     func commit(for version: String) -> WorldHubCommit? {
@@ -81,9 +83,10 @@ extension WorldLibrary {
             guard let address else {
                 throw StudioError.message("Hugging Face didn’t say where the pull request is. Look in \(repo.id).")
             }
-            link.proposed[latest.id] = address
+            link.proposed = [latest.id: address]
         } else {
             link.commits[latest.id] = result.commitOID
+            link.proposed = [:]
         }
         try save(link, for: id)
         return address
@@ -128,6 +131,7 @@ extension WorldLibrary {
         var link = here?.hub ?? WorldHubLink(repo: repo.id)
         link.commits[version] = exact
         link.head = exact
+        link.proposed = [:]
         try save(link, for: id)
         return id
     }
@@ -139,6 +143,7 @@ extension WorldLibrary {
         try requireSent(world)
         try promote(version, of: world.id)
         link.head = commit
+        link.proposed = [:]
         try save(link, for: world.id)
     }
 
@@ -169,7 +174,8 @@ extension WorldLibrary {
 extension ProductionProject {
     /// Remembers where the exact version this film uses can be fetched again.
     mutating func rememberWorldCommit(in library: WorldLibrary) throws {
-        guard let commit = library.world(world.worldID)?.commit(for: world.version), commit != world.hub else { return }
+        guard isWritable, let commit = library.world(world.worldID)?.commit(for: world.version),
+              commit != world.hub else { return }
         var updated = world
         updated.hub = commit
         try saveWorld(entries: entries, materials: materials, pin: updated)

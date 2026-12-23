@@ -279,4 +279,42 @@ struct WorldHubTests {
         #expect(session.production?.world.hub?.repo == "artist/City")
         #expect(try ProductionProject.open(at: second.directory).world.hub == session.production?.world.hub)
     }
+
+    @Test func goingBackToAnOldDescriptionCanBePublished() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        var film = try city(in: root, library)
+        let id = film.world.worldID, first = film.world.version
+        try await library.publish(id, to: "artist/City", as: .commit, client: client)
+        let before = hub.files
+        try describe("A scar on her chin.", in: &film, library)
+        try await library.publish(id, to: "artist/City", as: .commit, client: client)
+        #expect(hub.files != before && library.world(id)?.isUnsent == false)
+
+        try describe("", in: &film, library)
+        #expect(film.world.version == first && library.world(id)?.isUnsent == true)
+        try await library.publish(id, to: "artist/City", as: .commit, client: client)
+        #expect(hub.files == before && library.world(id)?.isUnsent == false)
+    }
+
+    @Test func aWorldKeptFromAMovedFilmStillBelongsToItsDataset() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let here = WorldLibrary(root: root.appendingPathComponent("Here"))
+        let there = WorldLibrary(root: root.appendingPathComponent("There"))
+        var film = try city(in: root, here)
+        let id = film.world.worldID
+        try await here.publish(id, to: "artist/City", as: .commit, client: client)
+        try film.rememberWorldCommit(in: here)
+        let exact = try #require(film.world.hub)
+
+        try film.restoreWorld(in: there)
+        #expect(there.world(id)?.hub?.repo == exact.repo && film.world.hub == exact)
+        try describe("A scar on her chin.", in: &film, there)
+        try await there.publish(id, to: "artist/City", as: .commit, client: client)
+        #expect(there.world(id)?.isUnsent == false)
+        _ = try await here.download(from: "artist/City", client: client)
+        #expect(here.world(id)?.versions.last?.id == film.world.version)
+    }
 }

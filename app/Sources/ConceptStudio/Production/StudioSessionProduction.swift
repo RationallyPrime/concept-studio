@@ -56,7 +56,7 @@ extension StudioSession {
         do {
             try worldLibrary.start(opened.world)
             // Another film may have published this version since.
-            if opened.isWritable { try opened.rememberWorldCommit(in: worldLibrary) }
+            try opened.rememberWorldCommit(in: worldLibrary)
         } catch { errorMessage = Self.describe(error) }
         production = opened
         telemetry.record(.projectOpened(.production))

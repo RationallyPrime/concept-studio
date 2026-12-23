@@ -253,10 +253,16 @@ extension ProductionProject {
         guard library.world(world.worldID) == nil else { return }
         let held = entries.filter { world.entries[$0.id.uuidString] != nil }
         guard !held.isEmpty else { return try library.start(world) }
+        let from = world
         try saveWorld(
             entries: entries, materials: materials,
             pin: write(held, over: nil, pin: world, note: "Restored from \(name)", in: library)
         )
+        // It still belongs to its dataset, so it can be published there and older versions can be fetched.
+        guard let commit = from.hub else { return }
+        let link = WorldHubLink(repo: commit.repo, head: commit.commit, commits: [from.version: commit.commit])
+        try library.save(link, for: from.worldID)
+        try rememberWorldCommit(in: library)
     }
 
     private static func missing(_ pin: WorldPin) -> StudioError {
