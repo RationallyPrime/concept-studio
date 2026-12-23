@@ -313,6 +313,54 @@ struct ProductionWorldTests {
         #expect(library.world(left.worldID)?.versions.last?.id == left.version)
     }
 
+    @Test func aFailedUpdateLeavesTheFilmAsItWas() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        var first = try city(in: root, library)
+        var second = try film("Second", in: root)
+        try second.useWorld(first.world.worldID, version: first.world.version, in: library)
+        let before = second.world
+
+        let picture = root.appendingPathComponent("portrait.png")
+        let zoe = first.newAsset(name: "Zoe", role: .character)
+        try first.storeAsset(zoe)
+        try first.addPictures([picture], cuts: [:], to: zoe.id)
+        try change("Nora", in: &first, to: "Scar.")
+        _ = try writeTestRefPackBuild(
+            in: first.directory, slug: "nora", name: "Nora", role: .character, buildID: "build-2"
+        )
+        try first.saveToWorld(Set(first.entries.map(\.id)), note: "", in: library)
+        // Zoe's picture goes missing from the version on this Mac, and Nora comes before her.
+        let version = try library.open(first.world.version, of: first.world.worldID)
+        let path = try #require(entry("Zoe", in: first).appearances[0].pictures.first).original
+        let file = version.folder.appendingPathComponent(path), aside = root.appendingPathComponent("aside.png")
+        try FileManager.default.moveItem(at: file, to: aside)
+        #expect(throws: StudioError.self) { try second.updateFromWorld(in: library) }
+        #expect(second.world == before && second.refPackBuilds(slug: "nora").count == 1)
+
+        try FileManager.default.moveItem(at: aside, to: file)
+        #expect(try second.updateFromWorld(in: library).isEmpty)
+        #expect(try entry("Nora", in: second).appearances[0].description == "Scar.")
+        #expect(try Set(second.worldMembership().values) == [.shared])
+    }
+
+    @Test func aLongNameStillGetsANumberInTheWorld() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        let name = String(repeating: "n", count: ReferenceAssetSlug.maxLength)
+        var films = try ["First", "Second"].map { try film($0, in: root) }
+        for index in films.indices {
+            try films[index].storeAsset(films[index].newAsset(name: name, role: .character))
+        }
+        let ids = films.map { Set($0.entries.map(\.id)) }
+        try films[0].saveToWorld(ids[0], note: "", in: library)
+        try films[1].useWorld(films[0].world.worldID, version: films[0].world.version, in: library)
+        try films[1].saveToWorld(ids[1], note: "", in: library)
+        #expect(try films[1].worldMembership().values.count { $0 == .shared } == 2)
+    }
+
     @Test func comingBackToAWorldKeepsTheNamesTheShotsUse() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

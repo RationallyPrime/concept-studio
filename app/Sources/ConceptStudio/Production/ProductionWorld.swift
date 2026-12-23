@@ -120,6 +120,26 @@ private struct EntryStore {
         })
     }
 
+    /// Runs work that brings RefPacks here. If it fails, the ones that arrived go again, so nothing here looks changed.
+    func importing(_ work: () throws -> Void) throws {
+        let root = ReferenceAssetCatalog.folder(inProject: folder), files = FileManager.default
+        let before = Set(ReferenceAssetCatalog.builds(in: root).map(\.buildDirectory.path))
+        do { try work() } catch {
+            for build in ReferenceAssetCatalog.builds(in: root) where !before.contains(build.buildDirectory.path) {
+                let sources = root.appendingPathComponent(ReferenceAssetPaths.sourcesFolderName)
+                    .appendingPathComponent(build.slug).appendingPathComponent(build.buildDirectory.lastPathComponent)
+                for directory in [build.buildDirectory, sources] {
+                    try? files.removeItem(at: directory)
+                    let parent = directory.deletingLastPathComponent()
+                    if (try? files.contentsOfDirectory(atPath: parent.path).isEmpty) == true {
+                        try? files.removeItem(at: parent)
+                    }
+                }
+            }
+            throw error
+        }
+    }
+
     /// Copies an entry's files here from another store. A file already here is the same file.
     func receive(_ canon: WorldEntry, from source: EntryStore) throws {
         let files = FileManager.default
@@ -280,29 +300,31 @@ extension ProductionProject {
         }
 
         let target = EntryStore(folder: directory, pin: pin)
-        for entry in arriving {
-            let names = Set(entry.appearances.map(\.slug))
-            pin.retained = pin.retained.filter { !names.contains(String($0.prefix { $0 != "/" })) }
-            pin.retained.formUnion(target.packs(of: entry).subtracting(world.packs(of: entry)))
-            try target.receive(entry, from: world)
-            let current = entries.firstIndex { $0.id == entry.id }
-            let local = entry.mapAppearances { appearance in
-                var copy = appearance.renamingSlugs(target.local)
-                let old = current.flatMap { entries[$0].appearances.first { $0.id == appearance.id } }
-                copy.voiceCasting = Self.casting(old?.voiceCasting, voice: appearance.voiceCasting?.chosenVoice)
-                copy.clip = old?.clip
-                for index in copy.pictures.indices {
-                    copy.pictures[index].excerpt = old?.pictures
-                        .first { $0.original == copy.pictures[index].original }?.excerpt
+        try target.importing {
+            for entry in arriving {
+                let names = Set(entry.appearances.map(\.slug))
+                pin.retained = pin.retained.filter { !names.contains(String($0.prefix { $0 != "/" })) }
+                pin.retained.formUnion(target.packs(of: entry).subtracting(world.packs(of: entry)))
+                try target.receive(entry, from: world)
+                let current = entries.firstIndex { $0.id == entry.id }
+                let local = entry.mapAppearances { appearance in
+                    var copy = appearance.renamingSlugs(target.local)
+                    let old = current.flatMap { entries[$0].appearances.first { $0.id == appearance.id } }
+                    copy.voiceCasting = Self.casting(old?.voiceCasting, voice: appearance.voiceCasting?.chosenVoice)
+                    copy.clip = old?.clip
+                    for index in copy.pictures.indices {
+                        copy.pictures[index].excerpt = old?.pictures
+                            .first { $0.original == copy.pictures[index].original }?.excerpt
+                    }
+                    return copy
                 }
-                return copy
+                if let current { entries[current] = local } else { entries.append(local) }
             }
-            if let current { entries[current] = local } else { entries.append(local) }
+            pin.name = opened.manifest.name
+            pin.version = version
+            pin.entries = taken
+            try saveWorld(entries: entries, materials: materials, pin: pin)
         }
-        pin.name = opened.manifest.name
-        pin.version = version
-        pin.entries = taken
-        try saveWorld(entries: entries, materials: materials, pin: pin)
         return kept
     }
 
@@ -329,12 +351,12 @@ extension ProductionProject {
         var used = Set((rest.flatMap(\.appearances).map(\.slug) + pin.slugs.keys).map { $0.lowercased() })
         for slug in unnamed where used.contains(slug.lowercased()) {
             let others = used.union(unnamed.map { $0.lowercased() })
-            var number = 2
-            while others.contains("\(slug.lowercased())-\(number)") {
-                number += 1
+            let names = (2...).lazy.map { number in
+                String(slug.prefix(ReferenceAssetSlug.maxLength - "-\(number)".count)) + "-\(number)"
             }
-            pin.slugs["\(slug)-\(number)"] = slug
-            used.insert("\(slug.lowercased())-\(number)")
+            guard let name = names.first(where: { !others.contains($0.lowercased()) }) else { continue }
+            pin.slugs[name] = slug
+            used.insert(name.lowercased())
         }
         let film = EntryStore(folder: directory, pin: pin)
         let canon = chosen.map(film.canon)
