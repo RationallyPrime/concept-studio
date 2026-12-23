@@ -166,7 +166,7 @@ final class ShotsStore {
         beforeCommit: () throws -> Void = {}
     ) throws {
         guard !isReadOnly else { throw ShotsEditingError.readOnly }
-        guard !commands.isEmpty else { return }
+        guard !commands.isEmpty || restorePlan != nil else { return }
         let before = document
         var candidate = before
         try apply(commands, to: &candidate)

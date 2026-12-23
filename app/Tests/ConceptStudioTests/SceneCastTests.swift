@@ -33,7 +33,7 @@ import Testing
             return try opened.plan(sceneID: scene.id, shot: scene.shots[index], scene: scene).cast
         }
 
-        mutating func change(_ cast: [SceneCastMember]) throws -> [String] {
+        func change(_ cast: [SceneCastMember]) throws -> [String] {
             try project.changeSceneCast(cast, for: scene.id, in: store)
         }
     }
@@ -97,7 +97,7 @@ import Testing
     @Test func theScenesShotsFollowAndOneUndoPutsThemAllBack() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        var film = try film(at: root, shots: 3)
+        let film = try film(at: root, shots: 3)
         let start: [SceneCastMember] = [
             .init(slug: film.dry), .init(slug: film.cloak, wornBy: film.dry), .init(slug: film.landing),
         ]
@@ -117,8 +117,15 @@ import Testing
         film.store.undo()
         #expect(try film.savedCast(0) == start)
         #expect(try film.savedCast(1) == own)
+        #expect(film.project.sceneCast(film.scene.id) == start)
         film.store.redo()
         #expect(try film.savedCast(0) == soaked)
+        #expect(film.project.sceneCast(film.scene.id) == soaked)
+        // An empty cast is a choice too, and undoing it brings the last one back.
+        #expect(try film.change([]) == [])
+        #expect(film.project.savedSceneCast(film.scene.id) == [])
+        film.store.undo()
+        #expect(film.project.sceneCast(film.scene.id) == soaked)
     }
 
     @Test func undoKeepsSettingsTheChangeDidNotTouch() throws {
@@ -147,7 +154,7 @@ import Testing
     @Test func aChangeThatCannotBeSavedLeavesTheShotAsItWas() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        var film = try film(at: root)
+        let film = try film(at: root)
         let start: [SceneCastMember] = [.init(slug: film.dry), .init(slug: film.landing)]
         #expect(try film.change(start) == [])
         try film.project.recast(film.shots[0], to: start, in: film.store)
@@ -178,6 +185,7 @@ import Testing
         // This shot had already taken it off, so putting it on in the scene changes nothing here.
         let lying: [SceneCastMember] = [.init(slug: film.cloak), .init(slug: film.landing), .init(slug: film.coat)]
         #expect(film.project.cast(lying, following: off, from: old) == lying)
+        #expect(film.project.cast(close, bringingIn: off).first { $0.slug == film.cloak }?.wornBy == nil)
         // Bringing the scene in swaps the appearance in place, dresses it and keeps what only the shot has.
         let wet: [SceneCastMember] = [.init(slug: film.wet), .init(slug: film.cloak, wornBy: film.wet)]
         #expect(film.project.cast([.init(slug: film.landing), .init(slug: film.dry)], bringingIn: wet) == [
@@ -188,7 +196,7 @@ import Testing
     @Test func aShotThatDependsOnItsCastIsLeftAloneAndNamed() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        var film = try film(at: root)
+        let film = try film(at: root)
         let dry: [SceneCastMember] = [.init(slug: film.dry), .init(slug: film.landing)]
         #expect(try film.change(dry) == [])
         try film.project.recast(film.shots[0], to: dry, in: film.store)

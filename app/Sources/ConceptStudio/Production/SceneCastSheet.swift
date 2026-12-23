@@ -21,8 +21,7 @@ struct SceneCastSheet: View {
         self.project = project
         self.store = store
         self.scene = scene
-        let saved = project.sceneCast(scene.id)
-        _draft = State(initialValue: saved.isEmpty ? start : saved)
+        _draft = State(initialValue: project.savedSceneCast(scene.id) == nil ? start : project.sceneCast(scene.id))
     }
 
     var body: some View {
@@ -116,10 +115,9 @@ struct SceneCastSheet: View {
     }
 
     private func save() {
-        guard session.flushShots(), var current = session.production, current.id == project.id else { return }
+        guard session.flushShots(), let current = session.production, current.id == project.id else { return }
         do {
             kept = try current.changeSceneCast(draft, for: scene.id, in: store)
-            session.production = current
             if kept.isEmpty { dismiss() }
         } catch { problem = StudioSession.describe(error) }
     }
@@ -136,7 +134,7 @@ struct SceneCastControls: View {
     @State private var editing = false
 
     var body: some View {
-        let own = plan.cast, cast = project.sceneCast(scene.id)
+        let own = plan.cast
         let whole = project.cast(own, bringingIn: cast)
         VStack(alignment: .leading, spacing: 8) {
             Button("Scene cast…") { editing = true }
@@ -154,6 +152,12 @@ struct SceneCastControls: View {
         .sheet(isPresented: $editing) {
             SceneCastSheet(session: session, project: project, store: store, scene: scene, start: own)
         }
+    }
+
+    /// Read from the scene's file, which undo and redo change too.
+    private var cast: [SceneCastMember] {
+        _ = store.historyRestores
+        return project.sceneCast(scene.id)
     }
 }
 

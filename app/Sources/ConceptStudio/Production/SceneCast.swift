@@ -1,3 +1,4 @@
+import ConceptCore
 import Foundation
 import PrevisCore
 import ShotsMedia
@@ -17,12 +18,30 @@ extension ShotPlan {
 extension ProductionProject {
     /// The scene's characters, locations and artifacts, and who wears which outfit. New shots start with it.
     func sceneCast(_ scene: SceneID) -> [SceneCastMember] {
-        let known = (sceneCasts[scene] ?? []).filter { member in assets.contains { $0.slug == member.slug } }
+        let known = (savedSceneCast(scene) ?? []).filter { member in assets.contains { $0.slug == member.slug } }
         return known.map { member in
             var member = member
             if !known.contains(where: { $0.slug == member.wornBy }) { member.wornBy = nil }
             return member
         }
+    }
+
+    /// Nil until someone chooses a cast for the scene. It sits beside the scene's shots.
+    func savedSceneCast(_ scene: SceneID) -> [SceneCastMember]? {
+        try? JSONDecoder().decode([SceneCastMember].self, from: Data(contentsOf: castURL(scene)))
+    }
+
+    private func castURL(_ scene: SceneID) -> URL {
+        shotsURL(for: scene).deletingLastPathComponent().appendingPathComponent("cast.json")
+    }
+
+    private func saveSceneCast(_ cast: [SceneCastMember]?, for scene: SceneID) throws {
+        try requireWritableScene(scene)
+        guard let cast else {
+            if savedSceneCast(scene) != nil { try FileManager.default.removeItem(at: castURL(scene)) }
+            return
+        }
+        try AtomicFile.write(JSONEncoder().encode(cast), to: castURL(scene))
     }
 
     /// The other appearances this one can be swapped for.
@@ -49,7 +68,7 @@ extension ProductionProject {
                 result = swapping(old.slug, for: member.slug, in: result)
             } else { result.append(member) }
         }
-        return dressed(result, like: scene.filter { $0.wornBy != nil })
+        return dressed(result, like: scene)
     }
 
     /// What a shot's cast becomes when the scene's changes. A shot with exactly the scene's cast follows it. Any other
@@ -92,7 +111,7 @@ extension ProductionProject {
     /// Saves the scene's cast and brings its shots along. It returns the names of the shots that had to stay as they
     /// were, because the blocking or the shot's text depends on what they use.
     @MainActor
-    mutating func changeSceneCast(
+    func changeSceneCast(
         _ new: [SceneCastMember],
         for scene: SceneID,
         in store: ShotsStore
@@ -101,24 +120,22 @@ extension ProductionProject {
         guard let current = store.document.scenes.first(where: { $0.id == scene }) else {
             throw ShotsEditingError.missing("scene")
         }
-        let old = sceneCast(scene)
+        let saved = savedSceneCast(scene), old = sceneCast(scene)
         var recasts: [Recast] = []
         var kept: [String] = []
         for shot in current.shots {
-            let own = try plan(sceneID: scene, shot: shot, scene: current).cast
+            let plan = try plan(sceneID: scene, shot: shot, scene: current), own = plan.cast
             let next = cast(own, following: new, from: old)
-            guard next != own else { continue }
-            do {
-                try recasts.append(recast(shot, to: next, in: current))
-            } catch { kept.append(shot.name) }
+            if next != own {
+                do {
+                    try recasts.append(recast(shot, to: next, in: current))
+                    continue
+                } catch { kept.append(shot.name) }
+            }
+            // A shot nobody has opened reads its wearers from the scene. Written down, it stays as it is.
+            try savePlan(plan, sceneID: scene, shotID: shot.id)
         }
-        try saveSceneCast(new, for: scene)
-        do {
-            try apply(recasts, in: store)
-        } catch {
-            try saveSceneCast(old, for: scene)
-            throw error
-        }
+        try apply(recasts, in: current, store: store, sceneCast: (saved, new))
         return kept
     }
 
@@ -128,7 +145,7 @@ extension ProductionProject {
         guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
         guard let scene = store.currentScene,
               scene.shots.contains(shot) else { throw ShotsEditingError.missing("shot") }
-        try apply([recast(shot, to: cast, in: scene)], in: store)
+        try apply([recast(shot, to: cast, in: scene)], in: scene, store: store)
     }
 
     private func recast(_ shot: Shot, to cast: [SceneCastMember], in scene: PrevisScene) throws -> Recast {
@@ -164,18 +181,22 @@ extension ProductionProject {
         )
     }
 
-    /// One edit for all of them, so one undo puts every shot back with the same reference settings.
+    /// One edit for all of them, so one undo puts every shot back with the same reference settings, and the scene's own
+    /// cast with them.
     @MainActor
-    private func apply(_ recasts: [Recast], in store: ShotsStore) throws {
-        guard !recasts.isEmpty, let scene = store.document.scenes.first(where: { scene in
-            scene.shots.contains { $0.id == recasts[0].shot }
-        }) else { return }
+    private func apply(
+        _ recasts: [Recast], in scene: PrevisScene, store: ShotsStore,
+        sceneCast: (old: [SceneCastMember]?, new: [SceneCastMember])? = nil
+    ) throws {
         let folder = directory, sceneID = scene.id
         var replaced: [ShotID: ShotPlan] = [:]
         do {
             try store.performWithPlans(
                 recasts.map { .setShotReferenceAssets($0.shot, $0.slugs) },
-                beforeCommit: { replaced = try save(recasts, in: scene, undo: false) },
+                beforeCommit: {
+                    replaced = try save(recasts, in: scene, undo: false)
+                    if let sceneCast { try saveSceneCast(sceneCast.new, for: sceneID) }
+                },
                 restorePlan: { document, undo in
                     guard let scene = document.scenes.first(where: { $0.id == sceneID }) else {
                         throw ShotsEditingError.missing("scene")
@@ -183,6 +204,7 @@ extension ProductionProject {
                     let project = try ProductionProject.open(at: folder)
                     try project.requireWritableScene(sceneID)
                     try project.save(recasts, in: scene, undo: undo)
+                    if let sceneCast { try project.saveSceneCast(undo ? sceneCast.old : sceneCast.new, for: sceneID) }
                 }
             )
         } catch {
@@ -190,6 +212,7 @@ extension ProductionProject {
             for (shot, plan) in replaced {
                 try? savePlan(plan, sceneID: sceneID, shotID: shot)
             }
+            if let sceneCast { try? saveSceneCast(sceneCast.old, for: sceneID) }
             throw error
         }
     }
