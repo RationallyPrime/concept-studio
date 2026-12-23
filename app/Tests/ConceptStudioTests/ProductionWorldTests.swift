@@ -313,6 +313,26 @@ struct ProductionWorldTests {
         #expect(library.world(left.worldID)?.versions.last?.id == left.version)
     }
 
+    @Test func comingBackToAWorldKeepsTheNamesTheShotsUse() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        let city = try city(in: root, library).world
+        var other = try film("Other", in: root)
+        let hat = other.newAsset(name: "Hat", role: .outfit)
+        try other.storeAsset(hat)
+        try other.saveToWorld([hat.id], note: "", in: library)
+
+        var film = try film("Second", in: root)
+        try film.storeAsset(film.newAsset(name: "Nora", role: .character))
+        try film.useWorld(city.worldID, version: city.version, in: library)
+        let slugs = film.assets.map(\.slug)
+        try film.useWorld(other.world.worldID, version: other.world.version, in: library)
+        #expect(try film.useWorld(city.worldID, version: city.version, in: library).isEmpty)
+        #expect(film.assets.map(\.slug).prefix(slugs.count) == slugs[...])
+        #expect(try film.worldMembership().values.count { $0 == .shared } == 2)
+    }
+
     @Test func aFilmMovedToAnotherMacKeepsItsWorldGoingThere() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

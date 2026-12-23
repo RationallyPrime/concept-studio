@@ -244,6 +244,12 @@ extension ProductionProject {
         var entries = entries
         var kept: [String] = []
         var arriving: [WorldEntry] = []
+        // Whatever this film already has from the World keeps the reference name its shots use.
+        for appearance in opened.entries.flatMap(\.appearances) {
+            guard let local = assets.first(where: { $0.id == appearance.id })?.slug,
+                  local != pin.slugs[appearance.slug] ?? appearance.slug else { continue }
+            pin.slugs[appearance.slug] = local
+        }
         let world = EntryStore(folder: opened.folder)
         let film = EntryStore(folder: directory, pin: pin)
         var taken: [String: String] = [:]
