@@ -1,5 +1,6 @@
 @testable import ConceptStudio
 import Foundation
+import PrevisCore
 import ShotsMedia
 import Testing
 
@@ -193,6 +194,31 @@ struct ProductionWorldTests {
         #expect(try Set(film.worldMembership().values) == [.shared])
         #expect(try film.updateFromWorld(in: library).isEmpty)
         #expect(try entry("Nora", in: film).appearances[0].description == "Scar.")
+        #expect(try Set(film.worldMembership().values) == [.shared])
+    }
+
+    @Test func goingBackKeepsAnAppearanceAShotUses() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        var film = try city(in: root, library)
+        let start = film.world, nora = try entry("Nora", in: film)
+        let wet = try film.addAppearance(named: "Wet", copying: nora.id)
+        _ = try film.addAppearance(named: "Unused", copying: nora.id)
+        try film.saveToWorld([nora.id], note: "Wet", in: library)
+        let newest = film.world
+        var scene = try film.createScene(named: "Rain")
+        scene.shots[0].referenceAssetSlugs = [wet.slug]
+        try ShotsDocumentFile.save(
+            ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]), to: film.shotsURL(for: scene.id)
+        )
+        try film.reloadScenes()
+
+        #expect(try film.useWorldVersion(start.version, in: library).isEmpty)
+        #expect(try entry("Nora", in: film).appearances.map(\.appearance) == [nil, "Wet"])
+        #expect(try Set(film.worldMembership().values) == [.shared])
+        #expect(try film.updateFromWorld(in: library).isEmpty)
+        #expect(try entry("Nora", in: film).appearances.count == 3 && film.world == newest)
         #expect(try Set(film.worldMembership().values) == [.shared])
     }
 

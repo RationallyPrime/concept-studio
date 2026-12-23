@@ -16,6 +16,8 @@ struct WorldPin: Codable, Equatable, Sendable {
     var slugs: [String: String] = [:]
     /// RefPacks this film still has from other versions. They aren't changes made here.
     var retained: Set<String> = []
+    /// Appearances the World's version doesn't have, kept because this film uses them.
+    var retainedAppearances: Set<UUID> = []
 
     /// The World a film gets when it is made. It has the film's name and nothing in it yet.
     static func new(_ film: UUID, name: String) -> Self {
@@ -70,12 +72,14 @@ private struct EntryStore {
     /// The World's reference names, as used in this folder.
     var slugs: [String: String] = [:]
     var retained: Set<String> = []
+    var retainedAppearances: Set<UUID> = []
     private let builds: [String: [ReferenceAssetRecord]]
 
     init(folder: URL, pin: WorldPin? = nil) {
         self.folder = folder
         slugs = pin?.slugs ?? [:]
         retained = pin?.retained ?? []
+        retainedAppearances = pin?.retainedAppearances ?? []
         builds = Dictionary(
             grouping: ReferenceAssetCatalog.builds(in: ReferenceAssetCatalog.folder(inProject: folder)), by: \.slug
         )
@@ -89,7 +93,7 @@ private struct EntryStore {
     /// film's auditions or the takes its pictures came from.
     func canon(_ entry: WorldEntry) -> WorldEntry {
         let names = Dictionary(slugs.map { ($0.value, $0.key) }) { first, _ in first }
-        return entry.mapAppearances { appearance in
+        return entry.leavingOut(retainedAppearances).mapAppearances { appearance in
             var copy = appearance.renamingSlugs { names[$0] ?? $0 }
             copy.voiceCasting = appearance.voiceCasting?.chosenVoice.map { voice in
                 var casting = CharacterVoiceCasting()
@@ -318,7 +322,13 @@ extension ProductionProject {
                     }
                     return copy
                 }
-                if let current { entries[current] = local } else { entries.append(local) }
+                guard let current else { entries.append(local); continue }
+                let used = entries[current].appearances.filter { appearance in
+                    !local.appearances.contains { $0.id == appearance.id } && isUsed(appearance.slug)
+                }
+                pin.retainedAppearances.subtract(entries[current].appearances.map(\.id))
+                pin.retainedAppearances.formUnion(used.map(\.id))
+                entries[current] = local.including(used)
             }
             pin.name = opened.manifest.name
             pin.version = version
@@ -326,6 +336,13 @@ extension ProductionProject {
             try saveWorld(entries: entries, materials: materials, pin: pin)
         }
         return kept
+    }
+
+    private func isUsed(_ slug: String) -> Bool {
+        scenes.contains { scene in
+            scene.entities.contains { $0.referenceAssetSlug == slug }
+                || scene.shots.contains { $0.referenceAssetSlugs.contains(slug) }
+        }
     }
 
     /// The World says who speaks. The film's auditions and approved reading stay its own.
@@ -347,6 +364,7 @@ extension ProductionProject {
         let slugs = chosen.flatMap(\.appearances).map(\.slug)
         let sent = Set(slugs.map { worldNames[$0] ?? $0 })
         pin.retained = pin.retained.filter { !sent.contains(String($0.prefix { $0 != "/" })) }
+        pin.retainedAppearances.subtract(chosen.flatMap(\.appearances).map(\.id))
         let unnamed = slugs.filter { worldNames[$0] == nil }
         var used = Set((rest.flatMap(\.appearances).map(\.slug) + pin.slugs.keys).map { $0.lowercased() })
         for slug in unnamed where used.contains(slug.lowercased()) {

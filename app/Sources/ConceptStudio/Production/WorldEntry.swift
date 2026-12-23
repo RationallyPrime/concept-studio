@@ -86,6 +86,20 @@ struct WorldEntry: Identifiable, Codable, Equatable, Sendable {
         return copy
     }
 
+    func including(_ others: [ProductionAsset]) -> Self {
+        var copy = self
+        copy.appearances += others
+        copy.rename(name)
+        return copy
+    }
+
+    /// An entry always keeps one appearance.
+    func leavingOut(_ ids: Set<UUID>) -> Self {
+        var copy = self
+        copy.appearances.removeAll { ids.contains($0.id) }
+        return copy.appearances.isEmpty ? self : copy
+    }
+
     private mutating func rename(_ name: String) {
         for index in appearances.indices {
             appearances[index].name = name

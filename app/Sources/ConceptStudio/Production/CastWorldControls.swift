@@ -82,7 +82,8 @@ struct CastWorldControls: View {
     }
 
     private func status(_ pin: WorldPin) -> String {
-        if loaded, !isHere(pin) { return "Not on this Mac. The film has its own copy of everything it uses." }
+        if !isHere(pin) { return "Not on this Mac. The film has its own copy of everything it uses." }
+        guard loaded else { return "" }
         if pin.isNew, project.entries.isEmpty { return "Made with this film. Nothing in it yet." }
         if hasUpdate(pin) { return "A newer version is ready." }
         let own = membership.values.count { $0 == .own }, changed = membership.values.count { $0 == .changed }
@@ -98,6 +99,7 @@ struct CastWorldControls: View {
         do {
             try current.restoreWorld(in: session.worldLibrary)
             session.production = current
+            refresh()
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
