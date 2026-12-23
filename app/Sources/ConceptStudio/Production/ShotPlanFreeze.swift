@@ -24,6 +24,7 @@ extension ProductionProject {
         guard issues.isEmpty else { throw StudioError.message(issues.joined(separator: "\n")) }
         guard plan.hasValidDuration(for: shot) else { throw StudioError.message(ShotPlan.durationError(for: shot)) }
         let inputs = try freezeRoutes(plan.routes, model: shot.model, adapterFolder: adapterFolder)
+        let appearances = appearances(for: plan.routes)
         let context = try renderContext(
             scene: scene, shot: shot, plan: plan, videoLatentLimit: FrameGrid.videoLatents(for: shot.frameCount)
         )
@@ -39,8 +40,7 @@ extension ProductionProject {
         renderScene.shots[index].dialogue = []
         renderScene.shots[index].scratchAudio = nil
         let guides = try await freezeGuides(scene: renderScene, shot: shot, plan: plan, catalog: catalog)
-        let id = UUID()
-        let seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
+        let id = UUID(), seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
         let request: TakeRequest
         let namingText: String
         var revisions: [String: String]?
@@ -86,6 +86,7 @@ extension ProductionProject {
         )
         take.setup = scene.pinnedBlocking(for: shot.id)
             .map { .init(shot: shot, blocking: $0, plan: plan, cast: cast) }
+        take.appearances = appearances
         take.cues = try shot.cues(in: scene, sending: take.sentGuide, drawnFrom: renderScene, catalog: catalog)
         take.execution.modelRevisions = revisions
         if let name = plan.runName, !name.isEmpty {
@@ -240,6 +241,7 @@ extension ProductionProject {
         take.execution.modelRevisions = original.execution.modelRevisions
         take.origin = "replay"
         take.setup = original.setup
+        take.appearances = original.appearances
         take.cues = original.cues
         take.parentTakeID = original.takeID
         return take

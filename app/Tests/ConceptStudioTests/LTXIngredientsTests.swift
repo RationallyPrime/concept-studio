@@ -24,6 +24,10 @@ extension LTXClipTests {
         #expect(recipe.sheetDigest == setup.approved.imageDigest)
         #expect(recipe.sheetWidth == setup.canvas.width && recipe.sheetHeight == setup.canvas.height)
         #expect(recipe.panels == setup.approved.panels)
+        #expect(take.appearances?.map(\.slug) == setup.project.assets.map(\.slug))
+        // The take was made from the sheet, so an asset only the shot lists is not part of it.
+        let person = setup.approved.panels.filter { $0.role == .character }
+        #expect(setup.project.appearances(in: person).map(\.title) == ["Traveller"])
         #expect(recipe.referenceFrames == 121)
         #expect(recipe.adapterRepo == LTXIngredientsRecipe.adapterRepo)
         #expect(recipe.adapterRevision == LTXIngredientsRecipe.adapterRevision)

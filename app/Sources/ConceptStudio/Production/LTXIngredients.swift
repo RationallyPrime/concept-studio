@@ -445,6 +445,7 @@ extension ProductionProject {
         take.ingredients = recipe
         take.setup = ctx.scene.pinnedBlocking(for: ctx.shot.id)
             .map { .init(shot: ctx.shot, blocking: $0, plan: ctx.plan) }
+        take.appearances = appearances(in: ctx.approved.panels)
         take.execution.modelRevisions = [LTXIngredientsRecipe.adapterRepo: LTXIngredientsRecipe.adapterRevision]
         take.runName = ctx.plan.runName
         take.runNumber = try ctx.plan.runNumber(after: takes(sceneID: ctx.scene.id, shotID: ctx.shot.id))

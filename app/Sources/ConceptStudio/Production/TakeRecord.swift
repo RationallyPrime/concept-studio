@@ -183,6 +183,9 @@ struct TakeRecord: Codable, Identifiable {
     var cost = TakeCost()
     /// What the director had set when this take was frozen. Absent on older takes.
     var setup: TakeSetup?
+    /// Each appearance the take was made with. A repair or upscale has its parent’s. Absent on older takes, and never
+    /// guessed.
+    var appearances: [TakeAppearance]?
     var outputs: [TakeOutput] = []
     var id: UUID {
         takeID

@@ -17,6 +17,11 @@ enum ProductionInspection {
         let approvedHourlyRate: Double?
         let appliedJobCap: Double?
         let authorizedCeiling: Double?
+        /// The director's standing verdict and its reason. Absent when there is none.
+        let verdict: String?
+        let verdictReason: String?
+        /// What has changed in Cast & World since. Absent when the take never recorded what it used.
+        let changedSince: [String]?
     }
 
     struct ShotSummary: Encodable {
@@ -121,14 +126,17 @@ enum ProductionInspection {
         let cut = try await project.resolveCut(scene: scene, edit: edit)
         let shots = try scene.shots.map { shot in
             let records = try project.readableTakes(sceneID: scene.id, shotID: shot.id)
-            let takes = records.takes.map { take in
-                Attempt(
+            let takes = try records.takes.map { take in
+                let verdict = try project.verdict(sceneID: scene.id, take: take)
+                return Attempt(
                     id: take.id, state: take.execution.state, estimatedCost: take.cost.gpuCost,
                     currency: take.cost.currency, basis: take.cost.basis,
                     serverlessDelayMS: take.cost.serverlessDelayMS,
                     serverlessExecutionMS: take.cost.serverlessExecutionMS,
                     approvedHourlyRate: take.cost.approvedHourlyRate, appliedJobCap: take.cost.appliedJobCap,
-                    authorizedCeiling: take.cost.authorizedCeiling
+                    authorizedCeiling: take.cost.authorizedCeiling,
+                    verdict: verdict?.decision.rawValue, verdictReason: verdict?.reason,
+                    changedSince: project.changedAppearances(since: take)
                 )
             }
             return ShotSummary(

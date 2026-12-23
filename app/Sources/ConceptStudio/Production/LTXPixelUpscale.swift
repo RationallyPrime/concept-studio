@@ -295,6 +295,7 @@ extension ProductionProject {
         )
         child.origin = "pixel_upscale"
         child.parentTakeID = parent.id
+        child.appearances = parent.appearances
         child.pixelPromotion = promotion
         if let quote {
             let estimate = LTXPixelPromotion.estimate(

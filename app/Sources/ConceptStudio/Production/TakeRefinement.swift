@@ -89,6 +89,7 @@ extension ProductionProject {
         if withoutSpeed { child.refineWithoutSpeed = true }
         child.refinementSourceCanvas = .init(width: media.width, height: media.height)
         child.parentTakeID = parent.id
+        child.appearances = parent.appearances
         child.execution.hubFiles = parent.execution.hubFiles
         child.execution.modelRevisions = parent.execution.modelRevisions
         return child
