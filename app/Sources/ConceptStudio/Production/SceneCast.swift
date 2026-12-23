@@ -179,7 +179,7 @@ extension ProductionProject {
         let linked = Set(scene.entities.compactMap(\.referenceAssetSlug)).subtracting(shot.referenceAssetSlugs)
         return Recast(
             shot: shot.id, slugs: after.routes.map(\.slug).filter { !linked.contains($0) },
-            before: before.routes, after: after.routes
+            before: before.routes, after: after.routes, swaps: swaps
         )
     }
 
@@ -235,6 +235,10 @@ extension ProductionProject {
                 let current = try plan(sceneID: scene.id, shot: shot, scene: scene)
                 var changed = current
                 changed.routes = recast.routes(from: current.routes, undo: undo)
+                // The text may have changed since the edit this takes off or puts back.
+                try requireSameTags(
+                    from: current, to: changed, renamed: recast.renamed(undo: undo), scene: scene, shot: shot
+                )
                 try savePlan(changed, sceneID: scene.id, shotID: shot.id)
                 written[shot.id] = current
             }
@@ -279,6 +283,11 @@ private struct Recast {
     let slugs: [String]
     let before: [ShotRoute]
     let after: [ShotRoute]
+    let swaps: [String: String]
+
+    func renamed(undo: Bool) -> [String: String] {
+        undo ? Dictionary(swaps.map { ($0.value, $0.key) }) { first, _ in first } : swaps
+    }
 
     /// Takes the change on or off. What it didn't touch keeps the settings it has now.
     func routes(from current: [ShotRoute], undo: Bool) -> [ShotRoute] {

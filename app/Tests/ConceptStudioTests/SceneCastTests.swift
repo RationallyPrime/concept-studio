@@ -234,5 +234,33 @@ import Testing
 
         #expect(try film.change([.init(slug: film.dry)]) == [scene.shots[0].name])
         #expect(try film.savedCast(0) == both)
+
+        // A tag written after the landing went would point at its picture again if undo brought it back.
+        plan.controls = [:]
+        try film.project.savePlan(plan, sceneID: scene.id, shotID: scene.shots[0].id)
+        try film.project.recast(scene.shots[0], to: [.init(slug: film.dry)], in: film.store)
+        #expect(try film.savedCast(0) == [.init(slug: film.dry)])
+        let now = film.store.document.scenes[0]
+        var bare = try film.project.plan(sceneID: now.id, shot: now.shots[0], scene: now)
+        let alone = try #require(film.project.renderContext(scene: now, shot: now.shots[0], plan: bare).references)
+        bare.writtenShot = try "\(#require(alone.groups.first?.tags.first)) turns."
+        try film.project.savePlan(bare, sceneID: now.id, shotID: now.shots[0].id)
+        film.store.undo()
+        #expect(try film.savedCast(0) == [.init(slug: film.dry)])
+        bare.writtenShot = nil
+        try film.project.savePlan(bare, sceneID: now.id, shotID: now.shots[0].id)
+        film.store.undo()
+        #expect(try film.savedCast(0) == both)
+    }
+
+    @Test func aShotMadeInBlockoutStartsWithTheScenesCast() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let film = try film(at: root)
+        let id = try film.store.createShot(in: film.scene.id, using: [film.dry, film.landing])
+        #expect(film.store.document.scenes[0].shots.first { $0.id == id }?.referenceAssetSlugs == [
+            film.dry,
+            film.landing,
+        ])
     }
 }

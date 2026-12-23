@@ -89,7 +89,10 @@ struct ShotsSceneList: View {
                         Text(scene.name)
                         Spacer(minLength: 0)
                         Menu {
-                            Button("New shot") { attempt { try store.createShot(in: scene.id) } }
+                            Button("New shot") {
+                                let cast = session?.production?.sceneCast(scene.id).map(\.slug) ?? []
+                                attempt { try store.createShot(in: scene.id, using: cast) }
+                            }
                             Button("Compare all shots…") { boardScene = BoardScene(id: scene.id) }
                             if session != nil {
                                 Button("Block shots from a description…") { blockingScene = BoardScene(id: scene.id) }
