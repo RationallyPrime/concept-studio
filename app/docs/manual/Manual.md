@@ -307,11 +307,11 @@ Every film belongs to a *World*, which holds its characters, places and artifact
 
 To work with someone else, or on another Mac, keep the World in a private dataset on Hugging Face. Connect your account in Settings first.
 
-1. Choose **Publish…** and check the dataset’s name. The characters, places and artifacts go up with their reference pictures, RefPacks, imported adapters and chosen voices. Everyone who can open the dataset can see those pictures, so ask the people in them first.
-2. On the other Mac, choose **Download a World…** and write the same name. If you moved a film there, choose **Download** followed by its World’s name to fetch the exact version the film uses.
+1. In the film where you changed the cast, use **Save to** followed by the World’s name first. Then choose **Publish…** and check the dataset’s name, such as *your-account/City-Lights*. This sends the version you saved last. If **Publish…** isn’t there, that version has already been sent. The characters, places and artifacts go up with their reference pictures, RefPacks, imported adapters and chosen voices. Everyone who can open the dataset can see those pictures, so ask the people in them first.
+2. On the other Mac, choose **Download a World…** and write the same name, with the account. Then choose **Use another World…** in a new film to bring the cast in. If you moved a film there instead, choose **Download** followed by its World’s name to fetch the exact version the film uses.
 3. **Check for changes…** adds a newer version to this Mac. Your films keep theirs until you update them.
 
-If someone else published in the meantime, nothing is overwritten. Choose **Open a pull request** and merge both changes on Hugging Face.
+If someone else published in the meantime, nothing is overwritten. Choose **Open a pull request** and merge both changes on Hugging Face. Then come back, choose **Check for changes…** to fetch the merged version, and **Update from** in each film that should have it.
 
 Voice auditions, scripts, scenes and takes never leave the film. Each film holds its own copy of what it uses, so you can still move or back up its folder by itself.
 
@@ -802,7 +802,7 @@ Note the screen, the action you took and the result. Include the model, the rout
 
 ### Move a project
 
-Save, close the project and copy the whole folder. Open the copy and play a chosen take before removing the old folder. Copy separately linked media and adapter files too. Account credentials stay on the original Mac. The film brings its own copy of everything it uses from its World. The World’s earlier versions stay on the original Mac. On the new Mac, choose **Keep** followed by the World’s name to go on saving to it there.
+Save, close the project and copy the whole folder. Open the copy and play a chosen take before removing the old folder. Copy separately linked media and adapter files too. Account credentials stay on the original Mac. The film brings its own copy of everything it uses from its World. The World’s earlier versions stay on the original Mac. On the new Mac, open **Cast & World**. If the World is on Hugging Face, choose **Download** followed by its name. If it isn’t, choose **Keep** followed by its name to go on saving to it there.
 
 [Contents](#contents)
 
