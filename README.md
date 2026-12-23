@@ -8,7 +8,7 @@ A native Mac app for directing generative films. Rehearse the camera move, rende
 
 You'll need an Apple silicon Mac running macOS 15 or later. Download the signed, notarised disk image from the release page, open it and drag **ConceptStudio** into **Applications**. To check which version you have, select the app in Finder and press ⌘I.
 
-This page describes **0.9 on the main branch**. The [release notes](https://github.com/RationallyPrime/concept-studio/releases) list the features in each download.
+This page describes **1.0**. The [release notes](https://github.com/RationallyPrime/concept-studio/releases) list the features in each download.
 
 ## Make your first cut
 
