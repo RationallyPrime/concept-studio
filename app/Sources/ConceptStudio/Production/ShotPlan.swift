@@ -68,6 +68,12 @@ struct ShotRoute: Codable, Equatable, Identifiable {
         self.wornBy = wornBy
     }
 
+    func worn(by person: String?) -> Self {
+        var route = self
+        route.wornBy = person
+        return route
+    }
+
     private enum CodingKeys: String, CodingKey {
         case slug, method, strength, buildID, runID, checkpoint, wornBy, importedAdapterID, videoUse
     }

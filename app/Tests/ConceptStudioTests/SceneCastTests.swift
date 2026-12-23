@@ -121,6 +121,50 @@ import Testing
         #expect(try film.savedCast(0) == soaked)
     }
 
+    @Test func undoKeepsSettingsTheChangeDidNotTouch() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let film = try film(at: root)
+        let start: [SceneCastMember] = [
+            .init(slug: film.dry), .init(slug: film.cloak, wornBy: film.dry), .init(slug: film.landing),
+        ]
+        try film.project.recast(film.shots[0], to: start, in: film.store)
+        // Amara leaves and her cloak stays behind.
+        let left: [SceneCastMember] = [.init(slug: film.cloak), .init(slug: film.landing)]
+        try film.project.recast(film.shots[0], to: left, in: film.store)
+        #expect(try film.savedCast(0) == left)
+
+        let scene = film.store.document.scenes[0]
+        var plan = try film.project.plan(sceneID: scene.id, shot: scene.shots[0], scene: scene)
+        plan.routes[1].buildID = "from the water"
+        try film.project.savePlan(plan, sceneID: scene.id, shotID: scene.shots[0].id)
+        film.store.undo()
+        #expect(try film.savedCast(0) == start)
+        let undone = try film.project.plan(sceneID: scene.id, shot: film.shots[0], scene: scene)
+        #expect(undone.routes[2].buildID == "from the water")
+    }
+
+    @Test func aChangeThatCannotBeSavedLeavesTheShotAsItWas() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var film = try film(at: root)
+        let start: [SceneCastMember] = [.init(slug: film.dry), .init(slug: film.landing)]
+        #expect(try film.change(start) == [])
+        try film.project.recast(film.shots[0], to: start, in: film.store)
+        try film.store.flush()
+        // A folder where the scene's file should be can't be written over.
+        let url = film.project.shotsURL(for: film.scene.id), aside = root.appendingPathComponent("aside.json")
+        try FileManager.default.moveItem(at: url, to: aside)
+        try FileManager.default.createDirectory(
+            at: url.appendingPathComponent("blocked"), withIntermediateDirectories: true
+        )
+        #expect(throws: (any Error).self) { try film.change([.init(slug: film.wet), .init(slug: film.landing)]) }
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: aside, to: url)
+        #expect(try film.savedCast(0) == start)
+        #expect(film.project.sceneCast(film.scene.id) == start)
+    }
+
     @Test func aChangeOfOutfitReachesOnlyTheShotsThatHadIt() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

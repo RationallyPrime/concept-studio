@@ -152,9 +152,9 @@ extension ProductionProject {
         for member in cast where !after.routes.contains(where: { $0.slug == member.slug }) {
             after.routes.append(defaultRoute(for: member.slug, model: shot.model))
         }
-        for person in assets
-            where person.role == .character && after.routes.contains(where: { $0.slug == person.slug }) {
-            after.assignOutfit(cast.first { $0.wornBy == person.slug }?.slug, to: person.slug, assets: assets)
+        after.routes = after.routes.map { route in
+            let wearer = cast.first { $0.slug == route.slug }?.wornBy
+            return route.worn(by: cast.contains { $0.slug == wearer } ? wearer : nil)
         }
         try requireSameTags(from: before, to: after, renamed: swaps, scene: scene, shot: shot)
         let linked = Set(scene.entities.compactMap(\.referenceAssetSlug)).subtracting(shot.referenceAssetSlugs)
@@ -171,23 +171,34 @@ extension ProductionProject {
             scene.shots.contains { $0.id == recasts[0].shot }
         }) else { return }
         let folder = directory, sceneID = scene.id
-        try store.performWithPlans(
-            recasts.map { .setShotReferenceAssets($0.shot, $0.slugs) },
-            beforeCommit: { try save(recasts, in: scene, undo: false) },
-            restorePlan: { document, undo in
-                guard let scene = document.scenes.first(where: { $0.id == sceneID }) else {
-                    throw ShotsEditingError.missing("scene")
+        var replaced: [ShotID: ShotPlan] = [:]
+        do {
+            try store.performWithPlans(
+                recasts.map { .setShotReferenceAssets($0.shot, $0.slugs) },
+                beforeCommit: { replaced = try save(recasts, in: scene, undo: false) },
+                restorePlan: { document, undo in
+                    guard let scene = document.scenes.first(where: { $0.id == sceneID }) else {
+                        throw ShotsEditingError.missing("scene")
+                    }
+                    let project = try ProductionProject.open(at: folder)
+                    try project.requireWritableScene(sceneID)
+                    try project.save(recasts, in: scene, undo: undo)
                 }
-                let project = try ProductionProject.open(at: folder)
-                try project.requireWritableScene(sceneID)
-                try project.save(recasts, in: scene, undo: undo)
+            )
+        } catch {
+            // The shots weren't saved, so their plans go back too.
+            for (shot, plan) in replaced {
+                try? savePlan(plan, sceneID: sceneID, shotID: shot)
             }
-        )
+            throw error
+        }
     }
 
-    /// Only the references change. If one plan can't be saved, the ones already written go back.
-    private func save(_ recasts: [Recast], in scene: PrevisScene, undo: Bool) throws {
-        var written: [(ShotID, ShotPlan)] = []
+    /// Only the references change. If one plan can't be saved, the ones already written go back. It returns the plans
+    /// it replaced.
+    @discardableResult
+    private func save(_ recasts: [Recast], in scene: PrevisScene, undo: Bool) throws -> [ShotID: ShotPlan] {
+        var written: [ShotID: ShotPlan] = [:]
         do {
             for recast in recasts {
                 guard let shot = scene.shots.first(where: { $0.id == recast.shot }) else {
@@ -195,9 +206,9 @@ extension ProductionProject {
                 }
                 let current = try plan(sceneID: scene.id, shot: shot, scene: scene)
                 var changed = current
-                changed.routes = undo ? recast.before : recast.after
+                changed.routes = recast.routes(from: current.routes, undo: undo)
                 try savePlan(changed, sceneID: scene.id, shotID: shot.id)
-                written.append((shot.id, current))
+                written[shot.id] = current
             }
         } catch {
             for (shot, plan) in written {
@@ -205,6 +216,7 @@ extension ProductionProject {
             }
             throw error
         }
+        return written
     }
 
     /// Text that names a picture by its tag must keep meaning that picture.
@@ -234,4 +246,16 @@ private struct Recast {
     let slugs: [String]
     let before: [ShotRoute]
     let after: [ShotRoute]
+
+    /// Takes the change on or off. What it didn't touch keeps the settings it has now.
+    func routes(from current: [ShotRoute], undo: Bool) -> [ShotRoute] {
+        let old = undo ? after : before, new = undo ? before : after
+        let kept = new.map { route in
+            guard let now = current.first(where: { $0.slug == route.slug }),
+                  let was = old.first(where: { $0.slug == route.slug }) else { return route }
+            return was.wornBy == route.wornBy ? now : now.worn(by: route.wornBy)
+        }
+        let others = current.filter { route in !(old + new).contains { $0.slug == route.slug } }
+        return kept + others
+    }
 }
