@@ -32,7 +32,7 @@ public extension HubClient {
         )
         let response = try await send(request("GET", info))
         guard let sha = try parseJSON(response.body).field("sha")?.stringValue,
-              sha.range(of: #"^(?:[0-9a-f]{40}|[0-9a-f]{64})$"#, options: .regularExpression) != nil else {
+              Self.isCommitSHA(sha) else {
             throw HubError.malformed("Hugging Face did not return a commit SHA for this revision.")
         }
         return sha

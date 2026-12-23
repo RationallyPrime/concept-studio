@@ -68,9 +68,10 @@ extension Provider {
     }
 }
 
-/// A Hugging Face Hub HTTP failure or an unsupported dataset layout.
-public enum HubError: Error, LocalizedError, Sendable {
+/// A Hugging Face Hub HTTP failure, optimistic-concurrency conflict, or unsupported dataset layout.
+public enum HubError: Error, Equatable, LocalizedError, Sendable {
     case http(status: Int, body: String)
+    case conflict(expected: String, actual: String?, message: String)
     case transport(String)
     case malformed(String)
     case unsupported(String)
@@ -78,6 +79,7 @@ public enum HubError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case let .http(status, body): "HTTP \(status): \(body)"
+        case let .conflict(_, _, message): message
         case let .transport(message): "transport: \(message)"
         case let .malformed(message): "malformed: \(message)"
         case let .unsupported(message): "unsupported: \(message)"

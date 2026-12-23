@@ -90,10 +90,12 @@ public enum CommitOperation: Sendable {
 public struct CommitResult: Sendable, Equatable {
     public let commitOID: String
     public let commitURL: String
+    public let pullRequestURL: String?
 
-    public init(commitOID: String, commitURL: String) {
+    public init(commitOID: String, commitURL: String, pullRequestURL: String? = nil) {
         self.commitOID = commitOID
         self.commitURL = commitURL
+        self.pullRequestURL = pullRequestURL
     }
 }
 
@@ -160,81 +162,41 @@ public struct HubClient: Sendable {
         }
     }
 
-    /// preupload -> lfs batch -> PUT each LFS object -> one NDJSON commit.
+    /// preupload -> lfs batch -> PUT each LFS object -> one NDJSON commit (or pull request).
     ///
     /// LFS objects are hashed and uploaded one at a time; a `.addFile` operation is read from
     /// disk for each step and never kept whole between steps. `onProgress` sees `.hashing` and
     /// `.uploading` once per LFS file and `.committing` once.
+    ///
+    /// When `expectedParentCommit` is supplied on a direct commit (`createPR == false`), the client
+    /// verifies the remote revision before uploading any LFS objects and sends `parentCommit` in the
+    /// NDJSON header so the Hub rejects concurrent pushes atomically with HTTP 412 (`HubError.conflict`).
+    /// When `createPR == true`, `create_pr=1` is passed to preupload and commit, `parentCommit`
+    /// branches the pull request from that commit when supplied, and `CommitResult.pullRequestURL`
+    /// returns the opened pull request URL.
     public func commit(
         repo: RepoID,
         operations: [CommitOperation],
         message: String,
         description: String = "",
         revision: String = "main",
+        expectedParentCommit: String? = nil,
+        createPR: Bool = false,
         onProgress: @escaping HubProgressHandler = { _ in }
     ) async throws -> CommitResult {
-        guard !operations.isEmpty else { throw HubError.malformed("a commit needs at least one operation") }
-        let adds = try operations.compactMap(CommitSource.init)
-        let modes = try await preupload(repo: repo, revision: revision, adds: adds)
-
-        var lines: [JSONValue] = [
-            .object(["key": .string("header"), "value": .object([
-                "summary": .string(message), "description": .string(description),
-            ])]),
-        ]
-        // Files the preupload told us to ignore (.gitignore'd) are left out of the commit.
-        let lfsAdds = adds.filter { modes[$0.path] == .lfs }
-        // In operation order, so upload progress walks the files the way the caller listed them.
-        var lfsObjects: [(oid: String, source: CommitSource)] = []
-        var lfsOIDs: Set<String> = []
-        var hashed = 0
-        var next = adds.startIndex // `adds` holds the add operations in order
-        for operation in operations {
-            switch operation {
-            case .add, .addFile:
-                let add = adds[next]
-                next += 1
-                guard let mode = modes[add.path] else { continue }
-                switch mode {
-                case .regular:
-                    try lines.append(.object(["key": .string("file"), "value": .object([
-                        "path": .string(add.path), "content": .string(add.bytes().base64EncodedString()),
-                        "encoding": .string("base64"),
-                    ])]))
-                case .lfs:
-                    onProgress(HubProgress(
-                        phase: .hashing, path: add.path, completed: hashed, total: lfsAdds.count, bytes: add.size
-                    ))
-                    let oid = try add.sha256Hex()
-                    hashed += 1
-                    if lfsOIDs.insert(oid).inserted {
-                        lfsObjects.append((oid, add))
-                    }
-                    lines.append(.object(["key": .string("lfsFile"), "value": .object([
-                        "path": .string(add.path), "algo": .string("sha256"), "oid": .string(oid),
-                        "size": .int(add.size),
-                    ])]))
-                }
-            case let .delete(path):
-                lines.append(.object(["key": .string("deletedFile"), "value": .object(["path": .string(path)])]))
-            }
-        }
-        try await uploadLFS(repo: repo, objects: lfsObjects, onProgress: onProgress)
-
-        onProgress(HubProgress(phase: .committing, total: operations.count))
-        var request = try await request(
-            "POST",
-            url("/api/datasets/\(HubClient.encodePath(repo.id))/commit/\(HubClient.encodeSegment(revision))")
+        try await executeCommit(
+            CommitParameters(
+                repo: repo,
+                operations: operations,
+                message: message,
+                description: description,
+                revision: revision,
+                expectedParentCommit: expectedParentCommit,
+                createPR: createPR,
+                skipPreflight: false
+            ),
+            onProgress: onProgress
         )
-        request.setValue("application/x-ndjson", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data(lines.map { $0.pythonDumps() }.joined(separator: "\n").utf8)
-        let reply = try await parseJSON(send(request).body)
-        guard let oid = reply.objectValue?["commitOid"]?.stringValue,
-              let commitURL = reply.objectValue?["commitUrl"]?.stringValue
-        else {
-            throw HubError.malformed("commit reply has no commitOid/commitUrl: \(reply.pythonDumps())")
-        }
-        return CommitResult(commitOID: oid, commitURL: commitURL)
     }
 
     /// Single-file convenience (push_job parity; path "concept-captioner/job.yaml").
@@ -242,187 +204,20 @@ public struct HubClient: Sendable {
         try await commit(repo: repo, operations: [.add(path: path, data: data)], message: message)
     }
 
-    // MARK: - Commit steps
-
-    enum UploadMode: String {
-        case regular
-        case lfs
-    }
-
-    /// POST /api/datasets/{repo}/preupload/{revision}: the Hub decides, from a 512-byte sample and
-    /// the size, which files are LFS. Files it flags `shouldIgnore` are absent from the result.
-    func preupload(repo: RepoID, revision: String, adds: [CommitSource]) async throws -> [String: UploadMode] {
-        var modes: [String: UploadMode] = [:]
-        var start = 0
-        while start < adds.count {
-            let batch = adds[start ..< min(start + HubClient.batchSize, adds.count)]
-            start += HubClient.batchSize
-            let files = try batch.map { add in
-                try JSONValue.object([
-                    "path": .string(add.path),
-                    "sample": .string(add.sample().base64EncodedString()),
-                    "size": .int(add.size),
-                ])
-            }
-            let target = try url(
-                "/api/datasets/\(HubClient.encodePath(repo.id))/preupload/\(HubClient.encodeSegment(revision))"
-            )
-            let reply = try await parseJSON(send(jsonRequest("POST", target, body: ["files": .array(files)])).body)
-            guard let entries = reply.objectValue?["files"]?.arrayValue else {
-                throw HubError.malformed("preupload reply has no files: \(reply.pythonDumps())")
-            }
-            var answered: Set<String> = []
-            for entry in entries {
-                guard let object = entry.objectValue, let path = object["path"]?.stringValue,
-                      let modeName = object["uploadMode"]?.stringValue, let mode = UploadMode(rawValue: modeName)
-                else {
-                    throw HubError.malformed("preupload entry needs path and uploadMode: \(entry.pythonDumps())")
-                }
-                answered.insert(path)
-                if object["shouldIgnore"]?.boolValue != true {
-                    modes[path] = mode
-                }
-            }
-            if let missing = batch.first(where: { !answered.contains($0.path) }) {
-                throw HubError.malformed("preupload did not answer for '\(missing.path)'")
-            }
-        }
-        return modes
-    }
-
-    /// POST the LFS batches, then PUT every object the Hub does not have yet to the href it
-    /// hands back, with the headers it names and without the Hub token (that host is a CDN, not
-    /// the Hub), and POST the batch's `verify` action (when it names one) so the Hub registers
-    /// the object before the commit references it, as huggingface_hub does. Uploads follow
-    /// `objects` order; each object's bytes are read for its PUT alone, so one object is in
-    /// memory at a time.
-    func uploadLFS(
-        repo: RepoID,
-        objects: [(oid: String, source: CommitSource)],
-        onProgress: HubProgressHandler = { _ in }
-    ) async throws {
-        guard !objects.isEmpty else { return }
-        var actions: [String: LFSUpload] = [:]
-        var start = 0
-        while start < objects.count {
-            let batch = objects[start ..< min(start + HubClient.batchSize, objects.count)]
-            start += HubClient.batchSize
-            for action in try await lfsBatch(repo: repo, objects: batch.map { ($0.oid, $0.source.size) }) {
-                actions[action.oid] = action
-            }
-        }
-        let pending = objects.filter { actions[$0.oid] != nil }
-        for (index, object) in pending.enumerated() {
-            let action = actions[object.oid]!
-            onProgress(HubProgress(
-                phase: .uploading, path: object.source.path, completed: index, total: pending.count,
-                bytes: object.source.size
-            ))
-            var put = URLRequest(url: action.href)
-            put.httpMethod = "PUT"
-            for (name, value) in action.headers {
-                put.setValue(value, forHTTPHeaderField: name)
-            }
-            put.httpBody = try object.source.bytes()
-            _ = try await send(put)
-            if let verify = action.verify {
-                try await verifyLFS(verify, oid: object.oid, size: object.source.size)
-            }
-        }
-    }
-
-    /// POST {oid, size} to the batch reply's verify href with the LFS media types, the headers
-    /// the action names, and the Hub token when the href is on the Hub (it normally is; the
-    /// upload href is not). A non-2xx reply is `HubError.http`: the object is not registered.
-    private func verifyLFS(_ verify: LFSAction, oid: String, size: Int) async throws {
-        var request = try await request("POST", verify.href, authorized: isOwnHost(verify.href))
-        request.setValue(HubClient.lfsMediaType, forHTTPHeaderField: "Accept")
-        request.setValue(HubClient.lfsMediaType, forHTTPHeaderField: "Content-Type")
-        for (name, value) in verify.headers {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
-        request.httpBody = JSONValue.object(["oid": .string(oid), "size": .int(size)]).pythonDumpsData()
-        _ = try await send(request)
-    }
-
-    /// An LFS batch action `{href, header?}`.
-    struct LFSAction {
-        let href: URL
-        let headers: [String: String]
-
-        init(_ action: JSONObject, named name: String, in entry: JSONValue) throws {
-            guard let href = action["href"]?.stringValue, let url = URL(string: href) else {
-                throw HubError.malformed("LFS \(name) action has no usable href: \(entry.pythonDumps())")
-            }
-            self.href = url
-            var headers: [String: String] = [:]
-            for pair in (action["header"]?.objectValue ?? [:]).pairs {
-                headers[pair.key] = pair.value.stringValue ?? pair.value.pythonDumps()
-            }
-            self.headers = headers
-        }
-    }
-
-    struct LFSUpload {
-        let oid: String
-        let href: URL
-        let headers: [String: String]
-        /// The `verify` action of the same batch entry; the Hub sends one, a bare LFS server may not.
-        let verify: LFSAction?
-    }
-
-    /// One LFS batch call; returns the upload actions for objects the server still needs.
-    private func lfsBatch(repo: RepoID, objects: [(oid: String, size: Int)]) async throws -> [LFSUpload] {
-        var request = try await request(
-            "POST",
-            url("/datasets/\(HubClient.encodePath(repo.id)).git/info/lfs/objects/batch")
-        )
-        request.setValue(HubClient.lfsMediaType, forHTTPHeaderField: "Accept")
-        request.setValue(HubClient.lfsMediaType, forHTTPHeaderField: "Content-Type")
-        request.httpBody = JSONValue.object([
-            "operation": .string("upload"),
-            // Only single-request uploads: the Hub then answers every object below its 5 GB
-            // single-PUT ceiling with a basic upload. Advertising multipart made it hand back
-            // chunked uploads for ordinary files (a 16 MB photo), which this client does not do.
-            "transfers": .array([.string("basic")]),
-            "objects": .array(objects.map { .object(["oid": .string($0.oid), "size": .int($0.size)]) }),
-            "hash_algo": .string("sha256"),
-        ]).pythonDumpsData()
-        let reply = try await parseJSON(send(request).body)
-        guard let entries = reply.objectValue?["objects"]?.arrayValue else {
-            throw HubError.malformed("LFS batch reply has no objects: \(reply.pythonDumps())")
-        }
-        var uploads: [LFSUpload] = []
-        for entry in entries {
-            guard let object = entry.objectValue, let oid = object["oid"]?.stringValue else {
-                throw HubError.malformed("LFS batch entry needs an oid: \(entry.pythonDumps())")
-            }
-            if let error = object["error"]?.objectValue {
-                throw HubError.http(
-                    status: HubClient.integer(error["code"]) ?? 0,
-                    body: error["message"]?.stringValue ?? entry.pythonDumps()
-                )
-            }
-            // No actions: the server already stores this object.
-            guard let upload = object["actions"]?.objectValue?["upload"]?.objectValue else { continue }
-            if upload["header"]?.objectValue?["chunk_size"] != nil {
-                throw HubError.unsupported("multipart upload requested; only files under 5 GB are supported")
-            }
-            let uploadAction = try LFSAction(upload, named: "upload", in: entry)
-            var verifyAction: LFSAction?
-            if let verify = object["actions"]?.objectValue?["verify"]?.objectValue {
-                verifyAction = try LFSAction(verify, named: "verify", in: entry)
-            }
-            uploads.append(
-                LFSUpload(
-                    oid: oid, href: uploadAction.href, headers: uploadAction.headers, verify: verifyAction
-                )
-            )
-        }
-        return uploads
-    }
-
     // MARK: - Requests
+
+    public static func isCommitSHA(_ value: String) -> Bool {
+        value.range(of: #"^(?:[0-9a-f]{40}|[0-9a-f]{64})$"#, options: .regularExpression) != nil
+    }
+
+    func resolveHubURL(_ raw: String) -> String {
+        guard raw.hasPrefix("/") else { return raw }
+        var base = endpoint.absoluteString
+        while base.hasSuffix("/") {
+            base.removeLast()
+        }
+        return base + raw
+    }
 
     func url(_ path: String, query: String? = nil) throws -> URL {
         var base = endpoint.absoluteString
@@ -447,7 +242,7 @@ public struct HubClient: Sendable {
         return request
     }
 
-    private func jsonRequest(_ method: String, _ url: URL, body: JSONObject) async throws -> URLRequest {
+    func jsonRequest(_ method: String, _ url: URL, body: JSONObject) async throws -> URLRequest {
         var request = try await request(method, url)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = JSONValue.object(body).pythonDumpsData()
