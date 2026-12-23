@@ -7,8 +7,8 @@ import ShotsMedia
 /// One appearance of a World entry, or one piece of the film's reference material.
 struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     let assetID: UUID
-    /// Permanent. Shots, RefPacks and saved takes find this appearance by it.
-    let slug: String
+    /// Permanent within a film. Shots, RefPacks and saved takes find this appearance by it.
+    private(set) var slug: String
     /// The entry's name, the same for all its appearances.
     var name: String
     /// What sets this appearance apart, such as “Travelling cloak”. Nil for an entry's first, unnamed appearance.
@@ -38,6 +38,13 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     /// Tells two appearances of the same entry apart wherever one is chosen. Prompts use `name`.
     var title: String {
         appearance.map { "\(name) · \($0)" } ?? name
+    }
+
+    /// The same appearance under another film's or World's reference names.
+    func renamingSlugs(_ rename: (String) -> String) -> Self {
+        var copy = self
+        copy.slug = rename(slug)
+        return copy
     }
 
     var kindLabel: String {

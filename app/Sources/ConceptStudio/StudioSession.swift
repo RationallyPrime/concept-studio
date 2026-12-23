@@ -140,6 +140,7 @@ final class StudioSession {
     var stillDraft = StillDraft()
     var productionAccess: URL?
     let adapterLibrary: AdapterLibrary
+    let worldLibrary: WorldLibrary
     var adapterID: UUID?
     var adapterToRelink: (entry: AdapterLibrary.Entry, comparingCheckpoints: Bool)?
     let filmAccounts = FilmAccounts()
@@ -300,6 +301,7 @@ final class StudioSession {
         secrets: any SecretStore,
         demoDirectory: URL = DemoProject.defaultDirectory,
         adapterLibrary: AdapterLibrary = AdapterLibrary(),
+        worldLibrary: WorldLibrary? = nil,
         computeURL: URL,
         telemetry: StudioTelemetry = .shared
     ) {
@@ -313,6 +315,8 @@ final class StudioSession {
         self.secrets = secrets
         self.demoDirectory = demoDirectory
         self.adapterLibrary = adapterLibrary
+        self.worldLibrary = worldLibrary
+            ?? WorldLibrary(root: computeURL.deletingLastPathComponent().appendingPathComponent("Worlds"))
         self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences, secrets: secrets)
         self.openRouter = openRouter ?? OpenRouterConnection(secrets: secrets)
         self.huggingFace = huggingFace ?? HuggingFaceConnection(secrets: secrets)

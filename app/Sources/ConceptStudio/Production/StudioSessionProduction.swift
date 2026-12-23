@@ -53,6 +53,7 @@ extension StudioSession {
         loadSavedChoices()
         if opened.directory.startAccessingSecurityScopedResource() { productionAccess = opened.directory }
         production = opened
+        do { try worldLibrary.start(opened.world) } catch { errorMessage = Self.describe(error) }
         telemetry.record(.projectOpened(.production))
         workspace = .production(opened.id)
         rememberRecent(opened.directory)

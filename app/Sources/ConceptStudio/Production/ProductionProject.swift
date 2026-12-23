@@ -56,9 +56,10 @@ private struct ProductionRecord: Codable {
     var defaultRenderModel: ShotRenderModel?
     /// Scenes in story order. A scene missing from it comes after the ones it lists, by name.
     var storyboard: [SceneID]?
+    var world: WorldPin
 
     private enum CodingKeys: String, CodingKey {
-        case version, projectID, name, entries, materials, defaultRenderModel, storyboard
+        case version, projectID, name, entries, materials, defaultRenderModel, storyboard, world
     }
 
     private enum FlatKeys: String, CodingKey {
@@ -68,6 +69,7 @@ private struct ProductionRecord: Codable {
     init(projectID: UUID, name: String) {
         self.projectID = projectID
         self.name = name
+        world = .new(projectID, name: name)
     }
 
     /// Version 1 kept one flat list. Each of its assets becomes an entry with one appearance, or film material.
@@ -77,6 +79,8 @@ private struct ProductionRecord: Codable {
         version = try box.decode(Int.self, forKey: .version)
         projectID = try box.decode(UUID.self, forKey: .projectID)
         name = try box.decode(String.self, forKey: .name)
+        // A film made before Worlds gets its own, the same one each time it is opened.
+        world = .new(projectID, name: name)
         guard (1 ... Self.currentVersion).contains(version) else { return }
         defaultRenderModel = try box.decodeIfPresent(ShotRenderModel.self, forKey: .defaultRenderModel)
         if version == 1 {
@@ -89,6 +93,7 @@ private struct ProductionRecord: Codable {
             entries = try box.decode([WorldEntry].self, forKey: .entries)
             materials = try box.decode([ProductionAsset].self, forKey: .materials)
             storyboard = try box.decodeIfPresent([SceneID].self, forKey: .storyboard)
+            world = try box.decodeIfPresent(WorldPin.self, forKey: .world) ?? world
         }
     }
 }
@@ -183,11 +188,21 @@ struct ProductionProject: Identifiable {
         record = updated
     }
 
+    /// The one World this film belongs to, and the exact version of it the film uses.
+    var world: WorldPin {
+        record.world
+    }
+
     mutating func saveWorld(entries: [WorldEntry], materials: [ProductionAsset]) throws {
+        try saveWorld(entries: entries, materials: materials, pin: record.world)
+    }
+
+    mutating func saveWorld(entries: [WorldEntry], materials: [ProductionAsset], pin: WorldPin) throws {
         try requireWritable()
         var updated = record
         updated.entries = entries
         updated.materials = materials
+        updated.world = pin
         try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
         record = updated
     }

@@ -25,6 +25,8 @@ struct TakeAppearance: Codable, Equatable, Sendable {
     let version: String
     /// The RefPack build the take was sent, when it used one.
     let buildID: String?
+    /// The World version the film held, for an appearance that came from it.
+    var worldVersion: String?
 }
 
 extension ProductionAsset {
@@ -75,8 +77,10 @@ extension ProductionProject {
     }
 
     private func appearance(_ asset: ProductionAsset, buildID: String?) -> TakeAppearance {
-        TakeAppearance(
-            assetID: asset.id, slug: asset.slug, title: asset.title, version: asset.version, buildID: buildID
+        let shared = entry(of: asset).flatMap { world.entries[$0.id.uuidString] } != nil
+        return TakeAppearance(
+            assetID: asset.id, slug: asset.slug, title: asset.title, version: asset.version, buildID: buildID,
+            worldVersion: shared ? world.version : nil
         )
     }
 

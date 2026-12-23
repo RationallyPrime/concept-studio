@@ -87,6 +87,7 @@ func makeTestSession(
         secrets: secrets,
         demoDirectory: demoDirectory ?? temporaryTestDirectory("ConceptStudio-demo"),
         adapterLibrary: AdapterLibrary(fileURL: temporaryTestDirectory().appendingPathComponent("adapters.json")),
+        worldLibrary: WorldLibrary(root: temporaryTestDirectory().appendingPathComponent("Worlds")),
         computeURL: computeURL ?? temporaryTestDirectory().appendingPathComponent("compute.json"),
         telemetry: telemetry
     )

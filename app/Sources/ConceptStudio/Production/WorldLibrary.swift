@@ -1,0 +1,165 @@
+import ConceptCore
+import CryptoKit
+import Foundation
+import ShotsMedia
+
+/// One exact, unchangeable version of a World as files: `world.json`, one JSON file per entry, and their media.
+///
+/// Media sits at the same relative paths as in a film, so moving an entry between the two is a file copy.
+struct WorldVersion: Sendable {
+    struct Manifest: Codable, Sendable {
+        static let currentFormat = 1
+
+        var format = Self.currentFormat
+        let worldID: UUID
+        var name: String
+    }
+
+    let folder: URL
+    let manifest: Manifest
+    let entries: [WorldEntry]
+
+    static func manifestURL(in folder: URL) -> URL {
+        folder.appendingPathComponent("world.json")
+    }
+
+    static func entryURL(_ id: UUID, in folder: URL) -> URL {
+        folder.appendingPathComponent("entries/\(id.uuidString).json")
+    }
+
+    static func load(from folder: URL) throws -> Self {
+        let manifest: Manifest
+        do {
+            manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL(in: folder)))
+        } catch { throw StudioError.message("This folder is not a World.") }
+        guard manifest.format == Manifest.currentFormat else {
+            throw StudioError.message("“\(manifest.name)” needs a newer ConceptStudio.")
+        }
+        let list = folder.appendingPathComponent("entries")
+        let files = FileManager.default.fileExists(atPath: list.path)
+            ? try FileManager.default.contentsOfDirectory(at: list, includingPropertiesForKeys: nil) : []
+        let entries = try files.filter { $0.pathExtension == "json" }.map { file in
+            let entry: WorldEntry
+            do {
+                entry = try JSONDecoder().decode(WorldEntry.self, from: Data(contentsOf: file))
+            } catch { throw StudioError.message("“\(file.lastPathComponent)” in “\(manifest.name)” can’t be read.") }
+            guard file.deletingPathExtension().lastPathComponent == entry.id.uuidString else {
+                throw StudioError.message("“\(file.lastPathComponent)” in “\(manifest.name)” has another entry’s name.")
+            }
+            return entry
+        }
+        let slugs = entries.flatMap(\.appearances).map { $0.slug.lowercased() }
+        guard Set(slugs).count == slugs.count, slugs.allSatisfy(ReferenceAssetSlug.isValid) else {
+            throw StudioError.message("Two appearances in “\(manifest.name)” share a reference name.")
+        }
+        // A downloaded World may only name files in its own appearances' folders.
+        for appearance in entries.flatMap(\.appearances) {
+            let home = "Cast & World/\(appearance.id.uuidString)/"
+            let paths = appearance.pictures.flatMap { [$0.original, $0.approvedCut].compactMap(\.self) }
+            guard paths.allSatisfy({ $0.hasPrefix(home) && !$0.split(separator: "/").contains("..") }) else {
+                throw StudioError.message("“\(appearance.title)” in “\(manifest.name)” names a picture elsewhere.")
+            }
+        }
+        return Self(
+            folder: folder, manifest: manifest,
+            entries: entries.sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
+        )
+    }
+
+    static func data(_ value: some Encodable) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(value) + Data("\n".utf8)
+    }
+
+    static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Every World version this Mac holds, saved here or downloaded. A version never changes once it is in.
+///
+/// `<world>/versions/<version>` is a `WorldVersion` folder. A version made on this Mac is named by its content, and
+/// one from Hugging Face by its commit.
+struct WorldLibrary: Sendable {
+    struct Version: Codable, Equatable, Identifiable, Sendable {
+        let id: String
+        let date: Date
+        let note: String
+    }
+
+    struct World: Identifiable, Equatable, Sendable {
+        let id: UUID
+        let name: String
+        /// Oldest first.
+        let versions: [Version]
+    }
+
+    private struct Index: Codable {
+        var name: String
+        var versions: [Version] = []
+    }
+
+    let root: URL
+
+    func worlds() -> [World] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        return names.compactMap(UUID.init(uuidString:)).compactMap(world)
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func world(_ id: UUID) -> World? {
+        (try? index(id)).map { World(id: id, name: $0.name, versions: $0.versions) }
+    }
+
+    func open(_ version: String, of world: UUID) throws -> WorldVersion {
+        let folder = folder(version, of: world)
+        guard FileManager.default.fileExists(atPath: folder.path) else {
+            throw StudioError.message("This version of the World isn’t on this Mac.")
+        }
+        let opened = try WorldVersion.load(from: folder)
+        guard opened.manifest.worldID == world else { throw StudioError.message("This folder is another World.") }
+        return opened
+    }
+
+    /// Files a complete version folder under its name. The folder is moved in, so give it a temporary one.
+    func add(_ staged: URL, as version: String, note: String, date: Date = Date()) throws {
+        let opened = try WorldVersion.load(from: staged)
+        guard !version.isEmpty, version.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
+            throw StudioError.message("This World version has an invalid name.")
+        }
+        let world = opened.manifest.worldID
+        let target = folder(version, of: world)
+        let files = FileManager.default
+        try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if files.fileExists(atPath: target.path) {
+            try files.removeItem(at: staged)
+        } else {
+            try files.moveItem(at: staged, to: target)
+        }
+        var index = (try? index(world)) ?? Index(name: opened.manifest.name)
+        index.name = opened.manifest.name
+        index.versions.removeAll { $0.id == version }
+        index.versions.append(Version(id: version, date: date, note: note))
+        try AtomicFile.write(WorldVersion.data(index), to: indexURL(world))
+    }
+
+    /// A folder on the library's own disk, so filing it is a move.
+    func staging() throws -> URL {
+        let folder = root.appendingPathComponent(".new-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private func index(_ world: UUID) throws -> Index {
+        try JSONDecoder().decode(Index.self, from: Data(contentsOf: indexURL(world)))
+    }
+
+    private func indexURL(_ world: UUID) -> URL {
+        root.appendingPathComponent(world.uuidString).appendingPathComponent("index.json")
+    }
+
+    private func folder(_ version: String, of world: UUID) -> URL {
+        root.appendingPathComponent(world.uuidString).appendingPathComponent("versions").appendingPathComponent(version)
+    }
+}
