@@ -241,4 +241,42 @@ struct WorldHubTests {
         #expect(both.versions.map(\.id) == [old.version, film.world.version])
         #expect(both.hub?.head == newest.hub?.head && both.commit(for: old.version) == exact)
     }
+
+    @Test func aVersionFetchedForOneFilmBecomesTheNewestWhenTheDatasetSaysSo() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let here = WorldLibrary(root: root.appendingPathComponent("Here"))
+        let there = WorldLibrary(root: root.appendingPathComponent("There"))
+        var film = try city(in: root, here)
+        let id = film.world.worldID, old = film.world.version
+        try await here.publish(id, to: "artist/City", as: .commit, client: client)
+        _ = try await there.download(from: "artist/City", client: client)
+        try describe("A scar on her chin.", in: &film, here)
+        try await here.publish(id, to: "artist/City", as: .commit, client: client)
+        try film.rememberWorldCommit(in: here)
+        let exact = try #require(film.world.hub)
+
+        _ = try await there.download(from: exact.repo, commit: exact.commit, client: client)
+        #expect(there.world(id)?.versions.last?.id == old)
+        _ = try await there.download(from: exact.repo, client: client)
+        #expect(there.world(id)?.versions.map(\.id) == [old, film.world.version])
+        #expect(there.world(id)?.hub?.head == exact.commit)
+    }
+
+    @MainActor @Test func openingAFilmPicksUpACommitAnotherFilmPublished() async throws {
+        let root = temporaryTestDirectory()
+        let prefs = IsolatedDefaults()
+        defer { try? FileManager.default.removeItem(at: root); prefs.remove() }
+        let session = makeTestSession(preferences: prefs.defaults)
+        let first = try city(in: root, session.worldLibrary)
+        var second = try ProductionProject.create(at: root.appendingPathComponent("Second"))
+        try second.useWorld(first.world.worldID, version: first.world.version, in: session.worldLibrary)
+        #expect(second.world.hub == nil)
+        try await session.worldLibrary.publish(
+            first.world.worldID, to: "artist/City", as: .commit, client: client
+        )
+        session.enterProduction(second)
+        #expect(session.production?.world.hub?.repo == "artist/City")
+        #expect(try ProductionProject.open(at: second.directory).world.hub == session.production?.world.hub)
+    }
 }

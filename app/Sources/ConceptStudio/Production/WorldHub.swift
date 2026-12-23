@@ -100,7 +100,10 @@ extension WorldLibrary {
             try await client.revisionSHA(repo: repo, revision: "main", kind: .dataset)
         }
         let known = worlds().first { $0.hub?.repo == repo.id && $0.hub?.commits.values.contains(exact) == true }
-        if let known { return known.id }
+        if let known {
+            if commit == nil { try catchUp(known, to: exact) }
+            return known.id
+        }
         let staged = try staging()
         defer { try? FileManager.default.removeItem(at: staged) }
         _ = try await WorldHubSync.downloadCommit(
@@ -120,15 +123,28 @@ extension WorldLibrary {
             return id
         }
         // A newer version from someone else must not bury one that only this Mac has.
-        if let here, here.isUnsent {
-            throw StudioError.message("Publish “\(here.name)” or propose it as a pull request before downloading.")
-        }
+        if let here { try requireSent(here) }
         try add(staged, as: version, note: "Downloaded from \(repo.id)")
         var link = here?.hub ?? WorldHubLink(repo: repo.id)
         link.commits[version] = exact
         link.head = exact
         try save(link, for: id)
         return id
+    }
+
+    /// The dataset's newest commit is a version already here, perhaps fetched for one film. It becomes the newest here.
+    private func catchUp(_ world: World, to commit: String) throws {
+        guard var link = world.hub, link.head != commit,
+              let version = link.commits.first(where: { $0.value == commit })?.key else { return }
+        try requireSent(world)
+        try promote(version, of: world.id)
+        link.head = commit
+        try save(link, for: world.id)
+    }
+
+    private func requireSent(_ world: World) throws {
+        guard world.isUnsent else { return }
+        throw StudioError.message("Publish “\(world.name)” or propose it as a pull request before downloading.")
     }
 
     /// The commit to publish a World on for the first time. A dataset that already holds a World is never overwritten

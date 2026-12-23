@@ -153,6 +153,16 @@ struct WorldLibrary: Sendable {
         try AtomicFile.write(WorldVersion.data(index), to: indexURL(world))
     }
 
+    /// Makes a version already here the newest one.
+    func promote(_ version: String, of world: UUID) throws {
+        let name = try open(version, of: world).manifest.name
+        var index = try index(world)
+        guard let at = index.versions.firstIndex(where: { $0.id == version }) else { return }
+        index.versions.append(index.versions.remove(at: at))
+        index.name = name
+        try AtomicFile.write(WorldVersion.data(index), to: indexURL(world))
+    }
+
     func save(_ hub: WorldHubLink, for world: UUID) throws {
         var index = try index(world)
         index.hub = hub
