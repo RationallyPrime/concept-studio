@@ -57,9 +57,10 @@ private struct ProductionRecord: Codable {
     /// Scenes in story order. A scene missing from it comes after the ones it lists, by name.
     var storyboard: [SceneID]?
     var world: WorldPin
+    var sceneCasts: [SceneID: [SceneCastMember]]?
 
     private enum CodingKeys: String, CodingKey {
-        case version, projectID, name, entries, materials, defaultRenderModel, storyboard, world
+        case version, projectID, name, entries, materials, defaultRenderModel, storyboard, world, sceneCasts
     }
 
     private enum FlatKeys: String, CodingKey {
@@ -94,6 +95,7 @@ private struct ProductionRecord: Codable {
             materials = try box.decode([ProductionAsset].self, forKey: .materials)
             storyboard = try box.decodeIfPresent([SceneID].self, forKey: .storyboard)
             world = try box.decodeIfPresent(WorldPin.self, forKey: .world) ?? world
+            sceneCasts = try box.decodeIfPresent([SceneID: [SceneCastMember]].self, forKey: .sceneCasts)
         }
     }
 }
@@ -345,6 +347,18 @@ struct ProductionProject: Identifiable {
         guard order != storyboard else { return }
         try saveStoryboard(order)
         sortScenes()
+    }
+
+    var sceneCasts: [SceneID: [SceneCastMember]] {
+        record.sceneCasts ?? [:]
+    }
+
+    mutating func saveSceneCast(_ cast: [SceneCastMember], for scene: SceneID) throws {
+        try requireWritable()
+        var updated = record
+        updated.sceneCasts = sceneCasts.merging([scene: cast]) { $1 }
+        try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
+        record = updated
     }
 
     private mutating func saveStoryboard(_ order: [SceneID]) throws {

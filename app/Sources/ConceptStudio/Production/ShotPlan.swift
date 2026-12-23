@@ -321,16 +321,23 @@ extension ProductionProject {
         let url = try planURL(sceneID: sceneID, shotID: shot.id)
         let scene = currentScene ?? scenes.first { $0.id == sceneID }
         var plan: ShotPlan
+        var isNew = false
         do {
             plan = try Self.storedPlan(at: url)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             plan = .suggested(for: shot, in: scene)
+            isNew = true
         }
         plan.settleAssignment(for: shot)
         if let scene {
             let bound = Set(scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs)
             for slug in bound.sorted() where !plan.routes.contains(where: { $0.slug == slug }) {
                 plan.routes.append(defaultRoute(for: slug, model: shot.model))
+            }
+        }
+        if isNew {
+            for member in sceneCast(sceneID) {
+                if let person = member.wornBy { plan.assignOutfit(member.slug, to: person, assets: assets) }
             }
         }
         return plan

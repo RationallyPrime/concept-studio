@@ -144,6 +144,16 @@ final class ShotsStore {
         )
     }
 
+    /// One undoable edit that also changes the shots' plans. Whoever shows a plan reads it again.
+    func performWithPlans(
+        _ commands: [ShotsCommand], beforeCommit: () throws -> Void, restorePlan: @escaping RestorePlan
+    ) throws {
+        try perform(
+            commands, coalescingKey: nil, coalescing: false, restorePlan: restorePlan, beforeCommit: beforeCommit
+        )
+        historyRestores += 1
+    }
+
     func perform(_ commands: [ShotsCommand]) throws {
         try perform(commands, coalescingKey: nil, coalescing: false)
     }
@@ -250,7 +260,8 @@ final class ShotsStore {
         }
     }
 
-    /// Counts undo and redo steps, so state kept beside the document (a production shot plan) can follow them.
+    /// Counts undo, redo and edits made to several plans at once, so state kept beside the document (a production shot
+    /// plan) can follow them.
     private(set) var historyRestores = 0
 
     func undo() {

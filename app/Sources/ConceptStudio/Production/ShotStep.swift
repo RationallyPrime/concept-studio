@@ -43,6 +43,7 @@ extension StudioSession {
                 .addShot(sceneID, id: shotID, name: "New shot", cameraMarkID: store.newID("camera")),
                 .setCanvas(shotID, .portrait9x16),
                 .setRenderModel(shotID, store.defaultRenderModel),
+                .setShotReferenceAssets(shotID, production?.sceneCast(sceneID).map(\.slug) ?? []),
             ])
             openScene(sceneID, shotID: shotID)
         } catch { errorMessage = Self.describe(error) }

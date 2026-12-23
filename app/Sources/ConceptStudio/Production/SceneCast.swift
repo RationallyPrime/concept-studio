@@ -1,0 +1,237 @@
+import Foundation
+import PrevisCore
+import ShotsMedia
+
+/// One appearance in a scene or a shot. An outfit belongs to nobody until it is here with whoever wears it.
+struct SceneCastMember: Codable, Equatable, Sendable {
+    var slug: String
+    var wornBy: String?
+}
+
+extension ShotPlan {
+    var cast: [SceneCastMember] {
+        routes.map { SceneCastMember(slug: $0.slug, wornBy: $0.wornBy) }
+    }
+}
+
+extension ProductionProject {
+    /// The scene's characters, locations and artifacts, and who wears which outfit. New shots start with it.
+    func sceneCast(_ scene: SceneID) -> [SceneCastMember] {
+        let known = (sceneCasts[scene] ?? []).filter { member in assets.contains { $0.slug == member.slug } }
+        return known.map { member in
+            var member = member
+            if !known.contains(where: { $0.slug == member.wornBy }) { member.wornBy = nil }
+            return member
+        }
+    }
+
+    /// The other appearances this one can be swapped for.
+    func appearances(besides slug: String) -> [ProductionAsset] {
+        guard let asset = assets.first(where: { $0.slug == slug }) else { return [] }
+        return (entry(of: asset)?.appearances ?? []).filter { $0.slug != slug }
+    }
+
+    /// Replaces one appearance with another of the same person, place or thing. Their outfit stays on.
+    func swapping(_ slug: String, for next: String, in cast: [SceneCastMember]) -> [SceneCastMember] {
+        cast.map { member in
+            SceneCastMember(
+                slug: member.slug == slug ? next : member.slug, wornBy: member.wornBy == slug ? next : member.wornBy
+            )
+        }
+    }
+
+    /// The shot's cast with everything the scene has in it. Anything only this shot has stays.
+    func cast(_ own: [SceneCastMember], bringingIn scene: [SceneCastMember]) -> [SceneCastMember] {
+        var result = own
+        for member in scene where !result.contains(where: { $0.slug == member.slug }) {
+            let others = appearances(besides: member.slug).map(\.slug)
+            if let old = result.first(where: { others.contains($0.slug) }) {
+                result = swapping(old.slug, for: member.slug, in: result)
+            } else { result.append(member) }
+        }
+        return dressed(result, like: scene.filter { $0.wornBy != nil })
+    }
+
+    /// What a shot's cast becomes when the scene's changes. A shot with exactly the scene's cast follows it. Any other
+    /// shot changes only where it had the same appearance, or the same outfit on the same person.
+    func cast(
+        _ own: [SceneCastMember], following new: [SceneCastMember], from old: [SceneCastMember]
+    ) -> [SceneCastMember] {
+        let key = { (cast: [SceneCastMember]) in Set(cast.map { $0.slug + "\n" + ($0.wornBy ?? "") }) }
+        if !own.isEmpty, key(own) == key(old) { return new }
+        var result = own
+        for member in old where !new.contains(where: { $0.slug == member.slug }) {
+            let others = appearances(besides: member.slug).map(\.slug)
+            guard let next = new.first(where: { others.contains($0.slug) })?.slug,
+                  !old.contains(where: { $0.slug == next }),
+                  !result.contains(where: { $0.slug == next }) else { continue }
+            result = swapping(member.slug, for: next, in: result)
+        }
+        let changed = new.filter { member in
+            guard let index = result.firstIndex(where: { $0.slug == member.slug }) else { return false }
+            let before = old.first { $0.slug == member.slug }?.wornBy
+            return own.indices.contains(index) && own[index].wornBy == before
+                && (member.wornBy == nil || result.contains { $0.slug == member.wornBy })
+        }
+        return dressed(result, like: changed)
+    }
+
+    /// Puts each outfit on its wearer. A person wears one outfit, so it takes the place of the one they had.
+    private func dressed(_ cast: [SceneCastMember], like members: [SceneCastMember]) -> [SceneCastMember] {
+        var result = cast
+        for member in members {
+            for index in result.indices where result[index].slug != member.slug
+                && result[index].wornBy != nil && result[index].wornBy == member.wornBy {
+                result[index].wornBy = nil
+            }
+            if let index = result.firstIndex(where: { $0.slug == member.slug }) { result[index].wornBy = member.wornBy }
+        }
+        return result
+    }
+
+    /// Saves the scene's cast and brings its shots along. It returns the names of the shots that had to stay as they
+    /// were, because the blocking or the shot's text depends on what they use.
+    @MainActor
+    mutating func changeSceneCast(
+        _ new: [SceneCastMember],
+        for scene: SceneID,
+        in store: ShotsStore
+    ) throws -> [String] {
+        guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
+        guard let current = store.document.scenes.first(where: { $0.id == scene }) else {
+            throw ShotsEditingError.missing("scene")
+        }
+        let old = sceneCast(scene)
+        var recasts: [Recast] = []
+        var kept: [String] = []
+        for shot in current.shots {
+            let own = try plan(sceneID: scene, shot: shot, scene: current).cast
+            let next = cast(own, following: new, from: old)
+            guard next != own else { continue }
+            do {
+                try recasts.append(recast(shot, to: next, in: current))
+            } catch { kept.append(shot.name) }
+        }
+        try saveSceneCast(new, for: scene)
+        do {
+            try apply(recasts, in: store)
+        } catch {
+            try saveSceneCast(old, for: scene)
+            throw error
+        }
+        return kept
+    }
+
+    /// Changes what one shot uses, and who wears what in it. Other shots stay as they are.
+    @MainActor
+    func recast(_ shot: Shot, to cast: [SceneCastMember], in store: ShotsStore) throws {
+        guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
+        guard let scene = store.currentScene,
+              scene.shots.contains(shot) else { throw ShotsEditingError.missing("shot") }
+        try apply([recast(shot, to: cast, in: scene)], in: store)
+    }
+
+    private func recast(_ shot: Shot, to cast: [SceneCastMember], in scene: PrevisScene) throws -> Recast {
+        let before = try plan(sceneID: scene.id, shot: shot, scene: scene)
+        var after = before
+        var swaps: [String: String] = [:]
+        for slug in before.routes.map(\.slug) where !cast.contains(where: { $0.slug == slug }) {
+            if let entity = scene.entities.first(where: { $0.referenceAssetSlug == slug }) {
+                throw StudioError
+                    .message("\(entity.name) uses this in Blockout. Clear its Reference asset there first.")
+            }
+            let others = appearances(besides: slug).map(\.slug)
+            swaps[slug] = cast.first { member in
+                others.contains(member.slug) && !before.routes.contains { $0.slug == member.slug }
+            }?.slug
+        }
+        after.routes = before.routes.compactMap { route in
+            if cast.contains(where: { $0.slug == route.slug }) { return route }
+            return swaps[route.slug].map { defaultRoute(for: $0, model: shot.model) }
+        }
+        for member in cast where !after.routes.contains(where: { $0.slug == member.slug }) {
+            after.routes.append(defaultRoute(for: member.slug, model: shot.model))
+        }
+        for person in assets
+            where person.role == .character && after.routes.contains(where: { $0.slug == person.slug }) {
+            after.assignOutfit(cast.first { $0.wornBy == person.slug }?.slug, to: person.slug, assets: assets)
+        }
+        try requireSameTags(from: before, to: after, renamed: swaps, scene: scene, shot: shot)
+        let linked = Set(scene.entities.compactMap(\.referenceAssetSlug)).subtracting(shot.referenceAssetSlugs)
+        return Recast(
+            shot: shot.id, slugs: after.routes.map(\.slug).filter { !linked.contains($0) },
+            before: before.routes, after: after.routes
+        )
+    }
+
+    /// One edit for all of them, so one undo puts every shot back with the same reference settings.
+    @MainActor
+    private func apply(_ recasts: [Recast], in store: ShotsStore) throws {
+        guard !recasts.isEmpty, let scene = store.document.scenes.first(where: { scene in
+            scene.shots.contains { $0.id == recasts[0].shot }
+        }) else { return }
+        let folder = directory, sceneID = scene.id
+        try store.performWithPlans(
+            recasts.map { .setShotReferenceAssets($0.shot, $0.slugs) },
+            beforeCommit: { try save(recasts, in: scene, undo: false) },
+            restorePlan: { document, undo in
+                guard let scene = document.scenes.first(where: { $0.id == sceneID }) else {
+                    throw ShotsEditingError.missing("scene")
+                }
+                let project = try ProductionProject.open(at: folder)
+                try project.requireWritableScene(sceneID)
+                try project.save(recasts, in: scene, undo: undo)
+            }
+        )
+    }
+
+    /// Only the references change. If one plan can't be saved, the ones already written go back.
+    private func save(_ recasts: [Recast], in scene: PrevisScene, undo: Bool) throws {
+        var written: [(ShotID, ShotPlan)] = []
+        do {
+            for recast in recasts {
+                guard let shot = scene.shots.first(where: { $0.id == recast.shot }) else {
+                    throw ShotsEditingError.missing("shot")
+                }
+                let current = try plan(sceneID: scene.id, shot: shot, scene: scene)
+                var changed = current
+                changed.routes = undo ? recast.before : recast.after
+                try savePlan(changed, sceneID: scene.id, shotID: shot.id)
+                written.append((shot.id, current))
+            }
+        } catch {
+            for (shot, plan) in written {
+                try? savePlan(plan, sceneID: scene.id, shotID: shot)
+            }
+            throw error
+        }
+    }
+
+    /// Text that names a picture by its tag must keep meaning that picture.
+    private func requireSameTags(
+        from before: ShotPlan, to after: ShotPlan, renamed: [String: String], scene: PrevisScene, shot: Shot
+    ) throws {
+        let tags = ShotPromptCompiler.nativeTags(in: before.shotText(for: shot))
+        guard !tags.isEmpty else { return }
+        let old = try renderContext(scene: scene, shot: shot, plan: before).references
+        let new = try renderContext(scene: scene, shot: shot, plan: after).references
+        for tag in tags {
+            func owner(in map: ShotReferenceMap?) -> (slug: String?, index: Int?) {
+                let group = map?.groups.first { $0.subjectTag == tag || $0.tags.contains(tag) }
+                return (group?.slug, group?.tags.firstIndex(of: tag))
+            }
+            let was = owner(in: old), now = owner(in: new)
+            guard was.slug.map({ renamed[$0] ?? $0 }) == now.slug, was.index == now.index else {
+                throw StudioError.message("This would change what \(tag) points to. Edit that tag in the shot first.")
+            }
+        }
+    }
+}
+
+/// One shot's references before and after a change of cast.
+private struct Recast {
+    let shot: ShotID
+    let slugs: [String]
+    let before: [ShotRoute]
+    let after: [ShotRoute]
+}
