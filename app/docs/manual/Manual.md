@@ -65,6 +65,8 @@ Use a Mac with Apple silicon running macOS 15 or later. Open the disk image and 
 
 A *production* is the project folder for a film. In *City Lights*, the scenes share Nora’s portraits, clothes and locations in **Cast & World**. Each *scene* has its own shots and edit.
 
+**Production** numbers the scenes in the order of the story. Open the menu on a scene to use **Move earlier**, **Move later** or **Move before**. The order belongs to the film, so a scene keeps its place when you rename it.
+
 A *shot* describes the action you want to film. Each attempt to film it makes a *take*. Each use of the shot in the edit is a *placement*. Use the same shot twice and trim each appearance independently.
 
 ### Help while you work
@@ -272,11 +274,46 @@ For short H3 shots, check **Rewrite short shot prompts** in Settings. When it’
 
 *Use Add pictures to supply the missing front view before you build Nora’s RefPack.*
 
-### Separate identity from wardrobe
+### Give each look its own appearance
 
-Find *Leather jacket* and *Burgundy turtleneck* under **Outfits**. Separating clothes from the person lets you dress the same character for different scenes. The skyline is under **Places**. When adding your own place, choose **Location** and use a view without actors.
+A character, a location or an artifact can have several *appearances*. Nora can have her hair down on the roof and cut short in the next scene and still be Nora. Each appearance has its own pictures, description and RefPack, and a shot uses the one you add to it.
+
+1. Select *NORA7* and open the **Appearance** menu at the top of the page. In *City Lights* she has one.
+2. Choose **New appearance…** and name it for what the audience sees, such as *Short hair*. It starts with the same pictures and description. Change those, then build its RefPack.
+3. Use **Name…** to rename the one you’re looking at.
+
+Locations and props can have appearances too, for a change that lasts, such as the roof before and after the fire. The film’s styles, movement clips and sounds are its own material and have no appearances.
+
+For a smaller change to a place, such as rain on the roof or lamps lit, you don’t need another appearance or RefPack. Edit a picture of the place into the frame your shot starts from. See [Choose a starting picture](#choose-a-starting-picture).
+
+### Keep clothes separate
+
+Find *Leather jacket* and *Burgundy turtleneck* under **Outfits**. An outfit belongs to nobody until you put it in a scene with whoever wears it. The jacket can be on Nora in one scene and hang on the railing in the next.
+
+The skyline is under **Places**. When adding your own place, choose **Location** and use a view without actors.
 
 To isolate a person from a background, open the picture menu and choose **Crop picture…** or **Cut onto white**. Compare against the original before approving the result.
+
+### Share the cast with your next film
+
+Every film belongs to a *World*, which holds its characters, places and artifacts. Studio makes one with the film and gives it the film’s name. You can ignore it until you want the same cast in another film.
+
+1. In *City Lights*, open **Cast & World** and choose **Save to** followed by the film’s name. Name the World, select what to share and choose **Save**.
+2. In the sequel, open **Cast & World**, choose **Use another World…** and pick it. The film moves to that World. Nora arrives with her appearances, pictures, RefPacks and chosen voice. Characters the film already has stay as they are, even one with the same name.
+3. When you change Nora in one film, choose **Save to** followed by the World’s name. Select what to save and write what changed. This makes a new version.
+4. The other film keeps the version it has until you choose **Update from** in that film. If you changed Nora in both, that film keeps its own Nora and tells you.
+
+**Earlier versions…** lists every version saved on this Mac. Going back moves only the film you’re in. **Undo changes** replaces your changes to one entry with the World’s copy.
+
+To work with someone else, or on another Mac, keep the World in a private dataset on Hugging Face. Connect your account in Settings first.
+
+1. Choose **Publish…** and check the dataset’s name. The characters, places and artifacts go up with their reference pictures, RefPacks, imported adapters and chosen voices. Everyone who can open the dataset can see those pictures, so ask the people in them first.
+2. On the other Mac, choose **Download a World…** and write the same name. If you moved a film there, choose **Download** followed by its World’s name to fetch the exact version the film uses.
+3. **Check for changes…** adds a newer version to this Mac. Your films keep theirs until you update them.
+
+If someone else published in the meantime, nothing is overwritten. Choose **Open a pull request** and merge both changes on Hugging Face.
+
+Voice auditions, scripts, scenes and takes never leave the film. Each film holds its own copy of what it uses, so you can still move or back up its folder by itself.
 
 ### Audition a voice for Nora
 
@@ -315,6 +352,18 @@ If you’ve trained an adapter yourself, choose **Adapter** and select its check
 
 **Remove from shot** keeps the library asset. After removing an outfit in Blockout, assign its wearer again when you bring it back.
 
+### Give the scene a cast
+
+Most shots in a scene share the same people, clothes and place. Choose them once for the scene.
+
+1. In *Arrival → Cast & References*, choose **Scene cast…**. The first time, it starts with what *Arrival* uses.
+2. Pick an **Appearance** for anyone who has more than one. Under *Leather jacket*, set **Worn by** to *NORA7*. Choose **Nobody** for clothes left on a chair.
+3. Choose **Save cast**. New shots in *Rooftop scene* start with it, and the jacket is already on Nora.
+
+Come back here when the scene changes. If Nora takes the jacket off, every shot that uses the scene’s cast follows, and one Undo puts them all back. A shot you gave its own cast changes only where it had the same person, place or outfit. Studio names any shot it left alone because its blocking or its text depends on who is in it.
+
+In an older shot, choose **Use the scene’s cast** to bring it in. Anything only that shot has stays. To change one shot and leave the rest, use **Appearance** and **Wears** on the right.
+
 [Contents](#contents)
 
 ---
@@ -330,6 +379,8 @@ In *Arrival → Staging*, select **First frame** to inspect the wide picture of 
 ![The first frame of Arrival shows Nora on the roof. Last frame is empty. Follow the blocking is off.](Images/staging.png)
 
 *The first frame sets the composition. Leave the last frame empty to let the action find its own ending.*
+
+Do you need the same roof in the rain? Choose **A picture** and pick a photograph of it, then **Make or edit with AI…**. Under **Direction**, say what changes and what stays, such as *Rain falls and the roof is wet. Keep the railing, the skyline and the camera angle.* Compare it with the original and keep it in the first frame. The take starts from that picture, and the roof’s own pictures and RefPack stay as they are. This needs an OpenAI or Gemini key, and your provider charges for each picture.
 
 ### Carry movement into the take
 
@@ -361,6 +412,14 @@ In the unpacked *City Lights* project, open *Rooftop scene → Arrival* → **Ta
 4. Return to **Takes**. Select a take and click **Choose**. Check the **Chosen** label. Use **Open in scene** to see it in the cut, or **Add to scene** to place it for the first time.
 
 If replacing the take would shorten any trims, Studio shows the affected placements. Read the changed frame ranges before selecting **Accept trims and choose**. A change of frame rate alone preserves the time of a cut.
+
+### Say why
+
+Under **Verdict**, choose **Approve** or **Reject**. A rejection needs a reason, such as *Her left hand melts into the railing.* Next week, that sentence tells you what to fix in the next attempt. Changed your mind? Choose **Take back**. The earlier verdicts stay in the take’s history.
+
+A verdict doesn’t change the cut. **Choose** does that.
+
+Each new take remembers the appearances and RefPacks it was made with. If you change Nora’s pictures later, her older takes say so. They still play and stay in the cut. Render again only if you want the new version.
 
 ### Try a different look
 
@@ -743,7 +802,7 @@ Note the screen, the action you took and the result. Include the model, the rout
 
 ### Move a project
 
-Save, close the project and copy the whole folder. Open the copy and play a chosen take before removing the old folder. Copy separately linked media and adapter files too. Account credentials stay on the original Mac.
+Save, close the project and copy the whole folder. Open the copy and play a chosen take before removing the old folder. Copy separately linked media and adapter files too. Account credentials stay on the original Mac. The film brings its own copy of everything it uses from its World. The World’s earlier versions stay on the original Mac. On the new Mac, choose **Keep** followed by the World’s name to go on saving to it there.
 
 [Contents](#contents)
 
@@ -763,7 +822,11 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **Aim lock**  A camera setting that keeps the selected subject in the frame as it moves.
 
+**Appearance**  One look of a character, location or artifact, with its own pictures, description and RefPack. *Long hair* and *short hair* can be two appearances of the same person.
+
 **API key**  A private code that lets Studio use a service through your account. The service bills that account for paid work.
+
+**Artifact**  A prop or outfit you keep in Cast & World, such as a lantern or a jacket. An outfit gets its wearer in the scene.
 
 **Aspect ratio**  The shape of the frame, expressed as width to height. A 16:9 frame is wider than it is tall.
 
@@ -887,7 +950,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **Resolution**  The actual dimensions of a picture in pixels. Two frames can have the same shape and different resolutions.
 
-**Scene**  A group of shots with a shared edit. Scenes in the same production can use the same cast and locations.
+**Scene**  A group of shots with a shared edit. Its cast says who is in it, how they look and who wears what.
 
 **SDR**  Standard dynamic range. This is the picture format used for the local New set operation.
 
@@ -921,11 +984,15 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **Validation**  Checking results against examples kept out of training to see how well the model handles new material.
 
+**Verdict**  Your decision about a take, with the reason. Earlier verdicts stay in the take’s history.
+
 **VRAM**  The memory on a graphics card. The model, frame size and length of the shot all affect how much is needed.
 
 **Whole-person identity**  A training goal that keeps the face and build recognisable while allowing changes to clothing, pose and setting.
 
 **Worker**  The computer that picks up a job and runs it. For a serverless take, the worker loads the model and prepares the movie.
+
+**World**  The characters, locations and artifacts a film draws from. Every film has one, and several films can use the same one. Each film uses one exact version of it.
 
 [Contents](#contents)
 

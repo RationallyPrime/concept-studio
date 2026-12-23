@@ -94,6 +94,7 @@ extension PreviewRenderTests {
         let scene = try #require(project.scenes.first { $0.name == "Rooftop scene" })
         let shot = scene.shots[1]
         session.production = project
+        try session.worldLibrary.start(project.world)
         session.workspace = .production(project.id)
         session.castSelection = project.assets.first?.id
         try await captureWindow(output, "production", StudioRootView(session: session))
