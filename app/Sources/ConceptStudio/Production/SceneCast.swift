@@ -79,17 +79,19 @@ extension ProductionProject {
         let key = { (cast: [SceneCastMember]) in Set(cast.map { $0.slug + "\n" + ($0.wornBy ?? "") }) }
         if !own.isEmpty, key(own) == key(old) { return new }
         var result = own
+        var before: [String: String] = [:]
         for member in old where !new.contains(where: { $0.slug == member.slug }) {
             let others = appearances(besides: member.slug).map(\.slug)
             guard let next = new.first(where: { others.contains($0.slug) })?.slug,
                   !old.contains(where: { $0.slug == next }),
                   !result.contains(where: { $0.slug == next }) else { continue }
             result = swapping(member.slug, for: next, in: result)
+            before[next] = member.slug
         }
         let changed = new.filter { member in
             guard let index = result.firstIndex(where: { $0.slug == member.slug }) else { return false }
-            let before = old.first { $0.slug == member.slug }?.wornBy
-            return own.indices.contains(index) && own[index].wornBy == before
+            let wearer = old.first { $0.slug == before[member.slug] ?? member.slug }?.wornBy
+            return own.indices.contains(index) && own[index].wornBy == wearer
                 && (member.wornBy == nil || result.contains { $0.slug == member.wornBy })
         }
         return dressed(result, like: changed)
@@ -203,15 +205,19 @@ extension ProductionProject {
                     }
                     let project = try ProductionProject.open(at: folder)
                     try project.requireWritableScene(sceneID)
-                    try project.save(recasts, in: scene, undo: undo)
-                    if let sceneCast { try project.saveSceneCast(undo ? sceneCast.old : sceneCast.new, for: sceneID) }
+                    let replaced = try project.save(recasts, in: scene, undo: undo)
+                    guard let sceneCast else { return }
+                    do {
+                        try project.saveSceneCast(undo ? sceneCast.old : sceneCast.new, for: sceneID)
+                    } catch {
+                        project.putBack(replaced, in: sceneID)
+                        throw error
+                    }
                 }
             )
         } catch {
             // The shots weren't saved, so their plans go back too.
-            for (shot, plan) in replaced {
-                try? savePlan(plan, sceneID: sceneID, shotID: shot)
-            }
+            putBack(replaced, in: sceneID)
             if let sceneCast { try? saveSceneCast(sceneCast.old, for: sceneID) }
             throw error
         }
@@ -219,7 +225,6 @@ extension ProductionProject {
 
     /// Only the references change. If one plan can't be saved, the ones already written go back. It returns the plans
     /// it replaced.
-    @discardableResult
     private func save(_ recasts: [Recast], in scene: PrevisScene, undo: Bool) throws -> [ShotID: ShotPlan] {
         var written: [ShotID: ShotPlan] = [:]
         do {
@@ -234,19 +239,24 @@ extension ProductionProject {
                 written[shot.id] = current
             }
         } catch {
-            for (shot, plan) in written {
-                try? savePlan(plan, sceneID: scene.id, shotID: shot)
-            }
+            putBack(written, in: scene.id)
             throw error
         }
         return written
+    }
+
+    private func putBack(_ plans: [ShotID: ShotPlan], in scene: SceneID) {
+        for (shot, plan) in plans {
+            try? savePlan(plan, sceneID: scene, shotID: shot)
+        }
     }
 
     /// Text that names a picture by its tag must keep meaning that picture.
     private func requireSameTags(
         from before: ShotPlan, to after: ShotPlan, renamed: [String: String], scene: PrevisScene, shot: Shot
     ) throws {
-        let tags = ShotPromptCompiler.nativeTags(in: before.shotText(for: shot))
+        let text = [before.shotText(for: shot)] + (shot.model == .h3 ? before.sharedPromptFields : [])
+        let tags = ShotPromptCompiler.nativeTags(in: text.joined(separator: "\n"))
         guard !tags.isEmpty else { return }
         let old = try renderContext(scene: scene, shot: shot, plan: before).references
         let new = try renderContext(scene: scene, shot: shot, plan: after).references

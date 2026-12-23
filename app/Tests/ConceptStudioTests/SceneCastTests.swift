@@ -186,6 +186,10 @@ import Testing
         let lying: [SceneCastMember] = [.init(slug: film.cloak), .init(slug: film.landing), .init(slug: film.coat)]
         #expect(film.project.cast(lying, following: off, from: old) == lying)
         #expect(film.project.cast(close, bringingIn: off).first { $0.slug == film.cloak }?.wornBy == nil)
+        // Changing her appearance and taking the cloak off in one go does both.
+        let wetAndBare: [SceneCastMember] = [.init(slug: film.wet), .init(slug: film.cloak), .init(slug: film.landing)]
+        #expect(film.project.cast(close, following: wetAndBare, from: old)
+            == [.init(slug: film.wet), .init(slug: film.cloak)])
         // Bringing the scene in swaps the appearance in place, dresses it and keeps what only the shot has.
         let wet: [SceneCastMember] = [.init(slug: film.wet), .init(slug: film.cloak, wornBy: film.wet)]
         #expect(film.project.cast([.init(slug: film.landing), .init(slug: film.dry)], bringingIn: wet) == [
@@ -206,5 +210,29 @@ import Testing
         #expect(try film.change([.init(slug: film.wet), .init(slug: film.landing)]) == [film.shots[0].name])
         #expect(try film.savedCast(0) == dry)
         #expect(film.project.sceneCast(film.scene.id).first?.slug == film.wet)
+    }
+
+    @Test func aTagInTheSoundscapeHoldsTheShotToo() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let film = try film(at: root)
+        for (slug, name, role) in [
+            (film.landing, "Landing", ReferenceAssetRole.location), (film.dry, "Amara", .character),
+        ] {
+            _ = try writeTestRefPackBuild(in: root, slug: slug, name: name, role: role)
+        }
+        let both: [SceneCastMember] = [.init(slug: film.landing), .init(slug: film.dry)]
+        #expect(try film.change(both) == [])
+        try film.project.recast(film.shots[0], to: both, in: film.store)
+        let scene = film.store.document.scenes[0]
+        var plan = try film.project.plan(sceneID: scene.id, shot: scene.shots[0], scene: scene)
+        let map = try #require(film.project.renderContext(scene: scene, shot: scene.shots[0], plan: plan).references)
+        // The landing's picture comes first, so Amara's gets a new number when the landing goes.
+        let tag = try #require(map.groups.first { $0.slug == film.dry }?.tags.first)
+        plan.controls[H3CockpitFieldAddress(node: "35", input: "soundscape").fieldID] = .string("\(tag) sighs.")
+        try film.project.savePlan(plan, sceneID: scene.id, shotID: scene.shots[0].id)
+
+        #expect(try film.change([.init(slug: film.dry)]) == [scene.shots[0].name])
+        #expect(try film.savedCast(0) == both)
     }
 }

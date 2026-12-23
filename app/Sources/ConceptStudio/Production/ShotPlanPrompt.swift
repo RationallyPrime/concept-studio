@@ -22,6 +22,16 @@ enum ShotStyle: String, CaseIterable {
 extension ShotPlan {
     static let emptyShotMessage = "The Shot field is empty."
 
+    /// What H3 reads beside the shot itself: Style, Soundscape and Music.
+    var sharedPromptFields: [String] {
+        let graph = try? Self.graph(), overrides = generationOverrides
+        return ["style", "soundscape", "music"].compactMap { input in
+            let address = H3CockpitFieldAddress(node: "35", input: input)
+            let value = graph.map { $0.value(at: address, overrides: overrides) } ?? controls[address.fieldID]
+            return value?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty }
+    }
+
     func shotText(for shot: Shot) -> String {
         writtenShot ?? shot.prompt?.text ?? ""
     }
@@ -170,25 +180,12 @@ extension ProductionProject {
                 wearerSubjectTag: wearerGroup?.subjectTag
             )
         }
-        let sharedPromptFields: [String]
-        if let graph = try? ShotPlan.graph() {
-            let overrides = plan.generationOverrides
-            sharedPromptFields = ["style", "soundscape", "music"].compactMap { input in
-                graph.value(at: .init(node: "35", input: input), overrides: overrides)?.stringValue?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-            }.filter { !$0.isEmpty }
-        } else {
-            sharedPromptFields = ["style", "soundscape", "music"].compactMap { input in
-                plan.controls[H3CockpitFieldAddress(node: "35", input: input).fieldID]?.stringValue?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-            }.filter { !$0.isEmpty }
-        }
         return ShotPromptCompiler.referenceUsage(
             prompt: prompt,
             referenceMap: references,
             wardrobeAssignments: assignments,
             isLongTake: plan.recipe(for: shot) == .longTake,
-            extraActionTexts: sharedPromptFields
+            extraActionTexts: plan.sharedPromptFields
         )
     }
 }
