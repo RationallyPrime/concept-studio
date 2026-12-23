@@ -1,0 +1,203 @@
+import ConceptCore
+@testable import ConceptStudio
+import CryptoKit
+import Foundation
+import ShotsMedia
+import Testing
+
+/// One private dataset that keeps its files and its history, as Hugging Face does.
+private final class WorldTestHub: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var history: [[String: Data]] = []
+    private(set) var proposals = 0
+    /// What the dataset's .gitignore leaves out.
+    var ignored: String?
+
+    private func sha(_ index: Int) -> String {
+        String(format: "%040x", index + 1)
+    }
+
+    /// The files on the main branch.
+    var files: [String: Data] {
+        lock.withLock { history.last ?? [:] }
+    }
+
+    /// Someone else's commit.
+    func push(_ path: String, _ data: Data) {
+        lock.withLock { history.append((history.last ?? [:]).merging([path: data]) { $1 }) }
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        try lock.withLock { try answer(request) }
+    }
+
+    private func answer(_ request: URLRequest) throws -> HTTPResponse {
+        let parts = (request.url?.path ?? "").split(separator: "/").map(String.init)
+        let body = request.httpBody ?? Data()
+        func json(_ value: Any) throws -> HTTPResponse {
+            try HTTPResponse(status: 200, body: JSONSerialization.data(withJSONObject: value))
+        }
+        if parts.last == "create" {
+            if history.isEmpty { history.append(["README.md": Data("World".utf8)]) }
+            return HTTPResponse(status: 200, body: Data("{}".utf8))
+        }
+        guard let head = history.indices.last else { return HTTPResponse(status: 404) }
+        if parts.contains("revision") { return try json(["sha": sha(head)]) }
+        if let at = parts.firstIndex(of: "tree") {
+            guard let index = history.indices.first(where: { sha($0) == parts[at + 1] }) else {
+                return HTTPResponse(status: 404)
+            }
+            return try json(history[index].map { path, data in
+                let blob = Data("blob \(data.count)\0".utf8) + data
+                let digest = Insecure.SHA1.hash(data: blob).map { String(format: "%02x", $0) }.joined()
+                return ["type": "file", "path": path, "oid": digest, "size": data.count]
+            })
+        }
+        if let at = parts.firstIndex(of: "resolve") {
+            guard let index = history.indices.first(where: { sha($0) == parts[at + 1] }),
+                  let data = history[index][parts[(at + 2)...].joined(separator: "/")] else {
+                return HTTPResponse(status: 404)
+            }
+            return HTTPResponse(status: 200, body: data)
+        }
+        if parts.contains("preupload") {
+            let object = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            return try json(["files": (object?["files"] as? [[String: Any]] ?? []).map {
+                [
+                    "path": $0["path"] ?? "", "uploadMode": "regular",
+                    "shouldIgnore": ignored != nil && $0["path"] as? String == ignored,
+                ]
+            }])
+        }
+        guard parts.contains("commit") else { return try json(["private": true]) }
+        var files = history[head]
+        for line in body.split(separator: UInt8(ascii: "\n")) {
+            let row = try JSONSerialization.jsonObject(with: Data(line)) as? [String: Any]
+            guard let value = row?["value"] as? [String: Any], let path = value["path"] as? String else { continue }
+            files[path] = row?["key"] as? String == "file"
+                ? (value["content"] as? String).flatMap { Data(base64Encoded: $0) } : nil
+        }
+        if request.url?.query?.contains("create_pr=1") == true {
+            proposals += 1
+            return try json([
+                "commitOid": sha(9999), "commitUrl": "https://huggingface.co/commit",
+                "pullRequestUrl": "https://huggingface.co/datasets/artist/City/discussions/1",
+            ])
+        }
+        history.append(files)
+        return try json(["commitOid": sha(head + 1), "commitUrl": "https://huggingface.co/commit"])
+    }
+}
+
+struct WorldHubTests {
+    private let hub = WorldTestHub()
+
+    private var client: HubClient {
+        HubClient(token: "write", transport: hub)
+    }
+
+    private func city(in root: URL, _ library: WorldLibrary) throws -> ProductionProject {
+        var film = try ProductionProject.create(at: root.appendingPathComponent("First"))
+        let nora = film.newAsset(name: "Nora", role: .character)
+        try film.storeAsset(nora)
+        let picture = root.appendingPathComponent("portrait.png")
+        try Data([1, 2]).write(to: picture)
+        try film.addPictures([picture], cuts: [:], to: nora.id)
+        _ = try writeTestRefPackBuild(in: film.directory, slug: nora.slug, name: "Nora", role: .character)
+        try film.saveToWorld([nora.id], note: "Start", named: "City", in: library)
+        return film
+    }
+
+    private func describe(_ text: String, in film: inout ProductionProject, _ library: WorldLibrary) throws {
+        var nora = try #require(film.assets.first { $0.name == "Nora" })
+        nora.description = text
+        try film.storeAsset(nora)
+        try film.saveToWorld([#require(film.entries.first).id], note: text, in: library)
+    }
+
+    @Test func anotherMacGetsTheExactVersionAFilmUsesAndThenTheNewerOne() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let here = WorldLibrary(root: root.appendingPathComponent("Here"))
+        let there = WorldLibrary(root: root.appendingPathComponent("There"))
+        var film = try city(in: root, here)
+        let id = film.world.worldID
+        try await here.publish(id, to: "artist/City", as: .commit, client: client)
+        try film.rememberWorldCommit(in: here)
+        let pin = film.world
+        #expect(try ProductionProject.open(at: film.directory).world == pin && pin.hub?.repo == "artist/City")
+
+        // The dataset moves on before the other Mac asks for the film's own version.
+        try describe("A scar on her chin.", in: &film, here)
+        try await here.publish(id, to: "artist/City", as: .commit, client: client)
+        let exact = try #require(pin.hub)
+        #expect(try await there.download(from: exact.repo, commit: exact.commit, client: client) == id)
+        #expect(there.world(id)?.versions.map(\.id) == [pin.version])
+        var second = try ProductionProject.create(at: root.appendingPathComponent("Second"))
+        try second.useWorld(id, version: pin.version, in: there)
+        let nora = try #require(second.assets.first)
+        #expect(second.refPackBuilds(slug: nora.slug).count == 1)
+        #expect(try Data(contentsOf: #require(nora.pictures.first).source(in: second.directory)) == Data([1, 2]))
+        #expect(second.world.hub == exact)
+
+        _ = try await there.download(from: exact.repo, client: client)
+        #expect(try second.updateFromWorld(in: there).isEmpty)
+        #expect(second.assets.first?.description == "A scar on her chin.")
+        #expect(second.world.version == film.world.version)
+    }
+
+    @Test func someoneElsesChangeStopsAPublishAndAPullRequestGoesThrough() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        var film = try city(in: root, library)
+        let id = film.world.worldID
+        try await library.publish(id, to: "artist/City", as: .commit, client: client)
+        hub.push("Lore/City.md", Data("The city never sleeps.".utf8))
+        try describe("A scar on her chin.", in: &film, library)
+        let before = hub.files
+
+        await #expect { try await library.publish(id, to: "artist/City", as: .commit, client: client) } throws: {
+            if case HubError.conflict = $0 { true } else { false }
+        }
+        #expect(hub.files == before && library.world(id)?.isUnsent == true)
+        // Downloading now would put the other version on top of work only this Mac has.
+        await #expect(throws: StudioError.self) { try await library.download(from: "artist/City", client: client) }
+
+        let proposal = try await library.publish(id, to: "artist/City", as: .pullRequest, client: client)
+        #expect(proposal?.path == "/datasets/artist/City/discussions/1" && hub.proposals == 1)
+        #expect(library.world(id)?.isUnsent == false && hub.files == before)
+    }
+
+    @Test func aVersionTheDatasetLeftIncompleteCanBeSentAgain() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        let film = try city(in: root, library)
+        let id = film.world.worldID, picture = try #require(film.assets.first?.pictures.first).original
+        hub.ignored = picture
+        await #expect(throws: StudioError.self) {
+            try await library.publish(id, to: "artist/City", as: .commit, client: client)
+        }
+        #expect(hub.files[picture] == nil && library.world(id)?.isUnsent == true)
+
+        hub.ignored = nil
+        try await library.publish(id, to: "artist/City", as: .commit, client: client)
+        #expect(hub.files[picture] != nil && library.world(id)?.isUnsent == false)
+    }
+
+    @Test func aDatasetThatHoldsAnotherWorldIsLeftAlone() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        let film = try city(in: root, library)
+        hub.push("world.json", Data("{}".utf8))
+        let before = hub.files
+        await #expect(throws: StudioError.self) {
+            try await library.publish(
+                film.world.worldID, to: "artist/City", as: .commit, client: client
+            )
+        }
+        #expect(hub.files == before)
+    }
+}

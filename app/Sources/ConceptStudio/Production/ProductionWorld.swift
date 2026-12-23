@@ -18,6 +18,8 @@ struct WorldPin: Codable, Equatable, Sendable {
     var retained: Set<String> = []
     /// Appearances the World's version doesn't have, kept because this film uses them.
     var retainedAppearances: Set<UUID> = []
+    /// Where that exact version is on Hugging Face, once it is there.
+    var hub: WorldHubCommit?
 
     /// The World a film gets when it is made. It has the film's name and nothing in it yet.
     static func new(_ film: UUID, name: String) -> Self {
@@ -31,6 +33,13 @@ struct WorldPin: Codable, Equatable, Sendable {
 
 extension WorldVersion {
     /// Names a version by what is in it.
+    func contentID() throws -> String {
+        let store = EntryStore(folder: folder)
+        return try Self.contentID(name: manifest.name, entries: Dictionary(
+            uniqueKeysWithValues: entries.map { try ($0.id.uuidString, store.fingerprint($0)) }
+        ))
+    }
+
     static func contentID(name: String, entries: [String: String]) -> String {
         let content = entries.sorted { $0.key < $1.key }.map { $0.key + $0.value }.joined(separator: "\n")
         return String(digest(Data((name + "\n" + content).utf8)).prefix(40))
@@ -218,7 +227,8 @@ extension ProductionProject {
     mutating func useWorld(_ id: UUID, version: String, in library: WorldLibrary) throws -> [String] {
         guard world.worldID != id else { throw StudioError.message("This film already uses “\(world.name)”.") }
         let opened = try library.open(version, of: id)
-        return try take(opened, version: version, pin: WorldPin(worldID: id, name: opened.manifest.name, version: ""))
+        let pin = WorldPin(worldID: id, name: opened.manifest.name, version: "")
+        return try take(opened, version: version, pin: pin, in: library)
     }
 
     /// Brings in the World's newest version. An entry changed in this film stays as it is here, and its name is
@@ -227,14 +237,14 @@ extension ProductionProject {
     mutating func updateFromWorld(in library: WorldLibrary) throws -> [String] {
         let pin = world
         guard let latest = library.world(pin.worldID)?.versions.last else { throw Self.missing(pin) }
-        return try take(library.open(latest.id, of: pin.worldID), version: latest.id, pin: pin)
+        return try take(library.open(latest.id, of: pin.worldID), version: latest.id, pin: pin, in: library)
     }
 
     /// Moves this film, and no other, to any version of its World. It keeps what was changed here, as an update does.
     @discardableResult
     mutating func useWorldVersion(_ version: String, in library: WorldLibrary) throws -> [String] {
         let pin = world
-        return try take(library.open(version, of: pin.worldID), version: version, pin: pin)
+        return try take(library.open(version, of: pin.worldID), version: version, pin: pin, in: library)
     }
 
     /// Files this film's own copy of a World whose versions aren't on this Mac, so it can be saved to and shared here.
@@ -256,12 +266,19 @@ extension ProductionProject {
     /// Replaces one entry's changes in this film with the World's own copy of it.
     mutating func undoChanges(to entry: UUID, in library: WorldLibrary) throws {
         let pin = world
-        try take(library.open(pin.version, of: pin.worldID), version: pin.version, pin: pin, replacing: entry)
+        try take(
+            library.open(pin.version, of: pin.worldID),
+            version: pin.version,
+            pin: pin,
+            in: library,
+            replacing: entry
+        )
     }
 
     @discardableResult
     private mutating func take(
-        _ opened: WorldVersion, version: String, pin: WorldPin, replacing replaced: UUID? = nil
+        _ opened: WorldVersion, version: String, pin: WorldPin, in library: WorldLibrary,
+        replacing replaced: UUID? = nil
     ) throws -> [String] {
         try requireWritable()
         var pin = pin
@@ -332,6 +349,7 @@ extension ProductionProject {
             }
             pin.name = opened.manifest.name
             pin.version = version
+            pin.hub = library.world(pin.worldID)?.commit(for: version)
             pin.entries = taken
             try saveWorld(entries: entries, materials: materials, pin: pin)
         }
@@ -406,6 +424,7 @@ extension ProductionProject {
             pin.entries[entry.id.uuidString] = try store.fingerprint(entry)
         }
         pin.version = WorldVersion.contentID(name: pin.name, entries: pin.entries)
+        pin.hub = library.world(pin.worldID)?.commit(for: pin.version)
         try library.add(staged, as: pin.version, note: note)
         return pin
     }

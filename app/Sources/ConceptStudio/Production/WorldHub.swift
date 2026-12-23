@@ -1,0 +1,149 @@
+import ConceptCore
+import Foundation
+
+/// Where a World lives on Hugging Face, and which commit holds each version this Mac knows.
+struct WorldHubLink: Codable, Equatable, Sendable {
+    let repo: String
+    /// The dataset as this Mac last sent or fetched it. A publish goes through only on top of this.
+    var head: String?
+    var commits: [String: String] = [:]
+    /// Versions sent as pull requests, and where to read them.
+    var proposed: [String: URL] = [:]
+}
+
+/// One exact commit of a World, so a film moved to another Mac can fetch the version it uses.
+struct WorldHubCommit: Codable, Equatable, Sendable {
+    let repo: String
+    let commit: String
+}
+
+extension WorldLibrary.World {
+    /// The newest version isn't on Hugging Face, neither published nor proposed.
+    var isUnsent: Bool {
+        guard let latest = versions.last?.id else { return false }
+        return hub?.commits[latest] == nil && hub?.proposed[latest] == nil
+    }
+
+    func commit(for version: String) -> WorldHubCommit? {
+        guard let hub, let commit = hub.commits[version] else { return nil }
+        return WorldHubCommit(repo: hub.repo, commit: commit)
+    }
+}
+
+extension WorldLibrary {
+    enum Sending: Sendable { case commit, pullRequest }
+
+    /// Sends the newest version to its private dataset. A commit goes through only if nobody else has changed the
+    /// dataset since the version this Mac last had. A pull request leaves the merging to whoever reads it.
+    @discardableResult
+    func publish(
+        _ id: UUID, to repository: String, as sending: Sending, client: HubClient,
+        onProgress: @escaping HubProgressHandler = { _ in }
+    ) async throws -> URL? {
+        guard let world = world(id), let latest = world.versions.last else {
+            throw StudioError.message("This World isn’t on this Mac.")
+        }
+        let repo = try Self.repo(repository)
+        var link = world.hub ?? WorldHubLink(repo: repo.id)
+        guard link.repo == repo.id else { throw StudioError.message("“\(world.name)” is published at \(link.repo).") }
+        if world.hub == nil { try await requireRoom(for: world, in: repo, client: client) }
+        guard sending == .commit || link.head != nil else {
+            throw StudioError.message("Publish “\(world.name)” before proposing a change to it.")
+        }
+        let folder = try open(latest.id, of: id).folder
+        let result = try await WorldHubSync.uploadFolder(
+            folder, to: repo, client: client,
+            options: WorldHubUploadOptions(
+                expectedParentCommit: link.head, createPR: sending == .pullRequest,
+                createRepositoryIfMissing: link.head == nil,
+                message: latest.note.isEmpty ? "Update \(world.name)" : latest.note
+            ),
+            onProgress: onProgress
+        )
+        if sending == .commit {
+            link.head = result.commitOID
+            try save(link, for: id)
+        }
+        // Training pictures behind a RefPack stay here on purpose. Anything else left out makes the version incomplete.
+        let missing = result.skippedExcludedFiles.filter { !$0.hasPrefix(".conceptstudio/reference-assets/sources/") }
+        guard missing.isEmpty else {
+            throw StudioError.message(
+                "\(repo.id) is set up to ignore \(missing[0]), so this version isn’t complete there. Remove that rule "
+                    + "from its .gitignore, then publish again."
+            )
+        }
+        let address = result.pullRequestURL.flatMap(URL.init(string:))
+        if sending == .pullRequest, result.changed {
+            guard let address else {
+                throw StudioError.message("Hugging Face didn’t say where the pull request is. Look in \(repo.id).")
+            }
+            link.proposed[latest.id] = address
+        } else {
+            link.commits[latest.id] = result.commitOID
+        }
+        try save(link, for: id)
+        return address
+    }
+
+    /// Fetches the newest version of a World, or one exact commit, and files it. It returns the World it belongs to.
+    func download(
+        from repository: String, commit: String? = nil, client: HubClient,
+        onProgress: @escaping HubProgressHandler = { _ in }
+    ) async throws -> UUID {
+        let repo = try Self.repo(repository)
+        let exact = if let commit { commit } else {
+            try await client.revisionSHA(repo: repo, revision: "main", kind: .dataset)
+        }
+        let known = worlds().first { $0.hub?.repo == repo.id && $0.hub?.commits.values.contains(exact) == true }
+        if let known { return known.id }
+        let staged = try staging()
+        defer { try? FileManager.default.removeItem(at: staged) }
+        _ = try await WorldHubSync.downloadCommit(
+            client: client, repo: repo, commit: exact, into: staged, onProgress: onProgress
+        )
+        let opened = try WorldVersion.load(from: staged)
+        let id = opened.manifest.worldID, here = world(id)
+        if let here, here.hub?.repo != repo.id {
+            throw StudioError.message("“\(here.name)” on this Mac came from somewhere else than \(repo.id).")
+        }
+        // A newer version from someone else must not bury one that only this Mac has.
+        if let here, here.isUnsent {
+            throw StudioError.message("Publish “\(here.name)” or propose it as a pull request before downloading.")
+        }
+        let version = try opened.contentID()
+        try add(staged, as: version, note: "Downloaded from \(repo.id)")
+        var link = here?.hub ?? WorldHubLink(repo: repo.id)
+        link.commits[version] = exact
+        link.head = exact
+        try save(link, for: id)
+        return id
+    }
+
+    /// A dataset that already holds a World is never overwritten by another one.
+    private func requireRoom(for world: World, in repo: RepoID, client: HubClient) async throws {
+        let files: [HubFile]
+        do {
+            let head = try await client.revisionSHA(repo: repo, revision: "main", kind: .dataset)
+            files = try await client.listFiles(repo: repo, revision: head, kind: .dataset)
+        } catch let HubError.http(status, _) where status == 404 || status == 401 { return }
+        guard !files.contains(where: { $0.path == "world.json" || $0.path.hasPrefix("entries/") }) else {
+            throw StudioError.message("\(repo.id) already holds a World. Download it, or choose another name.")
+        }
+    }
+
+    private static func repo(_ text: String) throws -> RepoID {
+        do {
+            return try RepoID(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        } catch { throw StudioError.message("Write the dataset as account/name.") }
+    }
+}
+
+extension ProductionProject {
+    /// Remembers where the exact version this film uses can be fetched again.
+    mutating func rememberWorldCommit(in library: WorldLibrary) throws {
+        guard let commit = library.world(world.worldID)?.commit(for: world.version), commit != world.hub else { return }
+        var updated = world
+        updated.hub = commit
+        try saveWorld(entries: entries, materials: materials, pin: updated)
+    }
+}

@@ -79,8 +79,8 @@ struct WorldVersion: Sendable {
 
 /// Every World version this Mac holds, saved here or downloaded. A version never changes once it is in.
 ///
-/// `<world>/versions/<version>` is a `WorldVersion` folder. A version made on this Mac is named by its content, and
-/// one from Hugging Face by its commit.
+/// `<world>/versions/<version>` is a `WorldVersion` folder named by its content, so a version is the same one whether
+/// it was made here or downloaded.
 struct WorldLibrary: Sendable {
     struct Version: Codable, Equatable, Identifiable, Sendable {
         let id: String
@@ -93,11 +93,13 @@ struct WorldLibrary: Sendable {
         let name: String
         /// Oldest first.
         let versions: [Version]
+        var hub: WorldHubLink?
     }
 
     private struct Index: Codable {
         var name: String
         var versions: [Version] = []
+        var hub: WorldHubLink?
     }
 
     let root: URL
@@ -109,7 +111,7 @@ struct WorldLibrary: Sendable {
     }
 
     func world(_ id: UUID) -> World? {
-        (try? index(id)).map { World(id: id, name: $0.name, versions: $0.versions) }
+        (try? index(id)).map { World(id: id, name: $0.name, versions: $0.versions, hub: $0.hub) }
     }
 
     func open(_ version: String, of world: UUID) throws -> WorldVersion {
@@ -141,6 +143,12 @@ struct WorldLibrary: Sendable {
         index.name = opened.manifest.name
         index.versions.removeAll { $0.id == version }
         index.versions.append(Version(id: version, date: date, note: note))
+        try AtomicFile.write(WorldVersion.data(index), to: indexURL(world))
+    }
+
+    func save(_ hub: WorldHubLink, for world: UUID) throws {
+        var index = try index(world)
+        index.hub = hub
         try AtomicFile.write(WorldVersion.data(index), to: indexURL(world))
     }
 

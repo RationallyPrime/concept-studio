@@ -12,6 +12,7 @@ struct CastWorldControls: View {
     @State private var worlds: [WorldLibrary.World] = []
     @State private var loaded = false
     @State private var action: Action?
+    @State private var hub: CastWorldHub.Purpose?
 
     enum Action: Identifiable {
         case save([UUID: WorldMembership]), update, use(WorldLibrary.World), versions(WorldLibrary.World)
@@ -43,9 +44,12 @@ struct CastWorldControls: View {
             }.accessibilityElement(children: .combine)
             if hasUpdate(pin) { CastLink("Update from \(pin.name)…") { action = .update } }
             if unsaved > 0, isHere(pin) { CastLink("Save to \(pin.name)…") { action = .save(membership) } }
-            if !pin.isNew, let world = worlds.first(where: { $0.id == pin.worldID }) {
+            if let world = worlds.first(where: { $0.id == pin.worldID }), !world.isEmpty {
                 CastLink("Earlier versions…") { action = .versions(world) }
+                if world.isUnsent { CastLink("Publish…") { hub = .publish(world) } }
+                if world.hub != nil, !world.isUnsent { CastLink("Check for changes…") { hub = .check(world) } }
             } else if loaded, !isHere(pin) {
+                if let commit = pin.hub { CastLink("Download \(pin.name)…") { hub = .fetch(commit) } }
                 CastLink("Keep \(pin.name) on this Mac") { restore() }
             }
             let others = worlds.filter { $0.id != pin.worldID && !$0.isEmpty }
@@ -55,11 +59,15 @@ struct CastWorldControls: View {
                 } label: {
                     Text("Use another World…").font(.system(size: 13, weight: .semibold)).underline()
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(.leading, -3)
                 .tint(StudioStyle.accent)
             }
+            CastLink("Download a World…") { hub = .fetch(nil) }
         }
         .task(id: Key(entries: project.entries, world: project.world, revision: revision)) { await load() }
+        .sheet(item: $hub) { purpose in
+            CastWorldHub(session: session, purpose: purpose) { Task { await load() } }
+        }
         .sheet(item: $action) { action in
             if case let .versions(world) = action {
                 CastWorldVersions(session: session, world: world, membership: membership, finished: refresh)
@@ -82,8 +90,8 @@ struct CastWorldControls: View {
     }
 
     private func status(_ pin: WorldPin) -> String {
-        if !isHere(pin) { return "Not on this Mac. The film has its own copy of everything it uses." }
         guard loaded else { return "" }
+        if !isHere(pin) { return "Not on this Mac. The film has its own copy of everything it uses." }
         if pin.isNew, project.entries.isEmpty { return "Made with this film. Nothing in it yet." }
         if hasUpdate(pin) { return "A newer version is ready." }
         let own = membership.values.count { $0 == .own }, changed = membership.values.count { $0 == .changed }
