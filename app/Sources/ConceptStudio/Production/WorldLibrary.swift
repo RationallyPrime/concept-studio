@@ -66,6 +66,32 @@ struct WorldVersion: Sendable {
         )
     }
 
+    /// A version keeps its name for good, so one that arrives without a file must not take that name.
+    func requireMedia() throws {
+        let pictures = entries.flatMap(\.appearances).flatMap(\.pictures)
+            .flatMap { [$0.original, $0.approvedCut].compactMap(\.self) }
+            .map { folder.appendingPathComponent($0) }
+        let root = ReferenceAssetCatalog.folder(inProject: folder)
+        let builds = ReferenceAssetCatalog.builds(in: root)
+        let packs = builds.flatMap { build in
+            build.receipt.artifacts.map { build.buildDirectory.appendingPathComponent($0.path) }
+        }
+        // The catalog leaves out a build that has lost everything but its receipt.
+        let whole = Set(builds.map { $0.buildDirectory.resolvingSymlinksInPath().path })
+        let empty = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.lazy
+            .compactMap { $0 as? URL }.filter { $0.lastPathComponent == "receipt.json" }
+            .map { $0.deletingLastPathComponent().resolvingSymlinksInPath() }
+            .first { !whole.contains($0.path) }.map { "RefPack \($0.lastPathComponent)" }
+        let files = (pictures + packs).first { !FileManager.default.fileExists(atPath: $0.path) }?.lastPathComponent
+        let adapter = entries.flatMap(\.appearances).flatMap(\.hubAdapters)
+            .first { ReferenceAssetPaths.confinedURL(relativePath: $0.relativePath, in: folder) == nil }?.relativePath
+        guard let lost = files ?? empty ?? adapter else { return }
+        throw StudioError.message(
+            "“\(manifest.name)” isn’t complete on Hugging Face: \(lost) is missing. Ask whoever "
+                + "published it to publish again."
+        )
+    }
+
     static func data(_ value: some Encodable) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -79,8 +105,8 @@ struct WorldVersion: Sendable {
 
 /// Every World version this Mac holds, saved here or downloaded. A version never changes once it is in.
 ///
-/// `<world>/versions/<version>` is a `WorldVersion` folder. A version made on this Mac is named by its content, and
-/// one from Hugging Face by its commit.
+/// `<world>/versions/<version>` is a `WorldVersion` folder named by its content, so a version is the same one whether
+/// it was made here or downloaded.
 struct WorldLibrary: Sendable {
     struct Version: Codable, Equatable, Identifiable, Sendable {
         let id: String
@@ -93,11 +119,13 @@ struct WorldLibrary: Sendable {
         let name: String
         /// Oldest first.
         let versions: [Version]
+        var hub: WorldHubLink?
     }
 
     private struct Index: Codable {
         var name: String
         var versions: [Version] = []
+        var hub: WorldHubLink?
     }
 
     let root: URL
@@ -109,7 +137,7 @@ struct WorldLibrary: Sendable {
     }
 
     func world(_ id: UUID) -> World? {
-        (try? index(id)).map { World(id: id, name: $0.name, versions: $0.versions) }
+        (try? index(id)).map { World(id: id, name: $0.name, versions: $0.versions, hub: $0.hub) }
     }
 
     func open(_ version: String, of world: UUID) throws -> WorldVersion {
@@ -123,7 +151,9 @@ struct WorldLibrary: Sendable {
     }
 
     /// Files a complete version folder under its name. The folder is moved in, so give it a temporary one.
-    func add(_ staged: URL, as version: String, note: String, date: Date = Date()) throws {
+    func add(
+        _ staged: URL, as version: String, note: String, date: Date = Date(), asOldest: Bool = false
+    ) throws {
         let opened = try WorldVersion.load(from: staged)
         guard !version.isEmpty, version.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
             throw StudioError.message("This World version has an invalid name.")
@@ -138,9 +168,30 @@ struct WorldLibrary: Sendable {
             try files.moveItem(at: staged, to: target)
         }
         var index = (try? index(world)) ?? Index(name: opened.manifest.name)
-        index.name = opened.manifest.name
-        index.versions.removeAll { $0.id == version }
-        index.versions.append(Version(id: version, date: date, note: note))
+        let filed = Version(id: version, date: date, note: note)
+        if asOldest {
+            if !index.versions.contains(where: { $0.id == version }) { index.versions.insert(filed, at: 0) }
+        } else {
+            index.name = opened.manifest.name
+            index.versions.removeAll { $0.id == version }
+            index.versions.append(filed)
+        }
+        try AtomicFile.write(WorldVersion.data(index), to: indexURL(world))
+    }
+
+    /// Makes a version already here the newest one.
+    func promote(_ version: String, of world: UUID) throws {
+        let name = try open(version, of: world).manifest.name
+        var index = try index(world)
+        guard let at = index.versions.firstIndex(where: { $0.id == version }) else { return }
+        index.versions.append(index.versions.remove(at: at))
+        index.name = name
+        try AtomicFile.write(WorldVersion.data(index), to: indexURL(world))
+    }
+
+    func save(_ hub: WorldHubLink, for world: UUID) throws {
+        var index = try index(world)
+        index.hub = hub
         try AtomicFile.write(WorldVersion.data(index), to: indexURL(world))
     }
 

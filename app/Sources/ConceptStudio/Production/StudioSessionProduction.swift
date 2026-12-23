@@ -52,8 +52,13 @@ extension StudioSession {
         demoMode = false
         loadSavedChoices()
         if opened.directory.startAccessingSecurityScopedResource() { productionAccess = opened.directory }
+        var opened = opened
+        do {
+            try worldLibrary.start(opened.world)
+            // Another film may have published this version since.
+            try opened.rememberWorldCommit(in: worldLibrary)
+        } catch { errorMessage = Self.describe(error) }
         production = opened
-        do { try worldLibrary.start(opened.world) } catch { errorMessage = Self.describe(error) }
         telemetry.record(.projectOpened(.production))
         workspace = .production(opened.id)
         rememberRecent(opened.directory)
