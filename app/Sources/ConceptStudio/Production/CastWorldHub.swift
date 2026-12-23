@@ -92,8 +92,8 @@ struct CastWorldHub: View {
         switch purpose {
         case .publish:
             "This uploads the characters, locations and artifacts to a private dataset, with their reference pictures, "
-                + "RefPacks and chosen voices. Everyone who can open the dataset can see the pictures, including "
-                + "pictures of real people. The build folders behind the RefPacks stay on this Mac."
+                + "RefPacks, imported adapters and chosen voices. Everyone who can open the dataset can see the "
+                + "pictures, including pictures of real people. The build folders behind the RefPacks stay on this Mac."
         case .check:
             "A newer version is added to this Mac. Your films keep the version they have until you update them."
         case let .fetch(commit):

@@ -175,24 +175,40 @@ struct WorldHubTests {
         #expect(library.world(id)?.isUnsent == false && hub.files == before)
     }
 
-    @Test func aVersionTheDatasetLeftIncompleteCanBeSentAgain() async throws {
+    @Test(arguments: [true, false]) func aVersionTheDatasetLeftIncompleteCanBeSentAgain(anAdapter: Bool) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
-        let film = try city(in: root, library)
-        let id = film.world.worldID, picture = try #require(film.assets.first?.pictures.first).original
-        hub.ignored = picture
+        var film = try city(in: root, library)
+        let weights = root.appendingPathComponent("nora.safetensors")
+        try Data("weights".utf8).write(to: weights)
+        let adapter = try HubImportedAdapter(
+            id: UUID(),
+            source: .init(
+                kind: .model, repo: "example/nora", commit: String(repeating: "a", count: 40),
+                path: "nora.safetensors", sha256: RunArtifacts.sha256(of: weights)
+            ),
+            variant: .fl2va, trigger: ""
+        )
+        try adapter.install(weights, into: film.directory)
+        var nora = try #require(film.assets.first)
+        nora.importedAdapters = [adapter]
+        try film.storeAsset(nora)
+        try film.saveToWorld(Set(film.entries.map(\.id)), note: "", in: library)
+        let id = film.world.worldID
+        let file = try anAdapter ? adapter.relativePath : #require(nora.pictures.first).original
+        hub.ignored = file
         await #expect(throws: StudioError.self) {
             try await library.publish(id, to: "artist/City", as: .commit, client: client)
         }
-        #expect(hub.files[picture] == nil && library.world(id)?.isUnsent == true)
+        #expect(hub.files[file] == nil && library.world(id)?.isUnsent == true)
         let there = WorldLibrary(root: root.appendingPathComponent("There"))
         await #expect(throws: StudioError.self) { try await there.download(from: "artist/City", client: client) }
         #expect(there.worlds().isEmpty)
 
         hub.ignored = nil
         try await library.publish(id, to: "artist/City", as: .commit, client: client)
-        #expect(hub.files[picture] != nil && library.world(id)?.isUnsent == false)
+        #expect(hub.files[file] != nil && library.world(id)?.isUnsent == false)
         #expect(try await there.download(from: "artist/City", client: client) == id)
     }
 

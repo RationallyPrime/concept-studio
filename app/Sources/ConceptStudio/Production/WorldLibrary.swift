@@ -74,11 +74,12 @@ struct WorldVersion: Sendable {
         let packs = ReferenceAssetCatalog.builds(in: ReferenceAssetCatalog.folder(inProject: folder)).flatMap { build in
             build.receipt.artifacts.map { build.buildDirectory.appendingPathComponent($0.path) }
         }
-        guard let lost = (pictures + packs).first(where: { !FileManager.default.fileExists(atPath: $0.path) }) else {
-            return
-        }
+        let files = (pictures + packs).first { !FileManager.default.fileExists(atPath: $0.path) }?.lastPathComponent
+        let adapter = entries.flatMap(\.appearances).flatMap(\.hubAdapters)
+            .first { ReferenceAssetPaths.confinedURL(relativePath: $0.relativePath, in: folder) == nil }?.relativePath
+        guard let lost = files ?? adapter else { return }
         throw StudioError.message(
-            "“\(manifest.name)” isn’t complete on Hugging Face: \(lost.lastPathComponent) is missing. Ask whoever "
+            "“\(manifest.name)” isn’t complete on Hugging Face: \(lost) is missing. Ask whoever "
                 + "published it to publish again."
         )
     }
