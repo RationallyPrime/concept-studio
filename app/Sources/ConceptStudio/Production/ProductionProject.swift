@@ -54,9 +54,11 @@ private struct ProductionRecord: Codable {
     var entries: [WorldEntry] = []
     var materials: [ProductionAsset] = []
     var defaultRenderModel: ShotRenderModel?
+    /// Scenes in story order. A scene missing from it comes after the ones it lists, by name.
+    var storyboard: [SceneID]?
 
     private enum CodingKeys: String, CodingKey {
-        case version, projectID, name, entries, materials, defaultRenderModel
+        case version, projectID, name, entries, materials, defaultRenderModel, storyboard
     }
 
     private enum FlatKeys: String, CodingKey {
@@ -86,6 +88,7 @@ private struct ProductionRecord: Codable {
         } else {
             entries = try box.decode([WorldEntry].self, forKey: .entries)
             materials = try box.decode([ProductionAsset].self, forKey: .materials)
+            storyboard = try box.decodeIfPresent([SceneID].self, forKey: .storyboard)
         }
     }
 }
@@ -281,6 +284,8 @@ struct ProductionProject: Identifiable {
             to: staging.appendingPathComponent("shots.json")
         )
         try AtomicFile.write(JSONEncoder().encode(SceneEdit()), to: staging.appendingPathComponent("scene.json"))
+        // The order goes first: a listed scene with no folder is ignored, so a failed move leaves nothing behind.
+        try saveStoryboard(storyboard + [scene.id])
         try files.moveItem(at: staging, to: scenesDirectory.appendingPathComponent(scene.id, isDirectory: true))
         scenes.append(scene)
         sortScenes()
@@ -310,10 +315,42 @@ struct ProductionProject: Identifiable {
         sortScenes()
     }
 
+    /// Every scene folder in story order, unreadable ones included, so a repaired scene returns to its place.
+    var storyboard: [SceneID] {
+        let present = Set(scenes.map(\.id) + brokenScenes.map(\.id))
+        let listed = (record.storyboard ?? []).filter(present.contains)
+        return listed + (scenes.map(\.id) + brokenScenes.map(\.id)).filter { !listed.contains($0) }
+    }
+
+    /// Moves a scene so that it comes right before another, or last. Nothing inside either scene changes.
+    mutating func moveScene(_ id: SceneID, before next: SceneID?) throws {
+        guard id != next, scenes.contains(where: { $0.id == id }) else { return }
+        var order = storyboard.filter { $0 != id }
+        order.insert(id, at: next.flatMap(order.firstIndex) ?? order.endIndex)
+        guard order != storyboard else { return }
+        try saveStoryboard(order)
+        sortScenes()
+    }
+
+    private mutating func saveStoryboard(_ order: [SceneID]) throws {
+        try requireWritable()
+        var updated = record
+        updated.storyboard = order
+        try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
+        record = updated
+    }
+
     private mutating func sortScenes() {
+        let listed = record.storyboard ?? []
         scenes.sort {
-            let order = $0.name.localizedStandardCompare($1.name)
-            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            switch (listed.firstIndex(of: $0.id), listed.firstIndex(of: $1.id)) {
+            case let (first?, second?): return first < second
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil):
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            }
         }
     }
 }
