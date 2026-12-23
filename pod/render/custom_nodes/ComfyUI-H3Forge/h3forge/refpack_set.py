@@ -315,6 +315,13 @@ def picture_entry(latent, pixels) -> dict:
     }
 
 
+def video_picture_size(w: int, h: int) -> tuple[int, int]:
+    """The H3 video cockpit's plain picture socket, on the patch grid."""
+    scale = min(1.0, math.sqrt(700_000 / (w * h)), 2048 / min(w, h))
+    width, height = (max(32, round(side * scale / 32) * 32) for side in (w, h))
+    return width, height
+
+
 def encode_pictures(vae, images) -> list[dict]:
     """Encode the cockpit's plain picture sockets through the native H3 VAE."""
     from comfy_extras.nodes_minimax_h3 import _resize
@@ -345,9 +352,7 @@ def encode_pictures(vae, images) -> list[dict]:
         return [picture_entry(b["latent"], v) for b, v in zip(blocks, visions, strict=True)]
     if "MiniMaxH3VideoVAE" not in names:
         raise ValueError("Connect the native MiniMax H3 Image or Video VAE.")
-    h, w = images.shape[1:3]
-    scale = min(1.0, math.sqrt(700_000 / (w * h)), 2048 / min(w, h))
-    width, height = (max(32, round(side * scale / 32) * 32) for side in (w, h))
+    width, height = video_picture_size(images.shape[2], images.shape[1])
     entries = []
     for image in images:
         pixels = _resize(image[None, ..., :3], width, height, "disabled")
