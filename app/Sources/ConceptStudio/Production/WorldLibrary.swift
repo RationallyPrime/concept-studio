@@ -71,13 +71,21 @@ struct WorldVersion: Sendable {
         let pictures = entries.flatMap(\.appearances).flatMap(\.pictures)
             .flatMap { [$0.original, $0.approvedCut].compactMap(\.self) }
             .map { folder.appendingPathComponent($0) }
-        let packs = ReferenceAssetCatalog.builds(in: ReferenceAssetCatalog.folder(inProject: folder)).flatMap { build in
+        let root = ReferenceAssetCatalog.folder(inProject: folder)
+        let builds = ReferenceAssetCatalog.builds(in: root)
+        let packs = builds.flatMap { build in
             build.receipt.artifacts.map { build.buildDirectory.appendingPathComponent($0.path) }
         }
+        // The catalog leaves out a build that has lost everything but its receipt.
+        let whole = Set(builds.map { $0.buildDirectory.resolvingSymlinksInPath().path })
+        let empty = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.lazy
+            .compactMap { $0 as? URL }.filter { $0.lastPathComponent == "receipt.json" }
+            .map { $0.deletingLastPathComponent().resolvingSymlinksInPath() }
+            .first { !whole.contains($0.path) }.map { "RefPack \($0.lastPathComponent)" }
         let files = (pictures + packs).first { !FileManager.default.fileExists(atPath: $0.path) }?.lastPathComponent
         let adapter = entries.flatMap(\.appearances).flatMap(\.hubAdapters)
             .first { ReferenceAssetPaths.confinedURL(relativePath: $0.relativePath, in: folder) == nil }?.relativePath
-        guard let lost = files ?? adapter else { return }
+        guard let lost = files ?? empty ?? adapter else { return }
         throw StudioError.message(
             "“\(manifest.name)” isn’t complete on Hugging Face: \(lost) is missing. Ask whoever "
                 + "published it to publish again."

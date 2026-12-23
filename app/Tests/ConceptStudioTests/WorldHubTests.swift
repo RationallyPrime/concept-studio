@@ -175,7 +175,11 @@ struct WorldHubTests {
         #expect(library.world(id)?.isUnsent == false && hub.files == before)
     }
 
-    @Test(arguments: [true, false]) func aVersionTheDatasetLeftIncompleteCanBeSentAgain(anAdapter: Bool) async throws {
+    @Test(arguments: [
+        "picture",
+        "adapter",
+        "pack",
+    ]) func aVersionTheDatasetLeftIncompleteCanBeSentAgain(without kind: String) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
@@ -196,7 +200,18 @@ struct WorldHubTests {
         try film.storeAsset(nora)
         try film.saveToWorld(Set(film.entries.map(\.id)), note: "", in: library)
         let id = film.world.worldID
-        let file = try anAdapter ? adapter.relativePath : #require(nora.pictures.first).original
+        let version = try library.open(film.world.version, of: id)
+        let pack = try #require(ReferenceAssetCatalog.builds(
+            in: ReferenceAssetCatalog.folder(inProject: version.folder)
+        ).first)
+        #expect(pack.receipt.artifacts.count == 1)
+        let build = pack.buildDirectory.resolvingSymlinksInPath().path
+            .replacingOccurrences(of: version.folder.resolvingSymlinksInPath().path + "/", with: "")
+        let file = switch kind {
+        case "picture": try #require(nora.pictures.first).original
+        case "adapter": adapter.relativePath
+        default: try build + "/" + #require(pack.receipt.artifacts.first).path
+        }
         hub.ignored = file
         await #expect(throws: StudioError.self) {
             try await library.publish(id, to: "artist/City", as: .commit, client: client)
