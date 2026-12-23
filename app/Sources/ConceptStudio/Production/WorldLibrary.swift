@@ -66,6 +66,23 @@ struct WorldVersion: Sendable {
         )
     }
 
+    /// A version keeps its name for good, so one that arrives without a file must not take that name.
+    func requireMedia() throws {
+        let pictures = entries.flatMap(\.appearances).flatMap(\.pictures)
+            .flatMap { [$0.original, $0.approvedCut].compactMap(\.self) }
+            .map { folder.appendingPathComponent($0) }
+        let packs = ReferenceAssetCatalog.builds(in: ReferenceAssetCatalog.folder(inProject: folder)).flatMap { build in
+            build.receipt.artifacts.map { build.buildDirectory.appendingPathComponent($0.path) }
+        }
+        guard let lost = (pictures + packs).first(where: { !FileManager.default.fileExists(atPath: $0.path) }) else {
+            return
+        }
+        throw StudioError.message(
+            "“\(manifest.name)” isn’t complete on Hugging Face: \(lost.lastPathComponent) is missing. Ask whoever "
+                + "published it to publish again."
+        )
+    }
+
     static func data(_ value: some Encodable) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

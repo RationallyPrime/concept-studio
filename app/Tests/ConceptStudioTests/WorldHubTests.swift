@@ -186,10 +186,14 @@ struct WorldHubTests {
             try await library.publish(id, to: "artist/City", as: .commit, client: client)
         }
         #expect(hub.files[picture] == nil && library.world(id)?.isUnsent == true)
+        let there = WorldLibrary(root: root.appendingPathComponent("There"))
+        await #expect(throws: StudioError.self) { try await there.download(from: "artist/City", client: client) }
+        #expect(there.worlds().isEmpty)
 
         hub.ignored = nil
         try await library.publish(id, to: "artist/City", as: .commit, client: client)
         #expect(hub.files[picture] != nil && library.world(id)?.isUnsent == false)
+        #expect(try await there.download(from: "artist/City", client: client) == id)
     }
 
     @Test func aDatasetThatHoldsAnotherWorldIsLeftAlone() async throws {
@@ -307,7 +311,19 @@ struct WorldHubTests {
         let id = film.world.worldID
         try await here.publish(id, to: "artist/City", as: .commit, client: client)
         try film.rememberWorldCommit(in: here)
-        let exact = try #require(film.world.hub)
+        let exact = try #require(film.world.hub), old = film.world.version
+        var edited = try ProductionProject.create(at: root.appendingPathComponent("Edited"))
+        try edited.useWorld(id, version: old, in: here)
+        #expect(edited.world.hub == exact)
+        var nora = try #require(edited.assets.first)
+        nora.description = "Grey hair."
+        try edited.storeAsset(nora)
+        let elsewhere = WorldLibrary(root: root.appendingPathComponent("Elsewhere"))
+        try edited.restoreWorld(in: elsewhere)
+        // The version it came from isn't here yet, and can still be fetched beside the edited one.
+        #expect(elsewhere.world(id)?.versions.map(\.id) == [edited.world.version] && edited.world.version != old)
+        _ = try await elsewhere.download(from: exact.repo, commit: exact.commit, client: client)
+        #expect(elsewhere.world(id)?.versions.map(\.id) == [old, edited.world.version])
 
         try film.restoreWorld(in: there)
         #expect(there.world(id)?.hub?.repo == exact.repo && film.world.hub == exact)

@@ -102,7 +102,10 @@ extension WorldLibrary {
         let exact = if let commit { commit } else {
             try await client.revisionSHA(repo: repo, revision: "main", kind: .dataset)
         }
-        let known = worlds().first { $0.hub?.repo == repo.id && $0.hub?.commits.values.contains(exact) == true }
+        let known = worlds().first { world in
+            guard let hub = world.hub, hub.repo == repo.id else { return false }
+            return world.versions.contains { hub.commits[$0.id] == exact }
+        }
         if let known {
             if commit == nil { try catchUp(known, to: exact) }
             return known.id
@@ -113,6 +116,7 @@ extension WorldLibrary {
             client: client, repo: repo, commit: exact, into: staged, onProgress: onProgress
         )
         let opened = try WorldVersion.load(from: staged)
+        try opened.requireMedia()
         let id = opened.manifest.worldID, here = world(id)
         if let here, here.hub?.repo != repo.id {
             throw StudioError.message("“\(here.name)” on this Mac came from somewhere else than \(repo.id).")
