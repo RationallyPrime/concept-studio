@@ -14,6 +14,8 @@ struct WorldPin: Codable, Equatable, Sendable {
     var entries: [String: String] = [:]
     /// World reference names this film had already given to something else, and the name used here instead.
     var slugs: [String: String] = [:]
+    /// RefPacks this film still has from other versions. They aren't changes made here.
+    var retained: Set<String> = []
 
     /// The World a film gets when it is made. It has the film's name and nothing in it yet.
     static func new(_ film: UUID, name: String) -> Self {
@@ -67,11 +69,13 @@ private struct EntryStore {
     let folder: URL
     /// The World's reference names, as used in this folder.
     var slugs: [String: String] = [:]
+    var retained: Set<String> = []
     private let builds: [String: [ReferenceAssetRecord]]
 
-    init(folder: URL, slugs: [String: String] = [:]) {
+    init(folder: URL, pin: WorldPin? = nil) {
         self.folder = folder
-        self.slugs = slugs
+        slugs = pin?.slugs ?? [:]
+        retained = pin?.retained ?? []
         builds = Dictionary(
             grouping: ReferenceAssetCatalog.builds(in: ReferenceAssetCatalog.folder(inProject: folder)), by: \.slug
         )
@@ -104,11 +108,16 @@ private struct EntryStore {
 
     /// Changes when the entry's text, pictures or RefPacks do. Picture files are never rewritten under one name.
     func fingerprint(_ canon: WorldEntry) throws -> String {
-        let packs = canon.appearances.flatMap { appearance in
+        let packs = packs(of: canon).subtracting(retained)
+        return try WorldVersion.digest(WorldVersion.data(canon) + Data(packs.sorted().joined(separator: "\n").utf8))
+    }
+
+    /// The entry's RefPacks in this folder, under the World's reference names.
+    func packs(of canon: WorldEntry) -> Set<String> {
+        Set(canon.appearances.flatMap { appearance in
             (builds[local(appearance.slug)] ?? []).filter(\.hasRefPack)
                 .map { appearance.slug + "/" + $0.buildDirectory.lastPathComponent }
-        }
-        return try WorldVersion.digest(WorldVersion.data(canon) + Data(packs.sorted().joined(separator: "\n").utf8))
+        })
     }
 
     /// Copies an entry's files here from another store. A file already here is the same file.
@@ -128,9 +137,11 @@ private struct EntryStore {
             }
             for adapter in appearance.hubAdapters
                 where ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: folder) == nil {
-                if let file = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: source.folder) {
-                    try adapter.install(file, into: folder)
+                guard let file = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: source.folder)
+                else {
+                    throw StudioError.message("An adapter of “\(appearance.title)” is missing. Import it again.")
                 }
+                try adapter.install(file, into: folder)
             }
             let held = Set((builds[local(appearance.slug)] ?? []).map(\.buildDirectory.lastPathComponent))
             // The library lists the newest first, and a build is filed after the ones it replaced.
@@ -148,7 +159,7 @@ extension ProductionProject {
     /// Where each entry stands against the World version this film holds.
     func worldMembership() throws -> [UUID: WorldMembership] {
         let world = world
-        let store = EntryStore(folder: directory, slugs: world.slugs)
+        let store = EntryStore(folder: directory, pin: world)
         return try Dictionary(uniqueKeysWithValues: entries.map { entry in
             guard let taken = world.entries[entry.id.uuidString] else { return (entry.id, .own) }
             return try (entry.id, store.fingerprint(store.canon(entry)) == taken ? .shared : .changed)
@@ -234,7 +245,7 @@ extension ProductionProject {
         var kept: [String] = []
         var arriving: [WorldEntry] = []
         let world = EntryStore(folder: opened.folder)
-        let film = EntryStore(folder: directory, slugs: pin.slugs)
+        let film = EntryStore(folder: directory, pin: pin)
         var taken: [String: String] = [:]
         for entry in opened.entries {
             let key = entry.id.uuidString
@@ -262,14 +273,22 @@ extension ProductionProject {
             used[(pin.slugs[appearance.slug] ?? appearance.slug).lowercased()] = appearance.id
         }
 
-        let target = EntryStore(folder: directory, slugs: pin.slugs)
+        let target = EntryStore(folder: directory, pin: pin)
         for entry in arriving {
+            let names = Set(entry.appearances.map(\.slug))
+            pin.retained = pin.retained.filter { !names.contains(String($0.prefix { $0 != "/" })) }
+            pin.retained.formUnion(target.packs(of: entry).subtracting(world.packs(of: entry)))
             try target.receive(entry, from: world)
             let current = entries.firstIndex { $0.id == entry.id }
             let local = entry.mapAppearances { appearance in
                 var copy = appearance.renamingSlugs(target.local)
                 let old = current.flatMap { entries[$0].appearances.first { $0.id == appearance.id } }
                 copy.voiceCasting = Self.casting(old?.voiceCasting, voice: appearance.voiceCasting?.chosenVoice)
+                copy.clip = old?.clip
+                for index in copy.pictures.indices {
+                    copy.pictures[index].excerpt = old?.pictures
+                        .first { $0.original == copy.pictures[index].original }?.excerpt
+                }
                 return copy
             }
             if let current { entries[current] = local } else { entries.append(local) }
@@ -295,17 +314,23 @@ extension ProductionProject {
     ) throws -> WorldPin {
         var pin = pin
         let rest = (base?.entries ?? []).filter { entry in !chosen.contains { $0.id == entry.id } }
-        let restSlugs = Set(rest.flatMap(\.appearances).map { $0.slug.lowercased() })
-        let named = Set(pin.slugs.values)
-        for appearance in chosen.flatMap(\.appearances)
-            where !named.contains(appearance.slug) && restSlugs.contains(appearance.slug.lowercased()) {
+        // Everything chosen goes up with the RefPacks it has here.
+        let worldNames = Dictionary(pin.slugs.map { ($0.value, $0.key) }) { first, _ in first }
+        let slugs = chosen.flatMap(\.appearances).map(\.slug)
+        let sent = Set(slugs.map { worldNames[$0] ?? $0 })
+        pin.retained = pin.retained.filter { !sent.contains(String($0.prefix { $0 != "/" })) }
+        let unnamed = slugs.filter { worldNames[$0] == nil }
+        var used = Set((rest.flatMap(\.appearances).map(\.slug) + pin.slugs.keys).map { $0.lowercased() })
+        for slug in unnamed where used.contains(slug.lowercased()) {
+            let others = used.union(unnamed.map { $0.lowercased() })
             var number = 2
-            while restSlugs.contains("\(appearance.slug.lowercased())-\(number)") {
+            while others.contains("\(slug.lowercased())-\(number)") {
                 number += 1
             }
-            pin.slugs["\(appearance.slug)-\(number)"] = appearance.slug
+            pin.slugs["\(slug)-\(number)"] = slug
+            used.insert("\(slug.lowercased())-\(number)")
         }
-        let film = EntryStore(folder: directory, slugs: pin.slugs)
+        let film = EntryStore(folder: directory, pin: pin)
         let canon = chosen.map(film.canon)
 
         let staged = try library.staging()

@@ -6,6 +6,8 @@ struct CastWorldControls: View {
     let project: ProductionProject
     /// Changes when a RefPack is built or imported, which the project itself doesn't record.
     let revision: Int
+    /// Called when a World brought RefPacks into the film.
+    let refresh: () -> Void
     @State private var membership: [UUID: WorldMembership] = [:]
     @State private var worlds: [WorldLibrary.World] = []
     @State private var loaded = false
@@ -60,9 +62,9 @@ struct CastWorldControls: View {
         .task(id: Key(entries: project.entries, world: project.world, revision: revision)) { await load() }
         .sheet(item: $action) { action in
             if case let .versions(world) = action {
-                CastWorldVersions(session: session, world: world, membership: membership) { Task { await load() } }
+                CastWorldVersions(session: session, world: world, membership: membership, finished: refresh)
             } else {
-                CastWorldSheet(session: session, project: project, action: action) { Task { await load() } }
+                CastWorldSheet(session: session, project: project, action: action, finished: refresh)
             }
         }
     }

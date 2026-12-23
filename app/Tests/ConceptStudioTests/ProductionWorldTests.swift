@@ -175,6 +175,89 @@ struct ProductionWorldTests {
         #expect(try again.worldMembership().values.allSatisfy { $0 == .shared })
     }
 
+    @Test func goingBackKeepsNewerRefPacksWithoutCallingThemChanges() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        var film = try city(in: root, library)
+        let start = film.world, nora = try entry("Nora", in: film)
+        try change("Nora", in: &film, to: "Scar.")
+        _ = try writeTestRefPackBuild(
+            in: film.directory, slug: "nora", name: "Nora", role: .character, buildID: "build-2"
+        )
+        #expect(try film.worldMembership()[nora.id] == .changed)
+        try film.saveToWorld([nora.id], note: "Scar", in: library)
+
+        #expect(try film.useWorldVersion(start.version, in: library).isEmpty)
+        #expect(film.refPackBuilds(slug: "nora").count == 2)
+        #expect(try Set(film.worldMembership().values) == [.shared])
+        #expect(try film.updateFromWorld(in: library).isEmpty)
+        #expect(try entry("Nora", in: film).appearances[0].description == "Scar.")
+        #expect(try Set(film.worldMembership().values) == [.shared])
+    }
+
+    @Test func sharingTwoPeopleWithNumberedNamesKeepsThemApart() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        let first = try city(in: root, library)
+        var second = try film("Second", in: root)
+        for _ in 0 ..< 2 {
+            try second.storeAsset(second.newAsset(name: "Nora", role: .character))
+        }
+        let own = second.entries.map(\.id)
+        #expect(second.assets.map(\.slug) == ["nora", "nora-2"])
+        try second.useWorld(first.world.worldID, version: first.world.version, in: library)
+        try second.saveToWorld(Set(second.entries.map(\.id)), note: "Everyone", in: library)
+        #expect(try second.worldMembership().values.allSatisfy { $0 == .shared })
+        #expect(second.entries.prefix(2).map(\.id) == own)
+    }
+
+    @Test func aPictureFromATakeRemembersItWhenTheWorldReplacesTheEntry() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        var film = try city(in: root, library)
+        var nora = try entry("Nora", in: film).appearances[0]
+        let still = TakeExcerpt(
+            kind: .still, sceneID: "scene", shotID: "shot", takeID: UUID(), movieSHA256: "digest", firstFrame: 3,
+            lastFrame: 3, startSeconds: 0.125, endSeconds: 0.125
+        )
+        nora.pictures[0].excerpt = still
+        nora.description = "Scar."
+        try film.storeAsset(nora)
+        try film.undoChanges(to: entry("Nora", in: film).id, in: library)
+        #expect(try entry("Nora", in: film).appearances[0].description == "")
+        #expect(try entry("Nora", in: film).appearances[0].pictures[0].excerpt == still)
+    }
+
+    @Test func anAdapterWithoutItsFileIsNotShared() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        var film = try city(in: root, library)
+        let start = film.world
+        let weights = root.appendingPathComponent("nora.safetensors")
+        try Data("weights".utf8).write(to: weights)
+        let adapter = try HubImportedAdapter(
+            id: UUID(),
+            source: .init(
+                kind: .model, repo: "example/nora", commit: String(repeating: "a", count: 40),
+                path: "nora.safetensors", sha256: RunArtifacts.sha256(of: weights)
+            ),
+            variant: .fl2va, trigger: ""
+        )
+        var nora = try entry("Nora", in: film).appearances[0]
+        nora.importedAdapters = [adapter]
+        try film.storeAsset(nora)
+        let id = try entry("Nora", in: film).id
+        #expect(throws: StudioError.self) { try film.saveToWorld([id], note: "", in: library) }
+        #expect(film.world == start && library.world(start.worldID)?.versions.last?.id == start.version)
+        try adapter.install(weights, into: film.directory)
+        try film.saveToWorld([id], note: "", in: library)
+        #expect(film.world.version != start.version)
+    }
+
     @Test func aWorldThatNamesFilesElsewhereIsRefusedAndLeavesNothingBehind() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
