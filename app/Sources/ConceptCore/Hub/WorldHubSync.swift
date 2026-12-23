@@ -462,6 +462,12 @@ public enum WorldHubSync {
                 deleted.append(entry.path)
             }
         }
+        let deletedSet = Set(deleted)
+        let resultingPaths = Set(remote.map(\.path))
+            .subtracting(deletedSet)
+            .union(localPaths)
+            .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        try validateNoCaseCollisions(paths: resultingPaths, context: "Resulting World commit")
         return UploadDiff(operations: operations, added: added, deleted: deleted, unchanged: unchanged)
     }
 }

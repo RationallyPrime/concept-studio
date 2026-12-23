@@ -444,4 +444,43 @@ struct WorldHubSyncPolicyTests {
         #expect(error?.localizedDescription.contains("symbolic link") == true)
         #expect(await transport.requests.isEmpty)
     }
+
+    @Test("uploadFolder rejects case collisions against retained remote paths before uploading")
+    func rejectsCaseCollisionAgainstRetainedRemoteTree() async throws {
+        let root = try Fixtures.tempDirectory()
+        try WorldHubFixture.writeFile(Data("# New\n".utf8), relativePath: "lore/new.md", in: root)
+        let remoteTree: [JSONValue] = [
+            WorldHubFixture.treeItem("Lore/Lanternfall.md", data: Data("# Bible\n".utf8), lfs: false),
+        ]
+
+        let transport = StubTransport { request in
+            switch Hub.route(request) {
+            case "POST /api/repos/create": return HTTPResponse(status: 409)
+            case "GET /api/datasets/ns/name": return try StubTransport.json(["private": true])
+            case "GET /api/datasets/ns/name/revision/main":
+                return try StubTransport.json(["sha": WorldHubFixture.commitA])
+            case "GET /api/datasets/ns/name/tree/\(WorldHubFixture.commitA)":
+                return WorldHubFixture.treeResponse(remoteTree)
+            default:
+                Issue.record("No preupload or commit should run on colliding resulting tree: \(Hub.route(request))")
+                return HTTPResponse(status: 500)
+            }
+        }
+
+        let error = await #expect(throws: HubError.self) {
+            try await WorldHubSync.uploadFolder(
+                root,
+                to: RepoID(Hub.repo),
+                client: Hub.client(transport),
+                options: WorldHubUploadOptions(expectedParentCommit: WorldHubFixture.commitA)
+            )
+        }
+        #expect(error?.localizedDescription.contains("case-colliding directories") == true)
+        #expect(await transport.requests.map(Hub.route) == [
+            "POST /api/repos/create",
+            "GET /api/datasets/ns/name",
+            "GET /api/datasets/ns/name/revision/main",
+            "GET /api/datasets/ns/name/tree/\(WorldHubFixture.commitA)",
+        ])
+    }
 }
