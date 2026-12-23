@@ -48,10 +48,11 @@ struct CastWorldControls: View {
                 CastLink("Earlier versions…") { action = .versions(world) }
                 if world.isUnsent { CastLink("Publish…") { hub = .publish(world) } }
                 if world.hub != nil, !world.isUnsent { CastLink("Check for changes…") { hub = .check(world) } }
-            } else if loaded, !isHere(pin) {
-                if let commit = pin.hub { CastLink("Download \(pin.name)…") { hub = .fetch(commit) } }
-                CastLink("Keep \(pin.name) on this Mac") { restore() }
             }
+            if loaded, let commit = pin.hub, !hasVersion(pin) {
+                CastLink("Download \(pin.name)…") { hub = .fetch(commit) }
+            }
+            if loaded, !isHere(pin) { CastLink("Keep \(pin.name) on this Mac") { restore() } }
             let others = worlds.filter { $0.id != pin.worldID && !$0.isEmpty }
             if !others.isEmpty {
                 Menu {
@@ -83,6 +84,11 @@ struct CastWorldControls: View {
 
     private func isHere(_ pin: WorldPin) -> Bool {
         worlds.contains { $0.id == pin.worldID }
+    }
+
+    /// The World can be here without the exact version this film uses.
+    private func hasVersion(_ pin: WorldPin) -> Bool {
+        worlds.contains { $0.id == pin.worldID && $0.versions.contains { $0.id == pin.version } }
     }
 
     private func hasUpdate(_ pin: WorldPin) -> Bool {

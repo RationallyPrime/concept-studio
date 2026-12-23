@@ -12,6 +12,8 @@ private final class WorldTestHub: HTTPTransport, @unchecked Sendable {
     private(set) var proposals = 0
     /// What the dataset's .gitignore leaves out.
     var ignored: String?
+    /// Someone else's commit, landing just after the next look at the files.
+    var interloper: [String: Data]?
 
     private func sha(_ index: Int) -> String {
         String(format: "%040x", index + 1)
@@ -46,6 +48,10 @@ private final class WorldTestHub: HTTPTransport, @unchecked Sendable {
         if let at = parts.firstIndex(of: "tree") {
             guard let index = history.indices.first(where: { sha($0) == parts[at + 1] }) else {
                 return HTTPResponse(status: 404)
+            }
+            defer {
+                if let interloper { history.append(history[head].merging(interloper) { $1 }) }
+                interloper = nil
             }
             return try json(history[index].map { path, data in
                 let blob = Data("blob \(data.count)\0".utf8) + data
@@ -199,5 +205,40 @@ struct WorldHubTests {
             )
         }
         #expect(hub.files == before)
+    }
+
+    @Test func aWorldThatArrivesDuringAFirstPublishIsLeftAlone() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
+        let film = try city(in: root, library)
+        hub.interloper = ["world.json": Data("{}".utf8)]
+        for _ in 0 ..< 2 {
+            await #expect(throws: StudioError.self) {
+                try await library.publish(film.world.worldID, to: "artist/City", as: .commit, client: client)
+            }
+            #expect(hub.files["world.json"] == Data("{}".utf8) && hub.files.count == 2)
+        }
+    }
+
+    @Test func anOlderVersionJoinsWithoutBecomingTheNewest() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let here = WorldLibrary(root: root.appendingPathComponent("Here"))
+        let there = WorldLibrary(root: root.appendingPathComponent("There"))
+        var film = try city(in: root, here)
+        let id = film.world.worldID
+        try await here.publish(id, to: "artist/City", as: .commit, client: client)
+        try film.rememberWorldCommit(in: here)
+        let old = film.world, exact = try #require(film.world.hub)
+        try describe("A scar on her chin.", in: &film, here)
+        try await here.publish(id, to: "artist/City", as: .commit, client: client)
+
+        _ = try await there.download(from: "artist/City", client: client)
+        let newest = try #require(there.world(id))
+        _ = try await there.download(from: exact.repo, commit: exact.commit, client: client)
+        let both = try #require(there.world(id))
+        #expect(both.versions.map(\.id) == [old.version, film.world.version])
+        #expect(both.hub?.head == newest.hub?.head && both.commit(for: old.version) == exact)
     }
 }

@@ -46,20 +46,24 @@ extension WorldLibrary {
         let repo = try Self.repo(repository)
         var link = world.hub ?? WorldHubLink(repo: repo.id)
         guard link.repo == repo.id else { throw StudioError.message("“\(world.name)” is published at \(link.repo).") }
-        if world.hub == nil { try await requireRoom(for: world, in: repo, client: client) }
         guard sending == .commit || link.head != nil else {
             throw StudioError.message("Publish “\(world.name)” before proposing a change to it.")
         }
         let folder = try open(latest.id, of: id).folder
-        let result = try await WorldHubSync.uploadFolder(
-            folder, to: repo, client: client,
-            options: WorldHubUploadOptions(
-                expectedParentCommit: link.head, createPR: sending == .pullRequest,
-                createRepositoryIfMissing: link.head == nil,
-                message: latest.note.isEmpty ? "Update \(world.name)" : latest.note
-            ),
-            onProgress: onProgress
-        )
+        let parent = if let head = link.head { head } else { try await makeRoom(in: repo, client: client) }
+        let result: WorldHubUploadResult
+        do {
+            result = try await WorldHubSync.uploadFolder(
+                folder, to: repo, client: client,
+                options: WorldHubUploadOptions(
+                    expectedParentCommit: parent, createPR: sending == .pullRequest, createRepositoryIfMissing: false,
+                    message: latest.note.isEmpty ? "Update \(world.name)" : latest.note
+                ),
+                onProgress: onProgress
+            )
+        } catch HubError.conflict where link.head == nil {
+            throw StudioError.message("Someone else just changed \(repo.id). Nothing was uploaded. Publish again.")
+        }
         if sending == .commit {
             link.head = result.commitOID
             try save(link, for: id)
@@ -85,7 +89,8 @@ extension WorldLibrary {
         return address
     }
 
-    /// Fetches the newest version of a World, or one exact commit, and files it. It returns the World it belongs to.
+    /// Fetches the newest version of a World, or one exact commit, and files it. An exact commit joins the versions
+    /// already here without becoming the newest. It returns the World it belongs to.
     func download(
         from repository: String, commit: String? = nil, client: HubClient,
         onProgress: @escaping HubProgressHandler = { _ in }
@@ -106,11 +111,18 @@ extension WorldLibrary {
         if let here, here.hub?.repo != repo.id {
             throw StudioError.message("“\(here.name)” on this Mac came from somewhere else than \(repo.id).")
         }
+        let version = try opened.contentID()
+        if let here, commit != nil {
+            try add(staged, as: version, note: "Downloaded from \(repo.id)", asOldest: true)
+            var link = here.hub ?? WorldHubLink(repo: repo.id)
+            link.commits[version] = exact
+            try save(link, for: id)
+            return id
+        }
         // A newer version from someone else must not bury one that only this Mac has.
         if let here, here.isUnsent {
             throw StudioError.message("Publish “\(here.name)” or propose it as a pull request before downloading.")
         }
-        let version = try opened.contentID()
         try add(staged, as: version, note: "Downloaded from \(repo.id)")
         var link = here?.hub ?? WorldHubLink(repo: repo.id)
         link.commits[version] = exact
@@ -119,16 +131,16 @@ extension WorldLibrary {
         return id
     }
 
-    /// A dataset that already holds a World is never overwritten by another one.
-    private func requireRoom(for world: World, in repo: RepoID, client: HubClient) async throws {
-        let files: [HubFile]
-        do {
-            let head = try await client.revisionSHA(repo: repo, revision: "main", kind: .dataset)
-            files = try await client.listFiles(repo: repo, revision: head, kind: .dataset)
-        } catch let HubError.http(status, _) where status == 404 || status == 401 { return }
+    /// The commit to publish a World on for the first time. A dataset that already holds a World is never overwritten
+    /// by another one.
+    private func makeRoom(in repo: RepoID, client: HubClient) async throws -> String {
+        try await client.createRepo(repo, private: true)
+        let head = try await client.revisionSHA(repo: repo, revision: "main", kind: .dataset)
+        let files = try await client.listFiles(repo: repo, revision: head, kind: .dataset)
         guard !files.contains(where: { $0.path == "world.json" || $0.path.hasPrefix("entries/") }) else {
             throw StudioError.message("\(repo.id) already holds a World. Download it, or choose another name.")
         }
+        return head
     }
 
     private static func repo(_ text: String) throws -> RepoID {

@@ -125,7 +125,9 @@ struct WorldLibrary: Sendable {
     }
 
     /// Files a complete version folder under its name. The folder is moved in, so give it a temporary one.
-    func add(_ staged: URL, as version: String, note: String, date: Date = Date()) throws {
+    func add(
+        _ staged: URL, as version: String, note: String, date: Date = Date(), asOldest: Bool = false
+    ) throws {
         let opened = try WorldVersion.load(from: staged)
         guard !version.isEmpty, version.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
             throw StudioError.message("This World version has an invalid name.")
@@ -140,9 +142,14 @@ struct WorldLibrary: Sendable {
             try files.moveItem(at: staged, to: target)
         }
         var index = (try? index(world)) ?? Index(name: opened.manifest.name)
-        index.name = opened.manifest.name
-        index.versions.removeAll { $0.id == version }
-        index.versions.append(Version(id: version, date: date, note: note))
+        let filed = Version(id: version, date: date, note: note)
+        if asOldest {
+            if !index.versions.contains(where: { $0.id == version }) { index.versions.insert(filed, at: 0) }
+        } else {
+            index.name = opened.manifest.name
+            index.versions.removeAll { $0.id == version }
+            index.versions.append(filed)
+        }
         try AtomicFile.write(WorldVersion.data(index), to: indexURL(world))
     }
 
