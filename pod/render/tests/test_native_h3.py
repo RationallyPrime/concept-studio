@@ -1,8 +1,10 @@
 """Run locally with the native H3 dependencies. No model download or GPU."""
 
+import hashlib
 import json
 import string
 import subprocess
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,7 @@ from diffusers import (
 )
 from diffusers.modular_pipelines.minimax_h3.encoders import MiniMaxH3Ref2VATextEncoderStep
 from diffusers.modular_pipelines.minimax_h3.modular_pipeline import MiniMaxH3ModularPipeline
+from diffusers.modular_pipelines.modular_pipeline import PipelineState
 from PIL import Image
 from safetensors.torch import load_file, save_file
 from transformers import (
@@ -26,7 +29,7 @@ from transformers import (
 )
 
 from pod.render.h3_sampler import er_sde, sgm_uniform
-from pod.render.native_h3 import render, take
+from pod.render.native_h3 import Singularity, configure, render, take
 
 
 @pytest.fixture
@@ -206,8 +209,43 @@ def tiny_models(weights):
     ).save_pretrained(weights / "audio_vae")
 
 
-def test_cpu_take(job, tmp_path):
+def test_singularity_header():
+    # SHA-256 of the sorted names, dtypes and shapes from the actual BF16
+    # safetensors header at RationallyPrime's ad00372f Hub revision.
+    with torch.device("meta"):
+        model = Singularity()
+    header = model.header()
+    assert (
+        hashlib.sha256(json.dumps(header, sort_keys=True).encode()).hexdigest()
+        == "d3b5b1af8bc661110e9f40d96c7ac7473df80f15f66e26cabd8135191715c624"
+    )
+    header["adaln_t_table"] = ("F32", [1025, 9])
+    with pytest.raises(ValueError, match="adaln_t_table"):
+        model.validate(header)
+    header["blocks.0.attn.qkv_proj.weight_scale_2"] = ("F32", [])
+    with pytest.raises(ValueError, match="Quantized"):
+        model.validate(header)
+
+
+@pytest.mark.parametrize("singularity", [False, True])
+def test_cpu_take(job, tmp_path, monkeypatch, singularity):
+    checkpoint = None
+    if singularity:
+        checkpoint = tmp_path / "Minimax-h3_Singularity_ref2va_v2_pruned_bf16_was_r2.safetensors"
+        job["41"]["inputs"]["unet_name"] = checkpoint.name
+        job["35"]["inputs"]["negative"] = "buzz"
+        job["300"]["inputs"].update(feta_first_layer=0, nag_first_block=0)
+        tiny = partial(
+            Singularity, hidden=32, heads=2, dim=16, ffn=64, layers=1, text_dim=16, frequencies=2
+        )
+        monkeypatch.setattr("pod.render.native_h3.Singularity", tiny)
+        model = tiny()
+        model.adaln_t_table.normal_(0, 0.1)
+        model.rope.inv_freq.fill_(1)
+        save_file(model.state_dict(), checkpoint)
     state, clip = take(job, tmp_path, tmp_path)
+    configure(clip, checkpoint, "auto")
+    assert clip["nag_lite"] == singularity
     assert (clip["seed"], clip["crf"], clip["frames"]) == (45, 15, 124)
     assert "detailed_description: A bell swings." in state.prompt
     assert state.condition_latents[0].eq(1).all() and state.condition_latents[1] is None
@@ -245,3 +283,49 @@ def test_cpu_take(job, tmp_path):
         ["ffmpeg", "-v", "error", "-xerror", "-i", movie, "-map", "0", "-f", "null", "-"],
         check=True,
     )
+
+
+@torch.inference_mode()
+def test_guidance_and_take_cache(job):
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(123)
+        model = Singularity(
+            hidden=32, heads=2, dim=16, ffn=64, layers=1, text_dim=16, frequencies=2
+        )
+        model.blocks[0].adaln_proj.float()
+        model.final_layer.adaln_proj.float()
+        model.adaln_t_table.normal_(0, 0.2)
+        model.rope.inv_freq.fill_(1)
+        state = PipelineState(
+            dict(
+                prompt_embeds=torch.randn(1, 2, 16).bfloat16(),
+                position_ids=torch.randn(10, 3),
+                token_tags=torch.tensor([1, 0, 0, 2, 2, 2, 0, 0, 0, 0]),
+                num_condition_video_rows=1,
+                num_condition_audio_rows=1,
+                video_indices=torch.tensor([2, 6, 7, 8, 9]),
+                audio_indices=torch.tensor([3, 4, 5]),
+                latents=torch.randn(5, 96),
+                audio_latents=torch.randn(3, 32),
+                num_latent_frames=2,
+            )
+        )
+        guidance = job["300"]["inputs"]
+        guidance.update(feta_first_layer=0, nag_first_block=0, feta_weight_per_frame=1.0)
+        args = (state, [0.9], torch.tensor([[0.1, 0.3, 0.999, 1.0]]))
+        baseline = model.prepare(*args, {**guidance, "feta": False})(0)
+        video, audio = model.prepare(*args, guidance)(0)
+        assert not torch.equal(video, baseline[0])
+        torch.testing.assert_close(audio, baseline[1], rtol=0, atol=0)
+        state.set("negative_embeds", torch.randn(1, 4, 16).bfloat16())
+        step = model.prepare(*args, guidance)
+        guided = step(0)
+        assert not torch.equal(guided[0], video) and not torch.equal(guided[1], audio)
+        # Only generated rows remain live. Conditioning is already projected.
+        state.prompt_embeds.zero_()
+        state.latents[0].zero_()
+        state.audio_latents[0].zero_()
+        torch.testing.assert_close(step(0), guided, rtol=0, atol=0)
+        state.latents[-1].zero_()
+        assert not torch.equal(step(0)[0], guided[0])
+        assert not torch.equal(model.prepare(*args, guidance)(0)[0], step(0)[0])

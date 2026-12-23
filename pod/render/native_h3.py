@@ -1,4 +1,4 @@
-"""Offline check or explicit native MiniMax H3 Ref2VA base comparison."""
+"""Render a saved H3 Ref2VA take with local Singularity BF16 or Diffusers base weights."""
 
 import argparse
 import json
@@ -24,6 +24,7 @@ from diffusers.modular_pipelines.minimax_h3.decoders import (
 )
 from diffusers.modular_pipelines.minimax_h3.encoders import (
     MiniMaxH3Ref2VATextEncoderStep,
+    MiniMaxH3TextEncoderStep,
     encode_vae_condition,
 )
 from diffusers.modular_pipelines.minimax_h3.modular_pipeline import (
@@ -37,6 +38,7 @@ from diffusers.modular_pipelines.minimax_h3.references import (
 from diffusers.modular_pipelines.modular_pipeline import PipelineState
 from PIL import Image
 from safetensors.torch import save_file
+from torch.nn.attention import SDPBackend, sdpa_kernel
 from transformers import Qwen2TokenizerFast, Qwen3VLForConditionalGeneration, Qwen3VLProcessor
 
 from .h3_sampler import sample
@@ -44,6 +46,8 @@ from .h3_sampler import sample
 # Import the repository's pure RefPack reader without entering the node registration package.
 sys.path.insert(0, str(Path(__file__).parent / "custom_nodes/ComfyUI-H3Forge"))
 from h3forge import refpack_set
+
+from .singularity import Singularity
 
 SECTIONS = (
     "subject_definitions",
@@ -118,8 +122,7 @@ def take(graph, sets, pictures):
         raise ValueError("Only 30-step er_sde / sgm_uniform is supported")
     beat = beats[0]
     if (
-        any(prompt[key] for key in ("style", "music", "soundscape", "negative"))
-        or beat.get("negative")
+        any(prompt[key] for key in ("style", "music", "soundscape"))
         or prompt["first_shot"] != 1
         or prompt["trigger_words"] != [refs["model"][0], 2]
         or any(k.startswith("text_") for k in prompt)
@@ -204,10 +207,10 @@ def take(graph, sets, pictures):
         scheduler=speed["preset.scheduler"],
         pictures=len(images),
         voices=len(audio),
+        negative=(beat.get("negative") or "").strip() or prompt["negative"].strip(),
         source_weights=models,
         source_guidance=guidance,
         source_enhancement=settings,
-        comparison="Local Diffusers H3 Ref2VA base, dense attention, no Forge guidance or enhancement",
     )
     return state, receipt
 
@@ -276,6 +279,49 @@ def save_movie(directory, state, clip):
         movie.rename(directory / clip["video"])
 
 
+BACKENDS = {
+    "flash": SDPBackend.FLASH_ATTENTION,
+    "cudnn": SDPBackend.CUDNN_ATTENTION,
+    "efficient": SDPBackend.EFFICIENT_ATTENTION,
+}
+
+
+def configure(clip, checkpoint, attention):
+    guidance = clip["source_guidance"]
+    if checkpoint is not None:
+        if checkpoint.name != Path(
+            clip["source_weights"]["unet_name"]
+        ).name or not checkpoint.name.endswith(
+            "_Singularity_ref2va_v2_pruned_bf16_was_r2.safetensors"
+        ):
+            raise ValueError("Supply the exact BF16 Singularity checkpoint named by this job")
+        if guidance["feta"] and (guidance["feta_start_percent"], guidance["feta_end_percent"]) != (
+            0,
+            1,
+        ):
+            raise ValueError("Singularity supports full-schedule FETA only")
+        if clip["negative"] and (not guidance["nag"] or guidance["nag_mode"] != "lite"):
+            raise ValueError("Negative prompts require active NAG-lite")
+        with torch.device("meta"):
+            model = Singularity()
+        model.read(checkpoint)
+        clip.update(
+            comparison="Singularity BF16 with native dense attention and Diffusers Qwen and VAEs. No Sol or Enhance pass.",
+            checkpoint=str(checkpoint),
+            feta=guidance["feta"],
+            nag_lite=bool(clip["negative"]),
+        )
+    else:
+        if clip["negative"]:
+            raise ValueError("Negative prompts require Singularity with NAG-lite")
+        clip.update(
+            comparison="Local Diffusers H3 Ref2VA base, dense attention, no Forge guidance or enhancement",
+            feta=False,
+            nag_lite=False,
+        )
+    clip["attention"] = attention
+
+
 @torch.inference_mode()
 def render(state, clip, weights, directory, device):
     """Keep only one large stage on device. Reuse all compiled conditioning."""
@@ -331,17 +377,32 @@ def render(state, clip, weights, directory, device):
     pipe.text_encoder.model.to(device)
     lap("load_text")
     MiniMaxH3Ref2VATextEncoderStep()(pipe, state)
+    if clip["negative"]:
+        negative = PipelineState(dict(prompt=clip["negative"]))
+        MiniMaxH3TextEncoderStep()(pipe, negative)
+        state.set("negative_embeds", negative.prompt_embeds)
     pipe.text_encoder = None
     lap("condition")
-    pipe.transformer_ref = (
-        MiniMaxH3Transformer3DModel.from_pretrained(
-            weights / "transformer_ref", torch_dtype=torch.bfloat16, local_files_only=True
+    guidance = None
+    if "checkpoint" in clip:
+        with torch.device("meta"):
+            pipe.transformer_ref = Singularity()
+        pipe.transformer_ref.read(clip["checkpoint"], device).eval()
+        guidance = clip["source_guidance"]
+    else:
+        pipe.transformer_ref = (
+            MiniMaxH3Transformer3DModel.from_pretrained(
+                weights / "transformer_ref", torch_dtype=torch.bfloat16, local_files_only=True
+            )
+            .to(device)
+            .eval()
         )
-        .to(device)
-        .eval()
-    )
     lap("load_transformer")
-    sample(pipe, state, clip["seed"], clip["steps"])
+    enabled = (
+        list(BACKENDS.values()) if clip["attention"] == "auto" else [BACKENDS[clip["attention"]]]
+    )
+    with sdpa_kernel(enabled if device.type == "cuda" else [SDPBackend.MATH]):
+        sample(pipe, state, clip["seed"], clip["steps"], guidance)
     lap("sample")
     if not torch.isfinite(state.latents).all() or not torch.isfinite(state.audio_latents).all():
         raise ValueError("Non-finite H3 latents")
@@ -368,8 +429,8 @@ def main():
     parser.add_argument("job", type=Path)
     parser.add_argument("--sets", type=Path, required=True)
     parser.add_argument("--pictures", type=Path)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    parser.add_argument(
         "--check",
         action="store_true",
         help="Validate the saved job and read actual references on CPU",
@@ -380,16 +441,34 @@ def main():
         metavar="WEIGHTS",
         help="Explicitly replace saved weights and Forge guidance with local dense Diffusers H3 Ref2VA base",
     )
-    parser.add_argument("--output", type=Path, help="Fresh output directory for --native-base")
+    mode.add_argument(
+        "--singularity",
+        type=Path,
+        metavar="FILE",
+        help="Use the saved pruned Singularity BF16 DiT and dense fused attention",
+    )
+    parser.add_argument(
+        "--components", type=Path, help="Local Diffusers Qwen and VAE root for Singularity"
+    )
+    parser.add_argument("--attention", choices=["auto", *BACKENDS], default="auto")
+    parser.add_argument("--output", type=Path, help="Fresh output directory")
     args = parser.parse_args()
-    if bool(args.output) != bool(args.native_base):
-        parser.error("Supply --output only and always with --native-base")
+    if args.check and args.output:
+        parser.error("--check never writes output")
+    if args.components and not args.singularity:
+        parser.error("--components requires --singularity")
+    if not args.check and (not args.output or not (args.native_base or args.components)):
+        parser.error(
+            "Choose --native-base DIR or --singularity FILE --components DIR, plus --output"
+        )
     state, clip = take(json.loads(args.job.read_text()), args.sets, args.pictures)
+    if args.singularity or args.native_base:
+        configure(clip, args.singularity, args.attention)
     print(json.dumps(clip, indent=2, ensure_ascii=False), flush=True)
-    if args.native_base:
+    if not args.check:
         if not torch.cuda.is_available():
             parser.error("A CUDA device is required for full H3 weights")
-        render(state, clip, args.native_base, args.output, torch.device("cuda"))
+        render(state, clip, args.native_base or args.components, args.output, torch.device("cuda"))
 
 
 if __name__ == "__main__":

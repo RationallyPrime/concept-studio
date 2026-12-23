@@ -54,7 +54,7 @@ def er_sde(sigmas, x, predict_clean, draw_noise):
 
 
 @torch.inference_mode()
-def sample(pipe, state, seed, steps):
+def sample(pipe, state, seed, steps, guidance=None):
     """One packed transformer call per step, with fixed image and voice rows."""
     MiniMaxH3Ref2VAPrepareLayoutStep()(pipe, state)
     device = state.position_ids.device
@@ -107,12 +107,7 @@ def sample(pipe, state, seed, steps):
         device=device,
     )
 
-    def predict(i, x):
-        # Solve both streams on the video clock. The carried audio is sigma_v /
-        # sigma_a times the network input and its clean target is scaled by 12/3.
-        v, a = x.split([video.numel(), audio.numel()])
-        video.copy_(v.view_as(video))
-        audio.copy_(a.view_as(audio)).mul_(audio_sigmas[i] / sigmas[i])
+    def base_step(i):
         dv, da = pipe.transformer_ref(
             hidden_states=state.latents[None],
             audio_hidden_states=state.audio_latents[None],
@@ -122,8 +117,23 @@ def sample(pipe, state, seed, steps):
             return_dict=False,
             **layout,
         )
-        clean_video = video.add(dv[0, state.num_condition_video_rows :], alpha=sigmas[i])
-        clean_audio = audio.add(da[0, state.num_condition_audio_rows :], alpha=audio_sigmas[i])
+        return dv[0, state.num_condition_video_rows :], da[0, state.num_condition_audio_rows :]
+
+    step = (
+        base_step
+        if guidance is None
+        else pipe.transformer_ref.prepare(state, sigmas, times, guidance)
+    )
+
+    def predict(i, x):
+        # Solve both streams on the video clock. The carried audio is sigma_v /
+        # sigma_a times the network input and its clean target is scaled by 12/3.
+        v, a = x.split([video.numel(), audio.numel()])
+        video.copy_(v.view_as(video))
+        audio.copy_(a.view_as(audio)).mul_(audio_sigmas[i] / sigmas[i])
+        dv, da = step(i)
+        clean_video = video.add(dv, alpha=sigmas[i])
+        clean_audio = audio.add(da, alpha=audio_sigmas[i])
         return torch.cat((clean_video.flatten(), clean_audio.mul_(scale).flatten()))
 
     initial = torch.cat((video.flatten(), audio.flatten()))
