@@ -291,7 +291,7 @@ struct WorldHubTests {
         var film = try city(in: root, library)
         let id = film.world.worldID, first = film.world.version
         try await library.publish(id, to: "artist/City", as: .commit, client: client)
-        let before = hub.files
+        let before = hub.files, original = try #require(library.world(id)?.commit(for: first))
         try describe("A scar on her chin.", in: &film, library)
         try await library.publish(id, to: "artist/City", as: .commit, client: client)
         #expect(hub.files != before && library.world(id)?.isUnsent == false)
@@ -300,6 +300,9 @@ struct WorldHubTests {
         #expect(film.world.version == first && library.world(id)?.isUnsent == true)
         try await library.publish(id, to: "artist/City", as: .commit, client: client)
         #expect(hub.files == before && library.world(id)?.isUnsent == false)
+        // An older film's commit holds the same content. Fetching it changes nothing here.
+        _ = try await library.download(from: original.repo, commit: original.commit, client: client)
+        #expect(library.world(id)?.isUnsent == false && library.world(id)?.versions.last?.id == first)
     }
 
     @Test func aWorldKeptFromAMovedFilmStillBelongsToItsDataset() async throws {

@@ -125,7 +125,8 @@ extension WorldLibrary {
         if let here, commit != nil {
             try add(staged, as: version, note: "Downloaded from \(repo.id)", asOldest: true)
             var link = here.hub ?? WorldHubLink(repo: repo.id)
-            link.commits[version] = exact
+            // The same content can be in several commits. The one the dataset holds now matters most.
+            link.commits[version] = link.commits[version] ?? exact
             try save(link, for: id)
             return id
         }
