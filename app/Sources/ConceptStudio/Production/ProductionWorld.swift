@@ -342,6 +342,7 @@ extension ProductionProject {
         scenes.contains { scene in
             scene.entities.contains { $0.referenceAssetSlug == slug }
                 || scene.shots.contains { $0.referenceAssetSlugs.contains(slug) }
+                || savedSceneCast(scene.id)?.contains { $0.slug == slug } == true
         }
     }
 

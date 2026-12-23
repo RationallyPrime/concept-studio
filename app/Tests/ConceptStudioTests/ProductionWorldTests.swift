@@ -197,7 +197,7 @@ struct ProductionWorldTests {
         #expect(try Set(film.worldMembership().values) == [.shared])
     }
 
-    @Test func goingBackKeepsAnAppearanceAShotUses() throws {
+    @Test(arguments: [true, false]) func goingBackKeepsAnAppearanceInUse(byAShot: Bool) throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = WorldLibrary(root: root.appendingPathComponent("Worlds"))
@@ -208,7 +208,10 @@ struct ProductionWorldTests {
         try film.saveToWorld([nora.id], note: "Wet", in: library)
         let newest = film.world
         var scene = try film.createScene(named: "Rain")
-        scene.shots[0].referenceAssetSlugs = [wet.slug]
+        let cast = film.shotsURL(for: scene.id).deletingLastPathComponent().appendingPathComponent("cast.json")
+        if byAShot { scene.shots[0].referenceAssetSlugs = [wet.slug] } else {
+            try JSONEncoder().encode([SceneCastMember(slug: wet.slug)]).write(to: cast)
+        }
         try ShotsDocumentFile.save(
             ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]), to: film.shotsURL(for: scene.id)
         )

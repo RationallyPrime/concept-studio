@@ -43,7 +43,13 @@ struct ShotCastStep: View {
                     Button(asset.title) {
                         do {
                             try store.perform(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
-                            plan.routes.append(project.defaultRoute(for: asset.slug, model: shot.model))
+                            var updated = plan
+                            updated.routes.append(project.defaultRoute(for: asset.slug, model: shot.model))
+                            let scene = store.currentScene.map { project.sceneCast($0.id) } ?? []
+                            if let person = scene.first(where: { $0.slug == asset.slug })?.wornBy {
+                                updated.assignOutfit(asset.slug, to: person, assets: project.assets)
+                            }
+                            plan = updated
                             selected = asset.slug
                         } catch { session.errorMessage = StudioSession.describe(error) }
                     }
@@ -54,6 +60,9 @@ struct ShotCastStep: View {
             .menuStyle(.borderlessButton).menuIndicator(.hidden).controlSize(.small)
             .disabled(store.isReadOnly || unbound.isEmpty)
             if let scene = store.currentScene {
+                SceneCastControls(
+                    session: session, project: project, store: store, scene: scene, shot: shot, plan: plan
+                ).disabled(store.isReadOnly)
                 Divider()
                 ShotReferenceSheetStatusRow(
                     project: project,
@@ -86,6 +95,12 @@ struct ShotCastStep: View {
             if let selectedIndex {
                 let route = plan.routes[selectedIndex]
                 let slug = route.slug
+                ShotAppearancePicker(project: project, slug: slug) { next in
+                    do {
+                        try project.recast(shot, to: project.swapping(slug, for: next, in: plan.cast), in: store)
+                        selected = next
+                    } catch { session.errorMessage = StudioSession.describe(error) }
+                }.disabled(store.isReadOnly).help("Only this shot changes.")
                 ShotRouteEditor(
                     session: session, project: project, route: Binding(
                         get: { plan.routes.first { $0.slug == slug } ?? route },

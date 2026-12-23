@@ -57,6 +57,8 @@ final class ShotsStore {
     private struct HistoryEntry {
         let document: ShotsDocument
         let restorePlan: RestorePlan?
+        /// Whether running the restore the other way puts the plans back when the document can't be saved.
+        var isReversible = false
     }
 
     /// Drops any route an assignment edit kept for recovery once this document has decided it.
@@ -144,6 +146,17 @@ final class ShotsStore {
         )
     }
 
+    /// One undoable edit that also changes the shots' plans. Whoever shows a plan reads it again.
+    func performWithPlans(
+        _ commands: [ShotsCommand], beforeCommit: () throws -> Void, restorePlan: @escaping RestorePlan
+    ) throws {
+        try perform(
+            commands, coalescingKey: nil, coalescing: false, restorePlan: restorePlan, beforeCommit: beforeCommit
+        )
+        undoDocuments[undoDocuments.count - 1].isReversible = true
+        historyRestores += 1
+    }
+
     func perform(_ commands: [ShotsCommand]) throws {
         try perform(commands, coalescingKey: nil, coalescing: false)
     }
@@ -156,7 +169,7 @@ final class ShotsStore {
         beforeCommit: () throws -> Void = {}
     ) throws {
         guard !isReadOnly else { throw ShotsEditingError.readOnly }
-        guard !commands.isEmpty else { return }
+        guard !commands.isEmpty || restorePlan != nil else { return }
         let before = document
         var candidate = before
         try apply(commands, to: &candidate)
@@ -250,7 +263,8 @@ final class ShotsStore {
         }
     }
 
-    /// Counts undo and redo steps, so state kept beside the document (a production shot plan) can follow them.
+    /// Counts undo, redo and edits made to several plans at once, so state kept beside the document (a production shot
+    /// plan) can follow them.
     private(set) var historyRestores = 0
 
     func undo() {
@@ -268,13 +282,18 @@ final class ShotsStore {
             try settleAssignments(reopening: entry.restorePlan != nil)
             if let restore = entry.restorePlan {
                 try restore(document, undo)
-                try saveAssignment(entry.document)
+                do { try saveAssignment(entry.document) } catch {
+                    if entry.isReversible { try? restore(document, !undo) }
+                    throw error
+                }
             }
         } catch {
             onError?(error.localizedDescription)
             return
         }
-        let reverse = HistoryEntry(document: document, restorePlan: entry.restorePlan)
+        let reverse = HistoryEntry(
+            document: document, restorePlan: entry.restorePlan, isReversible: entry.isReversible
+        )
         if undo {
             undoDocuments.removeLast()
             redoDocuments.append(reverse)

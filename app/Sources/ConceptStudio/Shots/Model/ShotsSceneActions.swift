@@ -33,11 +33,12 @@ extension ShotsStore {
     }
 
     @discardableResult
-    func createShot(in sceneID: SceneID) throws -> ShotID {
+    func createShot(in sceneID: SceneID, using cast: [String] = []) throws -> ShotID {
         let id = newID("shot")
         try perform([
             .addShot(sceneID, id: id, name: "New shot", cameraMarkID: newID("camera")),
             .setRenderModel(id, defaultRenderModel),
+            .setShotReferenceAssets(id, cast),
         ])
         selectShot(id)
         return id
