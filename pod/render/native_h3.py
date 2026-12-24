@@ -45,7 +45,7 @@ from .h3_sampler import sample
 
 # Import the repository's pure RefPack reader without entering the node registration package.
 sys.path.insert(0, str(Path(__file__).parent / "custom_nodes/ComfyUI-H3Forge"))
-from h3forge import refpack_set
+from h3forge import refpack_set, refpack_windows, refpacks
 
 from .singularity import Singularity
 
@@ -142,14 +142,14 @@ def take(graph, sets, pictures):
     )
     if min(width, height) < 32 or width % 32 or height % 32 or not 124 <= frames <= 362:
         raise ValueError("Expected a 32-pixel grid and 124–362 frames")
-    bundles = []
+    set_names = []
     plain = []
     for key in sorted(refs):
         if key.startswith("item_") and refs[key] != "(none)":
             name = refs[key].removeprefix("refpack: ")
             if not name.endswith(refpack_set.SUFFIX) or name == refs[key]:
                 raise ValueError("Expected compiled RefPack sets")
-            bundles.append(refpack_set.load_set(sets / name))
+            set_names.append(name)
         if key.startswith("picture_"):
             if key != f"picture_{len(plain) + 1}":
                 raise ValueError("Connect pictures from picture_1 without gaps")
@@ -161,11 +161,35 @@ def take(graph, sets, pictures):
                         refpack_set.video_picture_size(*image.size), Image.Resampling.LANCZOS
                     )
                 )
+    bundles = [refpack_set.load_set(sets / name) for name in dict.fromkeys(set_names)]
     merged = refpack_set.merge_sets(bundles) if bundles else {"groups": []}
+    # As in ClipLoops.prepare_set, plain picture sockets are always shared.
+    for n, picture in enumerate(plain, 1):
+        merged["groups"].append(
+            dict(
+                name=f"Picture input {n}",
+                role="reference",
+                role_id=n,
+                shared_in_take=True,
+                entries=[dict(kind="image", picture=picture)],
+            )
+        )
+    layout = list(refpack_set.reference_layout(merged))
+    if bundles:
+        # Only one beat, so no overlaps. Selection sees the body before scoping
+        # the shared glossary, exactly as in ClipLoops' one-take path.
+        ((keep, dropped),) = refpack_windows.selection(
+            merged, [body], [], declared=[beat.get("refpack_labels")]
+        )
+        text = refpacks.scoped_text(text, dropped)
+        layout = [layout[i] for i in keep]
     images, audio = [], []
-    for _, _, entry, _ in refpack_set.reference_layout(merged):
+    labels = [label for _, _, _, label in layout]
+    for _, _, entry, _ in layout:
         if entry["kind"] == "audio":
             audio.append(entry["audio_latent"][0].permute(1, 2, 0).reshape(-1, 32))
+        elif "picture" in entry:
+            images.append((entry["picture"], None))
         elif entry["kind"] == "image":
             pixels = entry["vision"][0].mul(255).round().byte().numpy()
             images.append(
@@ -173,13 +197,7 @@ def take(graph, sets, pictures):
             )
         else:
             raise ValueError("Motion RefPacks are unsupported")
-    images.extend((picture, None) for picture in plain)
-    if (
-        not images
-        or any(int(n) > len(images) or int(n) < 1 for n in re.findall(r"<Picture (\d+)>", text))
-        or any(int(n) > len(audio) or int(n) < 1 for n in re.findall(r"<Audio (\d+)>", text))
-        or "<Video " in text
-    ):
+    if not images or set(re.findall(r"<(?:Picture|Audio|Video) \d+>", text)).difference(labels):
         raise ValueError("Missing media for a numbered reference")
     state = PipelineState(
         dict(
@@ -206,6 +224,7 @@ def take(graph, sets, pictures):
         sampler=speed["preset.sampler"],
         scheduler=speed["preset.scheduler"],
         pictures=len(images),
+        refpack_labels=labels,
         voices=len(audio),
         negative=(beat.get("negative") or "").strip() or prompt["negative"].strip(),
         source_weights=models,
@@ -213,6 +232,22 @@ def take(graph, sets, pictures):
         source_enhancement=settings,
     )
     return state, receipt
+
+
+class TakeTokenizer:
+    """Diffusers numbers retained media from one. Restore the original Qwen slot labels."""
+
+    def __init__(self, tokenizer, labels):
+        self.tokenizer = tokenizer
+        self.convert_tokens_to_ids = tokenizer.convert_tokens_to_ids
+        self.slots = {}
+        for kind in ("Picture", "Audio"):
+            selected = [label for label in labels if label.startswith(f"<{kind} ")]
+            for index, label in enumerate(selected, 1):
+                self.slots[f"<{kind} {index}>: "] = f"{label}: "
+
+    def __call__(self, text, **kwargs):
+        return self.tokenizer(self.slots.get(text, text), **kwargs)
 
 
 def save_latents(path, state):
@@ -364,9 +399,7 @@ def render(state, clip, weights, directory, device):
                 )
         video_vae.cpu()
     lap("prepare_vae")
-    pipe.tokenizer = Qwen2TokenizerFast.from_pretrained(
-        weights / "tokenizer", local_files_only=True
-    )
+    tokenizer = Qwen2TokenizerFast.from_pretrained(weights / "tokenizer", local_files_only=True)
     pipe.processor = Qwen3VLProcessor.from_pretrained(weights / "processor", local_files_only=True)
     pipe.text_encoder = Qwen3VLForConditionalGeneration.from_pretrained(
         weights / "text_encoder", dtype=torch.bfloat16, local_files_only=True
@@ -376,7 +409,9 @@ def render(state, clip, weights, directory, device):
     del pipe.text_encoder.model.language_model.layers[pipe.text_encoder_layer + 1 :]
     pipe.text_encoder.model.to(device)
     lap("load_text")
+    pipe.tokenizer = TakeTokenizer(tokenizer, clip["refpack_labels"])
     MiniMaxH3Ref2VATextEncoderStep()(pipe, state)
+    pipe.tokenizer = tokenizer
     if clip["negative"]:
         negative = PipelineState(dict(prompt=clip["negative"]))
         MiniMaxH3TextEncoderStep()(pipe, negative)

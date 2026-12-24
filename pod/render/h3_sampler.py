@@ -53,6 +53,19 @@ def er_sde(sigmas, x, predict_clean, draw_noise):
         x.add_(draw_noise(), alpha=alpha * math.sqrt(max(0, end**2 - (start * ratio) ** 2)))
 
 
+def picture_rows(pipe, latents, seed):
+    """Compiled pictures and VAE outputs share one CPU noise and packing convention."""
+    cpu = torch.Generator(device="cpu")
+    anchors = []
+    for latent in latents:
+        anchor = patchify_video_latents(
+            latent.to(device="cpu", dtype=torch.float32), pipe.patch_size
+        )
+        noise = torch.randn(anchor.shape, device="cpu", generator=cpu.manual_seed(seed))
+        anchors.append(pipe.scheduler.scale_noise(anchor, pipe.keyframe_noise_aug, noise))
+    return torch.cat(anchors)
+
+
 @torch.inference_mode()
 def sample(pipe, state, seed, steps, guidance=None):
     """One packed transformer call per step, with fixed image and voice rows."""
@@ -78,12 +91,7 @@ def sample(pipe, state, seed, steps, guidance=None):
         patchify_video_latents(torch.randn(shape, generator=cpu), pipe.patch_size).to(device),
     )
     state.set("audio_latents", pack_audio(torch.randn(audio_shape, generator=cpu)).to(device))
-    anchors = []
-    for latent in state.condition_latents:
-        anchor = patchify_video_latents(latent.float(), pipe.patch_size)
-        noise = torch.randn(anchor.shape, generator=cpu.manual_seed(seed))
-        anchors.append(pipe.scheduler.scale_noise(anchor, pipe.keyframe_noise_aug, noise))
-    state.set("condition_rows", torch.cat(anchors).to(device))
+    state.set("condition_rows", picture_rows(pipe, state.condition_latents, seed).to(device))
     MiniMaxH3Ref2VAPrepareLatentsStep()(pipe, state)
 
     video = state.latents[state.num_condition_video_rows :]

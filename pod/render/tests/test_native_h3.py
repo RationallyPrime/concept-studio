@@ -12,6 +12,7 @@ import torch
 from diffusers import (
     AutoencoderKLMiniMaxH3,
     AutoencoderKLMiniMaxH3Audio,
+    MiniMaxH3Scheduler,
     MiniMaxH3Transformer3DModel,
 )
 from diffusers.modular_pipelines.minimax_h3.encoders import MiniMaxH3Ref2VATextEncoderStep
@@ -19,6 +20,7 @@ from diffusers.modular_pipelines.minimax_h3.modular_pipeline import MiniMaxH3Mod
 from diffusers.modular_pipelines.modular_pipeline import PipelineState
 from PIL import Image
 from safetensors.torch import load_file, save_file
+from torch._subclasses.fake_tensor import FakeTensorMode
 from transformers import (
     Qwen2TokenizerFast,
     Qwen2VLImageProcessor,
@@ -28,8 +30,8 @@ from transformers import (
     Qwen3VLVideoProcessor,
 )
 
-from pod.render.h3_sampler import er_sde, sgm_uniform
-from pod.render.native_h3 import Singularity, configure, render, take
+from pod.render.h3_sampler import er_sde, picture_rows, sgm_uniform
+from pod.render.native_h3 import Singularity, TakeTokenizer, configure, render, take
 
 
 @pytest.fixture
@@ -329,3 +331,96 @@ def test_guidance_and_take_cache(job):
         state.latents[-1].zero_()
         assert not torch.equal(step(0)[0], guided[0])
         assert not torch.equal(model.prepare(*args, guidance)(0)[0], step(0)[0])
+
+
+def test_mixed_picture_devices():
+    pipe = MiniMaxH3ModularPipeline()
+    pipe.scheduler = MiniMaxH3Scheduler()
+    with FakeTensorMode():
+        compiled = torch.empty(1, 24, 1, 4, 4, device="cpu")
+        encoded = torch.empty(1, 24, 1, 4, 4, device="cuda", dtype=torch.float16)
+        rows = picture_rows(pipe, [compiled, encoded], 123)
+        assert rows.device.type == "cpu" and rows.dtype == torch.float32 and rows.shape == (8, 96)
+
+
+def test_repeated_sets_and_frozen_take_numbering(job, tmp_path):
+    # A, A, B, plain picture. B's audio is its companion via slug.
+    groups = [
+        dict(
+            name="Buoy",
+            role="item",
+            role_id=1,
+            slug="buoy",
+            entries=[dict(kind="image", latent_key="image", vision_key="vision")],
+        ),
+        dict(
+            name="Horn",
+            role="audio",
+            role_id=1,
+            slug="buoy",
+            entries=[dict(kind="audio", audio_latent_key="voice", ref_audio_t=4)],
+        ),
+    ]
+    metadata = dict(
+        bexplains_references=json.dumps(
+            dict(
+                format="bexplains.references",
+                version=1,
+                references=dict(target="h3", groups=groups),
+            )
+        )
+    )
+    save_file(
+        dict(
+            image=torch.full((1, 24, 1, 4, 4), 2.0),
+            vision=torch.zeros(1, 64, 64, 3),
+            voice=torch.ones(1, 32, 2, 4),
+        ),
+        tmp_path / "buoy.references.safetensors",
+        metadata=metadata,
+    )
+    refs = job["192"]["inputs"]
+    refs.update(item_2=refs["item_1"], item_3="refpack: buoy.references.safetensors")
+    state, clip = take(job, tmp_path, tmp_path)
+    assert clip["refpack_labels"] == [
+        "<Picture 1>",
+        "<Picture 2>",
+        "<Picture 3>",
+        "<Audio 1>",
+        "<Audio 2>",
+    ]
+    assert state.condition_latents[1].eq(2).all()
+    prompt = job["35"]["inputs"]
+    (beat,) = json.loads(prompt["shots_json"])
+    beat["refpack_labels"] = ["<Picture 2>"]
+    prompt["shots_json"] = json.dumps([beat])
+    with pytest.raises(ValueError, match="outside its frozen"):
+        take(job, tmp_path, tmp_path)
+    beat["text"] = beat["text"].replace("<Audio 1>", "<Audio 2>")
+    prompt["shots_json"] = json.dumps([beat])
+    prompt["reference_sections"] = prompt["reference_sections"].replace(
+        "bell\n", "bell\n<Picture 2> buoy\n"
+    )
+    state, clip = take(job, tmp_path, tmp_path)
+    assert clip["refpack_labels"] == ["<Picture 2>", "<Picture 3>", "<Audio 2>"]
+    assert "<Picture 1>" not in state.prompt and "<Picture 2> buoy" in state.prompt
+    assert state.condition_latents[0].eq(2).all() and state.condition_latents[1] is None
+    assert state.audio_condition_latents[0].shape == (8, 32)
+    # Exercise the pinned Diffusers presentation builder and observe actual tokenized labels.
+    from unittest.mock import Mock
+
+    tokenizer = Mock(return_value={"input_ids": [42]})
+    MiniMaxH3Ref2VATextEncoderStep._build_presentation(
+        TakeTokenizer(tokenizer, clip["refpack_labels"]),
+        state.prompt,
+        state.normalized_references,
+        [1, 1],
+        [],
+        [],
+    )
+    assert [call.args[0] for call in tokenizer.call_args_list] == [
+        "<Picture 2>: ",
+        "<Picture 3>: ",
+        "<Audio 2>: ",
+        state.prompt,
+    ]
