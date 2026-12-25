@@ -368,6 +368,16 @@ def _sample_indices(size, limit, device):
     return torch.linspace(0, size - 1, min(size, limit), device=device).round().long()
 
 
+def feta_indices(policy, start, frames, sites, heads, device):
+    rows = start + torch.arange(frames, device="cpu")[:, None] * sites
+    rows = rows + _sample_indices(sites, policy.feta_max_spatial_samples, "cpu")
+    return (
+        rows.to(device),
+        _sample_indices(heads, policy.feta_max_heads, device),
+        rows.flatten().tolist(),
+    )
+
+
 def feta_samples(state, heads, device):
     """Device indices and their sorted CPU row plan for chunked Sol."""
     seg = target_segments(state.layout)
@@ -385,14 +395,8 @@ def feta_samples(state, heads, device):
         device,
     )
     if state.feta_sample_cache is None or state.feta_sample_cache[0] != key:
-        rows = seg.video_start + torch.arange(frames, device="cpu")[:, None] * sites
-        rows = rows + _sample_indices(sites, state.policy.feta_max_spatial_samples, "cpu")
         with persistent_allocations():
-            indices = (
-                rows.to(device),
-                _sample_indices(heads, state.policy.feta_max_heads, device),
-                rows.flatten().tolist(),
-            )
+            indices = feta_indices(state.policy, seg.video_start, frames, sites, heads, device)
             state.feta_sample_cache = key, indices
     return state.feta_sample_cache[1]
 
