@@ -2,6 +2,22 @@
 
 [The standalone command](h3_int8.py) takes saved local jobs, one at a time. It has no server or download client. Studio still uses its existing render queues. Run all commands from the repository root. Use a fresh private output directory outside Git for each invocation. Graphs, traces, clips, logs and manifests contain private material.
 
+## Native Serverless queue
+
+The [native handler](h3_serverless.py) accepts one Ref2VA beat on a single RTX 5090. This is a separate queue. The Studio route still points at the prior renderer. The native worker runs without ComfyUI. Use [the image recipe](NATIVE-H3-IMAGE.md) to reproduce its Python environment and both DeCo head layouts.
+
+Use a private queue template with the pinned image, read-only access to [the public, licence-gated cache](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8), and no additional volume. Attach the exact model revision in the handler as the RunPod model reference. Follow the [model licence](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/blob/main/LICENSE) when selecting locations and serving requests. The separate deployment uses Iceland and Norway, CUDA 13 or later, one GPU, zero minimum and one maximum worker, a five-second idle limit and a 1,150-second execution limit. Keep credentials and queue IDs out of the repository.
+
+Before dispatch, check the image digest, actual pool membership, worker limits and cache revision. Check the upstream LFS digests and sizes once at publication. At startup the handler checks the pinned inventory, sizes and available blob addresses. The model loaders are the first readers of weight bytes. The 40.43 GB snapshot lives on host storage. The 32 GB card loads stages in turn and releases them between stages.
+
+Submit one asynchronous `/run` request. Retain its ticket and drain `/stream` alongside `/status` until completion and an empty stream. A status response alone cannot reconstruct the movie.
+
+- Use the existing `input.graph` and `input.assets` fields. Supply the four pinned model names, one take, Full 30-step, Sol enabled, no adapters and one or eight attention groups. A direct description needs its two audio sections. A compiled reference prompt needs all six sections.
+- The [existing transport](../scripts/render_serverless.py) handles staged assets and SHA-256 checks. A small compiled pack can also use a `.references.safetensors` asset with `zlib` (Base64 of the compressed file), `bytes` and `sha256` of the original bytes. The compressed path allows up to 64 MiB uncompressed per file. Check the size of the full serialized request before sending. Keep packs, prompts and results private.
+- Set `input.retain_latent` to true for a matching `source.h3latent` archive. Use compiled packs for pictures in retained takes. Validate the chunk counts, byte lengths and SHA-256 of both outputs, the movie digest in the archive and both decoded streams. Record time to the playable movie separately from the rest of the transfer.
+- Omit `input.reuse` for production. For a controlled comparison, use `{"mode":"measure","threshold":1.0}` as its value. This still calculates every step and reports the relative change in both predictions for possible skips. With mode `reuse`, a qualifying step uses the last full transformer residual and recalculates both output heads. The solver still runs every step. Both picture and sound must pass the threshold. The first five steps, last step, transitions and the step following a candidate always run in full. The threshold measures changes in transformer inputs and gives no guarantee about visible or audible quality.
+- Inspect `stats.native` for hardware, per-step dispatch, timing, allocated and reserved CUDA memory, and sampled whole-device use by stage at 100 ms intervals. A sampled peak can miss short allocations. Check that compiled packs skipped input VAE work. Qwen still processes their vision pixels.
+
 ## What the CPU checks establish
 
 | Check | Evidence and limit |

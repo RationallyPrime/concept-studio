@@ -54,8 +54,8 @@ def check_receipt(role, record):
     return Header(header)
 
 
-def check_mount(root, revision):
-    """An offline benchmark mount. Verify the exact inventory, size, LFS address and header."""
+def check_mount(root, revision, *, check_headers=True):
+    """Check the pinned inventory, sizes and blob addresses. Offline probes also read headers."""
     if (
         len(revision) != 40
         or any(c not in "0123456789abcdef" for c in revision)
@@ -78,13 +78,14 @@ def check_mount(root, revision):
             or (blob.parent.name == "blobs" and blob.name != pin["sha256"])
         ):
             raise ValueError(f"{role} differs from the pinned inventory")
-        with path.open("rb") as file:
-            size = int.from_bytes(file.read(8), "little")
-            if (
-                size > 1 << 20
-                or hashlib.sha256(file.read(size)).hexdigest() != pin["header_sha256"]
-            ):
-                raise ValueError(f"{role} header differs from the pin")
+        if check_headers:
+            with path.open("rb") as file:
+                size = int.from_bytes(file.read(8), "little")
+                if (
+                    size > 1 << 20
+                    or hashlib.sha256(file.read(size)).hexdigest() != pin["header_sha256"]
+                ):
+                    raise ValueError(f"{role} header differs from the pin")
         files[role] = path
     return files
 

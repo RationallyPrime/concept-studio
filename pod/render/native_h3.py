@@ -128,12 +128,18 @@ def take(graph, sets, pictures):
         or any(k.startswith("text_") for k in prompt)
     ):
         raise ValueError("Supply fully compiled prompt sections without overrides")
-    body = re.sub(
-        "^integrated_multimodal_description:", "detailed_description:", beat["text"].strip()
-    )
-    text = prompt["reference_sections"].strip() + "\n\n" + body
-    if tuple(re.findall(r"(?m)^([a-z_]+):", text)) != SECTIONS:
-        raise ValueError("Expected all six Ref2VA sections in order")
+    sections = prompt["reference_sections"].strip()
+    body = beat["text"].strip()
+    if sections:
+        body = re.sub("^integrated_multimodal_description:", "detailed_description:", body)
+        text = sections + "\n\n" + body
+        expected = SECTIONS
+    else:
+        # Direct descriptions already include the two sound sections.
+        text = body
+        expected = ("integrated_multimodal_description", *SECTIONS[-2:])
+    if tuple(re.findall(r"(?m)^([a-z_]+):", text)) != expected:
+        raise ValueError("Expected a complete Ref2VA prompt in section order")
     width, height = size["aspect_ratio.width"], size["aspect_ratio.height"]
     frames = align_num_frames(
         round((beat.get("seconds") or size["seconds"]) * refpack_set.FPS),
@@ -197,7 +203,7 @@ def take(graph, sets, pictures):
             )
         else:
             raise ValueError("Motion RefPacks are unsupported")
-    if not images or set(re.findall(r"<(?:Picture|Audio|Video) \d+>", text)).difference(labels):
+    if set(re.findall(r"<(?:Picture|Audio|Video) \d+>", text)).difference(labels):
         raise ValueError("Missing media for a numbered reference")
     state = PipelineState(
         dict(

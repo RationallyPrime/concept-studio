@@ -60,12 +60,38 @@ def qkv(attn, raw, table):
     return q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
 
 
+def deco(raw, groups):
+    """Run the precompiled SM120 DeCo export against fused, normalized Q/K/V."""
+    if len(groups) == 1:
+        import deco_aot as op
+    elif len(groups) == 8:
+        import deco7.deco_aot as op
+    else:
+        raise ValueError("DeCo requires one or eight head groups")
+    packed = raw.view(1, len(raw), 3, 56, 128)
+    width = 56 // len(groups)
+    workspace = torch.empty(
+        op.workspace_size(packed[:, :, :, groups[0]]), device=raw.device, dtype=torch.uint8
+    )
+    result = raw.new_empty(1, len(raw), 56, 128)
+    part = result if width == 56 else raw.new_empty(1, len(raw), width, 128)
+    for span in groups:
+        op.run(packed[:, :, :, span], workspace, part)
+        if part is not result:
+            result[:, :, span].copy_(part)
+    return result.transpose(1, 2)
+
+
 class Attention:
     """One branch and one layout. Previous-step pooling belongs to this take alone."""
 
     def __init__(self, settings, dense, heads, audio_start, video_start, rope):
         self.settings = settings
-        self.dense = {"flash": F.scaled_dot_product_attention, "flashinfer": flashinfer}[dense]
+        self.dense = {
+            "flash": F.scaled_dot_product_attention,
+            "flashinfer": flashinfer,
+            "deco": deco,
+        }[dense]
         self.heads = heads
         groups = settings.get("attention_head_chunks", 1)
         if not 1 <= groups <= heads:
@@ -81,7 +107,11 @@ class Attention:
     def __call__(self, attn, hidden, index, sparse, guided):
         grouped = len(self.groups) > 1
         if not sparse:
-            q, k, v = qkv(attn, attn.qkv_proj(hidden), self.table)
+            raw = attn.qkv_proj(hidden)
+            q, k, v = qkv(attn, raw, self.table)
+            if self.dense is deco:
+                return deco(raw, self.groups), q, k, v
+            del raw
             if grouped:
                 output = hidden.new_empty((1, len(hidden), self.heads, 128)).transpose(1, 2)
                 for span in self.groups:

@@ -12,6 +12,7 @@ from torch import nn
 
 from .h3_attention import Attention, qkv, rope_table, uses_sol
 from .h3_quant import Packed, install
+from .h3_reuse import ResidualReuse
 
 
 def rotation(positions, frequencies, dtype):
@@ -266,6 +267,10 @@ class Singularity(nn.Module):
 
         spans, parts = _modulation_rows(modulation, video_start, len(state.token_tags), chunks)
 
+        reuse = None
+        if guidance.get("reuse") is not None:
+            reuse = ResidualReuse(guidance["reuse"], len(audio), len(sigmas))
+
         def step(i):
             x = torch.cat(
                 (
@@ -275,14 +280,12 @@ class Singularity(nn.Module):
                 )
             )
             sparse = attention is not None and uses_sol(guidance, sigmas[i], len(x))
+            nag_active = nag is not None and sigmas[i] >= nag.sigma_end
+            hit = False
             for index, block in enumerate(self.blocks):
                 m = block.adaln_proj.linear(basis[i]).view(12, -1).to(x.dtype)
                 shift, scale, gate, shift2, scale2, gate2 = m.chunk(6, -1)
-                use_nag = (
-                    nag
-                    and sigmas[i] >= nag.sigma_end
-                    and nag.first_block <= index <= nag.last_block
-                )
+                use_nag = nag_active and nag.first_block <= index <= nag.last_block
                 use_feta = (
                     policy.feta_enabled
                     and (policy.feta_weight_per_frame > 0 or policy.feta_strength != 0)
@@ -290,6 +293,15 @@ class Singularity(nn.Module):
                     and policy.feta_first_layer <= index <= policy.feta_last_layer
                 )
                 hidden = _modulate(block.norm1(x), shift, scale, spans)
+                if reuse is not None and index == 0:
+                    hit = reuse.begin(
+                        i + 1, hidden[audio_start:], x[audio_start:], (sparse, nag_active)
+                    )
+                    if hit:
+                        del hidden
+                        if attention is not None:
+                            attention.pool.clear()
+                        break
                 if attention is None:
                     q, k, v = block.qkv(hidden, rope)
                     output = F.scaled_dot_product_attention(q, k, v)
@@ -330,10 +342,15 @@ class Singularity(nn.Module):
             def project(rows, idx, head):
                 return head(final.norm(rows) * (1 + scale[idx]) + shift[idx])
 
+            def heads(targets):
+                return project(targets[len(audio) :], 0, final.video_out), project(
+                    targets[: len(audio)], 1, final.audio_out
+                )
+
             if attention is not None and "dispatch" in guidance:
-                guidance["dispatch"].append("sol" if sparse else guidance["dense_kernel"])
-            return project(x[video_start:], 0, final.video_out), project(
-                x[audio_start:video_start], 1, final.audio_out
-            )
+                kind = "sol" if sparse else guidance["dense_kernel"]
+                guidance["dispatch"].append("reuse" if hit else kind)
+            targets = x[audio_start:]
+            return heads(targets) if reuse is None else reuse.finish(targets, heads)
 
         return step

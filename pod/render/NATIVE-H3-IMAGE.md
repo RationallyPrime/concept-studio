@@ -1,0 +1,73 @@
+# Native H3 queue image · RTX 5090
+
+Build on Linux amd64 from a clean ConceptStudio revision. The [handler](h3_serverless.py) runs in the render interpreter with the queue SDK on its import path. The pinned parent supplies Python 3.12, PyTorch 2.10.0+cu130, Triton 3.6.0, FFmpeg and ffprobe. Keep weights, credentials and jobs outside the build context.
+
+## Inputs
+
+Set `COMFY` to a local ComfyUI checkout and `ARTIFACTS` to an absolute directory containing the two DeCo archives and a `wheels/` directory. The archives and wheels are external release inputs. Use exactly these 23 Linux x86-64 CPython 3.12 wheels, including compatible universal and stable ABI wheels. The assembly checks the sorted list of wheel filenames and SHA-256 digests before extraction.
+
+```text
+accelerate==1.16.0 apache-tvm-ffi==0.1.16 comfy-kitchen==0.2.41
+cuda-bindings==13.0.3 cuda-pathfinder==1.10.2 cuda-python==13.0.3
+diffusers==0.43.0 h11==0.16.0 hf-xet==1.8.2 httpcore==1.0.9 httpx==0.28.1
+huggingface-hub==1.33.0 importlib-metadata==8.7.1 nvidia-cutlass-dsl==4.9.0
+nvidia-cutlass-dsl-libs-base==4.9.0 nvidia-cutlass-dsl-libs-core==4.9.0
+nvidia-cutlass-dsl-libs-cu13==4.9.0 regex==2026.12.23 safetensors==0.8.0
+tokenizers==0.23.3 transformers==5.22.2 typing-extensions==4.16.0 zipp==3.23.0
+```
+
+## Assemble one layer
+
+Run in Bash at the repository root with the parent image available locally. Use a fresh context for every build. The seven-head archive supplies the shared Torch 2.10-compatible Python package.
+
+```bash
+set -euo pipefail
+context=$(mktemp -d)
+n="$context/opt/native"
+mkdir -p "$n"/{deps,deco7,tokenizer}
+(cd "$ARTIFACTS/wheels" && sha256sum *.whl | LC_ALL=C sort) > "$n/deps/wheels.sha256"
+(cd "$n/deps" && echo '32437b91c9bda5977017028ee34f3ed725b80fa7b3317cee157250881c3807f7  wheels.sha256' | sha256sum -c -)
+for wheel in "$ARTIFACTS"/wheels/*.whl; do
+  python3.12 -m zipfile -e "$wheel" "$n/deps"
+done
+(cd "$ARTIFACTS" && sha256sum -c - <<'PINS'
+c7e76a15bf83f37c2bc79ae3da6d5f09643450c8888e0e60d90023d6d6d158d8  deco.tgz
+0032f2792d8d41311b38d50c0e07ae55ef594e273080fd03dcbaf1c79e68717e  deco7.tgz
+PINS
+)
+tar -xzf "$ARTIFACTS/deco.tgz" -C "$n" ./README ./LICENSE ./deco_aot.py ./prep.o ./attn.o
+tar -xzf "$ARTIFACTS/deco7.tgz" -C "$n/deco7"
+mv "$n/deco7/deco_attention" "$n/"
+for file in merges.txt vocab.json tokenizer_config.json; do
+  git -C "$COMFY" show "c5751c81abe131202eea9e4c66d000589013dd0b:comfy/text_encoders/qwen25_tokenizer/$file" > "$n/tokenizer/$file"
+done
+cp --parents pod/scripts/render_serverless.py pod/render/h3_int8_weights.json \
+  pod/render/{native_h3,singularity,h3_{attention,baseline,components,int8,parity,quant,reuse,sampler,serverless,workloads}}.py \
+  pod/render/custom_nodes/ComfyUI-H3Forge/{h3forge/*.py,LICENSE,docs/REFPACKS-NOTICE.md} \
+  pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/{canvas,shot_prompt}.py "$n/"
+docker build --platform linux/amd64 --network=none -t native-h3:local -f - "$context" <<'IMAGE'
+FROM ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit@sha256:980291324d9d57987491cc7233eea7a5278b900f6a6f47ce47f71264619d465d
+COPY opt/native/ /opt/native/
+WORKDIR /opt/native
+ENV PYTHONPATH=/opt/native:/opt/native/deps:/opt/native/deps/nvidia_cutlass_dsl/dsl_packages:/opt/worker/lib/python3.12/site-packages \
+    HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2 CUTE_DSL_ARCH=sm_120a PYTORCH_ALLOC_CONF=expandable_segments:True \
+    FLASHINFER_DISABLE_JIT=1 FLASHINFER_CUDA_ARCH_LIST=12.0a TVM_FFI_DISABLE_TORCH_C_DLPACK=1
+ENTRYPOINT ["/opt/render-venv/bin/python","-m","pod.render.h3_serverless"]
+CMD []
+IMAGE
+```
+
+## DeCo provenance and verification
+
+The two exports use [TensorRT-LLM v1.4.0rc8 DeCo](https://github.com/NVIDIA/TensorRT-LLM/tree/v1.4.0rc8/tensorrt_llm/_torch/visual_gen/cute_dsl_kernels/blackwell/deco_attention). Keep the top-level Python files, `common/`, `sm120/`, licence and notices. The standalone runtime removes the TensorRT logger, raises on a compile-cache miss and uses `torch.cuda.is_current_stream_capturing()` in `runtime.py` and `inputs.py`.
+
+For replacement objects, use a Linux x86-64 CPU builder with `torch==2.10.0+cpu`, Triton 3.6.0, CUDA Python 13.0.3 and CUTLASS DSL 4.9.0 with CUDA 13. Set `CUTE_DSL_ARCH=sm_120a` before Python. Run each export kit's `python rebuild.py prep` and `python rebuild.py attn` from its extracted directory. The separate build scripts use CuTe `dump_to_object` for the 170-SM layout, batch 1, 76,251 rows, 128 channels and either 56 heads or seven. Shared rank (32, 32), NVFP4 QK and PV, threshold 4.0, no smoothing. The `attn.o` bytes match across kits. Keep the distinct `prep.o` and `deco_aot.py` pairs. Keep the two `rebuild.py` files alongside the archives. Neither the archives nor Git include these build scripts.
+
+| Export | SHA-256 of the matching build script |
+| --- | --- |
+| 56 heads | `a8cccf2921c52d0129c72be7dfc42ad73ecddc66eba6c4b4d46650494b2af526` |
+| 7 heads | `7d6d8aa9288803765b0b5bd5dd4f40f213f3b0cba5ec5d34bb4aa52281ed00e0` |
+
+Run `python -m pytest -q pod/render/tests/test_h3_serverless.py` in the [CPU test environment](NATIVE-H3-INT8.md#reproduce-offline). The tests use substitute kernels. A rebuilt export needs a separate 5090 check of both head layouts. Provision the exact `REPO`, `REVISION` and `INVENTORY` from [the handler](h3_serverless.py) together. Verify all four [weight pins](h3_int8_weights.json) at provisioning. The worker checks inventory, sizes and available blob addresses before loading.
+
+The 25 December 2026 OCI build recorded manifest `sha256:57ce28abdcfcf9f437634e8e98f0669e7bc1fefe03f745c4f3b777c11467f50b`. It appended a normalized PAX layer with gzip level 3 and zero timestamps. Docker can produce a different manifest for the same files. Record the actual image digest with the source revision, model revision and inventory digest for every release.
