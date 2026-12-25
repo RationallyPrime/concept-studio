@@ -208,6 +208,8 @@ For an H3 shot that uses reference pictures, open **Setup → Serverless quality
 - **Automatic** uses the lower-cost RTX 5090 when the shot fits. Longer shots, larger pictures or extra controls can move the shot to the RTX PRO 6000. Studio keeps your requested length and picture size.
 - **Maximum quality** selects the RTX PRO 6000 and the larger version of the model. Choose it when you want to compare a hero shot with the full model.
 
+**Speed** is a separate choice. Leave **Full 30-step** selected for the ordinary take. For a quick five-second comparison, try **Pika Flex 6-step**. Watch both versions with sound. The action and the ambience can change even with the same text and reference pictures.
+
 The render review shows which computer Studio will use and what it can cost. Keeping a take for later refinement uses the larger worker. Check the price again after changing that option. The first request on a new machine can take several extra minutes while it gets the model ready.
 
 ### Judge the action

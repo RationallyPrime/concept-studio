@@ -311,7 +311,7 @@ struct H3CockpitGraph: Sendable {
         return (H3CockpitFieldAddress(node: address.node, input: parts[0]), parts[1])
     }
 
-    private func choiceDefaults(at selector: H3CockpitFieldAddress, choice: String) -> JSONObject? {
+    func choiceDefaults(at selector: H3CockpitFieldAddress, choice: String) -> JSONObject? {
         let selections = template.choices[selector.node]?.objectValue?[selector.input]?.objectValue
         return (selections?[choice] ?? selections?["*"])?.objectValue
     }

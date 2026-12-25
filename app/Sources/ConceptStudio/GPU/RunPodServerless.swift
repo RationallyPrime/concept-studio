@@ -264,6 +264,7 @@ struct RunPodServerless {
                 throw SubmissionRejected(detail: "The shot and render worker need the same model.")
             }
             try H3CockpitGraph.checkStockSampling(in: graph)
+            if native { try NativeH3Shot.Speed.validateNativeSubmission(graph) }
         }
         body["policy"] = .object([
             "executionTimeout": .int(Int(executionLimit * 1000)), "ttl": .int(Int(lifetime * 1000)),

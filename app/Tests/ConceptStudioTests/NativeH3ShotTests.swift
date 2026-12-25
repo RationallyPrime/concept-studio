@@ -64,7 +64,8 @@ struct NativeH3ShotTests {
         ) == nil)
     }
 
-    @Test func reviewUpdatesPriceAndModelAccessWhenKeepingALatent() async throws {
+    @Test(arguments: [NativeH3Shot.Speed.full, .pika, .custom])
+    func reviewUpdatesPriceAndModelAccessWhenKeepingALatent(speed: NativeH3Shot.Speed) async throws {
         let root = temporaryTestDirectory()
         let preferences = IsolatedDefaults()
         defer {
@@ -81,9 +82,10 @@ struct NativeH3ShotTests {
         )
         session.gpu.provider = RunPodProvider(key: "rpa_fixture", transport: FilmAccountFixture())
         try secrets.save("read-only", account: session.gpu.renderTokenKey)
-        let draft = ShotPlan(routes: [ShotRoute(slug: "boat")])
+        var draft = ShotPlan(routes: [ShotRoute(slug: "boat")])
+        draft.controls["49.preset"] = .string(speed.rawValue)
         let native = try #require(NativeH3Shot(
-            canvas: canvas, frames: 124, pictures: 6, referenceTokens: 4200, visionRows: 4200
+            canvas: canvas, frames: 124, pictures: 6, referenceTokens: 4200, visionRows: 4200, speed: speed
         ))
         var retained: [Bool] = []
         let sheet = try ShotControls(content: ServerlessRenderSheet(
@@ -105,10 +107,84 @@ struct NativeH3ShotTests {
             }
             try await sheet.press("Render one take")
         }
-        try await check(.nativeH3, title: "RTX 5090 · Singularity V2 INT8 · 30 steps", rate: 2, seconds: 1150)
+        let seconds = native.referenceSeconds
+        let estimate = StudioMoney.format(Double(seconds) * 2 / 3600)
+        try await sheet.requireText(
+            "A similar shot took about \(seconds) seconds. That’s \(estimate) at the rate limit. "
+                + "A first render can take several extra minutes."
+        )
+        try await check(.nativeH3, title: "RTX 5090 · Singularity V2 INT8 · " + speed.title, rate: 2, seconds: 1150)
         try await sheet.press("Keep the latent for later refinement")
         try await check(.ref2va, title: "RTX PRO 6000 · Singularity V2 BF16", rate: 4, seconds: 900)
         #expect(retained == [false, true])
+    }
+
+    @Test(arguments: [NativeH3Shot.Speed.pika, .custom])
+    func preservesOnlyVerifiedSpeedRecipes(speed: NativeH3Shot.Speed) async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "Harbor")
+        scene.shots[0].frameCount = 124
+        scene.shots[0].canvas = canvas
+        let shot = scene.shots[0]
+        let asset = project.newAsset(name: "Boat", role: .character)
+        try project.storeAsset(asset)
+        _ = try writeTestRefPackBuild(
+            in: root, slug: asset.slug, name: asset.name, role: .character, buildID: "v1", latentEdge: 32
+        )
+        var plan = ShotPlan(
+            writtenShot: "A boat crosses the harbor.",
+            routes: [ShotRoute(slug: asset.slug, buildID: "v1")],
+            requestedSeconds: 5
+        )
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(0.7)
+        plan.controls["49.preset"] = .string(speed.rawValue)
+        if speed == .custom {
+            #expect(NativeH3Shot(shot: shot, plan: plan, project: project) == nil)
+            plan.controls[ShotPlan.steps.fieldID] = .int(16)
+            plan.controls[ShotPlan.sampler.fieldID] = .string("er_sde")
+            plan.controls["49.preset.scheduler"] = .string("sgm_uniform")
+        }
+        let fit = try #require(NativeH3Shot(shot: shot, plan: plan, project: project))
+        #expect(fit.speed == speed)
+        #expect(fit.referenceSeconds == (speed == .pika ? 77 : 115))
+        var take = try await project.freezeTake(
+            scene: scene, shot: shot, plan: plan, catalog: .bundled(), adapterFolder: { _ in throw CancellationError() }
+        )
+        let original = take.request.graph["49"]
+        try fit.prepare(&take)
+        #expect(take.request.graph["49"] == original)
+        #expect(take.request.controls["49.preset.sampler"] == .string(speed == .pika ? "lcm" : "er_sde"))
+        #expect(take.request.controls["49.preset.steps"] == .int(speed == .pika ? 6 : 16))
+        let worker = RunPodServerless(
+            key: "fixture",
+            transport: ServerlessLifecycleWire(streams: []),
+            render: .nativeH3
+        )
+        _ = try worker.submission(["graph": .object(take.request.graph)])
+        var altered = H3CockpitGraph.Draft(take.request.graph)
+        altered.set("49", "preset.sigmas", .string("1,0"))
+        #expect(throws: RunPodServerless.SubmissionRejected.self) {
+            try worker.submission(["graph": .object(altered.nodes)])
+        }
+        for (key, value) in [
+            "49.preset.strength": JSONValue.double(0.5), "49.preset.shift_audio": .int(4),
+            "49.preset.steps": .int(15), "49.preset.scheduler": .string("karras"),
+            "49.preset.lora": .string("other.safetensors"),
+        ] {
+            var edited = plan
+            edited.controls[key] = value
+            #expect(NativeH3Shot(shot: shot, plan: edited, project: project) == nil)
+        }
+        var longer = shot
+        longer.frameCount = 243
+        #expect(NativeH3Shot(shot: longer, plan: plan, project: project) == nil)
+        var bigger = plan
+        bigger.controls[ShotPlan.megapixels.fieldID] = .double(1.0)
+        #expect(NativeH3Shot(shot: shot, plan: bigger, project: project) == nil)
+        plan.serverlessQuality = .maximum
+        #expect(NativeH3Shot(shot: shot, plan: plan, project: project) == nil)
     }
 
     @Test func frozenShotHonorsTheQualitySelectionAndKeepsItsWorker() async throws {
@@ -171,7 +247,7 @@ struct NativeH3ShotTests {
         #expect(NativeH3Shot(shot: shot, plan: saved, project: project) == nil)
         plan.serverlessQuality = .automatic
         for (key, value) in [
-            "49.preset": "Pika Flex 6-step", "49.preset.sampler": "euler",
+            "49.preset": "Turbo 8-step", "49.preset.sampler": "euler",
             "49.preset.scheduler": "simple", "50.profile": "custom",
         ] {
             var custom = plan

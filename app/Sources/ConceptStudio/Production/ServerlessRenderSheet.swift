@@ -90,8 +90,8 @@ struct ServerlessRenderSheet: View {
             if let nativeShot, variant == .nativeH3 {
                 let seconds = nativeShot.referenceSeconds
                 let estimate = StudioMoney.format(Double(seconds) * variant.maximumRate / 3600)
-                Text("RTX 5090 · Singularity V2 INT8 · 30 steps")
-                    .help("Heretic text encoder · ER SDE / SGM Uniform · DeCo and Sol attention")
+                Text("RTX 5090 · Singularity V2 INT8 · " + nativeShot.speed.title)
+                    .help("Heretic text encoder · \(nativeShot.speed.sampling) · DeCo and Sol attention")
                 Text("A similar shot took about \(seconds) seconds. That’s \(estimate) at the rate limit. "
                     + "A first render can take several extra minutes.")
                     .font(.callout).foregroundStyle(.secondary)

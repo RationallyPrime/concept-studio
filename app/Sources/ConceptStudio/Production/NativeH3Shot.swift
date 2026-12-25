@@ -12,6 +12,81 @@ struct NativeH3Shot: Equatable {
     let pictures: Int
     let referenceTokens: Int
     let visionRows: Int
+    let speed: Speed
+
+    enum Speed: String {
+        case full = "Full 30-step", pika = "Pika Flex 6-step", custom = "Custom"
+
+        var title: String {
+            switch self {
+            case .full: "30 steps"
+            case .pika: rawValue
+            case .custom: "Custom · 16 steps"
+            }
+        }
+
+        var sampling: String {
+            self == .pika ? "LCM / Simple" : "ER SDE / SGM Uniform"
+        }
+
+        /// Read every adapter, shift and sigma value from the same Cockpit preset as the worker.
+        private var fields: JSONObject? {
+            guard var settings = try? ShotPlan.graph().choiceDefaults(
+                at: .init(node: "49", input: "preset"), choice: rawValue
+            ) else { return nil }
+            if self == .custom { settings["steps"] = .int(16) }
+            if self != .pika {
+                settings["sampler"] = .string("er_sde")
+                settings["scheduler"] = .string("sgm_uniform")
+            }
+            return settings
+        }
+
+        init?(plan: ShotPlan) {
+            guard let selected = Self(rawValue: plan.controls["49.preset"]?.stringValue ?? Self.full.rawValue),
+                  let recipe = selected.fields else { return nil }
+            if selected == .custom {
+                for key in ["steps", "sampler", "scheduler"] where plan.controls["49.preset." + key] != recipe[key] {
+                    return nil
+                }
+            }
+            for (key, value) in plan.controls where key.hasPrefix("49.preset.") {
+                if selected == .full, key == ShotPlan.refineDenoise.fieldID { continue }
+                guard recipe[String(key.dropFirst("49.preset.".count))] == value else { return nil }
+            }
+            self = selected
+        }
+
+        /// The stock 30-step preset retains its existing refinement fields. A speed recipe must
+        /// exactly match the screen-tested generation and refinement values in the frozen graph.
+        func matches(_ graph: H3CockpitGraph.Draft) -> Bool {
+            guard graph.input("49", "preset") == .string(rawValue), let recipe = fields else { return false }
+            return recipe.pairs.allSatisfy { key, value in
+                if self == .full, key.hasPrefix("refine_") { return true }
+                return graph.input("49", "preset." + key) == value
+            }
+        }
+
+        static func validateNativeSubmission(_ nodes: JSONObject) throws {
+            let graph = H3CockpitGraph.Draft(nodes)
+            guard let name = graph.input("49", "preset")?.stringValue, let speed = Self(rawValue: name),
+                  speed.matches(graph),
+                  speed == .full || (graph.input("71", "frames_per_shot") == .int(124)
+                      && NativeH3Shot.fitsCanvas(graph)) else {
+                throw RunPodServerless.SubmissionRejected(detail: "Review the speed settings for the native worker.")
+            }
+        }
+    }
+
+    private static func fitsCanvas(_ graph: H3CockpitGraph.Draft) -> Bool {
+        guard let width = graph.input("18", "aspect_ratio.width")?.intValue,
+              let height = graph.input("18", "aspect_ratio.height")?.intValue else { return false }
+        return fitsCanvas(ShotCanvas(width: width, height: height))
+    }
+
+    private static func fitsCanvas(_ canvas: ShotCanvas) -> Bool {
+        canvas.isValid && canvas.width * canvas.height <= 640 * 1120
+    }
 
     var attentionGroups: Int {
         frames > 243 && referenceTokens > 0 ? 8 : 1
@@ -19,14 +94,16 @@ struct NativeH3Shot: Equatable {
 
     /// Round up to the next measured 0.7 MP row from the RefPack sweep. Execution excludes queue time.
     var referenceSeconds: Int {
+        if speed == .pika { return 77 }
+        if speed == .custom { return 115 }
         let column = max((max(referenceTokens, visionRows) + 1399) / 1400, (pictures + 1) / 2)
         if frames <= 124 { return [126, 148, 171, 182][column] }
         if frames <= 243 { return [240, 274, 303, 343][column] }
         return [392, 449, 489, 534][column]
     }
 
-    init?(canvas: ShotCanvas, frames: Int, pictures: Int, referenceTokens: Int, visionRows: Int) {
-        guard canvas.isValid, canvas.width * canvas.height <= 640 * 1120,
+    init?(canvas: ShotCanvas, frames: Int, pictures: Int, referenceTokens: Int, visionRows: Int, speed: Speed = .full) {
+        guard Self.fitsCanvas(canvas), speed == .full || frames == 124,
               (124 ... 362).contains(frames), FrameGrid.isValid(frames),
               (0 ... 6).contains(pictures), (0 ... 4200).contains(referenceTokens),
               (0 ... 4200).contains(visionRows),
@@ -38,6 +115,7 @@ struct NativeH3Shot: Equatable {
         self.pictures = pictures
         self.referenceTokens = referenceTokens
         self.visionRows = visionRows
+        self.speed = speed
     }
 
     init?(shot: Shot, plan: ShotPlan, project: ProductionProject) {
@@ -45,19 +123,13 @@ struct NativeH3Shot: Equatable {
               plan.recipe(for: shot) == .clip, plan.timedGuide == nil,
               plan.routes.allSatisfy({ $0.method != .adapter }),
               plan.renderBranches.isSubset(of: [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]),
-              plan.renderBranches.contains(.sparseAttention),
+              plan.renderBranches.contains(.sparseAttention), let speed = Speed(plan: plan),
               let resolution = try? ShotFrame(shot: shot, plan: plan).resolution() else { return nil }
 
         // An explicit sampler, checkpoint, guidance or memory override belongs to the director.
-        for (address, value) in plan.generationOverrides {
+        for address in plan.generationOverrides.keys {
             switch (address.node, address.input) {
-            case ("49", "preset") where value == .string("Full 30-step"),
-                 ("49", "preset.steps") where value == .int(30),
-                 ("49", "preset.sampler") where value == .string("er_sde"),
-                 ("49", "preset.scheduler") where value == .string("sgm_uniform"),
-                 ("49", "preset.refine_denoise"): continue
-            case ("41", _), ("49", _), ("50", _), ("71", _), ("300", _), ("27", "frozen_steps"):
-                return nil
+            case ("41", _), ("50", _), ("71", _), ("300", _), ("27", "frozen_steps"): return nil
             default: continue
             }
         }
@@ -83,7 +155,9 @@ struct NativeH3Shot: Equatable {
         }
         guard textBytes <= Self.textLimit else { return nil }
         self.init(
-            canvas: resolution, frames: shot.frameCount, pictures: pictures, referenceTokens: tokens, visionRows: vision
+            canvas: resolution, frames: shot.frameCount, pictures: pictures, referenceTokens: tokens,
+            visionRows: vision,
+            speed: speed
         )
     }
 
@@ -108,8 +182,6 @@ struct NativeH3Shot: Equatable {
               windows.count == (pictures > 0 ? 1 : 0), window?.referenceTokens ?? 0 == referenceTokens,
               window?.labels.count ?? 0 == pictures,
               window?.labels.allSatisfy({ $0.hasPrefix("<Picture ") }) ?? true,
-              controls["49.preset"] == .string("Full 30-step"),
-              controls["49.preset.steps"] == .int(30),
               controls["300.sparse_attention"] == .string("sol-attn")
         else { throw StudioError.message("This shot changed. Review the render quality and cost again.") }
 
@@ -123,8 +195,13 @@ struct NativeH3Shot: Equatable {
         graph.set("71", "width", .int(canvas.width))
         graph.set("71", "height", .int(canvas.height))
         graph.set("71", "frames_per_shot", .int(frames))
-        graph.set("49", "preset.sampler", .string("er_sde"))
-        graph.set("49", "preset.scheduler", .string("sgm_uniform"))
+        if speed == .full {
+            graph.set("49", "preset.sampler", .string("er_sde"))
+            graph.set("49", "preset.scheduler", .string("sgm_uniform"))
+        }
+        guard speed.matches(graph) else {
+            throw StudioError.message("The speed settings changed. Review the worker and cost again.")
+        }
         graph.set("50", "profile", .string("custom"))
         graph.set("50", "profile.feedforward_chunks", .int(8))
         graph.set("50", "profile.attention_head_chunks", .int(attentionGroups))
