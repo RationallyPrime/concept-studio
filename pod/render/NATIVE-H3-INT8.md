@@ -137,7 +137,22 @@ With one head group, DeCo used 900 MiB less peak whole-card memory than FlashInf
 
 The full run verified 2,800 DeCo and 9,200 Sol group calls, all 362 frames, stereo sound and finite retained tensors. Grouping freed 2.48 GiB of peak memory and added 12.55 s. The seven dense steps took 1.05 s less, the 23 sparse steps took 12.53 s more and the remaining work took 1.07 s more. At the held pod rate of $1.39/hour, worker time alone works out to $0.151 and $0.156. These estimates exclude storage, setup and idle time.
 
-**Automatic GPU selection.** The 5090 and RTX PRO 6000 are complementary production targets. The app should choose the card without asking the filmmaker to tune memory settings. Record the checkpoint, dimensions, frame count, conditioning, adapters and inference settings for each passing workload. Use measured memory headroom, delivery time, accepted picture and sound quality and billed cost to compare configurations on each card. This one-seed, text-only pod test establishes a feasible point on the 5090. It does not establish a general cutoff, a serverless price or a winner for shots with references. The choice between a native worker and improved ComfyUI remains a separate comparison on each card.
+**Automatic GPU selection.** The 5090 and RTX PRO 6000 are complementary production targets. The app should choose the card without asking the filmmaker to tune memory settings. Record the checkpoint, dimensions, frame count, conditioning, adapters and inference settings for each passing workload. Use measured memory headroom, delivery time, accepted picture and sound quality and billed cost to compare configurations on each card. The 362-frame text-only pod test establishes a feasible point on the 5090. It does not establish a general cutoff, a serverless price or a winner for shots with references. The choice between a native worker and improved ComfyUI remains a separate comparison on each card.
+
+### RefPack token cost at 124 frames
+
+On the same 5090, four fresh processes ran 124 native frames at 640 × 1120 with the same prompt, seed, four pinned weights, seven DeCo steps and 23 Sol steps. Attention stayed unsplit, feed-forward used eight chunks and expandable segments stayed on. Six equal-sized stills were encoded once. Three compiled sets retained the same first two, four and six inputs in order. The control supplied no pictures. Timings start with the prepared request and exclude creating and reading the sets. All four videos reopened at 24 fps with 32 kHz stereo audio.
+
+The selected packs have a known token count before submission. Each still here contributed 700 saved tokens plus 700 vision rows and eight label and delimiter rows. The prompt, generated video and audio contributed 26,459 rows before references. Check both the selected pack and the complete layout for each window. The ratio can differ with other reference types.
+
+| Stills | RefPack tokens | Total rows | Text and vision peak GiB | Sampling peak GiB | Whole-card peak GiB | Worker seconds |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 26,459 | 17.01 | 23.41 | 23.41 | 125.20 |
+| 2 | 1,400 | 29,275 | 18.40 | 23.80 | 23.80 | 147.88 |
+| 4 | 2,800 | 32,091 | 22.52 | 24.18 | 24.18 | 170.65 |
+| 6 | 4,200 | 34,907 | 28.81 | 25.20 | 28.81 | 196.18 |
+
+With 4,200 reference tokens, the highest observed memory use moved to text and vision encoding, before the first denoising step. Splitting attention in the denoiser cannot reduce that peak. Six pictures left 3.03 GiB free at the highest reading. For automatic routing, track the encoder peak separately from the sampling peak. These four measurements cover one clip length. The effect of combining these packs with longer clips remains unmeasured.
 
 ## GPU comparison commands
 
