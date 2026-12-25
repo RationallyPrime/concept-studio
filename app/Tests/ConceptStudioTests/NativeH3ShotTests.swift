@@ -3,6 +3,7 @@ import ConceptCore
 import Foundation
 import PrevisCore
 import ShotsMedia
+import SwiftUI
 import Testing
 
 @MainActor
@@ -61,6 +62,53 @@ struct NativeH3ShotTests {
             canvas: .init(width: 1920, height: 1088),
             frames: 124, pictures: 6, referenceTokens: 4200, visionRows: 4200
         ) == nil)
+    }
+
+    @Test func reviewUpdatesPriceAndModelAccessWhenKeepingALatent() async throws {
+        let root = temporaryTestDirectory()
+        let preferences = IsolatedDefaults()
+        defer {
+            preferences.remove()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let secrets = HuggingFaceTestSecrets()
+        let session = StudioSession(
+            preferences: preferences.defaults, huggingFace: huggingFaceTestConnection(
+                secrets,
+                HuggingFaceAuthFixture()
+            ),
+            secrets: secrets, computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.gpu.provider = RunPodProvider(key: "rpa_fixture", transport: FilmAccountFixture())
+        try secrets.save("read-only", account: session.gpu.renderTokenKey)
+        let draft = ShotPlan(routes: [ShotRoute(slug: "boat")])
+        let native = try #require(NativeH3Shot(
+            canvas: canvas, frames: 124, pictures: 6, referenceTokens: 4200, visionRows: 4200
+        ))
+        var retained: [Bool] = []
+        let sheet = try ShotControls(content: ServerlessRenderSheet(
+            session: session, project: ProductionProject.create(at: root), draft: draft, nativeShot: native,
+            renderRepos: .constant("me/item"), transport: FilmAccountFixture(),
+            onCancel: {}, onSubmit: { _, keep, _ in retained.append(keep) }
+        ))
+        defer { sheet.close() }
+        func check(_ route: ServerlessRenderRoute, title: String, rate: Double, seconds: Int) async throws {
+            try await sheet.requireText(title)
+            let cost = StudioMoney.format(rate * Double(seconds) / 3600)
+            try await sheet.requireText(
+                "Estimated execution charge up to \(cost) at \(StudioMoney.perHour(rate)) for the full "
+                    + "\(seconds) seconds. " + ComputePresentation.serverlessExtras
+            )
+            try await waitUntil {
+                sheet.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
+                    && session.checkedRenderToken(for: route) == "read-only"
+            }
+            try await sheet.press("Render one take")
+        }
+        try await check(.nativeH3, title: "RTX 5090 · Singularity V2 INT8 · 30 steps", rate: 2, seconds: 1150)
+        try await sheet.press("Keep the latent for later refinement")
+        try await check(.ref2va, title: "RTX PRO 6000 · Singularity V2 BF16", rate: 4, seconds: 900)
+        #expect(retained == [false, true])
     }
 
     @Test func frozenShotHonorsTheQualitySelectionAndKeepsItsWorker() async throws {
@@ -148,7 +196,6 @@ extension RunPodServerlessTests {
             "dataCenterIds": .array(NativeH3Shot.locations.map(JSONValue.string)),
         ]
         let wire = RunPodWire([
-            "GET api.runpod.io/v2/registries": (200, #"{"registries":[{"id":"a","name":"GHCR pull"}]}"#),
             "POST api.runpod.io/v2/templates": (200, #"{"id":"tpl"}"#),
             "POST api.runpod.io/graphql": (200, #"{"data":{"saveEndpoint":{"id":"queue"}}}"#),
             "GET api.runpod.io/v2/serverless/queue": (200, JSONValue.object(config).pythonDumps()),
@@ -163,7 +210,8 @@ extension RunPodServerlessTests {
         try await client.verifyRenderEndpoint(endpoint, route: route)
         let requests = await wire.requests
         let template = try #require(requests.first(where: { $0.path.hasSuffix("/templates") })?.body)
-        #expect(template["registry"] == .string("a"))
+        #expect(template["image"] == .string(image))
+        #expect(template["ports"] == .array([]))
         #expect(template["public"] == .bool(false))
         #expect(template["startSsh"] == .bool(false))
         #expect(template["startJupyter"] == .bool(false))

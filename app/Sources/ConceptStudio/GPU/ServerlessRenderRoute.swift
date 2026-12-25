@@ -98,7 +98,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     func image(ltxImage: String? = Self.ltxImage) throws -> String {
         if self == .nativeH3 {
-            return "ghcr.io/rationallyprime/concept-studio-native-h3:native-h3-ref2va-d86dd25eae33"
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-ref2va-0c87b146d513"
                 + "@sha256:0a250a80e1e81d415d1723c19bee5fb4544ccd7850cae06ec00b834a66180b03"
         }
         guard self == .ltx25 else { return H3VideoVariant.renderImage }

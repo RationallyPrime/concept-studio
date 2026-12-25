@@ -136,18 +136,6 @@ struct RunPodServerless {
             ]),
         ]
         if render == .nativeH3 {
-            let response = try await call(control.appendingPathComponent("registries"))
-            let registries = try JSONValue(parsing: response.body).objectValue?["registries"]?.arrayValue ?? []
-            let matches = registries.compactMap(\.objectValue).filter {
-                $0["name"]?.stringValue?.localizedCaseInsensitiveContains("ghcr") == true
-            }
-            guard matches.count == 1, let id = matches.first?["id"]?.stringValue, !id.isEmpty else {
-                throw StudioError.message(
-                    "The native worker needs one private GHCR connection in RunPod. "
-                        + "Check the connection or choose Maximum quality in Setup."
-                )
-            }
-            body["registry"] = .string(id)
             body["public"] = .bool(false)
             body["startSsh"] = .bool(false)
             body["startJupyter"] = .bool(false)

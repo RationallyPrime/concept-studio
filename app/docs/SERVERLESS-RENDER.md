@@ -88,12 +88,10 @@ owns the image, model snapshot, GPU pool, rate limit and timeouts. The two
 [the native worker](../../pod/render/NATIVE-H3-INT8.md#native-serverless-queue).
 Grant the worker read access to the model used by the shot.
 
-The native candidate is a private container image. Creating its first template
-requires a single RunPod registry connection whose name contains `ghcr`, with
-read access to the pinned package. Studio selects its ID. The registry password
-stays in RunPod. If unavailable, the user can review Maximum quality to use the
-established worker. Studio never sends a job to a different price tier after
-approval.
+The pinned native worker image can be pulled anonymously. Studio creates a
+private RunPod template on the filmmaker’s account without open ports, SSH
+or a notebook. Access to the gated model and private media uses a separate
+read-only Hub secret. No registry account is needed.
 
 | Route | Revision | Weight bytes |
 | --- | --- | ---: |
