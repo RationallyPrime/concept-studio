@@ -1,4 +1,4 @@
-"""Singularity Ref2VA v2 pruned BF16. Fused QKV, no checkpoint conversion."""
+"""Singularity Ref2VA v2 pruned BF16 or INT8 ConvRot. Fused QKV, no checkpoint conversion."""
 
 from types import SimpleNamespace
 
@@ -9,6 +9,9 @@ from h3forge.nag import NAG_CHUNK, NAGConfig, lite_delta
 from h3forge.state import AttentionPolicy
 from safetensors import safe_open
 from torch import nn
+
+from .h3_attention import Attention, qkv, rope_table, uses_sol
+from .h3_quant import Packed, install
 
 
 def rotation(positions, frequencies, dtype):
@@ -58,6 +61,8 @@ class Block(nn.Module):
         return tuple(t.transpose(0, 1)[None] for t in (q, k, v))
 
     def feedforward(self, x):
+        if isinstance(self.mlp.fc2, Packed):
+            return self.mlp.fc2(self.mlp.fc1(x), input_act="swiglu")
         gate, up = self.mlp.fc1(x).chunk(2, dim=-1)
         return self.mlp.fc2(F.silu(gate).mul_(up))
 
@@ -128,8 +133,21 @@ class Singularity(nn.Module):
                 layer.adaln_proj.float()
         return self
 
+    def read_int8(self, source, device):
+        names = {name: "model.diffusion_model." + name for name in self.state_dict()}
+        install(self, source, device, names=names)
+        # Comfy MixedPrecisionOps stores even the dense linear weights at
+        # its BF16 compute dtype. Dynamic load retains checkpoint biases.
+        # AdaLN, patch and final head inputs promote those weights to FP32.
+        for layer in [*self.blocks, self.final_layer]:
+            layer.adaln_proj.float()
+        for layer in self.modules():
+            if isinstance(layer, nn.Linear) and layer.weight.dtype == torch.float32:
+                layer.weight = nn.Parameter(layer.weight.bfloat16().float(), requires_grad=False)
+        return self
+
     def refine(self, context):
-        x = self.condition_proj(context[0])
+        x = self.condition_proj(context[0].to(self.condition_proj.weight.dtype))
         for block in self.token_refiner.blocks:
             attn = F.scaled_dot_product_attention(*block.qkv(block.norm1(x)))
             x.add_(block.attn.out_proj(attn[0].transpose(0, 1).flatten(1)))
@@ -189,6 +207,16 @@ class Singularity(nn.Module):
                 **{k.removeprefix("nag_"): v for k, v in guidance.items() if k.startswith("nag_")},
             )
 
+        attention = None
+        chunks = 1
+        if "dense_kernel" in guidance:
+            attention = Attention(
+                guidance, guidance["dense_kernel"], self.heads, audio_start, video_start, rope
+            )
+            chunks = guidance["feedforward_chunks"]
+            if nag:
+                neg_table = rope_table(neg_rope)
+
         def apply(x, shift, scale):
             x[:audio_start].mul_(1 + scale[modulation]).add_(shift[modulation])
             x[audio_start:video_start].mul_(1 + scale[5]).add_(shift[5])
@@ -208,18 +236,36 @@ class Singularity(nn.Module):
                     self.video_patch_proj(video).to(text.dtype),
                 )
             )
+            sparse = attention is not None and uses_sol(guidance, sigmas[i], len(x))
             for index, block in enumerate(self.blocks):
                 m = block.adaln_proj.linear(basis[i]).view(12, -1).to(x.dtype)
                 shift, scale, gate, shift2, scale2, gate2 = m.chunk(6, -1)
-                q, k, v = block.qkv(apply(block.norm1(x), shift, scale), rope)
-                output = F.scaled_dot_product_attention(q, k, v)
-                if (
+                use_nag = (
                     nag
                     and sigmas[i] >= nag.sigma_end
                     and nag.first_block <= index <= nag.last_block
-                ):
+                )
+                use_feta = (
+                    policy.feta_enabled
+                    and (policy.feta_weight_per_frame > 0 or policy.feta_strength != 0)
+                    and policy.feta_max_gain > 1
+                    and policy.feta_first_layer <= index <= policy.feta_last_layer
+                )
+                hidden = apply(block.norm1(x), shift, scale)
+                if attention is None:
+                    q, k, v = block.qkv(hidden, rope)
+                    output = F.scaled_dot_product_attention(q, k, v)
+                else:
+                    output, q, k, v = attention(
+                        block.attn, hidden, index, sparse, use_nag or use_feta
+                    )
+                del hidden
+                if use_nag:
                     h = block.norm1(negative) * (1 + scale[1]) + shift[1]
-                    _, kn, vn = block.qkv(h, neg_rope)
+                    if attention is None:
+                        _, kn, vn = block.qkv(h, neg_rope)
+                    else:
+                        _, kn, vn = qkv(block.attn, block.attn.qkv_proj(h), neg_table)
                     for a, b, strength in (
                         (audio_start, video_start, nag.audio_strength),
                         (video_start, len(x), nag.video_strength),
@@ -233,24 +279,28 @@ class Singularity(nn.Module):
                                 nag,
                             )
                             output[:, :, span].add_(delta, alpha=strength)
-                if (
-                    policy.feta_enabled
-                    and (policy.feta_weight_per_frame > 0 or policy.feta_strength != 0)
-                    and policy.feta_max_gain > 1
-                    and policy.feta_first_layer <= index <= policy.feta_last_layer
-                ):
+                if use_feta:
                     gain = sampled_feta_raw_gain(policy, q[indices], k[indices])
                     output[:, :, video_start:].mul_(gain.clamp(1, policy.feta_max_gain).reshape(1))
                 del q, k, v
                 residual(x, block.attn.out_proj(output[0].transpose(0, 1).flatten(1)), gate)
                 del output
-                residual(x, block.feedforward(apply(block.norm2(x), shift2, scale2)), gate2)
+                hidden = apply(block.norm2(x), shift2, scale2)
+                if chunks > 1 and len(x) > 4096:
+                    for part in hidden.chunk(chunks):
+                        part.copy_(block.feedforward(part))
+                    residual(x, hidden, gate2)
+                else:
+                    residual(x, block.feedforward(hidden), gate2)
+                del hidden
             final = self.final_layer
             shift, scale = final.adaln_proj.linear(basis[i][:2]).chunk(2, -1)
 
             def project(rows, idx, head):
                 return head(final.norm(rows) * (1 + scale[idx]) + shift[idx])
 
+            if attention is not None and "dispatch" in guidance:
+                guidance["dispatch"].append("sol" if sparse else guidance["dense_kernel"])
             return project(x[video_start:], 0, final.video_out), project(
                 x[audio_start:video_start], 1, final.audio_out
             )
