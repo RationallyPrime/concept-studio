@@ -50,6 +50,9 @@ All rows returned 24 fps video and 32 kHz stereo, compiled from the same six-pic
 | Full · 30 | 640 × 1120 | 362 | 525.41 | 525.53 | 28.01 |
 | Full · 30 | 768 × 1344 | 124 | 245.12 | 250.03 | 26.58 |
 | Full · 30 | 768 × 1344 | 243 | 513.11 | 510.16 | 28.11 |
+| Full · 30 · capacity test only | 768 × 1344 | 362 | 883.15 | 890.81 | 31.055 |
+
+The 362-frame high-grid test used eight attention groups. The device reported 31.36 GiB available to CUDA and 310 MiB free at peak. That misses the 2 GiB reserve, so Automatic keeps this case on the PRO. Only the portrait higher grid was screened. Studio applies the same limits to the transposed grid.
 
 The 16-step shot sampled for 75.50 seconds. Pika Flex sampled for 31.07 and 31.09 seconds. The six-step version changed movement and the sound of water. Keep Full 30 as the default. One shot cannot establish visual or audio equivalence.
 
@@ -58,6 +61,14 @@ The 16-step shot sampled for 75.50 seconds. Pika Flex sampled for 31.07 and 31.0
 A 4090 prepared the input and a separate 5090 rendered it. The first complete trip took 607.96 s including 357.90 s waiting for the encoder. With the same conditioning already uploaded, the same renderer returned the movie in 157.04 s including a 2.69 s queue. Its transformer load time went from 9.16 s to zero and its sampling time stayed near 139.5 s. This repeat excludes fresh encoding and transfer.
 
 On the first path the client received 60,385,855 bytes of stream pages and uploaded a 45,281,552-byte file to private storage in 15.06 s. On the direct path the encoder uploaded it and the client received just 1,437 bytes of stream pages. File digests matched. The repeat benefited from existing storage, so do not use it as a fresh upload timing. Two new inputs of 9.73 and 25.65 MB took about 5.6 and 6.6 s respectively for upload plus client confirmation. During the sequence the next encoder started only once the current render had an accepted ticket.
+
+#### Ten-shot sequence
+
+Ten consecutive frozen requests from the selected cut used 15 previously compiled source packs and eight distinct sets. The 1120 × 640 movies contained 158–192 frames each and one to five pictures. We used the native weight pins, eight feed-forward chunks and one attention group. The first four files passed through the Mac. The next six used direct cloud upload, with median upload plus confirmation of 6.05 s and a range of 4.93–33.30 s. Each of the nine follow-up encodes and transfers finished before the preceding movie became playable.
+
+Both the encoder and renderer recorded nine model hits in ten requests. The sequence took 1,954.89 s from the first encoder submission until the last playable movie. All ten movies and matching latents passed checksum and decode checks. A joined review copy preserved 1,784 H.264 frames and 74.33 s of stereo sound. Both queues together recorded 1,911.283 s of execution, about $0.99 at the catalog rates. This series included changing the handoff after shot four. It cannot isolate the effect of that change or establish a speedup against an unsplit ten-shot batch.
+
+Across the complete campaign 35 accepted requests completed without job failures or retries. One HTTP 409 before acceptance was reconciled against the empty queue before submission. The execution total of 5,467.790 s cost approximately $2.84 at the measured rates, excluding startup, idle time and disk. The test dataset was removed after the receipts and delivered files matched. The ordinary app route remains the combined worker. A separate split job can benefit a repeat with identical conditioning, but a fresh encoder worker and transfer can cost more than the model load they save.
 
 ### 25 December 2026 · 5090 Serverless screening
 
@@ -134,7 +145,7 @@ Check the skip summary. Only the Blackwell kernel test should skip with the comp
 | `er_sde_only.json` | Same untiled setting plus the sampler and scheduler change. Pair with `euler.json` to isolate the recipe. |
 | `er_sde.json` | Main comparison. Also adopts v4 guidance and memory controls, including four feed-forward chunks, text offload setting, FETA, and active NAG-lite with the archived negative. No dummy image, route change, adapters, draft or refinement. |
 
-The pinned H3 VAE implements its own spatial and temporal windows. Its `decode_tiled` delegates to `decode`. Native uses these intrinsic windows with no outer tiling. Model residency is runner-specific. A PRO 6000 keeps loaded weights across jobs. A 5090 releases each stage before mapping the next, avoiding simultaneous host copies of both large models. The 5090 results below cover single text-only shots without adapters.
+The pinned H3 VAE implements its own spatial and temporal windows. Its `decode_tiled` delegates to `decode`. Native uses these intrinsic windows with no outer tiling. Model residency is runner-specific. A PRO 6000 keeps loaded weights across jobs. A 5090 releases each stage before mapping the next, avoiding simultaneous host copies of both large models. The 5090 runs below cover single shots without adapters, including a [separate RefPack study](H3-GPU-SELECTION.md).
 
 ## Native encoder and feed-forward changes
 
@@ -218,7 +229,7 @@ Each run used seven FlashInfer NVFP4 steps and 23 Sol steps. Worker time covers 
 | 362 | 8 | 1 | On | 391.69 | 338.39 | 30.46 | 1.39 |
 | 362 | 8 | 8 | On | 405.28 | 355.66 | 27.67 | 4.17 |
 
-With one head group and expandable segments on, four and eight feed-forward chunks had identical PyTorch peaks of 28.87 GiB allocated and 29.78 GiB reserved. The four-chunk run had a brief 507 MiB rise in whole-card usage. The eight-group run includes 3.01 s spent saving one input for a separate attention check. All complete movies decoded with the expected frame counts and 32 kHz stereo audio. These are single runs per configuration with a common seed. The final latents varied across runs, so the identical single-layer results below do not establish end-to-end equivalence.
+With one head group and expandable segments on, four and eight feed-forward chunks had identical PyTorch peaks of 28.87 GiB allocated and 29.78 GiB reserved. The four-chunk run had a brief 507 MiB rise in whole-card usage. The FlashInfer eight-group run includes 3.01 s spent saving one input for a separate attention check. All complete movies decoded with the expected frame counts and 32 kHz stereo audio. These are single runs per configuration with a common seed. The final latents varied across runs, so the identical FlashInfer and Sol single-layer results below do not establish end-to-end equivalence.
 
 In a separate single-layer check, one real INT8 projection processed synthetic inputs with 76,251 rows. Complete dense and Sol outputs and the saved Sol statistics matched byte for byte across one, four and eight groups, including the next sparse call. Peak allocated PyTorch memory across those calls was 8.43, 6.24 and 5.62 GiB respectively. Grouping tradeoffs vary by call. With guidance off, streaming all heads through Sol took 5.37 GiB while eight groups used 5.60 GiB. These figures exclude the other model layers.
 
@@ -237,12 +248,22 @@ The shared input stayed live for this isolated check. The table shows peak PyTor
 
 For the full render, a private test runner swapped only the first seven steps from FlashInfer NVFP4 to DeCo NVFP4. Both completed 362 frames with eight feed-forward chunks, one head group and expandable segments enabled. The runner verified 350 DeCo and 1,150 Sol calls across 50 blocks. The movie reopened at 24 fps with stereo AAC at 32 kHz. Both retained tensors were finite.
 
-| Dense steps 1–7 | Sparse steps 8–30 | Worker seconds | Sampling seconds | Peak GiB | GiB free at peak |
-| --- | --- | ---: | ---: | ---: | ---: |
-| FlashInfer | Sol | 391.69 | 338.39 | 30.46 | 1.39 |
-| DeCo | Sol | 391.64 | 339.63 | 29.58 | 2.26 |
+| Dense steps 1–7 | Sparse steps 8–30 | Head groups | Worker seconds | Sampling seconds | Peak GiB | GiB free at peak |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| FlashInfer | Sol | 1 | 391.69 | 338.39 | 30.46 | 1.39 |
+| DeCo | Sol | 1 | 391.64 | 339.63 | 29.58 | 2.26 |
+| FlashInfer | Sol | 8 | 405.28 | 355.66 | 27.67 | 4.17 |
+| DeCo | Sol | 8 | 404.19 | 351.12 | 27.10 | 4.75 |
 
-The DeCo run used 900 MiB less peak whole-card memory. These single observations show no meaningful time difference. That pod comparison did not cover Serverless or blind quality. The prebuilt DeCo modules and test runner remain outside the repository. The standalone CLI keeps its default kernel. The separate queue uses DeCo for the dense steps.
+With one head group, DeCo used 900 MiB less peak whole-card memory than FlashInfer and the two runs finished within 0.1 s of each other. That pod comparison did not cover Serverless or blind quality. The prebuilt DeCo modules and test runner remain outside the repository. The standalone CLI keeps its default kernel. The separate queue uses DeCo for the dense steps.
+
+**Eight groups with DeCo and Sol.** We repeated the DeCo shot with eight groups of seven heads for both methods. Only the attention group count changed. DeCo used the same prebuilt SM120a NVFP4 attention kernel and a preparation kernel compiled off the pod for the smaller groups. On the same saved input, the grouped DeCo output differed from the ungrouped output by 0.073% relative L2. That measures one layer. No visual or sound preference follows from it.
+
+The full run verified 2,800 DeCo and 9,200 Sol group calls, all 362 frames, stereo sound and finite retained tensors. Grouping freed 2.48 GiB of peak memory and added 12.55 s. The seven dense steps took 1.05 s less, the 23 sparse steps took 12.53 s more and the remaining work took 1.07 s more. At the held pod rate of $1.39/hour, worker time alone works out to $0.151 and $0.156. These estimates exclude storage, setup and idle time.
+
+### RefPack cost by shot length
+
+The [GPU selection guide](H3-GPU-SELECTION.md) records the full 124-, 243- and 362-frame comparison using the same compiled RefPacks. At 124 frames all four loads fit with attention unsplit. With 4,200 saved tokens, reading the text and pictures used more memory than generating the clip. That held at all three lengths. Use the stage measurements in the guide when estimating whether a window fits.
 
 ## GPU comparison commands
 

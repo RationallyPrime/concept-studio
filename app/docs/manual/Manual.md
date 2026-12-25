@@ -604,6 +604,14 @@ A **pod** is a rented cloud computer. Use it for a series of takes or a tool tha
 
 *In this simulation, the running rental is estimated at $2.14. This month shows $0.18 for Take 1 of Arrival.*
 
+### Why can two five-second shots cost different amounts?
+
+Imagine two versions of *Arrival*. For a close-up you give Studio a portrait of Nora. For a wider shot you also include pictures of her jacket and the rooftop. Both takes last five seconds, but the extra pictures can make the second take slower and more expensive.
+
+A RefPack saves you from preparing the pictures again. Reading them can still take more memory than making the movie. Choose views that tell Studio something new. If Nora turns away, a back view of the jacket helps more than a second copy of the same portrait.
+
+For a serverless take, you don’t need to pick a graphics card. Check the estimate before you render. A longer take or a larger frame can need a bigger machine even with the same references.
+
 ### Check your production costs
 
 With your production open, go to **Compute**. Under **Jobs**, choose **Production costs…**. Find *Arrival* in the report. If you rendered three takes and used one twice in the cut, the report still counts three renders. Look for **Chosen** beside the take you used.
