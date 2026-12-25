@@ -92,7 +92,7 @@ struct CastAssetPage: View {
                 inputs: review.files.map {
                     ReferenceAssetBuildInput(sampleID: $0.lastPathComponent, fileURL: $0, kind: .image)
                 }
-            ) { cuts in savePictures(review.files, existing: review.existing, cuts: cuts.files) }
+            ) { savePictures(review.files, existing: review.existing, review: $0) }
         }
         .sheet(item: $recutTarget) { target in
             CharacterCutReview(
@@ -252,7 +252,7 @@ struct CastAssetPage: View {
                             picture: picture,
                             directory: project.directory,
                             role: asset.role,
-                            needsCut: asset.requiresCut && picture.approvedCut == nil,
+                            needsCut: asset.needsPictureReview(picture),
                             canMoveEarlier: index > 0,
                             canMoveLater: index + 1 < asset.pictures.count,
                             onAI: { url in
@@ -395,7 +395,7 @@ struct CastAssetPage: View {
         let detail = "Shared by \(project.scenes.count) \(project.scenes.count == 1 ? "scene" : "scenes")"
             + (missing == 0 ? "" : " · \(missing) reference \(missing == 1 ? "picture needs" : "pictures need") work")
         if missing > 0 {
-            return .init(title: "Cut onto white", context: asset.name, detail: detail) {
+            return .init(title: "Review pictures", context: asset.name, detail: detail) {
                 do {
                     let files = try asset.picturesNeedingCut
                         .map { try $0.source(in: project.directory, useCut: false) }
@@ -482,17 +482,18 @@ private extension CastAssetPage {
         if asset.requiresCut {
             cutReview = CutReview(files: files, existing: false)
         } else {
-            savePictures(files, existing: false, cuts: [:])
+            savePictures(files, existing: false, review: nil)
         }
     }
 
-    func savePictures(_ files: [URL], existing: Bool, cuts: [URL: URL]) {
+    func savePictures(_ files: [URL], existing: Bool, review: ApprovedCharacterCuts?) {
         guard var current = session.production, current.id == project.id else { return }
         do {
-            if existing {
-                try current.approveCuts(cuts, for: asset.id)
+            if existing, let review {
+                try current.approveCuts(review.files, originals: review.originals, for: asset.id)
             } else {
-                try current.addPictures(files, cuts: cuts, to: asset.id)
+                let originals = review?.originals ?? []
+                try current.addPictures(files, cuts: review?.files ?? [:], originals: originals, to: asset.id)
             }
             session.production = current
         } catch { session.errorMessage = StudioSession.describe(error) }

@@ -9,6 +9,7 @@ struct ProjectReferenceEditor: View {
     let directory: URL?
     let productionAsset: ProductionAsset?
     private let productionInputs: [URL: ReferenceAssetBuildInput]
+    private let approvedOriginals: Set<URL>
     let entry: ReferenceLibraryEntry?
     let restoration: ReferenceSourceRestoration?
     let onBuild: () -> Void
@@ -59,6 +60,11 @@ struct ProjectReferenceEditor: View {
                 _media = State(initialValue: pictures.map(\.fileURL))
             } catch { _errorText = State(initialValue: StudioSession.describe(error)) }
         }
+        if let productionAsset, let directory, entry == nil {
+            approvedOriginals = Set(productionAsset.pictures.compactMap { picture in
+                picture.originalApproved == true ? try? picture.source(in: directory, useCut: false) : nil
+            })
+        } else { approvedOriginals = [] }
         productionInputs = Dictionary(pictures.map { ($0.fileURL, $0) }, uniquingKeysWith: { first, _ in first })
         _config = State(initialValue: initialConfig)
         let hasUncutPictures = productionAsset?.picturesNeedingCut.isEmpty == false
@@ -106,7 +112,7 @@ struct ProjectReferenceEditor: View {
     }
 
     private var inputsNeedingCut: [ReferenceAssetBuildInput] {
-        visualInputs.filter { $0.kind == .image && $0.originalURL == nil }
+        visualInputs.filter { $0.kind == .image && $0.originalURL == nil && !approvedOriginals.contains($0.fileURL) }
     }
 
     var body: some View {
@@ -395,6 +401,16 @@ struct ProjectReferenceEditor: View {
                 }
             }
             return
+        }
+        if let cuts, let productionAsset, var project = session.production, project.directory == directory {
+            do {
+                try project.approveCuts(cuts.files, originals: cuts.originals, for: productionAsset.id)
+                session.production = project
+            } catch {
+                errorText = StudioSession.describe(error)
+                building = false
+                return
+            }
         }
         session.buildReferenceAsset(
             request, in: directory, approvedCuts: cuts, onProgress: { progress = $0 },

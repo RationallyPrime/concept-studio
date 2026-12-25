@@ -137,7 +137,7 @@ extension ShotPlanTests {
         let rawFile = root.appendingPathComponent("raw.png")
         try ReferenceSheetFixture.writeSolidPNG(rgb: (200, 50, 50), size: (64, 64), to: rawFile)
 
-        // Character, subject, outfit, and item all require approved cuts.
+        // These roles require a decision. An explicit original is valid, a missing cut alone is not.
         for role in [ReferenceAssetRole.character, .subject, .outfit, .item] {
             let asset = project.newAsset(name: "Uncut \(role.rawValue)", role: role)
             try project.storeAsset(asset)
@@ -154,6 +154,13 @@ extension ShotPlanTests {
             #expect(throws: StudioError.self) {
                 _ = try project.approveReferenceSheet(scene: scene, shot: shot, plan: plan, draft: draft)
             }
+            try project.replaceCut(nil, for: picture.id, in: stored.id)
+            let sheet = try project.approveReferenceSheet(scene: scene, shot: shot, plan: plan, draft: draft)
+            let approved = try #require(sheet.approved)
+            #expect(approved.panels.first?.usedApprovedCut == false)
+            #expect(approved.panels.first?.sourcePath == picture.original)
+            let issues = project.validateApprovedReferenceSheet(approved, scene: scene, shot: shot, plan: plan)
+            #expect(!issues.contains(.missingApprovedCut(assetName: stored.name, pictureName: picture.name)))
         }
 
         // Location does not require a white cut and succeeds with its original image.

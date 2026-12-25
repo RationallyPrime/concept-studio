@@ -56,6 +56,12 @@ final class CharacterCutFiles: Sendable {
 struct ApprovedCharacterCuts: Sendable {
     let storage: CharacterCutFiles
     var files: [URL: URL] = [:]
+    private(set) var originals: Set<URL> = []
+
+    mutating func decide(_ source: URL, cut: URL?) {
+        files[source] = cut
+        if cut == nil { originals.insert(source) } else { originals.remove(source) }
+    }
 }
 
 struct CharacterCutToggle: View {
@@ -115,7 +121,6 @@ struct CharacterCutReview: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Use original") { advance(input: input, cut: nil) }
-                    .disabled(preview == nil && errorText.isEmpty)
                 Button("Approve cutout") { advance(input: input, cut: preview) }
                     .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint).disabled(preview == nil)
             }
@@ -155,7 +160,7 @@ struct CharacterCutReview: View {
     }
 
     private func advance(input: ReferenceAssetBuildInput, cut: URL?) {
-        cuts.files[input.fileURL] = cut
+        cuts.decide(input.fileURL, cut: cut)
         if index + 1 == inputs.count {
             onFinish(cuts)
             dismiss()

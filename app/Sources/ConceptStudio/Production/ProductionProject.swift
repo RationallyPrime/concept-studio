@@ -42,6 +42,8 @@ struct SceneEdit: Codable, Equatable {
     var sceneFinish: SceneFinish.Settings?
     var loudness: LoudnessTarget?
     var chosenTakeByShot: [ShotID: String] = [:]
+    /// Older edits have only the chosen movie’s delivery time to go by.
+    var chosenAtByShot: [ShotID: Date]?
 }
 
 /// What `production.json` holds.

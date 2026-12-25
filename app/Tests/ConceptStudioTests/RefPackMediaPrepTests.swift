@@ -26,7 +26,7 @@ struct RefPackMediaPrepTests {
         let threeQuarter = URL(fileURLWithPath: "/tmp/tq.png")
         let profile = URL(fileURLWithPath: "/tmp/profile.png")
 
-        let groupAudit = RefPackVisualPrepAudit.inspect(
+        let sheetAudit = RefPackVisualPrepAudit.inspect(
             [front, front2, front3, group], role: .character,
             inspectFace: { url in
                 url == group
@@ -34,7 +34,15 @@ struct RefPackMediaPrepTests {
                     : FaceInspection(faceCount: 1, angle: .front)
             }
         )
-        #expect(groupAudit.warnings.contains { $0.contains("group.png shows 2 faces") })
+        #expect(sheetAudit.warnings.isEmpty)
+        #expect(sheetAudit.inspectedCount == 4)
+        #expect(sheetAudit.angleSpread.total == 3)
+        let expressions = RefPackVisualPrepAudit.inspect(
+            [group, front], role: .character,
+            inspectFace: { _ in FaceInspection(faceCount: 4, angle: .unknown) }
+        )
+        #expect(expressions.warnings.isEmpty)
+        #expect(expressions.angleSpread.total == 0)
 
         let flatAngles = RefPackVisualPrepAudit.inspect(
             [front, front2, front3, profile], role: .character,
@@ -166,6 +174,7 @@ struct RefPackMediaPrepTests {
         try project.replaceCut(nil, for: p1.id, in: outfit.id)
         let reverted = try #require(ProductionProject.open(at: root).assets.first?.pictures.first { $0.id == p1.id })
         #expect(reverted.approvedCut == nil)
+        #expect(reverted.originalApproved == true)
         #expect(!FileManager.default.fileExists(atPath: replacedCutURL.path))
         #expect(try Data(contentsOf: reverted.source(in: root)) == Data([1, 2]))
 
@@ -438,6 +447,86 @@ struct RefPackMediaPrepTests {
         input.markAsFinished()
         await writer.finishWriting()
         if let error = writer.error { throw error }
+    }
+}
+
+extension RefPackMediaPrepTests {
+    @Test func originalIsAnExplicitDecisionAcrossImportReviewCopyAndCrop() throws {
+        let root = temporaryTestDirectory("original-approval")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var film = try ProductionProject.create(at: root)
+        let person = film.newAsset(name: "Amara", role: .character)
+        try film.storeAsset(person)
+        let urls = ["expressions", "front", "turnaround"].map { root.appendingPathComponent($0 + ".png") }
+        for file in urls {
+            try makeSolidPNG(width: 96, height: 64).write(to: file)
+        }
+        let cut = root.appendingPathComponent("white.png")
+        try makeSolidPNG(width: 64, height: 64).write(to: cut)
+        var review = ApprovedCharacterCuts(storage: CharacterCutFiles())
+        review.decide(urls[0], cut: nil)
+        review.decide(urls[1], cut: cut)
+        try film.addPictures(urls, cuts: review.files, originals: review.originals, to: person.id)
+        let before = try #require(ProductionProject.open(at: root).assets.first)
+        #expect(before.picturesNeedingCut.map(\.name) == ["turnaround.png"])
+        let original = try before.pictures[0].source(in: root)
+        let unreviewed = try before.pictures[2].source(in: root)
+        try film.approveCuts([:], originals: [unreviewed], for: person.id)
+        let after = try #require(ProductionProject.open(at: root).assets.first)
+        #expect(after.picturesNeedingCut.isEmpty)
+        #expect(after.pictures[0].approvedCut == nil)
+        let inputs = after.currentPictureBuildInputs(in: root)
+        #expect(inputs[0].fileURL == original && inputs[0].originalURL == nil)
+        #expect(inputs[1].originalURL != nil)
+        let appearance = try film.addAppearance(named: "Cloak", copying: person.id)
+        #expect(appearance.picturesNeedingCut.isEmpty)
+        try film.cropPicture(after.pictures[0].id, to: CGRect(x: 0, y: 0, width: 0.5, height: 1), in: person.id)
+        let cropped = try #require(ProductionProject.open(at: root).assets.first)
+        #expect(cropped.picturesNeedingCut.map(\.id) == [after.pictures[0].id])
+        try film.replaceCut(cut, for: after.pictures[2].id, in: person.id)
+        #expect(film.assets.first?.pictures[2].originalApproved == nil)
+    }
+
+    @MainActor @Test func useOriginalButtonSurvivesReopeningAndSkipsTheNextBuildReview() async throws {
+        let root = temporaryTestDirectory("original-button")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var film = try ProductionProject.create(at: root)
+        let person = film.newAsset(name: "Amara", role: .character)
+        try film.storeAsset(person)
+        let file = root.appendingPathComponent("expressions.png")
+        try makeSolidPNG(width: 96, height: 64).write(to: file)
+        try film.addPictures([file], cuts: [:], to: person.id)
+        let picture = try #require(film.assets.first?.pictures.first)
+        let input = try ReferenceAssetBuildInput(
+            sampleID: picture.name,
+            fileURL: picture.source(in: root),
+            kind: .image
+        )
+        var decision: ApprovedCharacterCuts?
+        let review = ShotControls(content: CharacterCutReview(inputs: [input]) { decision = $0 })
+        defer { review.close() }
+        try await review.press("Use original")
+        let saved = try #require(decision)
+        try film.approveCuts(saved.files, originals: saved.originals, for: person.id)
+        let reopened = try ProductionProject.open(at: root)
+        let asset = try #require(reopened.assets.first)
+        #expect(asset.picturesNeedingCut.isEmpty)
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = StudioSession(
+            preferences: preferences.defaults,
+            secrets: MemorySecretStore(),
+            computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.production = reopened
+        let editor = ShotControls(content: ProjectReferenceEditor(
+            session: session,
+            directory: root,
+            productionAsset: asset
+        ) {})
+        defer { editor.close() }
+        try await editor.requireText("Build RefPack")
+        #expect(!editor.containsText("Cut character pictures onto white on this Mac"))
     }
 }
 

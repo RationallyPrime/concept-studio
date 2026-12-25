@@ -25,7 +25,8 @@ extension RefPackRole {
     var prepGuidance: String {
         switch self {
         case .character:
-            "Use solo portraits cut onto white, mixing front, 3/4, and profile angles so head turns hold likeness."
+            "Use front, 3/4 and profile portraits. Expression sheets and turnarounds are welcome. "
+                + "Keep each picture to one character, even when it shows several views."
         case .subject:
             "Use clear solo views cut onto white from distinct angles so original backgrounds stay out of shots."
         case .outfit:
@@ -72,17 +73,8 @@ struct RefPackVisualPrepAudit: Equatable, Sendable {
         var warnings: [String] = []
         switch role {
         case .character:
-            var angles: [FaceAngleBucket] = []
-            for url in stills {
-                let result = inspectFace(url)
-                if result.faceCount > 1 {
-                    warnings.append(
-                        "\(url.lastPathComponent) shows \(result.faceCount) faces — solo portraits avoid leaking "
-                            + "another person's face into the RefPack."
-                    )
-                }
-                angles.append(result.angle)
-            }
+            // A face count cannot distinguish a turnaround from a group portrait.
+            let angles = stills.map(inspectFace).filter { $0.faceCount == 1 }.map(\.angle)
             let spread = ReferenceFaceAudit.summarizeAngles(angles)
             if let note = spread.guidanceNote { warnings.append(note) }
             return Self(warnings: warnings, angleSpread: spread, inspectedCount: stills.count)

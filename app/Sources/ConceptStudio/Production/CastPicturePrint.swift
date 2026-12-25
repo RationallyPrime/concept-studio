@@ -17,7 +17,7 @@ struct CastPicturePrint: View {
     let onRemove: () -> Void
 
     @State private var estimate: ReferenceVisualEstimate?
-    @State private var angle: FaceAngleBucket = .unknown
+    @State private var face: FaceInspection?
     @State private var note = ""
     @State private var details = false
     @State private var showingOriginal = false
@@ -32,7 +32,7 @@ struct CastPicturePrint: View {
         return PrintPanel(padding: 6) {
             VStack(alignment: .leading, spacing: 5) {
                 if let displayURL {
-                    PhotoView(url: displayURL, fill: true)
+                    PhotoView(url: displayURL, fill: !multipleViews)
                         .frame(height: 168).clipped()
                         .id(displayURL).pictureMark(try? picture.source(in: directory, useCut: false))
                 }
@@ -50,8 +50,8 @@ struct CastPicturePrint: View {
                     }
                 }
                 Button { details = true } label: {
-                    let issue = needsCut || !note.isEmpty
-                    Text(needsCut ? "Needs cut onto white" : note.isEmpty ? statusChipLabel : "Needs attention")
+                    let issue = !note.isEmpty
+                    Text(issue ? "Needs attention" : statusChipLabel)
                         .font(.caption).foregroundStyle(issue ? InstantPrint.attentionText : InstantPrint.chipText)
                         .padding(.horizontal, 7).padding(.vertical, 3)
                         .background(
@@ -66,6 +66,7 @@ struct CastPicturePrint: View {
         }
         .contextMenu { actionMenu }
         .task(id: activeURL) {
+            face = nil
             guard let activeURL else { note = "Picture missing. Add its original file."; return }
             do {
                 let size = try await MediaViewerFileInfo.read(activeURL)
@@ -74,32 +75,35 @@ struct CastPicturePrint: View {
                     let inspected = await Task.detached(priority: .utility) {
                         ReferenceFaceAudit.inspect(for: activeURL)
                     }.value
-                    angle = inspected.angle
-                    if inspected.faceCount > 1 {
-                        note = "\(inspected.faceCount) faces detected. Solo portraits avoid identity bleed."
-                    } else if inspected.angle == .unknown {
-                        note = "Face angle unavailable. Check that one face is clearly visible."
-                    } else {
-                        note = ""
-                    }
-                } else {
-                    note = ""
+                    guard !Task.isCancelled else { return }
+                    face = inspected
                 }
+                note = ""
             } catch {
                 note = "Picture cannot be read. Add a readable copy."
             }
         }
     }
 
+    private var multipleViews: Bool {
+        role == .character && (face?.faceCount ?? 0) > 1
+    }
+
     private var statusChipLabel: String {
-        if role == .character, angle != .unknown { return angle.title }
+        if needsCut { return "Review picture" }
+        if role == .character, let face {
+            if multipleViews { return "Multiple views" }
+            if face.angle != .unknown { return face.angle.title }
+        }
+        if picture.originalApproved == true { return "Original approved" }
         return "Ready"
     }
 
     private var popoverContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(picture.name).font(.headline)
-            Text(hasCut ? "Approved on white" : "Original picture")
+            let originalLabel = picture.originalApproved == true ? "Original approved" : "Original picture"
+            Text(hasCut ? "Approved on white" : originalLabel)
                 .font(.callout).foregroundStyle(.secondary)
             if let estimate {
                 Text("Estimated RefPack \(estimate.refPackTokens) tokens")
@@ -121,6 +125,9 @@ struct CastPicturePrint: View {
                 Button(hasCut ? "Re-cut onto white…" : "Cut onto white…") {
                     details = false
                     onRecut()
+                }
+                if needsCut {
+                    Button("Use original") { details = false; onRevertToOriginal() }
                 }
                 if hasCut {
                     Button("Revert to original") {
@@ -163,6 +170,7 @@ struct CastPicturePrint: View {
         Button("Crop picture…") { onCrop() }
         if role.supportsWhiteCut {
             Button(hasCut ? "Re-cut onto white…" : "Cut onto white…") { onRecut() }
+            if needsCut { Button("Use original") { onRevertToOriginal() } }
             if hasCut { Button("Revert to original") { showingOriginal = false; onRevertToOriginal() } }
         }
         if canMoveEarlier { Button("Move earlier") { onMoveEarlier() } }

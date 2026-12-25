@@ -185,7 +185,7 @@ struct ShotReferenceSheet: Codable, Equatable, Sendable {
             case let .sourceMissing(title, detail):
                 "“\(title)” is no longer available (\(detail)). Update the sheet and approve again."
             case let .missingApprovedCut(assetName, pictureName):
-                "“\(assetName)” (“\(pictureName)”) needs an approved cut in Cast & World before another approval."
+                "“\(assetName)” (“\(pictureName)”) needs picture review in Cast & World."
             case let .sourceChanged(title, path):
                 "Source imagery for “\(title)” changed since approval (\(path)). Review and approve a fresh sheet."
             case let .wearerChanged(outfitName, approvedWearer, currentWearer):
@@ -357,15 +357,10 @@ extension ProductionProject {
         guard let picture = asset.pictures.first(where: { $0.id == pictureID }) else {
             return [.sourceMissing(panelTitle: panel.title, detail: "picture “\(panel.sourceName)” removed")]
         }
-        let livePath: String
-        if asset.requiresCut {
-            guard let cut = picture.approvedCut else {
-                return [.missingApprovedCut(assetName: asset.name, pictureName: picture.name)]
-            }
-            livePath = cut
-        } else {
-            livePath = picture.approvedCut ?? picture.original
+        if asset.needsPictureReview(picture) {
+            return [.missingApprovedCut(assetName: asset.name, pictureName: picture.name)]
         }
+        let livePath = picture.approvedCut ?? picture.original
         var issues: [ShotReferenceSheet.ValidationIssue] = []
         if livePath != panel.sourcePath {
             issues.append(.sourceChanged(panelTitle: asset.name, path: livePath))

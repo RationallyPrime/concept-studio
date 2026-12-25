@@ -154,8 +154,7 @@ struct ShotTakesStep: View {
 
     private func label(for take: TakeRecord) -> String {
         if isRendering(take) { return "Rendering" }
-        if take.execution.state == .failed, let reason = take.execution.failure,
-           TakeExecution.StopReason(rawValue: reason) != nil { return "Stopped" }
+        if take.execution.wasStopped { return "Stopped" }
         switch take.execution.state {
         case .waiting, .submitted: return "Queued"
         case .collecting: return "Downloading"

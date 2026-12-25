@@ -292,7 +292,13 @@ Find *Leather jacket* and *Burgundy turtleneck* under **Outfits**. An outfit bel
 
 The skyline is under **Places**. When adding your own place, choose **Location** and use a view without actors.
 
-To isolate a person from a background, open the picture menu and choose **Crop picture…** or **Cut onto white**. Compare against the original before approving the result.
+If only the jacket changes, keep Nora’s usual appearance. Set **Worn by** on the jacket to *NORA7*. If you always film Nora in a particular costume, you can also save a picture of her wearing it as a separate appearance.
+
+### Review the source pictures
+
+An expression sheet or turnaround can show the same person several times. Keep other people out of the picture. Studio labels pictures with several detected faces **Multiple views** and counts angles from individual portraits.
+
+To isolate a person from a background, open the picture menu and choose **Crop picture…** or **Cut onto white…**. Compare the two versions. **Approve cutout** keeps the white background. **Use original** approves the picture as supplied. Finish the set to save your choices. Cropping changes the picture, so review it again after a crop.
 
 ### Share the cast with your next film
 
@@ -364,6 +370,16 @@ Come back here when the scene changes. If Nora takes the jacket off, every shot 
 
 In an older shot, choose **Use the scene’s cast** to bring it in. Anything only that shot has stays. To change one shot and leave the rest, use **Appearance** and **Wears** on the right.
 
+### One cloak, two ways to film it
+
+In *Lanternfall*, Amara wears a blue cloak. For a scene where she takes it off and lends it to a friend, keep the cloak separate. You can change who wears it without changing either character.
+
+For a close-up of Amara wrapped in the cloak, a single picture of her wearing it can do both jobs. Choose *Amara · Travelling cloak* and leave the separate cloak out of that shot.
+
+Select each RefPack in **Cast & References** to see its token count. Tokens measure how much picture information the model takes in. At the same picture resolution, *Amara · Front* and *Blue cloak · Front* use 666 tokens each, or 1,332 together. *Amara · Travelling cloak* uses 666. The saving comes from sending one picture instead of two. Putting the same two pictures in one RefPack keeps both in the count.
+
+Fewer reference tokens can help a shot fit in GPU memory. The length and size of the shot still matter. If Amara turns away from the camera, a view of the back of the cloak may be worth the extra tokens.
+
 [Contents](#contents)
 
 ---
@@ -395,6 +411,12 @@ To continue with the practice project, go straight to **Takes**. To make a new c
 **III  /  Editing and finishing**  ·  Chapter 12
 
 ## Compare takes
+
+### Catch up on a project
+
+On the production home screen, **Waiting on you** appears when there’s a take to review, a choice between takes or a failed render to check. Select **Review takes** to compare the results. Choosing a take settles earlier alternatives, even if you prefer the first one. You can still find all of them in **Takes**.
+
+Open the menu beside a reminder to keep your current take, choose **Remind me later** or **Dismiss**. These reminders belong to this Mac. A new take can bring the shot back. Look in **Cast & World** for pictures to review.
 
 ### Compare three framings of Arrival
 

@@ -118,10 +118,16 @@ extension TakeExecution {
         return beats.isEmpty ? nil : beats.joined(separator: "\n\n")
     }
 
+    var wasStopped: Bool {
+        state == .failed && failure.flatMap(StopReason.init(rawValue:)) != nil
+    }
+
     enum StopReason: String {
         case removed = "Removed from queue."
         case interrupted = "ComfyUI interrupted the take."
         case stopped = "Stopped."
+        case cancelled = "Cancelled by user"
+        case cancelledJob = "Serverless job CANCELLED."
     }
 
     mutating func readHistory(_ history: JSONObject, outputNode: String) {

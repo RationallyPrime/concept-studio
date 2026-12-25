@@ -44,6 +44,9 @@ struct TakeChoice {
             }
         }
         replacement.chosenTakeByShot[shotID] = takeID.uuidString
+        var dates = edit.chosenAtByShot ?? [:]
+        dates[shotID] = Date()
+        replacement.chosenAtByShot = dates
         proposed = replacement
         affected = notes
     }

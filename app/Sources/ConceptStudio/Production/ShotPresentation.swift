@@ -104,12 +104,15 @@ enum ShotTakeVisits {
 
     static func newTakes(
         in takes: [TakeRecord], projectID: UUID, sceneID: String, shotID: String,
-        chosen: String? = nil, defaults: UserDefaults = .standard
+        chosen: String? = nil, chosenAt: Date? = nil, defaults: UserDefaults = .standard
     ) -> [TakeRecord] {
         let seen = Set(defaults.stringArray(forKey: key(projectID, sceneID, shotID)) ?? [])
-        return takes.filter {
-            $0.shotID == shotID && $0.completedMovie != nil
-                && $0.id.uuidString != chosen && !seen.contains($0.id.uuidString)
+        let choice = takes.first { $0.id.uuidString == chosen }?.completedMovie
+        let since = choice.map { chosenAt ?? $0.downloadedAt } ?? .distantPast
+        return takes.filter { take in
+            guard let movie = take.completedMovie else { return false }
+            return take.shotID == shotID && take.id.uuidString != chosen
+                && !seen.contains(take.id.uuidString) && (take.execution.deliveredAt ?? movie.downloadedAt) > since
         }
     }
 

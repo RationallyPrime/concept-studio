@@ -270,7 +270,7 @@ enum ShotReferenceSheetComposer {
 
 extension ProductionProject {
     /// Composes a local offline preview from the given draft without modifying disk or approved state.
-    /// Never silently substitutes an uncut original when the asset requires an approved cut.
+    /// Use the original for a subject only after explicit approval.
     func previewReferenceSheet(
         scene: PrevisScene,
         shot: Shot,
@@ -362,24 +362,13 @@ extension ProductionProject {
             guard let picture = asset.pictures.first(where: { $0.id == pictureID }) else {
                 throw StudioError.message("A selected picture for “\(asset.name)” is missing from Cast & World.")
             }
-            let relativePath: String
-            let usedCut: Bool
-            if asset.requiresCut {
-                guard let cutPath = picture.approvedCut else {
-                    throw StudioError.message(
-                        "Approve a cut for “\(asset.name)” (“\(picture.name)”) in Cast & World before adding it "
-                            + "to the reference sheet. Uncut originals cannot be substituted."
-                    )
-                }
-                relativePath = cutPath
-                usedCut = true
-            } else if let cutPath = picture.approvedCut {
-                relativePath = cutPath
-                usedCut = true
-            } else {
-                relativePath = picture.original
-                usedCut = false
+            guard !asset.needsPictureReview(picture) else {
+                throw StudioError.message(
+                    "Review “\(picture.name)” in Cast & World. Choose Use original or Approve cutout."
+                )
             }
+            let relativePath = picture.approvedCut ?? picture.original
+            let usedCut = picture.approvedCut != nil
             guard let url = ReferenceAssetCatalog.safeRelativeURL(relativePath, base: directory),
                   try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
                 throw StudioError.message(
