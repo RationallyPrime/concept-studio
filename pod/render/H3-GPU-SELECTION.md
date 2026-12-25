@@ -33,6 +33,12 @@ Memory columns show whole-card GiB. “Read” covers text and picture encoding.
 
 We used one fresh process per configuration and one seed throughout. Both 362-frame controls came from earlier runs on the same pod with matching settings and input. We checked the compiled sets by digest, verified the actual attention calls and finite outputs, and decoded each movie and stereo track in full. The GPU trace targeted 100 ms between samples. The 362-frame run with 1,400 tokens had one 7.64 s gap during sampling. All reported peaks are observed readings and can miss short spikes.
 
+## What the RefPack already encodes
+
+Each [picture entry](custom_nodes/ComfyUI-H3Forge/h3forge/refpack_set.py) stores a VAE latent and the corresponding pixels. The [worker](h3_int8.py) reuses the latent directly. All nine runs with pictures skipped both `load_encoder` and `references`, the input VAE stages. The same compiled file digest was verified at all three lengths for each set.
+
+“Read” is the separate Qwen step. It combines picture information with the current prompt. At six pictures Qwen saw 4,393 rows (145 text, 4,200 vision, 48 labels and delimiters). The 4,200 saved reference tokens enter generation separately. To reduce the 28.81 GiB peak, investigate grouping Qwen’s own attention heads while keeping the full input. The head groups in the table only affect generation. Encoder grouping has no GPU measurement here.
+
 ## Count the work before choosing
 
 1. Resolve the actual canvas and aligned frames. Use the [window selection](../../app/Sources/ConceptStudio/Production/ShotRefPackWindows.swift), including references carried across overlaps. Read the saved tokens for the selected entries. Keep missing counts unknown even when a display total substitutes zero.
