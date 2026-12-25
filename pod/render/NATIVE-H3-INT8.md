@@ -48,9 +48,46 @@ Check the skip summary. Only the Blackwell kernel test should skip with the comp
 | `er_sde_only.json` | Same untiled setting plus the sampler and scheduler change. Pair with `euler.json` to isolate the recipe. |
 | `er_sde.json` | Main comparison. Also adopts v4 guidance and memory controls, including four feed-forward chunks, text offload setting, FETA, and active NAG-lite with the archived negative. No dummy image, route change, adapters, draft or refinement. |
 
-The pinned H3 VAE implements its own spatial and temporal windows. Its `decode_tiled` delegates to `decode`. Native uses these intrinsic windows with no outer tiling. Model residency is runner-specific. A PRO 6000 keeps loaded weights across jobs. A 5090 releases each stage before mapping the next, avoiding simultaneous host copies of both large models. The 5090 fit and speed are unmeasured.
+The pinned H3 VAE implements its own spatial and temporal windows. Its `decode_tiled` delegates to `decode`. Native uses these intrinsic windows with no outer tiling. Model residency is runner-specific. A PRO 6000 keeps loaded weights across jobs. A 5090 releases each stage before mapping the next, avoiding simultaneous host copies of both large models. Only the short text-only case below has been measured on a 5090.
 
-## First approved GPU session
+## RTX 5090 pod check · 25 December 2026
+
+One 32 GB RTX 5090 in Iceland, PyTorch 2.10.0+cu130, Kitchen 0.2.41, FlashInfer 0.7.6.post1. The first Euler oracle caught a numerical mismatch on CUDA. Evaluating the sigma division and subtraction on the device, as Comfy does, restored exact agreement without changing tolerance. The rerun matched the initial CPU streams, picture restarts, all 87 CUDA draws across the three seeds, and both reduced solver checks. ER SDE used shared replayed noise. The synthetic 51,405-row GPU test exercised ConvRot, FlashInfer NVFP4 dense attention, both Sol paths, NVFP4 expansion and INT8 picture attention.
+
+A separate native text-only render used the four full, digest-verified files on temporary local disk. This exercised the worker directly, independently of the archived job reader and the snapshot mount. At 640 × 1120 and 24 fps, the aligned five-second request generated 124 frames. The saved 120-frame copy has 5.000 seconds of H.264 video and stereo AAC at 32 kHz. The 26,459-row sample ran all 30 ER SDE/SGM Uniform steps with FETA and NAG-lite, seven FlashInfer dense steps and 23 Sol steps. Both retained latents reopened with finite values.
+
+| Stage | Wall seconds | Highest sampled whole-device GiB |
+| --- | ---: | ---: |
+| Load and encode text | 16.46 | 17.54 |
+| Load transformer | 9.49 | 20.51 |
+| Sample | 83.34 | 25.32 |
+| Load and decode picture | 5.52 | 4.73 |
+| Load and decode audio | 0.81 | 1.72 |
+| Encode movie and verify | 2.06 | 1.50 |
+
+The worker took 117.93 s from beginning the monitored take through saving and verification. This excludes pod startup, software preparation, weight staging and download to the client. In 1,176 readings at a requested 100 ms interval, the peak was 25,928 of 32,607 MiB, leaving 6.52 GiB at that sample. Shorter peaks can be missed. PyTorch separately recorded 23.36 GiB allocated and 24.64 GiB reserved at their respective peaks. One pod run establishes neither a speedup nor a serverless result. Matched full-weight Comfy comparisons, long reference takes, and blind A/V review remain open.
+
+The stock FlashInfer wheel lacked these prebuilt H3 modules. Before rental, on a Linux x86-64 build host with CUDA 13 development tools, build the five SM120a programs against the pinned FlashInfer package. Package their AOT paths with the same version in the runtime environment. The runtime does not need a compiler.
+
+```bash
+export FLASHINFER_CUDA_ARCH_LIST=12.0a TVM_FFI_DISABLE_TORCH_C_DLPACK=1
+python - <<'PY_BUILD'
+import shutil
+from flashinfer.jit import cake_minimax_h3_sm120_nvfp4_varlen_attention as h3
+from flashinfer.jit.core import build_jit_specs
+
+specs = [p.spec("sm_120a") for p in (
+    h3.PREPROCESS_HEAD_MAJOR, h3.ATTENTION_SFSEL_LEAD, h3.ATTENTION_SFSEL_TAIL,
+    h3.ATTENTION_LEAD, h3.ATTENTION_TAIL,
+)]
+build_jit_specs(specs)
+for spec in specs:
+    spec.aot_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(spec.jit_library_path, spec.aot_path)
+PY_BUILD
+```
+
+## GPU comparison commands
 
 No rental is started here. Run only the steps covered by the approved rate, time and total. Use a single dedicated SM120 card, the same driver, packages, clocks and offline source on both arms. Preinstall the CUDA wheels and SM120 FlashInfer diffusion operators in the image. Require the NVFP4 varlen attention entry point and the prebuilt Kitchen kernels. [FlashInfer JIT is disabled](https://github.com/flashinfer-ai/flashinfer/blob/main/flashinfer/jit/core.py). Fail on a missing cache or a runtime build.
 
@@ -58,6 +95,7 @@ No rental is started here. Run only the steps covered by the approved rate, time
 
 ```bash
 export HF_HUB_OFFLINE=1 FLASHINFER_DISABLE_JIT=1 OMP_NUM_THREADS=2
+export TVM_FFI_DISABLE_TORCH_C_DLPACK=1 FLASHINFER_CUDA_ARCH_LIST=12.0a
 nvidia-smi -q
 python -c 'import torch; assert torch.cuda.is_available() and torch.cuda.device_count() == 1'
 python -m pod.render.h3_noise_oracle --comfy "$COMFY" --device cuda --seed "${SEEDS[@]}"

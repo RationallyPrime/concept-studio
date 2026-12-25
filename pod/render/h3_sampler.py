@@ -65,6 +65,9 @@ def er_sde(sigmas, x, predict_clean, draw_noise):
 
 
 def euler(sigmas, x, predict_clean):
+    # CUDA division by a Python scalar can round differently from Comfy's
+    # device tensor division. Keep the subtraction on the same device too.
+    sigmas = x.new_tensor(sigmas)
     for i, sigma in enumerate(sigmas):
         clean = predict_clean(i, x)
         if i == len(sigmas) - 1:
