@@ -24,6 +24,7 @@ from .h3_attention import uses_sol
 from .h3_baseline import verify_movie
 from .h3_parity import Parity
 from .h3_quant import MODEL_INPUTS, NVFP4, WEIGHTS, Packed, check_mount, check_receipt
+from .h3_reuse import reuse_report
 from .h3_sampler import sample
 from .native_h3 import Singularity, save_latents, save_movie, take
 
@@ -187,7 +188,14 @@ class Worker:
         progress=None,
         cancelled=None,
         profile_step=None,
+        reuse=None,
     ):
+        if reuse is None:
+            clip.pop("reuse", None)
+        else:
+            if parity is not None:
+                raise ValueError("Parity traces cannot use residual reuse or measurement")
+            clip["reuse"] = reuse_report(reuse)
         if parity is not None and self.qwen != "reference":
             raise ValueError("Parity traces require the reference Qwen path")
         directory.mkdir(mode=0o700, parents=True)
@@ -305,6 +313,7 @@ class Worker:
                     feedforward_chunks=clip["source_profile"]["profile.feedforward_chunks"],
                     attention_head_chunks=clip["source_profile"]["profile.attention_head_chunks"],
                     dispatch=[],
+                    reuse=clip.get("reuse"),
                 )
                 with (
                     stage("sample"),

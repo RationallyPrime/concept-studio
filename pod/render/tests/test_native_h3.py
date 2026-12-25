@@ -105,7 +105,11 @@ def test_declines_unsupported_inputs(job, tmp_path):
         take(job, tmp_path, tmp_path)
     job["49"]["inputs"]["preset.sampler"] = "er_sde"
     job["35"]["inputs"]["reference_sections"] = ""
-    with pytest.raises(ValueError, match="six"):
+    # A complete direct prompt is supported even when no reference glossary is present.
+    direct, _ = take(job, tmp_path, tmp_path)
+    assert direct.prompt.startswith("integrated_multimodal_description:")
+    job["35"]["inputs"]["shots_json"] = json.dumps([dict(text="A bell swings.", seconds=5)])
+    with pytest.raises(ValueError, match="section order"):
         take(job, tmp_path, tmp_path)
 
 

@@ -2,6 +2,51 @@
 
 [The standalone command](h3_int8.py) takes saved local jobs, one at a time. It has no server or download client. Studio still uses its existing render queues. Run all commands from the repository root. Use a fresh private output directory outside Git for each invocation. Graphs, traces, clips, logs and manifests contain private material.
 
+## Native Serverless queue
+
+The [native handler](h3_serverless.py) accepts one Ref2VA beat on a single RTX 5090. This is a separate queue. The Studio route still points at the prior renderer. The native worker runs without ComfyUI. Use [the image recipe](NATIVE-H3-IMAGE.md) to reproduce its Python environment and both DeCo head layouts.
+
+Use a private queue template with the pinned image, read-only access to [the public, licence-gated cache](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8), and no additional volume. Attach the exact model revision in the handler as the RunPod model reference. Follow the [model licence](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/blob/main/LICENSE) when selecting locations and serving requests. The separate deployment uses Iceland and Norway, CUDA 13 or later, one GPU, zero minimum and one maximum worker, a five-second idle limit and a 1,150-second execution limit. Keep credentials and queue IDs out of the repository.
+
+Before dispatch, check the image digest, actual pool membership, worker limits and cache revision. Check the upstream LFS digests and sizes once at publication. At startup the handler checks the pinned inventory, sizes and available blob addresses. The model loaders are the first readers of weight bytes. The 40.43 GB snapshot lives on host storage. The 32 GB card loads stages in turn and releases them between stages.
+
+Submit one asynchronous `/run` request. Retain its ticket and drain `/stream` alongside `/status` until completion and an empty stream. A status response alone cannot reconstruct the movie.
+
+- Use the existing `input.graph` and `input.assets` fields. Supply the four pinned model names, one take, Full 30-step, Sol enabled, no adapters and one or eight attention groups. A direct description needs its two audio sections. A compiled reference prompt needs all six sections.
+- The [existing transport](../scripts/render_serverless.py) handles staged assets and SHA-256 checks. A small compiled pack can also use a `.references.safetensors` asset with `zlib` (Base64 of the compressed file), `bytes` and `sha256` of the original bytes. The compressed path allows up to 64 MiB uncompressed per file. Check the size of the full serialized request before sending. Keep packs, prompts and results private.
+- Set `input.retain_latent` to true for a matching `source.h3latent` archive. Use compiled packs for pictures in retained takes. Validate the chunk counts, byte lengths and SHA-256 of both outputs, the movie digest in the archive and both decoded streams. Record time to the playable movie separately from the rest of the transfer.
+- Omit `input.reuse` for production. For a controlled comparison, use `{"mode":"measure","threshold":1.0}` as its value. This still calculates every step and reports the relative change in both predictions for possible skips. With mode `reuse`, a qualifying step uses the last full transformer residual and recalculates both output heads. The solver still runs every step. Both picture and sound must pass the threshold. The first five steps, last step, transitions and the step following a candidate always run in full. The threshold measures changes in transformer inputs and gives no guarantee about visible or audible quality.
+- Inspect `stats.native` for hardware, per-step dispatch, timing, allocated and reserved CUDA memory, and sampled whole-device use by stage at 100 ms intervals. A sampled peak can miss short allocations. Check that compiled packs skipped input VAE work. Qwen still processes their vision pixels.
+
+### 25 December 2026 · 5090 Serverless screening
+
+The host in Iceland ran the [image built from this source](https://github.com/RationallyPrime/concept-studio/tree/e615656e6a8c009acfedcd03cc9e33fa73622bd6/pod/render). All 34 repository files in the worker layer matched that revision. RunPod reported one running worker. The input was a single 640 × 1120 shot, 124 frames at 24 fps, with 32 kHz stereo audio. Six compiled pictures contributed 4,200 tokens. Keep the same seed, graph, preset, packs and 30-step schedule. The controls ran seven dense NVFP4 DeCo steps and 23 sparse Sol steps, eight feed-forward chunks and one head group. BF16 Flash and 700 BF16 projection calls handled the text and pictures. No input VAE work ran.
+
+| Request | RunPod delay (s) | Execution (s) | Sampling (s) | Playable on Mac (s) | Sampled peak (GiB) | Reused steps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First install | 464.63 | 188.93 | 141.13 | 659.21 | 24.70 | 0 |
+| Immediate repeat | 1.95 | 181.10 | 140.91 | 184.19 | 24.72 | 0 |
+| After idle | 2.24 | 182.21 | 140.38 | 183.59 | 24.57 | 0 |
+| Measure only | 2.31 | 186.29 | 140.82 | 194.33 | 24.96 | 0 |
+| Reuse | 2.36 | 158.84 | 119.46 | 167.02 | 24.98 | 5 |
+
+RunPod execution includes sampling and streaming the retained latent. Playable time starts before uploading the request and ends when the locally assembled MP4 passes ffprobe. The movie can arrive before the latent finishes streaming. All outputs also passed a complete video and audio decode, archive checks and SHA-256 verification. For follow-ups the same worker ID returned, including after the endpoint reported zero running workers 35 seconds after verification. A different host can incur a fresh install.
+
+The first three requests were byte-identical. The repeat mean was 183.89 s to playable. Loading the text model took 21.64, 14.69 and 12.33 s, respectively. The text stage took 3.00, 1.99 and 2.04 s and peaked at 19.18–19.48 GiB. Sampling set the whole-device peak. This differs from the previous pod table in runtime, encoder, feed-forward implementation and memory sampling. Treat it as one measured configuration.
+
+To reproduce the comparison on an authorised queue, save the full serialized request once and submit the same bytes for the first three runs. Send the first repeat as soon as the movie is playable. For the second repeat, wait for zero running workers. Record the worker identity privately. Then copy the input and set only `reuse` to `{"mode":"measure","threshold":1.0}`. Afterwards use `{"mode":"reuse","threshold":0.125}`. The measurement pass computed all 30 steps and compared 11 possible skips. The lower threshold selected late candidates with smaller prediction errors in both streams. The worst relative sound prediction error among those candidates was about 25%, compared with 62% at step six. Prediction error alone cannot establish audible quality.
+
+Actual reuse ran the output heads and solver but skipped the transformer stack on steps 19, 21, 23, 25 and 28. Sampling time fell by 15.1% and time to playable by 9.2% against the two full repeats. With every frame and stereo sample decoded, relative L2 distance from the first take was as follows.
+
+| Difference from first take | Full repeat | After idle | Measure only | Reuse |
+| --- | ---: | ---: | ---: | ---: |
+| RGB video | 2.66% | 2.59% | 2.74% | 2.86% |
+| Stereo waveform | 16.52% | 12.26% | 10.65% | 25.39% |
+
+These distances measure signal changes. They cannot establish perceptual quality. Repeat outputs varied with identical inputs. Reuse changed the waveform more than either repeat and saved 16.87 s to playable. Keep it experimental pending matched listening and motion review across seeds, including dialogue. No automatic routing or quality decision follows from this single shot.
+
+The five jobs completed without retry or failure. RunPod reported 897.374 execution seconds, equivalent to about $0.47 at the observed $1.89 per GPU-hour. That estimate excludes startup, idle time and disk. Use the settled endpoint bill for costing. The queue returned to zero running workers, with FlashBoot ready to resume.
+
 ## What the CPU checks establish
 
 | Check | Evidence and limit |
@@ -73,9 +118,9 @@ Times are medians. Peaks are maximum whole-card readings sampled at a target int
 
 ### Generation time and memory
 
-The longest 640 × 1120 run with 4,200 saved tokens spent 472.78 of 533.87 seconds in generation. [Feed-forward work](singularity.py) now normalizes each chunk and updates its own residual rows. At 84,699 rows with eight chunks this reduces one BF16 temporary from 868.5 to 108.6 MiB by shape. [CPU checks](tests/test_h3_chunked_ff.py) compared the original and chunked arithmetic across prefix, audio and video boundaries. Whole-card savings and GPU speed remain unmeasured.
+The longest 640 × 1120 run with 4,200 saved tokens spent 472.78 of 533.87 seconds in generation. [Feed-forward work](singularity.py) now normalizes each chunk and updates its own residual rows. At 84,699 rows with eight chunks this reduces one BF16 temporary from 868.5 to 108.6 MiB by shape. [CPU checks](tests/test_h3_chunked_ff.py) compared the original and chunked arithmetic across prefix, audio and video boundaries. The independent effect of this change on whole-card memory and GPU speed remains unmeasured.
 
-The largest published opportunity to investigate is reuse between generation steps. [NVIDIA’s 5090 measurements](https://nvlabs.github.io/Sana/Sol-Engine/H3-OnDevice/) went from 708.3 s with Sol to 231.2 s with reuse. Their [released configuration](https://github.com/NVlabs/Sana/blob/b4f23614124de8333141ca08ecf847b81db8dd5b/config/minimax_h3/rtx5090_fullopt.toml) uses 50 steps and BF16. Their [TeaCache code](https://github.com/NVlabs/Sana/blob/b4f23614124de8333141ca08ecf847b81db8dd5b/models/minimax_h3/RTX5090/teacache.py#L125-L191) checks changes before block zero. Measure audio and video changes separately before skipping any computation in the 30-step INT8 worker. Check guidance transitions, dialogue, synchronization, motion and identity. Two full-size BF16 buffers at 84,699 rows would consume about 1.70 GiB. No cache or step skipping is enabled here.
+The largest published opportunity to investigate is reuse between generation steps. [NVIDIA’s 5090 measurements](https://nvlabs.github.io/Sana/Sol-Engine/H3-OnDevice/) went from 708.3 s with Sol to 231.2 s with reuse. Their [released configuration](https://github.com/NVlabs/Sana/blob/b4f23614124de8333141ca08ecf847b81db8dd5b/config/minimax_h3/rtx5090_fullopt.toml) uses 50 steps and BF16. Their [TeaCache code](https://github.com/NVlabs/Sana/blob/b4f23614124de8333141ca08ecf847b81db8dd5b/models/minimax_h3/RTX5090/teacache.py#L125-L191) checks changes before block zero. Measure audio and video changes separately before skipping any computation in the 30-step INT8 worker. Check guidance transitions, dialogue, synchronization, motion and identity. Two full-size BF16 buffers at 84,699 rows would consume about 1.70 GiB. The standalone command and ordinary queue requests compute every step. The [separate queue](#native-serverless-queue) can measure or test reuse on explicit request.
 
 ## RTX 5090 pod check · 25 December 2026
 
@@ -158,7 +203,7 @@ For the full render, a private test runner swapped only the first seven steps fr
 | FlashInfer | Sol | 8 | 405.28 | 355.66 | 27.67 | 4.17 |
 | DeCo | Sol | 8 | 404.19 | 351.12 | 27.10 | 4.75 |
 
-With one head group, DeCo used 900 MiB less peak whole-card memory than FlashInfer and the two runs finished within 0.1 s of each other. No blind quality comparison or serverless run was performed. The prebuilt DeCo modules and test runner remain outside the repository. The worker’s default kernel is unchanged.
+With one head group, DeCo used 900 MiB less peak whole-card memory than FlashInfer and the two runs finished within 0.1 s of each other. That pod comparison did not cover Serverless or blind quality. The prebuilt DeCo modules and test runner remain outside the repository. The standalone CLI keeps its default kernel. The separate queue uses DeCo for the dense steps.
 
 **Eight groups with DeCo and Sol.** We repeated the DeCo shot with eight groups of seven heads for both methods. Only the attention group count changed. DeCo used the same prebuilt SM120a NVFP4 attention kernel and a preparation kernel compiled off the pod for the smaller groups. On the same saved input, the grouped DeCo output differed from the ungrouped output by 0.073% relative L2. That measures one layer. No visual or sound preference follows from it.
 
@@ -183,7 +228,7 @@ python -m pod.render.h3_noise_oracle --comfy "$COMFY" --device cuda --seed "${SE
 python -m pytest -q -s -rs pod/render/tests/test_h3_int8.py::test_prebuilt_blackwell_kernels
 ```
 
-**Full weights require a separately provisioned immutable mount.** No new snapshot was published. Set `SNAPSHOT` to the directory named by its exact 40-character commit `REVISION`. Its `inventory.json` must be a list of the four pinned `path`, `bytes` and `sha256` triples. Check full payload digests at provisioning. The runner checks the inventory, lengths, available LFS addresses and header hashes without rehashing model bytes on paid time. The full-file preflight also checks all layer tags and scales. The untimed Comfy probe writes `kernels.json` and checks CUDA dispatch for ConvRot and NVFP4 expansion, the embedding gather, INT8 decoder attention and FP32 audio. The header-only command cannot replace it. The current production cache is incompatible.
+**Full weights require a separately provisioned immutable mount.** Use the [native cache](#native-serverless-queue). Set `SNAPSHOT` to the directory named by its exact 40-character commit `REVISION`. Its `inventory.json` must be a list of the four pinned `path`, `bytes` and `sha256` triples. Check full payload digests at provisioning. The runner checks the inventory, lengths, available LFS addresses and header hashes without rehashing model bytes on paid time. The full-file preflight also checks all layer tags and scales. The untimed Comfy probe writes `kernels.json` and checks CUDA dispatch for ConvRot and NVFP4 expansion, the embedding gather, INT8 decoder attention and FP32 audio. The header-only command cannot replace it. The older Studio Ref2VA cache has a different transformer and text encoder.
 
 The DiT and picture decoder use 200 and 144 INT8 projections respectively, one FP32 scale per output row, ConvRot group size 256. Heretic has an INT8 embedding table with scalar scale and 350 NVFP4 projections with packed nibbles, swizzled E4M3 block scales and FP32 tensor scales. Comfy's text loader requests full-precision multiplication. The native reference setting uses that multiplication for the matched run. The audio VAE is FP32. A change in dispatch or loaded dtype invalidates the pair.
 
