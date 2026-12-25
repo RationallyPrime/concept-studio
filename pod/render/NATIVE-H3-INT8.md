@@ -1,0 +1,144 @@
+# Compare the native H3 INT8 worker with the cockpit
+
+[The standalone command](h3_int8.py) takes saved local jobs, one at a time. It has no server or download client. Studio still uses its existing render queues. Run all commands from the repository root. Use a fresh private output directory outside Git for each invocation. Graphs, traces, clips, logs and manifests contain private material.
+
+## What the CPU checks establish
+
+| Check | Evidence and limit |
+| --- | --- |
+| Archived workload | Three original Euler/Simple graphs, each with six empty slots, one relay shot and the named Ref2VA weights. ClipLoops and the pinned tokenizer agree on the composed prompt and IDs. The 9:16 preset at 0.7 MP yields 640 × 1120, 243 frames at 24 fps. 72 latent frames × 35 × 20 patches give 50,400 video rows. Two channels × 405 give 810 audio rows. The 195 text rows include the actual field headings. Total 51,405. |
+| Four files | [Pinned descriptors](h3_int8_weights.json) total 40,427,703,523 bytes (37.65 GiB). All 932 transformer, 1,954 Heretic, 850 picture and 917 sound tensor descriptors matched the model definitions and header hashes. Header receipts alone cannot verify scale values, every format tag or payload integrity. |
+| Random draws | [The oracle](h3_noise_oracle.py) matched Comfy's two initial CPU streams, packed indices, model-precision rotary positions and all 29 full-size joint ER SDE draws for each archived seed. It also compared three synthetic picture restarts per seed and both solvers on small fixed inputs. CUDA uses a different generator. |
+| Reduced models | [Paired tests](tests/test_h3_parity.py) ran ClipLoops and a one-block packed DiT with Kitchen eager INT8 for 30 steps. Empty ER SDE with FETA and NAG-lite, and Euler with a synthetic picture, matched normalized latents and both raw heads at the six probes. [Component checks](tests/test_h3_components.py) used reduced Qwen and VAEs. The video test used CPU SDPA on both sides instead of CUDA INT8 attention. These tests establish no full-model quality or speed result. |
+| Production sequence | Ten consecutive selected requests from cut positions 2–11, four locations, 15 source packs, eight distinct compiled sets and 29 selected pictures. Source and assembled digests, shot seeds and timing were checked. Only the transformer and text encoder filenames changed. No selected request had adapters. No live submission. |
+
+### Reproduce offline
+
+Use Python 3.12 and FFmpeg with libx264, AAC and ffprobe. The CPU environment used torch 2.15.0, torchvision 0.29.2, comfy-kitchen 0.2.41, diffusers 0.43.0, transformers 5.22.2, accelerate 1.16.0, safetensors, Pillow, NumPy and pytest. The oracle also needs Comfy's dependencies. Set `COMFY` to the local [c5751c81 checkout](https://github.com/Comfy-Org/ComfyUI/tree/c5751c81abe131202eea9e4c66d000589013dd0b) with the three original tokenizer files. For the baseline only, keep [KJNodes ab72eda7](https://github.com/kijai/ComfyUI-KJNodes/tree/ab72eda7ffad6280422d71ab7d54d3fb87c0ba18) at `$COMFY/custom_nodes/ComfyUI-KJNodes`. The isolated launcher checks the hash of its MiniMax module and loads the feed-forward node that the v4 profile looks up at execution.
+
+Set `PRIVATE` to the study directory with the three original stock JSON files in `jobs/` and four bounded header receipts in `int8-offline/`. Set `V4` to the organized v4 API graph, `PRODUCTION` to the local cut with its original requests and full-resolution packs, and `CASES` to a **new** directory. These are Bash commands. Omit both production options and the sequence check when only the archive is available.
+
+```bash
+set -euo pipefail
+umask 077
+export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+TOKENIZER="$COMFY/comfy/text_encoders/qwen25_tokenizer"
+HEADERS="$PRIVATE/int8-offline"
+test "$(git -C "$COMFY" rev-parse HEAD)" = c5751c81abe131202eea9e4c66d000589013dd0b
+PYTHONPATH="$COMFY:$COMFY/.venv/lib/python3.12/site-packages" python -m pytest -q -rs \
+  pod/render/tests/test_native_h3.py pod/render/tests/test_h3_*.py
+python -m pod.render.h3_workloads --jobs "$PRIVATE/jobs" --v4 "$V4" \
+  --tokenizer "$TOKENIZER" --production "$PRODUCTION" --first 2 --output "$CASES"
+python -m pod.render.h3_int8 "$CASES"/0?/{original,euler,er_sde_only,er_sde}.json \
+  --tokenizer "$TOKENIZER" --headers "$HEADERS" --check
+python -m pod.render.h3_int8 "$CASES"/sequence/??/request.json --production "$PRODUCTION" \
+  --tokenizer "$TOKENIZER" --headers "$HEADERS" --check
+read -r -a SEEDS <<<"$(python -c 'import json,sys; print(*(json.load(open(p))["cases"]["original"]["resolved"]["seed"] for p in sys.argv[1:]))' "$CASES"/0?/receipt.json)"
+python -m pod.render.h3_noise_oracle --comfy "$COMFY" --device cpu --seed "${SEEDS[@]}"
+```
+
+Check the skip summary. Only the Blackwell kernel test should skip with the complete CPU environment. With no Comfy installation the optional paired tests skip too. The native command never imports Comfy. For a separate Comfy virtual environment, include its installed dependencies on `PYTHONPATH` for the noise oracle as well.
+
+[The case builder](h3_workloads.py) writes byte-identical originals and a field-by-field diff for every derived graph. Use the same file for every runner. The v4 graph itself specifies Euler/Simple. The comparison deliberately selects ER SDE/SGM Uniform.
+
+| Per-seed file | Difference from the executed control |
+| --- | --- |
+| `original.json` | None. The negative is present but inactive. FETA is off. The cockpit requests tiled decode. |
+| `euler.json` | Turns off the outer tiled decode switch only. |
+| `er_sde_only.json` | Same untiled setting plus the sampler and scheduler change. Pair with `euler.json` to isolate the recipe. |
+| `er_sde.json` | Main comparison. Also adopts v4 guidance and memory controls, including four feed-forward chunks, text offload setting, FETA, and active NAG-lite with the archived negative. No dummy image, route change, adapters, draft or refinement. |
+
+The pinned H3 VAE implements its own spatial and temporal windows. Its `decode_tiled` delegates to `decode`. Native uses these intrinsic windows with no outer tiling. Model residency is runner-specific. A PRO 6000 keeps loaded weights across jobs. A 5090 releases each stage before mapping the next, avoiding simultaneous host copies of both large models. Only the short text-only case below has been measured on a 5090.
+
+## RTX 5090 pod check · 25 December 2026
+
+One 32 GB RTX 5090 in Iceland, PyTorch 2.10.0+cu130, Kitchen 0.2.41, FlashInfer 0.7.6.post1. The first Euler oracle caught a numerical mismatch on CUDA. Evaluating the sigma division and subtraction on the device, as Comfy does, restored exact agreement without changing tolerance. The rerun matched the initial CPU streams, picture restarts, all 87 CUDA draws across the three seeds, and both reduced solver checks. ER SDE used shared replayed noise. The synthetic 51,405-row GPU test exercised ConvRot, FlashInfer NVFP4 dense attention, both Sol paths, NVFP4 expansion and INT8 picture attention.
+
+A separate native text-only render used the four full, digest-verified files on temporary local disk. This exercised the worker directly, independently of the archived job reader and the snapshot mount. At 640 × 1120 and 24 fps, the aligned five-second request generated 124 frames. The saved 120-frame copy has 5.000 seconds of H.264 video and stereo AAC at 32 kHz. The 26,459-row sample ran all 30 ER SDE/SGM Uniform steps with FETA and NAG-lite, seven FlashInfer dense steps and 23 Sol steps. Both retained latents reopened with finite values.
+
+| Stage | Wall seconds | Highest sampled whole-device GiB |
+| --- | ---: | ---: |
+| Load and encode text | 16.46 | 17.54 |
+| Load transformer | 9.49 | 20.51 |
+| Sample | 83.34 | 25.32 |
+| Load and decode picture | 5.52 | 4.73 |
+| Load and decode audio | 0.81 | 1.72 |
+| Encode movie and verify | 2.06 | 1.50 |
+
+The worker took 117.93 s from beginning the monitored take through saving and verification. This excludes pod startup, software preparation, weight staging and download to the client. In 1,176 readings at a requested 100 ms interval, the peak was 25,928 of 32,607 MiB, leaving 6.52 GiB at that sample. Shorter peaks can be missed. PyTorch separately recorded 23.36 GiB allocated and 24.64 GiB reserved at their respective peaks. One pod run establishes neither a speedup nor a serverless result. Matched full-weight Comfy comparisons, long reference takes, and blind A/V review remain open.
+
+The stock FlashInfer wheel lacked these prebuilt H3 modules. Before rental, on a Linux x86-64 build host with CUDA 13 development tools, build the five SM120a programs against the pinned FlashInfer package. Package their AOT paths with the same version in the runtime environment. The runtime does not need a compiler.
+
+```bash
+export FLASHINFER_CUDA_ARCH_LIST=12.0a TVM_FFI_DISABLE_TORCH_C_DLPACK=1
+python - <<'PY_BUILD'
+import shutil
+from flashinfer.jit import cake_minimax_h3_sm120_nvfp4_varlen_attention as h3
+from flashinfer.jit.core import build_jit_specs
+
+specs = [p.spec("sm_120a") for p in (
+    h3.PREPROCESS_HEAD_MAJOR, h3.ATTENTION_SFSEL_LEAD, h3.ATTENTION_SFSEL_TAIL,
+    h3.ATTENTION_LEAD, h3.ATTENTION_TAIL,
+)]
+build_jit_specs(specs)
+for spec in specs:
+    spec.aot_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(spec.jit_library_path, spec.aot_path)
+PY_BUILD
+```
+
+## GPU comparison commands
+
+No rental is started here. Run only the steps covered by the approved rate, time and total. Use a single dedicated SM120 card, the same driver, packages, clocks and offline source on both arms. Preinstall the CUDA wheels and SM120 FlashInfer diffusion operators in the image. Require the NVFP4 varlen attention entry point and the prebuilt Kitchen kernels. [FlashInfer JIT is disabled](https://github.com/flashinfer-ai/flashinfer/blob/main/flashinfer/jit/core.py). Fail on a missing cache or a runtime build.
+
+**Start with no model files.** In the prebuilt environment run the random-stream oracle and the real-shape kernel test. The latter exercises ragged dense attention, both Sol passes, ConvRot SwiGLU, NVFP4 expansion and INT8 VAE attention using synthetic data. A skip is a failure on this card.
+
+```bash
+export HF_HUB_OFFLINE=1 FLASHINFER_DISABLE_JIT=1 OMP_NUM_THREADS=2
+export TVM_FFI_DISABLE_TORCH_C_DLPACK=1 FLASHINFER_CUDA_ARCH_LIST=12.0a
+nvidia-smi -q
+python -c 'import torch; assert torch.cuda.is_available() and torch.cuda.device_count() == 1'
+python -m pod.render.h3_noise_oracle --comfy "$COMFY" --device cuda --seed "${SEEDS[@]}"
+python -m pytest -q -s -rs pod/render/tests/test_h3_int8.py::test_prebuilt_blackwell_kernels
+```
+
+**Full weights require a separately provisioned immutable mount.** No new snapshot was published. Set `SNAPSHOT` to the directory named by its exact 40-character commit `REVISION`. Its `inventory.json` must be a list of the four pinned `path`, `bytes` and `sha256` triples. Check full payload digests at provisioning. The runner checks the inventory, lengths, available LFS addresses and header hashes without rehashing model bytes on paid time. The full-file preflight also checks all layer tags and scales. The untimed Comfy probe writes `kernels.json` and checks CUDA dispatch for ConvRot and NVFP4 expansion, the embedding gather, INT8 decoder attention and FP32 audio. The header-only command cannot replace it. The current production cache is incompatible.
+
+The DiT and picture decoder use 200 and 144 INT8 projections respectively, one FP32 scale per output row, ConvRot group size 256. Heretic has an INT8 embedding table with scalar scale and 350 NVFP4 projections with packed nibbles, swizzled E4M3 block scales and FP32 tensor scales. Comfy's text loader requests full-precision multiplication. Native expands one projection at a time for that operation. The audio VAE is FP32. A change in dispatch or loaded dtype invalidates the pair.
+
+Set `OUT` to a fresh private scratch directory with room for several GiB per trace. Use `--flashinfer` on the reference and `--dense flashinfer` on native for matched dense calls. The baseline process can exit before native starts.
+
+```bash
+mkdir -m 700 "$OUT"
+job="$CASES/01/er_sde.json"
+trace="$OUT/comfy-trace"
+mount_args=(--snapshot "$SNAPSHOT" --revision "$REVISION")
+native=(python -m pod.render.h3_int8 "${mount_args[@]}" --tokenizer "$TOKENIZER")
+baseline=(python -m pod.render.h3_baseline "${mount_args[@]}" --comfy "$COMFY")
+"${native[@]}" "$job" --check
+"${baseline[@]}" "$job" --flashinfer --trace "$trace" --output "$OUT/reference"
+python -m pod.render.h3_noise_oracle --device cuda --trace "$trace" --seed "${SEEDS[0]}"
+for mode in compare replay denoiser decode; do
+  "${native[@]}" "$job" --dense flashinfer --trace "$trace" --mode "$mode" --output "$OUT/$mode"
+done
+```
+
+Stop at the first mismatched draw. `compare` regenerates noise, `replay` forces the saved draws to isolate solver effects, and `denoiser` restores the conditioning and all 30 model inputs to preserve Sol's previous-step statistics. Only a matched Comfy trace can establish head parity. Report relative L2 and cosine separately for video and audio at steps 1, 6, 7, 8, 15 and 30. Reject any raw head above 0.005 relative L2. `decode` runs just the two decoders on the identical saved normalized latents. Inspect input embeddings, references when present and each decoder separately. Forced replay never proves RNG parity. Traced or profiled runs are ineligible for timing.
+
+### Timing after parity passes
+
+```bash
+"${baseline[@]}" "$job" --output "$OUT/fresh-a"
+"${baseline[@]}" "$CASES"/0?/er_sde.json --resident --flashinfer --output "$OUT/resident-comfy"
+"${native[@]}" "$CASES"/0?/er_sde.json --dense flashinfer --output "$OUT/resident-native"
+"${native[@]}" "$job" --dense flashinfer --profile-step 8 --output "$OUT/sparse-profile"
+"${native[@]}" "$job" --dense flashinfer --profile-step 6 --output "$OUT/dense-profile"
+"${native[@]}" "$CASES"/sequence/??/request.json --production "$PRODUCTION" \
+  --dense flashinfer --output "$OUT/sequence"
+```
+
+These are individual local runs. Repeat with new output directories and alternate order across all three matched seeds before reporting paired differences. A launches fresh Comfy. Resident Comfy reuses the process and requests FlashInfer on dense steps. **This is a partial B** until model retention is confirmed and saving overlaps decoding. No native speedup claim can be based on it. Stock dispatch counts calls at Comfy's SDPA boundary. Inspect device traces for the actual kernel. Expect 350 dense and 1,150 Sol calls on this graph. A declined kernel, changed count, compile, cache mix-up, missing audio, failed decode or different graph invalidates a timing pair.
+
+The native manifest contains stage wall times, device allocation and reservation peaks, process RSS high-water marks, packed calls, weight hits and per-step CUDA times. The private step traces distinguish attention, projections and other kernels. Account for gaps explicitly and withhold attribution above 5% unexplained. `local.json` includes read-through-verified-file latency. A `cancel` file under the current output root interrupts at the next stage or denoiser step boundary. Check clean-process replays after cancellation and failure before accepting reuse.
+
+Keep the ten-shot sequence separate. Submit in order after the previous playable file. Record first playable, all ten, each latency and cache category. There is no adapter, vision-feature or prepared-reference reuse in this command. Require the same cadence in both reference arms. Separate cold host, cold worker with cached weights, live repeat and changed-input repeat. Only an endpoint test can establish queue, billing, scale-down, return time and time to playback on the Mac. Neither card has those measurements. The long reference workload and two-beat location-pack job are still outstanding. Adapters, one-takes, FL2VA and Studio routing remain outside this comparison. Screen paired movies blind with sound before any adoption.

@@ -1,0 +1,30 @@
+{
+  "unet_name": {
+    "path": "diffusion_models/Minimax-h3_Singularity_ref2va_v2_pruned_int8_convrot_r2.safetensors",
+    "bytes": 20967648216,
+    "sha256": "21ed960132b4e97ff02e6362d02f9fe4c673cd345f3ffee63be1ef2520c4ed47",
+    "header_sha256": "ffc479ad71efb65540c132f2522b26123a01fad754bebdab7749c29920cf5dc0",
+    "revision": "2c54612f80170dcaa780229eabd2b6126c462b72"
+  },
+  "clip_name": {
+    "path": "text_encoders/qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors",
+    "bytes": 15683129587,
+    "sha256": "a166c7bbbe66a22065159e478335fee4a633c4a3e3bb34c8e8ac4cc91bf4996f",
+    "header_sha256": "0ffa1a6013a22977cbaf0992dc77c14c0d931ef97cde37eadfb8bb0711277404",
+    "revision": "1a72bb21f77ca1bf2bc5d97e29699c3670dcab5b"
+  },
+  "video_vae": {
+    "path": "vae/minimax_h3_video_vae_int8_convrot.safetensors",
+    "bytes": 3171670912,
+    "sha256": "9bb2d96f218c76babd85e0611b85ca8fb330a90546c01a0005e8a58a59593410",
+    "header_sha256": "477645c40a694550c3232c90edf24e52c896f8dedb7fd43309a63b52d0d03ef4",
+    "revision": "1a72bb21f77ca1bf2bc5d97e29699c3670dcab5b"
+  },
+  "audio_vae": {
+    "path": "vae/minimax_h3_audio_vae_fp32.safetensors",
+    "bytes": 605254808,
+    "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48",
+    "header_sha256": "23fb27ab02c45d7c6f5dfe5c3255ef956a5a13853c869b784bf8de4a1537d06b",
+    "revision": "7361244d1a5a44bb6d1b3e72b9b2fe3d7bba968e"
+  }
+}

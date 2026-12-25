@@ -1,6 +1,4 @@
-"""ER-SDE-Solver-3 (Cui et al., arXiv:2309.06169) on H3's joint flow."""
-
-import math
+"""H3 joint-flow sampling in packed rows. ER-SDE-Solver-3 (Cui et al.) or Euler."""
 
 import torch
 from diffusers.modular_pipelines.minimax_h3.before_denoise import (
@@ -11,64 +9,135 @@ from diffusers.modular_pipelines.minimax_h3.before_denoise import (
 from diffusers.modular_pipelines.minimax_h3.decoders import MiniMaxH3AfterDenoiseStep
 
 
-def sgm_uniform(steps, shift):
-    def shifted(t):
-        return shift * t / (1 + (shift - 1) * t)
+def _shift(t, shift):
+    return shift * t / (1 + (shift - 1) * t)
 
-    # The discrete flow's timestep is sigma * 1000, including at its lower bound.
-    sigmas = shifted(torch.linspace(1000, shifted(0.001) * 1000, steps + 1)[:-1] / 1000)
-    sigmas[0] = shifted(1 - 1e-4)  # finite half-log-SNR at the first evaluation
+
+def sgm_uniform(steps, shift):
+    # Comfy's AV timestep is sigma * 1000, including at the lower bound.
+    end = _shift(torch.tensor(0.001), shift) * 1000
+    sigmas = _shift(torch.linspace(1000, end, steps + 1)[:-1] / 1000, shift)
+    sigmas[0] = _shift(1 - 1e-4, shift)  # finite half-log-SNR for ER SDE only
     return sigmas.tolist()
 
 
+def simple(steps, shift):
+    # Sample the discrete flow table from the top. Keep the fp32 timestep round trip.
+    grid = _shift((torch.arange(1, 1001) / 1000 * 1000) / 1000, shift)
+    return [grid[-1 - int(i * (1000 / steps))].item() for i in range(steps)]
+
+
 def er_sde(sigmas, x, predict_clean, draw_noise):
-    """Integrate generated rows only. Scalar quadrature stays off the GPU."""
+    """Match the reference's fp32 half-log-SNR and quadrature on the solver device."""
 
     def phi(t):
-        return t * (math.exp(t**0.3) + 10)
+        return t * ((t**0.3).exp() + 10)
 
-    lambdas = [s / (1 - s) for s in sigmas]
+    sigma = x.new_tensor([*sigmas, 0])
+    lambdas = sigma.logit().exp()
+    alpha = sigma[:-1] / lambdas[:-1]
+    points = torch.arange(200, device=x.device, dtype=torch.float32)
     previous = slope = None
-    for i, sigma in enumerate(sigmas):
+    for i in range(len(sigmas)):
         clean = predict_clean(i, x)
         if i == len(sigmas) - 1:
             return clean
         start, end = lambdas[i : i + 2]
-        alpha = 1 - sigmas[i + 1]
+        target = alpha[i + 1]
         ratio = phi(end) / phi(start)
-        x = x.mul(alpha * ratio / (1 - sigma)).add_(clean, alpha=alpha * (1 - ratio))
+        x = (target / alpha[i] * ratio) * x + (target * (1 - ratio)) * clean
         if previous is not None:
             dt = end - start
             step = -dt / 200
-            points = [end + k * step for k in range(200)]
-            weights = [step * phi(end) / phi(t) for t in points]
+            grid = end + points * step
+            denominator = phi(grid)
+            integral = (1 / denominator).sum() * step
             derivative = (clean - previous) / (start - lambdas[i - 1])
-            x.add_(derivative, alpha=alpha * (dt + sum(weights)))
+            x = x + target * (dt + integral * phi(end)) * derivative
             if slope is not None:
-                moment = sum((t - start) * w for t, w in zip(points, weights, strict=True))
-                curvature = (derivative - slope) * (2 / (start - lambdas[i - 2]))
-                x.add_(curvature, alpha=alpha * (dt**2 / 2 + moment))
+                moment = ((grid - start) / denominator).sum() * step
+                curvature = (derivative - slope) / ((start - lambdas[i - 2]) / 2)
+                x = x + target * (dt**2 / 2 + moment * phi(end)) * curvature
             slope = derivative
         previous = clean
-        x.add_(draw_noise(), alpha=alpha * math.sqrt(max(0, end**2 - (start * ratio) ** 2)))
+        std = (end**2 - start**2 * ratio**2).sqrt().nan_to_num(nan=0.0)
+        x = x + target * draw_noise() * std
 
 
-def picture_rows(pipe, latents, seed):
-    """Compiled pictures and VAE outputs share one CPU noise and packing convention."""
+def euler(sigmas, x, predict_clean):
+    # CUDA division by a Python scalar can round differently from Comfy's
+    # device tensor division. Keep the subtraction on the same device too.
+    sigmas = x.new_tensor(sigmas)
+    for i, sigma in enumerate(sigmas):
+        clean = predict_clean(i, x)
+        if i == len(sigmas) - 1:
+            # ClipLoops takes SamplerCustomAdvanced's denoised output.
+            return clean
+        x = x + ((x - clean) / sigma) * (sigmas[i + 1] - sigma)
+
+
+def picture_rows(pipe, latents, seed, parity=None):
+    """Each visual reference restarts the CPU stream in patch order."""
     cpu = torch.Generator(device="cpu")
     anchors = []
-    for latent in latents:
+    for index, latent in enumerate(latents, 1):
         anchor = patchify_video_latents(
             latent.to(device="cpu", dtype=torch.float32), pipe.patch_size
         )
         noise = torch.randn(anchor.shape, device="cpu", generator=cpu.manual_seed(seed))
+        if parity:
+            noise = parity.noise(f"reference_{index}", noise, seed)
         anchors.append(pipe.scheduler.scale_noise(anchor, pipe.keyframe_noise_aug, noise))
-    return torch.cat(anchors)
+    return torch.cat(anchors) if anchors else torch.empty(0, device="cpu")
+
+
+def initial_noise(shape, audio_shape, seed, parity=None):
+    generator = torch.Generator(device="cpu").manual_seed(seed)
+    video = torch.randn(shape, device="cpu", generator=generator, dtype=torch.float32)
+    audio = torch.randn(audio_shape, device="cpu", generator=generator, dtype=torch.float32)
+    if parity:
+        video = parity.noise("initial_video", video, seed)
+        audio = parity.noise("initial_audio", audio, seed)
+    return video, audio
+
+
+def sde_noise(numel, device, seed, parity=None):
+    # Comfy's default noise sampler offsets the seed on CPU only.
+    seed += int(device.type == "cpu")
+    rng = torch.Generator(device=device).manual_seed(seed)
+    step = 0
+
+    def draw():
+        nonlocal step
+        step += 1
+        noise = torch.randn((1, 1, numel), generator=rng, dtype=torch.float32, device=device)
+        return parity.noise(f"er_sde_{step}", noise, seed) if parity else noise
+
+    return draw
 
 
 @torch.inference_mode()
-def sample(pipe, state, seed, steps, guidance=None):
+def sample(
+    pipe,
+    state,
+    seed,
+    steps,
+    guidance=None,
+    *,
+    sampler="er_sde",
+    scheduler="sgm_uniform",
+    parity=None,
+    progress=None,
+    inference_dtype=torch.float32,
+):
     """One packed transformer call per step, with fixed image and voice rows."""
+    if (sampler, scheduler) == ("er_sde", "sgm_uniform"):
+        sigmas = sgm_uniform(steps, pipe.scheduler.shift)
+    elif (sampler, scheduler) == ("euler", "simple"):
+        sigmas = simple(steps, pipe.scheduler.shift)
+    else:
+        raise ValueError("Expected er_sde / sgm_uniform or euler / simple")
+
     MiniMaxH3Ref2VAPrepareLayoutStep()(pipe, state)
     device = state.position_ids.device
     shape = (
@@ -83,15 +152,15 @@ def sample(pipe, state, seed, steps, guidance=None):
     def pack_audio(tensor):
         return tensor[0].permute(1, 2, 0).reshape(-1, pipe.audio_latent_channels)
 
-    # Cockpit draws initial noise in VAE order on CPU. Every picture restarts
-    # its own seeded stream in packed row order. Keep the anchors out of the SDE.
-    cpu = torch.Generator().manual_seed(seed)
+    if parity:
+        parity.conditioning(state)
+    v0, a0 = initial_noise(shape, audio_shape, seed, parity)
+    state.set("latents", patchify_video_latents(v0, pipe.patch_size).to(device))
+    state.set("audio_latents", pack_audio(a0).to(device))
+    del v0, a0
     state.set(
-        "latents",
-        patchify_video_latents(torch.randn(shape, generator=cpu), pipe.patch_size).to(device),
+        "condition_rows", picture_rows(pipe, state.condition_latents, seed, parity).to(device)
     )
-    state.set("audio_latents", pack_audio(torch.randn(audio_shape, generator=cpu)).to(device))
-    state.set("condition_rows", picture_rows(pipe, state.condition_latents, seed).to(device))
     MiniMaxH3Ref2VAPrepareLatentsStep()(pipe, state)
 
     video = state.latents[state.num_condition_video_rows :]
@@ -104,15 +173,22 @@ def sample(pipe, state, seed, steps, guidance=None):
     rows[state.audio_indices] = 1
     rows[state.video_indices[: state.num_condition_video_rows]] = 2
     rows[state.audio_indices[: state.num_condition_audio_rows]] = 3
-    sigmas = sgm_uniform(steps, pipe.scheduler.shift)
-    scale = pipe.scheduler.shift / pipe.audio_scheduler.shift
-    audio_sigmas = [s / (scale * (1 - s) + s) for s in sigmas]
-    times = torch.tensor(
-        [
-            [1 - s, 1 - a, max(1 - s, pipe.keyframe_noise_aug), 1.0]
-            for s, a in zip(sigmas, audio_sigmas, strict=True)
-        ],
-        device=device,
+    shift = pipe.scheduler.shift
+    scale = shift / pipe.audio_scheduler.shift
+    sigma = torch.tensor(sigmas, device=device)
+    video_sigma = (sigma * 1000) / 1000
+    base = video_sigma / (shift + video_sigma * (1 - shift))
+    audio_sigma = _shift(base, pipe.audio_scheduler.shift)
+    carry = (audio_sigma / video_sigma).to(inference_dtype)
+    gain = (1 + (scale - 1) * audio_sigma).to(inference_dtype)
+    times = torch.stack(
+        (
+            1 - video_sigma,
+            1 - audio_sigma,
+            (1 - video_sigma).clamp_min(pipe.keyframe_noise_aug),
+            torch.ones_like(sigma),
+        ),
+        dim=1,
     )
 
     def base_step(i):
@@ -134,31 +210,42 @@ def sample(pipe, state, seed, steps, guidance=None):
     )
 
     def predict(i, x):
-        # Solve both streams on the video clock. The carried audio is sigma_v /
-        # sigma_a times the network input and its clean target is scaled by 12/3.
+        if progress:
+            progress(i + 1)
         v, a = x.split([video.numel(), audio.numel()])
-        video.copy_(v.view_as(video))
-        audio.copy_(a.view_as(audio)).mul_(audio_sigmas[i] / sigmas[i])
+        # BaseModel casts before undoing the audio carry. The patch projections
+        # consume fp32 rows after that rounding, not the solver's fp32 values.
+        video.copy_(v.view_as(video).to(inference_dtype))
+        audio_input = a.view_as(audio).to(inference_dtype) * carry[i]
+        audio.copy_(audio_input)
+        if parity:
+            parity.inputs(i + 1, sigma[i] * 1000, video, audio)
         dv, da = step(i)
-        clean_video = video.add(dv, alpha=sigmas[i])
-        clean_audio = audio.add(da, alpha=audio_sigmas[i])
-        return torch.cat((clean_video.flatten(), clean_audio.mul_(scale).flatten()))
+        if parity:
+            parity.outputs(i + 1, dv, da)
+        # H3 negates both velocity heads, then returns audio to the video clock.
+        # Comfy makes the conversion at inference precision before fp32 x0.
+        va = (1 - scale) * audio_input - gain[i] * da.to(inference_dtype)
+        clean_video = v + sigma[i] * dv.to(inference_dtype).float().flatten()
+        clean_audio = a - sigma[i] * va.float().flatten()
+        return torch.cat((clean_video, clean_audio))
 
     initial = torch.cat((video.flatten(), audio.flatten()))
-    rng = torch.Generator(device=device).manual_seed(seed + int(device.type == "cpu"))
+    if sampler == "er_sde":
+        draw = sde_noise(initial.numel(), device, seed, parity)
 
-    def draw_noise():
-        # One joint draw, then the same two layout permutations as the initial noise.
-        noise = torch.randn(initial.shape, generator=rng, device=device)
-        v, a = noise.split([video.numel(), audio.numel()])
-        return torch.cat(
-            (
-                patchify_video_latents(v.view(shape), pipe.patch_size).flatten(),
-                pack_audio(a.view(audio_shape)).flatten(),
+        def draw_noise():
+            v, a = draw().flatten().split([video.numel(), audio.numel()])
+            return torch.cat(
+                (
+                    patchify_video_latents(v.view(shape), pipe.patch_size).flatten(),
+                    pack_audio(a.view(audio_shape)).flatten(),
+                )
             )
-        )
 
-    result = er_sde(sigmas, initial, predict, draw_noise)
+        result = er_sde(sigmas, initial, predict, draw_noise)
+    else:
+        result = euler(sigmas, initial, predict)
     video.copy_(result[: video.numel()].view_as(video))
     audio.copy_(result[video.numel() :].view_as(audio)).div_(scale)
     MiniMaxH3AfterDenoiseStep()(pipe, state)

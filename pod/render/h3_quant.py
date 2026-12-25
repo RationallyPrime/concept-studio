@@ -1,0 +1,258 @@
+"""The four cockpit files, in their on-disk layouts. No conversion or Hub client."""
+
+import hashlib
+import json
+from pathlib import Path
+
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+WEIGHTS = json.loads(Path(__file__).with_name("h3_int8_weights.json").read_text())
+MODEL_INPUTS = {
+    "weight_dtype": "default",
+    "clip_type": "minimax",
+    "clip_device": "default",
+    **{role: Path(pin["path"]).name for role, pin in WEIGHTS.items()},
+}
+EMBEDDING = {"format": "int8_tensorwise"}
+CONVROT = {**EMBEDDING, "convrot": True, "convrot_groupsize": 256}
+NVFP4 = {"format": "nvfp4"}
+
+
+class Header:
+    """Descriptor-only safe_open interface for private, bounded header receipts."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def metadata(self):
+        return self.raw.get("__metadata__", {})
+
+    def keys(self):
+        return self.raw.keys() - {"__metadata__"}
+
+    def get_slice(self, key):
+        return self.raw[key]
+
+
+def check_receipt(role, record):
+    pin = WEIGHTS[role]
+    header = record["hdr"]
+    raw = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode()
+    # safetensors pads this JSON with spaces to the next multiple of eight bytes.
+    digest = hashlib.sha256(raw + b" " * (-len(raw) % 8)).hexdigest()
+    if (
+        digest != record["header"]
+        or digest != pin["header_sha256"]
+        or record["sha"] != pin["sha256"]
+        or record["size"] != pin["bytes"]
+        or f"/resolve/{pin['revision']}/" not in record["source"]
+        or Path(record["source"]).name != Path(pin["path"]).name
+    ):
+        raise ValueError(f"{role} header receipt differs from the pin")
+    return Header(header)
+
+
+def check_mount(root, revision):
+    """An offline benchmark mount. Verify the exact inventory, size, LFS address and header."""
+    if (
+        len(revision) != 40
+        or any(c not in "0123456789abcdef" for c in revision)
+        or root.name != revision
+    ):
+        raise ValueError("Expected a snapshot directory named by the exact commit")
+    inventory = json.loads((root / "inventory.json").read_bytes())
+    if len(inventory) != len(WEIGHTS):
+        raise ValueError("Expected only the four pinned files in inventory.json")
+    entries = {item["path"]: item for item in inventory}
+    files = {}
+    for role, pin in WEIGHTS.items():
+        path = root / pin["path"]
+        row = entries.get(pin["path"], {})
+        blob = path.resolve()
+        if (
+            row.get("sha256") != pin["sha256"]
+            or row.get("bytes") != pin["bytes"]
+            or path.stat().st_size != pin["bytes"]
+            or (blob.parent.name == "blobs" and blob.name != pin["sha256"])
+        ):
+            raise ValueError(f"{role} differs from the pinned inventory")
+        with path.open("rb") as file:
+            size = int.from_bytes(file.read(8), "little")
+            if (
+                size > 1 << 20
+                or hashlib.sha256(file.read(size)).hexdigest() != pin["header_sha256"]
+            ):
+                raise ValueError(f"{role} header differs from the pin")
+        files[role] = path
+    return files
+
+
+def kernel(name, device):
+    # use_backend() can still select a different backend when a constraint fails.
+    # An explicit registry lookup cannot. CPU is only for small reference tests.
+    from comfy_kitchen.registry import registry
+
+    return registry.get_implementation(name, backend={"cuda": "cuda", "cpu": "eager"}[device.type])
+
+
+class Packed(nn.Module):
+    def __init__(self, kind, weight, scale, global_scale, bias):
+        super().__init__()
+        self.register_buffer("weight", weight)
+        self.register_buffer("scale", scale)
+        self.register_buffer("global_scale", global_scale)
+        self.register_buffer("bias", bias)
+        self.kind = kind
+        self.calls = 0
+        if kind == CONVROT:
+            self.op = kernel("int8_linear", weight.device)
+        elif kind == NVFP4:
+            self.op = kernel("dequantize_nvfp4", weight.device)
+
+    def forward(
+        self,
+        x,
+        *,
+        input_act=None,
+        input_act_weight=None,
+        input_act_eps=0.0,
+        residual=None,
+        residual_scale=None,
+    ):
+        if self.kind == CONVROT:
+            result = self.op(
+                x,
+                self.weight,
+                self.scale,
+                self.bias,
+                x.dtype,
+                convrot=True,
+                convrot_groupsize=CONVROT["convrot_groupsize"],
+                input_act=input_act,
+                input_act_weight=input_act_weight,
+                input_act_eps=input_act_eps,
+                residual=residual,
+                residual_scale=residual_scale,
+            )
+        elif self.kind == NVFP4:
+            # SDClipModel selects full_precision_mm. Keep the checkpoint packed
+            # and expand one projection for the FP32 text residual at a time.
+            result = F.linear(
+                x, self.op(self.weight, self.global_scale, self.scale, x.dtype), self.bias
+            )
+        else:
+            result = F.embedding(x, self.weight).float().mul_(self.scale).bfloat16().float()
+        self.calls += 1
+        return result
+
+
+def _descriptor(source, name):
+    value = source.get_slice(name)
+    if isinstance(value, dict):
+        return value["dtype"], value["shape"]
+    return value.get_dtype(), value.get_shape()
+
+
+def _packed_descriptor(source, key, module, keys):
+    rows, cols = module.weight.shape
+    dtype, shape = _descriptor(source, key)
+    extra = {}
+    if isinstance(module, nn.Embedding):
+        kind = EMBEDDING
+        expected = ("I8", [rows, cols])
+        extra[key + "_scale"] = ("F32", [])
+    elif isinstance(module, nn.Linear) and dtype == "I8" and cols % 256 == 0:
+        kind = CONVROT
+        expected = ("I8", [rows, cols])
+        extra[key + "_scale"] = ("F32", [rows, 1])
+    elif isinstance(module, nn.Linear) and dtype == "U8" and cols % 64 == rows % 128 == 0:
+        kind = NVFP4
+        expected = ("U8", [rows, cols // 2])
+        extra[key + "_scale"] = ("F8_E4M3", [rows, cols // 16])
+        extra[key + "_scale_2"] = ("F32", [1])
+    else:
+        raise ValueError(f"Unsupported packed layout at {key}")
+    extra[key.removesuffix("weight") + "comfy_quant"] = ("U8", [len(json.dumps(kind))])
+    if (dtype, shape) != expected or any(
+        name not in keys or _descriptor(source, name) != spec for name, spec in extra.items()
+    ):
+        raise ValueError(f"Invalid packed shape, scale or format tag for {key}")
+    return kind, extra
+
+
+def install(model, source, device, *, names=None):
+    """Check every tensor before allocating, then install directly from the mmap."""
+    state = model.state_dict()
+    names = names or {}
+    keys = set(source.keys())
+    used = set()
+    packed = {}
+    for name, target in state.items():
+        key = names.get(name, name)
+        if key not in keys or key in used:
+            raise ValueError(f"Missing or repeated tensor {key}")
+        used.add(key)
+        path, _, field = name.rpartition(".")
+        if field == "weight" and key.removesuffix("weight") + "comfy_quant" in keys:
+            module = model.get_submodule(path)
+            kind, extra = _packed_descriptor(source, key, module, keys)
+            used.update(extra)
+            packed[path] = (key, kind)
+        else:
+            dtype, shape = _descriptor(source, key)
+            if tuple(shape) != tuple(target.shape) or dtype not in ("BF16", "F16", "F32"):
+                raise ValueError(f"Unexpected dense descriptor for {key}: {dtype}, {shape}")
+    if unused := keys - used:
+        raise ValueError(f"Unused tensors including {min(unused)}")
+    if isinstance(source, Header):
+        if device is not None:
+            raise ValueError("Headers contain no model weights")
+        return model
+
+    def scale(key, blocks=False):
+        value = source.get_tensor(key)
+        check = value.float()
+        if not torch.isfinite(check).all() or check.min() < 0 or (not blocks and check.min() == 0):
+            raise ValueError(f"Invalid scale in {key}")
+        return value if device is None else value.to(device)
+
+    for key, kind in packed.values():
+        tag = source.get_tensor(key.removesuffix("weight") + "comfy_quant")
+        if json.loads(bytes(tag.tolist())) != kind:
+            raise ValueError(f"Wrong quantization metadata at {key}")
+
+    if device is None:
+        for key, kind in packed.values():
+            scale(key + "_scale", kind == NVFP4)
+            if kind == NVFP4:
+                scale(key + "_scale_2")
+        return model
+
+    for path, (key, kind) in packed.items():
+        bias = None
+        if path + ".bias" in state:
+            name = path + ".bias"
+            bias = source.get_tensor(names.get(name, name)).to(
+                device=device, dtype=state[name].dtype
+            )
+        module = Packed(
+            kind,
+            source.get_tensor(key).to(device),
+            scale(key + "_scale", kind == NVFP4),
+            scale(key + "_scale_2") if kind == NVFP4 else None,
+            bias,
+        )
+        model.set_submodule(path, module)
+
+    for name, target in state.items():
+        path, _, field = name.rpartition(".")
+        if path in packed:
+            continue
+        module = model.get_submodule(path)
+        value = source.get_tensor(names.get(name, name)).to(device=device, dtype=target.dtype)
+        if field in module._parameters:
+            value = nn.Parameter(value, requires_grad=False)
+        setattr(module, field, value)
+    return model.eval()

@@ -2,6 +2,8 @@
 
 The [runner](native_h3.py) reads a saved cockpit API graph and local files. It never starts a server, contacts a worker, downloads weights or changes a film. This is a separate inference command. Studio still uses its existing renderer.
 
+For the separate four-file INT8 ConvRot worker, archived empty-reference jobs and Comfy parity commands, use [Compare the native H3 INT8 worker](NATIVE-H3-INT8.md). The options below apply to the original BF16 and Diffusers command.
+
 ## What carries across
 
 Use one Generate take, one beat, a custom canvas on the 32-pixel grid and 124–362 aligned frames. Supply the compiled reference sections and the shot description, soundscape and music. The runner applies the Ref2VA description heading, retains dialogue and music verbatim and takes the seed and CRF from Run. It reads image and audio entries from compiled v1 `.references.safetensors` sets using [Studio's reader](custom_nodes/ComfyUI-H3Forge/h3forge/refpack_set.py). The first occurrence of each set determines its order. Frozen beat selections keep shared references, companions and original picture and audio numbers through Qwen tokenization. Plain picture sockets follow the saved pictures and stay shared. All picture anchors receive seeded noise on CPU before transfer to the denoiser.
