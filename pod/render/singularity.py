@@ -28,6 +28,46 @@ def rotate(x, rope):
     )
 
 
+def _modulation_rows(modulation, video_start, rows, chunks):
+    """Clip the prefix tags and the two broadcast gates to each feed-forward chunk."""
+
+    def spans(start, end):
+        tags = modulation[start:end]
+        audio = len(tags)
+        video = max(0, min(video_start, end) - start)
+        groups = []
+        if audio:
+            groups.append((slice(0, audio), tags))
+        if video > audio:
+            groups.append((slice(audio, video), 5))
+        if end - start > video:
+            groups.append((slice(video, None), 0))
+        return groups
+
+    full = spans(0, rows)
+    if chunks <= 1 or rows <= 4096:
+        return full, [(slice(None), full)]
+
+    # Match torch.chunk, including its short final chunk. Set up once per take.
+    width = (rows + chunks - 1) // chunks
+    parts = []
+    for start in range(0, rows, width):
+        end = min(start + width, rows)
+        parts.append((slice(start, end), spans(start, end)))
+    return full, parts
+
+
+def _modulate(x, shift, scale, spans):
+    for rows, tag in spans:
+        x[rows].mul_(1 + scale[tag]).add_(shift[tag])
+    return x
+
+
+def _residual(x, y, gate, spans):
+    for rows, tag in spans:
+        x[rows].addcmul_(y[rows], gate[tag])
+
+
 class Block(nn.Module):
     def __init__(self, hidden, heads, dim, ffn, curve):
         super().__init__()
@@ -65,6 +105,13 @@ class Block(nn.Module):
             return self.mlp.fc2(self.mlp.fc1(x), input_act="swiglu")
         gate, up = self.mlp.fc1(x).chunk(2, dim=-1)
         return self.mlp.fc2(F.silu(gate).mul_(up))
+
+    def feedforward_residual(self, x, shift, scale, gate, parts):
+        for rows, spans in parts:
+            part = x[rows]
+            hidden = _modulate(self.norm2(part), shift, scale, spans)
+            _residual(part, self.feedforward(hidden), gate, spans)
+            del hidden
 
 
 class Singularity(nn.Module):
@@ -217,16 +264,7 @@ class Singularity(nn.Module):
             if nag:
                 neg_table = rope_table(neg_rope)
 
-        def apply(x, shift, scale):
-            x[:audio_start].mul_(1 + scale[modulation]).add_(shift[modulation])
-            x[audio_start:video_start].mul_(1 + scale[5]).add_(shift[5])
-            x[video_start:].mul_(1 + scale[0]).add_(shift[0])
-            return x
-
-        def residual(x, y, gate):
-            x[:audio_start].addcmul_(y[:audio_start], gate[modulation])
-            x[audio_start:video_start].addcmul_(y[audio_start:video_start], gate[5])
-            x[video_start:].addcmul_(y[video_start:], gate[0])
+        spans, parts = _modulation_rows(modulation, video_start, len(state.token_tags), chunks)
 
         def step(i):
             x = torch.cat(
@@ -251,7 +289,7 @@ class Singularity(nn.Module):
                     and policy.feta_max_gain > 1
                     and policy.feta_first_layer <= index <= policy.feta_last_layer
                 )
-                hidden = apply(block.norm1(x), shift, scale)
+                hidden = _modulate(block.norm1(x), shift, scale, spans)
                 if attention is None:
                     q, k, v = block.qkv(hidden, rope)
                     output = F.scaled_dot_product_attention(q, k, v)
@@ -283,17 +321,9 @@ class Singularity(nn.Module):
                     gain = sampled_feta_raw_gain(policy, q[indices], k[indices])
                     output[:, :, video_start:].mul_(gain.clamp(1, policy.feta_max_gain).reshape(1))
                 del q, k, v
-                residual(x, block.attn.out_proj(output[0].transpose(0, 1).flatten(1)), gate)
+                _residual(x, block.attn.out_proj(output[0].transpose(0, 1).flatten(1)), gate, spans)
                 del output
-                hidden = apply(block.norm2(x), shift2, scale2)
-                if chunks > 1 and len(x) > 4096:
-                    for part in hidden.chunk(chunks):
-                        part.copy_(block.feedforward(part))
-                    del part  # The final view would keep all of hidden alive into attention.
-                    residual(x, hidden, gate2)
-                else:
-                    residual(x, block.feedforward(hidden), gate2)
-                del hidden
+                block.feedforward_residual(x, shift2, scale2, gate2, parts)
             final = self.final_layer
             shift, scale = final.adaln_proj.linear(basis[i][:2]).chunk(2, -1)
 

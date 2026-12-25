@@ -50,6 +50,33 @@ Check the skip summary. Only the Blackwell kernel test should skip with the comp
 
 The pinned H3 VAE implements its own spatial and temporal windows. Its `decode_tiled` delegates to `decode`. Native uses these intrinsic windows with no outer tiling. Model residency is runner-specific. A PRO 6000 keeps loaded weights across jobs. A 5090 releases each stage before mapping the next, avoiding simultaneous host copies of both large models. The 5090 results below cover single text-only shots without adapters.
 
+## Native encoder and feed-forward changes
+
+The standalone worker now uses **BF16 Flash attention and BF16 matrix multiplication** for ordinary takes. The [encoder](h3_components.py) keeps all 350 NVFP4 language projections packed between calls. It expands the current weight to BF16, multiplies in BF16 and returns the result to the FP32 residual stream. Vision attention stays bidirectional. Language attention stays causal with 64 query and eight key/value heads. A missing Flash kernel fails the take.
+
+Use `--qwen nvfp4` to try packed matrix multiplication. [Kitchen](h3_quant.py) quantizes each activation matrix in blocks of 16 values, pads the row count to a multiple of 16 and passes both packed operands and their scales directly to the cuBLAS FP4 kernel. It crops the extra rows before restoring the original shape and residual dtype. No full-size unpacked weight is needed in this path. Neither option changes the diffusion transformer, which still uses INT8 ConvRot.
+
+Use `--qwen reference` for the previous FP32 multiplication and math attention. All parity traces require this setting and select it automatically if omitted. The pinned [Comfy text loader](https://github.com/Comfy-Org/ComfyUI/blob/c5751c81abe131202eea9e4c66d000589013dd0b/comfy/sd1_clip.py#L109-L120) requests full-precision multiplication. [Comfy’s attention dispatcher](https://github.com/Comfy-Org/ComfyUI/blob/c5751c81abe131202eea9e4c66d000589013dd0b/comfy/ops.py#L83-L105) checks PyTorch kernel eligibility. The archive lacks the device trace needed to identify the old CUDA kernel.
+
+### 5090 matrix multiplication test
+
+Same Heretic checkpoint, prompts, 29-row negative prompt and previously compiled still RefPacks. Both new paths kept Qwen resident and used BF16 Flash. We verified 700 projection calls per trial, with three timed repeats per case after one initial pass. Positive and negative output digests matched across repeats for each case. Encoder time excludes model loading. The Flash-only column reuses an earlier 5090 test that kept FP32 multiplication. We did not rerun that control.
+
+| RefPack tokens | Qwen rows | Flash only s | BF16 s | Packed FP4 s | BF16 peak MiB | Packed FP4 peak MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 145 | 0.469 | 0.186 | 0.483 | 17,086 | 16,866 |
+| 1,400 | 1,561 | 2.013 | 0.754 | 0.515 | 17,926 | 17,826 |
+| 2,800 | 2,977 | 3.558 | 1.352 | 0.871 | 18,806 | 18,786 |
+| 4,200 | 4,393 | 5.097 | 2.003 | 1.342 | 19,666 | 19,766 |
+
+Times are medians. Peaks are maximum whole-card readings sampled at a target interval of 50 ms across the four passes. At six pictures the initial pass was 1.99 s for BF16 and 2.70 s for packed FP4. The positive embeddings differed from the saved Flash-only result by 7.67% and 33.76% relative L2 respectively (cosine 0.9971 and 0.9413). BF16 was faster on text alone and closer to the saved six-picture result. Packed FP4 saved 0.66 s over BF16 on six pictures. Check complete takes with sound before making a quality or routing decision. No new movie was generated in this test.
+
+### Generation time and memory
+
+The longest 640 × 1120 run with 4,200 saved tokens spent 472.78 of 533.87 seconds in generation. [Feed-forward work](singularity.py) now normalizes each chunk and updates its own residual rows. At 84,699 rows with eight chunks this reduces one BF16 temporary from 868.5 to 108.6 MiB by shape. [CPU checks](tests/test_h3_chunked_ff.py) compared the original and chunked arithmetic across prefix, audio and video boundaries. Whole-card savings and GPU speed remain unmeasured.
+
+The largest published opportunity to investigate is reuse between generation steps. [NVIDIA’s 5090 measurements](https://nvlabs.github.io/Sana/Sol-Engine/H3-OnDevice/) went from 708.3 s with Sol to 231.2 s with reuse. Their [released configuration](https://github.com/NVlabs/Sana/blob/b4f23614124de8333141ca08ecf847b81db8dd5b/config/minimax_h3/rtx5090_fullopt.toml) uses 50 steps and BF16. Their [TeaCache code](https://github.com/NVlabs/Sana/blob/b4f23614124de8333141ca08ecf847b81db8dd5b/models/minimax_h3/RTX5090/teacache.py#L125-L191) checks changes before block zero. Measure audio and video changes separately before skipping any computation in the 30-step INT8 worker. Check guidance transitions, dialogue, synchronization, motion and identity. Two full-size BF16 buffers at 84,699 rows would consume about 1.70 GiB. No cache or step skipping is enabled here.
+
 ## RTX 5090 pod check · 25 December 2026
 
 One 32 GB RTX 5090 in Iceland, PyTorch 2.10.0+cu130, Kitchen 0.2.41, FlashInfer 0.7.6.post1. The first Euler oracle caught a numerical mismatch on CUDA. Evaluating the sigma division and subtraction on the device, as Comfy does, restored exact agreement without changing tolerance. The rerun matched the initial CPU streams, picture restarts, all 87 CUDA draws across the three seeds, and both reduced solver checks. ER SDE used shared replayed noise. The synthetic 51,405-row GPU test exercised ConvRot, FlashInfer NVFP4 dense attention, both Sol paths, NVFP4 expansion and INT8 picture attention.
@@ -135,7 +162,7 @@ The DeCo run used 900 MiB less peak whole-card memory. These single observations
 
 No rental is started here. Run only the steps covered by the approved rate, time and total. Use a single dedicated SM120 card, the same driver, packages, clocks and offline source on both arms. Preinstall the CUDA wheels and SM120 FlashInfer diffusion operators in the image. Require the NVFP4 varlen attention entry point and the prebuilt Kitchen kernels. [FlashInfer JIT is disabled](https://github.com/flashinfer-ai/flashinfer/blob/main/flashinfer/jit/core.py). Fail on a missing cache or a runtime build.
 
-**Start with no model files.** In the prebuilt environment run the random-stream oracle and the real-shape kernel test. The latter exercises ragged dense attention, both Sol passes, ConvRot SwiGLU, NVFP4 expansion and INT8 VAE attention using synthetic data. A skip is a failure on this card.
+**Start with no model files.** In the prebuilt environment run the random-stream oracle and the real-shape kernel test. The latter exercises ragged dense attention, both Sol passes, ConvRot SwiGLU, NVFP4 expansion, packed FP4 matrix multiplication and INT8 VAE attention using synthetic data. A skip is a failure on this card.
 
 ```bash
 export HF_HUB_OFFLINE=1 FLASHINFER_DISABLE_JIT=1 OMP_NUM_THREADS=2
@@ -148,7 +175,7 @@ python -m pytest -q -s -rs pod/render/tests/test_h3_int8.py::test_prebuilt_black
 
 **Full weights require a separately provisioned immutable mount.** No new snapshot was published. Set `SNAPSHOT` to the directory named by its exact 40-character commit `REVISION`. Its `inventory.json` must be a list of the four pinned `path`, `bytes` and `sha256` triples. Check full payload digests at provisioning. The runner checks the inventory, lengths, available LFS addresses and header hashes without rehashing model bytes on paid time. The full-file preflight also checks all layer tags and scales. The untimed Comfy probe writes `kernels.json` and checks CUDA dispatch for ConvRot and NVFP4 expansion, the embedding gather, INT8 decoder attention and FP32 audio. The header-only command cannot replace it. The current production cache is incompatible.
 
-The DiT and picture decoder use 200 and 144 INT8 projections respectively, one FP32 scale per output row, ConvRot group size 256. Heretic has an INT8 embedding table with scalar scale and 350 NVFP4 projections with packed nibbles, swizzled E4M3 block scales and FP32 tensor scales. Comfy's text loader requests full-precision multiplication. Native expands one projection at a time for that operation. The audio VAE is FP32. A change in dispatch or loaded dtype invalidates the pair.
+The DiT and picture decoder use 200 and 144 INT8 projections respectively, one FP32 scale per output row, ConvRot group size 256. Heretic has an INT8 embedding table with scalar scale and 350 NVFP4 projections with packed nibbles, swizzled E4M3 block scales and FP32 tensor scales. Comfy's text loader requests full-precision multiplication. The native reference setting uses that multiplication for the matched run. The audio VAE is FP32. A change in dispatch or loaded dtype invalidates the pair.
 
 Set `OUT` to a fresh private scratch directory with room for several GiB per trace. Use `--flashinfer` on the reference and `--dense flashinfer` on native for matched dense calls. The baseline process can exit before native starts.
 
@@ -157,7 +184,7 @@ mkdir -m 700 "$OUT"
 job="$CASES/01/er_sde.json"
 trace="$OUT/comfy-trace"
 mount_args=(--snapshot "$SNAPSHOT" --revision "$REVISION")
-native=(python -m pod.render.h3_int8 "${mount_args[@]}" --tokenizer "$TOKENIZER")
+native=(python -m pod.render.h3_int8 "${mount_args[@]}" --tokenizer "$TOKENIZER" --qwen reference)
 baseline=(python -m pod.render.h3_baseline "${mount_args[@]}" --comfy "$COMFY")
 "${native[@]}" "$job" --check
 "${baseline[@]}" "$job" --flashinfer --trace "$trace" --output "$OUT/reference"

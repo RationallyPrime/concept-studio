@@ -83,6 +83,44 @@ def test_packed_text_and_embedding(tmp_path):
     assert model[1].weight.shape == (128, 32)
 
 
+@pytest.mark.parametrize("rows", [1, 16, 29, 145])
+def test_qwen_projection_uses_packed_weights_and_crops_padding(monkeypatch, rows):
+    # CPU Kitchen does not implement the Blackwell GEMM. Verify the actual
+    # packed operands with an independent unpack on the CPU test backend.
+    scale = torch.tensor([0.002])
+    pack = kernel("quantize_nvfp4", CPU)
+    unpack = kernel("dequantize_nvfp4", CPU)
+    weight, blocks = pack(torch.randn(128, 64), scale)
+    layer = h3_quant.Packed(NVFP4, weight, blocks, scale, None)
+    x = torch.randn(1, 64, rows).transpose(1, 2)
+    layer.set_projection("bf16")
+    expected = nn.functional.linear(x.bfloat16(), unpack(weight, scale, blocks, torch.bfloat16))
+    assert torch.equal(layer(x), expected.float())
+
+    layer.set_projection("nvfp4")
+
+    def mm(a, b, sa, sb, ba, bb, *, bias, out_dtype):
+        assert b is weight and bb is blocks and sb is scale
+        assert a.shape == ((rows + 15) // 16 * 16, 32)
+        assert out_dtype == torch.bfloat16 and bias is None
+        assert sa.isfinite() and sa > 0
+        return nn.functional.linear(unpack(a, sa, ba, out_dtype), unpack(b, sb, bb, out_dtype))
+
+    monkeypatch.setattr(layer, "mm", mm)
+    actual = layer(x)
+    assert actual.dtype == x.dtype and actual.shape == (1, rows, 128)
+    assert actual.isfinite().all() and actual.abs().max() > 0
+    assert layer(torch.zeros_like(x)).eq(0).all()
+    assert layer.calls == 3
+
+    def failed(*args, **kwargs):
+        raise RuntimeError("missing GEMM")
+
+    monkeypatch.setattr(layer, "mm", failed)
+    with pytest.raises(RuntimeError, match="missing GEMM"):
+        layer(x)
+
+
 @pytest.mark.parametrize("failure", ["rotation", "scale", "layout", "missing", "extra"])
 def test_invalid_checkpoint(tmp_path, failure):
     path = tmp_path / "dit.safetensors"
@@ -208,6 +246,14 @@ def synthetic_take(seed):
     return state, clip
 
 
+def test_qwen_default_and_parity_are_separate(tmp_path):
+    worker = h3_int8.Worker({}, None, CPU, resident=True, dense="flash")
+    assert worker.qwen == "bf16"
+    with pytest.raises(ValueError, match="reference Qwen"):
+        worker.run(None, {}, tmp_path / "unmatched", parity=object())
+    assert not (tmp_path / "unmatched").exists()
+
+
 def test_worker_isolation_and_replay(tmp_path, monkeypatch):
     path = tmp_path / "tiny"
     small_checkpoint(path)
@@ -234,7 +280,12 @@ def test_worker_isolation_and_replay(tmp_path, monkeypatch):
     for name, func in (("condition", condition), ("decode_video", video), ("decode_audio", audio)):
         monkeypatch.setattr(h3_int8.components, name, func)
     worker = h3_int8.Worker(
-        dict.fromkeys(h3_quant.WEIGHTS, path), None, CPU, resident=True, dense="flash"
+        dict.fromkeys(h3_quant.WEIGHTS, path),
+        None,
+        CPU,
+        resident=True,
+        dense="flash",
+        qwen="reference",
     )
     trace = tmp_path / "trace"
 
@@ -245,6 +296,8 @@ def test_worker_isolation_and_replay(tmp_path, monkeypatch):
         )
 
     first = run("a", 27, "capture")
+    assert first["text_attention"] == "FP32 math"
+    assert first["text_projection"] == "NVFP4 dequantize to FP32, FP32 mm"
     assert first["packed_calls"]["unet_name"] >= 4 * 30
     assert (tmp_path / "a" / first["video"]).stat().st_size
     assert not first["cache_hits"]
@@ -339,6 +392,24 @@ def test_prebuilt_blackwell_kernels():
     block = torch.ones((128, 4), device=device).to(torch.float8_e4m3fn)
     unpack = kernel("dequantize_nvfp4", device)
     assert unpack(packed_fp4, torch.ones(1, device=device), block, torch.float32).eq(1).all()
+    # Match a ragged prompt against the same quantized operands unpacked
+    # independently. Non-unit scales and nonuniform nibbles catch layout errors.
+    x = torch.randn(1, 145, 128, device=device)
+    scale = torch.tensor(0.002, device=device)
+    pack = kernel("quantize_nvfp4", device)
+    weight, blocks = pack(torch.randn(256, 128, device=device, dtype=torch.bfloat16), scale)
+    layer = h3_quant.Packed(NVFP4, weight, blocks, scale, None)
+    layer.set_projection("nvfp4")
+    out = layer(x)
+    activation = x[0].bfloat16()
+    sx = activation.abs().amax().float() / (6 * 448)
+    qx, bx = pack(activation, sx, pad_16x=True)
+    expected = nn.functional.linear(
+        unpack(qx, sx, bx, torch.bfloat16)[:145], unpack(weight, scale, blocks, torch.bfloat16)
+    )
+    assert out.shape == (1, 145, 256)
+    assert (out[0] - expected.float()).norm() < 0.012 * expected.float().norm()
+    assert layer(torch.zeros_like(x)).eq(0).all()
     torch.cuda.synchronize()
 
 

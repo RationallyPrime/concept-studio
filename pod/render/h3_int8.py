@@ -23,7 +23,7 @@ from . import h3_workloads as workloads
 from .h3_attention import uses_sol
 from .h3_baseline import verify_movie
 from .h3_parity import Parity
-from .h3_quant import MODEL_INPUTS, WEIGHTS, Packed, check_mount, check_receipt
+from .h3_quant import MODEL_INPUTS, NVFP4, WEIGHTS, Packed, check_mount, check_receipt
 from .h3_sampler import sample
 from .native_h3 import Singularity, save_latents, save_movie, take
 
@@ -146,21 +146,32 @@ def device_status():
     return dict(zip(fields.split(","), row.split(", "), strict=True))
 
 
+DEFAULT_QWEN = "bf16"
+QWEN_PROJECTIONS = {
+    "reference": "NVFP4 dequantize to FP32, FP32 mm",
+    "bf16": "NVFP4 dequantize to BF16, BF16 mm",
+    "nvfp4": "NVFP4 activations and weights, cuBLAS FP4 mm",
+}
+
+
 class Worker:
     """Reuse only weights. A 5090 drops each stage before loading the next from disk."""
 
-    def __init__(self, files, tokenizer, device, *, resident, dense):
+    def __init__(self, files, tokenizer, device, *, resident, dense, qwen=DEFAULT_QWEN):
         self.files = files
         self.tokenizer = tokenizer
         self.device = device
         self.resident = resident
         self.dense = dense
+        self.qwen = qwen
         self.models = {}
 
     def model(self, role, clip):
         if role not in self.models:
             with safe_open(self.files[role], framework="pt") as source:
                 self.models[role] = load(role, source, self.device)
+            if role == "clip_name" and self.qwen != "reference":
+                components.configure_qwen(self.models[role], self.qwen)
         else:
             clip["cache_hits"].append(role)
         return self.models[role]
@@ -177,6 +188,8 @@ class Worker:
         cancelled=None,
         profile_step=None,
     ):
+        if parity is not None and self.qwen != "reference":
+            raise ValueError("Parity traces require the reference Qwen path")
         directory.mkdir(mode=0o700, parents=True)
         gpu = self.device.type == "cuda"
         clip.update(
@@ -190,7 +203,8 @@ class Worker:
             weights={role: pin["sha256"] for role, pin in WEIGHTS.items()},
         )
         clip["residency"] = "resident" if self.resident else "staged"
-        clip["text_projection"] = "NVFP4 dequantize to FP32, FP32 mm"
+        clip["text_projection"] = QWEN_PROJECTIONS[self.qwen]
+        clip["text_attention"] = "FP32 math" if self.qwen == "reference" else "BF16 Flash"
         clip["video_attention"] = "comfy-kitchen INT8"
         starts = {}
 
@@ -253,6 +267,11 @@ class Worker:
             if any(m.calls == 0 for m in modules):
                 raise RuntimeError(f"Unused packed layer in {role}")
             clip.setdefault("packed_calls", {})[role] = sum(m.calls for m in modules)
+            if role == "clip_name":
+                projections = [m for m in modules if m.kind == NVFP4]
+                if any(m.projection != self.qwen for m in projections):
+                    raise RuntimeError("Unexpected Qwen projection kernel")
+                clip["text_projection_calls"] = sum(m.calls for m in projections)
             for m in modules:
                 m.calls = 0
 
@@ -378,6 +397,11 @@ def main():
     action.add_argument("--check", action="store_true")
     action.add_argument("--output", type=Path)
     parser.add_argument("--dense", choices=["flash", "flashinfer"], default="flash")
+    parser.add_argument(
+        "--qwen",
+        choices=QWEN_PROJECTIONS,
+        help="Encoder matmul. Normal runs use bf16, parity traces use reference. bf16 and nvfp4 use BF16 Flash.",
+    )
     parser.add_argument("--trace", type=Path)
     parser.add_argument("--profile-step", type=int, choices=range(1, 31), metavar="N")
     parser.add_argument("--mode", choices=["capture", "compare", "replay", "denoiser", "decode"])
@@ -386,6 +410,10 @@ def main():
         parser.error("Supply --snapshot with --revision. Header receipts are for --check only.")
     if bool(args.mode) != bool(args.trace) or (args.mode and (len(args.jobs) != 1 or args.check)):
         parser.error("Use --mode and --trace together on one diagnostic run")
+    if args.qwen is None:
+        args.qwen = "reference" if args.mode else DEFAULT_QWEN
+    if args.mode and args.qwen != "reference":
+        parser.error("Parity traces require the reference Qwen path")
     if args.profile_step and (args.mode or args.check or len(args.jobs) != 1):
         parser.error("Profile one step of a single job without parity probes")
     for path in (args.output, args.trace):
@@ -410,6 +438,7 @@ def main():
             torch.device("cuda"),
             resident="RTX PRO 6000" in info["card"],
             dense=args.dense,
+            qwen=args.qwen,
         )
         args.output.mkdir(mode=0o700, parents=True)
         workloads.write_json(
