@@ -2,11 +2,39 @@ import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
+import ShotsMedia
 import Testing
 
 @MainActor
 struct NativeH3ShotTests {
     let canvas = ShotCanvas(width: 640, height: 1120)
+
+    @Test func nativeVisionRowsMatchTheEncoderGrid() {
+        let rows = ReferenceAssetSafetensors.imageVisionRows(forVisionShape:)
+        #expect(rows([1, 640, 1120, 3]) == 700)
+        #expect(rows([1, 2048, 2048, 3]) == 4096)
+        #expect(rows([1, 80, 112, 3]) == 8) // Half a grid unit rounds to even on both axes.
+        #expect(rows([1, 32, 32, 3]) == 4)
+        #expect(rows([1, 4096, 4096, 3]) == 12544)
+        #expect(rows([1, 0, 32, 3]) == nil)
+        #expect(rows([2, 64, 64, 3]) == nil)
+    }
+
+    @Test func nativePreviewCountsVisionSeparatelyFromLatentsAfterDeduplication() throws {
+        let dir = temporaryTestDirectory("refasset-vision-rows")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let input = SceneBundleEntryInput(fileURL: dir.appendingPathComponent("still.safetensors"), role: .subject)
+        let frame = TestRefPackEntry(kind: .image, latentShape: [1, 24, 1, 4, 4], visionShape: [1, 96, 128, 3])
+        try writeRefPackFixture(to: input.fileURL, name: "still", target: "h3", entries: [frame, frame])
+        let map = try ReferenceAssetSafetensors.previewSceneMap(entries: [input, input], bundleName: "shot")
+        #expect(map.deduplicatedCount == 1)
+        #expect(map.totalTokens == 8)
+        #expect(map.imageVisionRows == 24)
+        let restored = try JSONDecoder().decode(SceneReferenceMap.self, from: JSONEncoder().encode(map))
+        #expect(restored.imageVisionRows == nil)
+        #expect(restored.totalTokens == map.totalTokens)
+    }
 
     @Test func capacityUsesTheCompiledBudget() {
         func fit(_ frames: Int, _ pictures: Int, _ tokens: Int) -> NativeH3Shot? {

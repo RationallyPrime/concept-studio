@@ -88,6 +88,13 @@ owns the image, model snapshot, GPU pool, rate limit and timeouts. The two
 [the native worker](../../pod/render/NATIVE-H3-INT8.md#native-serverless-queue).
 Grant the worker read access to the model used by the shot.
 
+The native candidate is a private container image. Creating its first template
+requires a single RunPod registry connection whose name contains `ghcr`, with
+read access to the pinned package. Studio selects its ID. The registry password
+stays in RunPod. If unavailable, the user can review Maximum quality to use the
+established worker. Studio never sends a job to a different price tier after
+approval.
+
 | Route | Revision | Weight bytes |
 | --- | --- | ---: |
 | FL2VA | [runpod-render-fl2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/41cacf3a1e5d340a1d5a5667f1e5e72c1fbff0b9) | 70,595,511,559 |
