@@ -1,6 +1,7 @@
 """Single-take Blackwell attention. Never dispatch a declined Sol call as dense."""
 
 import os
+from itertools import pairwise
 
 import torch
 import torch.nn.functional as F
@@ -66,36 +67,66 @@ class Attention:
         self.settings = settings
         self.dense = {"flash": F.scaled_dot_product_attention, "flashinfer": flashinfer}[dense]
         self.heads = heads
+        groups = settings.get("attention_head_chunks", 1)
+        if not 1 <= groups <= heads:
+            raise ValueError("Expected between one group and one per attention head")
+        size, extra = divmod(heads, groups)
+        edges = [i * size + min(i, extra) for i in range(groups + 1)]
+        self.groups = [slice(a, b) for a, b in pairwise(edges)]
         self.sink = [0, (video_start + 63) // 64]
         self.audio = [audio_start // 64, self.sink[1]]
         self.table = rope_table(rope)
         self.pool = {}
 
     def __call__(self, attn, hidden, index, sparse, guided):
+        grouped = len(self.groups) > 1
         if not sparse:
             q, k, v = qkv(attn, attn.qkv_proj(hidden), self.table)
+            if grouped:
+                output = hidden.new_empty((1, len(hidden), self.heads, 128)).transpose(1, 2)
+                for span in self.groups:
+                    output[:, span].copy_(self.dense(q[:, span], k[:, span], v[:, span]))
+                return output, q, k, v
+            if self.dense is flashinfer:
+                # Release the interleaved projection before allocating the result.
+                q, k, v = (t.transpose(1, 2).contiguous().transpose(1, 2) for t in (q, k, v))
             return self.dense(q, k, v), q, k, v
 
+        # Share one projection across groups. Sol needs the unmodified Q/K
+        # until every group has finished. NAG and FETA use the full head order.
+        raw = attn.qkv_proj(hidden) if guided or grouped else None
+        if grouped:
+            output = hidden.new_empty((1, len(hidden), self.heads, 128))
+            for span in self.groups:
+                output[:, :, span].copy_(self._sol(attn, hidden, raw, index, span))
+        else:
+            output = self._sol(attn, hidden, raw, index, self.groups[0])
+        sides = qkv(attn, raw, self.table) if guided else (None, None, None)
+        return output.transpose(1, 2), *sides
+
+    def _sol(self, attn, hidden, raw, index, span):
         import comfy_kitchen as ck
 
         if not ck.sol_attn_is_available(hidden.device):
             raise RuntimeError("Missing compiled Sol kernel")
-        # Only guided blocks need the unpooled Q/K samples or NAG text values.
-        # Keep the producer's raw projection until Sol finishes its two passes.
-        raw = attn.qkv_proj(hidden) if guided else None
+        heads = span.stop - span.start
 
         def chunks():
             if raw is None:
                 for part in hidden.split(4096):
                     yield attn.qkv_proj(part)
-            else:
+            elif heads == self.heads:
                 yield from raw.split(4096)
+            else:
+                for part in raw.split(4096):
+                    yield part.view(len(part), 3, self.heads, 128)[:, :, span].flatten(1)
 
-        mean, scale = self.pool.get(index, (None, None))
+        key = index, span.start
+        mean, scale = self.pool.get(key, (None, None))
         output, mean, scale = ck.sol_attn_chunked(
             chunks,
             len(hidden),
-            self.heads,
+            heads,
             self.table,
             (attn.q_norm.weight, attn.k_norm.weight),
             kmean=mean,
@@ -106,6 +137,5 @@ class Attention:
             sink_q=self.audio,
             rope_eps=attn.q_norm.eps,
         )
-        self.pool[index] = mean.clone(), scale.clone()
-        sides = qkv(attn, raw, self.table) if guided else (None, None, None)
-        return output.transpose(1, 2), *sides
+        self.pool[key] = mean.clone(), scale.clone()
+        return output

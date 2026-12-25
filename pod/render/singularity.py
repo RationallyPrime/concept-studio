@@ -289,6 +289,7 @@ class Singularity(nn.Module):
                 if chunks > 1 and len(x) > 4096:
                     for part in hidden.chunk(chunks):
                         part.copy_(block.feedforward(part))
+                    del part  # The final view would keep all of hidden alive into attention.
                     residual(x, hidden, gate2)
                 else:
                     residual(x, block.feedforward(hidden), gate2)
