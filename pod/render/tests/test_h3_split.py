@@ -198,3 +198,71 @@ def test_reject_damaged_conditioning(payload, tmp_path, monkeypatch, defect):
     monkeypatch.setattr(server.transport, "fetch", lambda a, dest: dest.write_bytes(raw))
     with pytest.raises(ValueError, match=r"conditioning|Digest mismatch"):
         conditioning.restore(tmp_path, asset, key, state, clip, tokenizer, CPU)
+
+
+def test_encoder_upload_only_streams_a_receipt(payload, monkeypatch):
+    import sys
+    import time
+    from pathlib import Path
+    from unittest.mock import MagicMock
+
+    ticket = {"token": "test-ephemeral-ticket", "expires": int(time.time()) + 800}
+    key = conditioning.binding(payload, server.REVISION)
+    payload["conditioning_upload"] = ticket
+    assert conditioning.binding(payload, server.REVISION) == key
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (300, 400))
+    session = MagicMock()
+    monkeypatch.setitem(sys.modules, "hf_xet", SimpleNamespace(XetSession=lambda: session))
+    transaction = session.new_upload_commit.return_value
+    commit = transaction.__enter__.return_value
+    receipt = {}
+
+    def ingest(filename, sha256):
+        data = Path(filename).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == sha256
+        assert ticket["token"].encode() not in data
+        receipt.update(path=conditioning.FILENAME, size=len(data), sha256=sha256)
+        info = SimpleNamespace(file_size=len(data), sha256=sha256)
+        return SimpleNamespace(result=lambda: SimpleNamespace(xet_info=info))
+
+    commit.start_upload_file.side_effect = ingest
+
+    def encode(state, clip, directory, **kwargs):
+        directory.mkdir()
+        state.set("prompt_embeds", torch.ones((1, 3, 64)))
+
+    worker = SimpleNamespace(role="encoder", tokenizer=None, run=encode)
+    events = list(server.handler({"input": payload}, worker, {}))
+    assert events[-2] == {"uploaded": receipt}
+    assert receipt and events[-1]["stats"]["native"]["role"] == "encoder"
+    assert all(not {"files", "chunk", "data"} & event.keys() for event in events)
+    assert ticket["token"] not in json.dumps(events)
+    transaction.__exit__.assert_called_once_with(None, None, None)
+    session.new_upload_commit.assert_called_once_with(
+        endpoint="https://cas-server.xethub.hf.co",
+        token=ticket["token"],
+        token_expiry_unix_secs=ticket["expires"],
+    )
+    commit.start_upload_file.side_effect = RuntimeError(ticket["token"])
+    with pytest.raises(RuntimeError, match="Private conditioning upload failed") as caught:
+        list(server.handler({"input": payload}, worker, {}))
+    assert caught.value.__suppress_context__
+    assert ticket["token"] not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "ticket",
+    [
+        None,
+        {"token": "expired", "expires": 1},
+        {"token": "hf_unexpected", "expires": 9999999999},
+        {"token": "invalid", "expires": True},
+        {"token": "invalid", "expires": 9999999999, "endpoint": "https://example.invalid"},
+    ],
+)
+def test_upload_ticket_rejected_before_inference(payload, ticket, tmp_path):
+    payload["conditioning_upload"] = ticket
+    with pytest.raises(ValueError, match="Only the split encoder"):
+        server.prepare(payload, tmp_path, None)
+    with pytest.raises(ValueError, match="ticket"):
+        server.prepare(payload, tmp_path, None, role="encoder")

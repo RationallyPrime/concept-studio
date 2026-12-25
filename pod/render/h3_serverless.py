@@ -77,8 +77,19 @@ def prepare(payload, root, tokenizer, *, role="combined"):
     if (role == "renderer") != ("conditioning" in payload):
         raise ValueError("Only the split renderer requires a conditioning file")
     graph = payload["graph"]
-    if payload.keys() - {"graph", "assets", "reuse", "retain_latent", "conditioning"}:
+    if payload.keys() - {
+        "graph",
+        "assets",
+        "reuse",
+        "retain_latent",
+        "conditioning",
+        "conditioning_upload",
+    }:
         raise ValueError("Unsupported native request fields")
+    if "conditioning_upload" in payload:
+        if role != "encoder":
+            raise ValueError("Only the split encoder can upload conditioning")
+        h3_conditioning.validate_ticket(payload["conditioning_upload"])
     retain = payload.get("retain_latent", False)
     if type(retain) is not bool:
         raise ValueError("Expected a boolean retain_latent")
@@ -161,7 +172,10 @@ def handler(job, worker, card):
         if role == "encoder":
             output = directory / h3_conditioning.FILENAME
             h3_conditioning.save(output, state, key)
-            yield from transport.stream(output)
+            if "conditioning_upload" in payload:
+                yield {"uploaded": h3_conditioning.upload(output, payload["conditioning_upload"])}
+            else:
+                yield from transport.stream(output)
         else:
             movie = directory / clip["video"]
             latent = (

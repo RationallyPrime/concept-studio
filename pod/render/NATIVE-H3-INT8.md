@@ -22,8 +22,8 @@ Submit one asynchronous `/run` request. Retain its ticket and drain `/stream` al
 
 The [queue handler](h3_serverless.py) runs the whole shot when `H3_ROLE` is omitted. This is the app path. Its two other roles let an operator check how much time splitting the work saves after the cost of moving the encoded prompt. Each queue uses the same model revision, inventory and image. Keep zero minimum workers, a single maximum worker per queue and a private read token.
 
-1. Submit an unmodified one-beat request with compiled picture RefPacks to `H3_ROLE=encoder` on a 4090 or 5090. Save every stream chunk of `conditioning.safetensors` and check the returned file size and hash. Store this as private material. The result contains the encoded prompt and may contain the encoded negative prompt.
-2. Pin that exact file privately at a commit accessible to the rendering worker. Send the same graph and assets to `H3_ROLE=renderer` on a 5090. Add `input.conditioning` with the immutable `url`, `bytes` and `sha256`. The worker rechecks the digest, dimensions, values and [binding to the model, shot and references](h3_conditioning.py). A reroll can change the seed and seed offset. Changing the prompt or selected media requires new conditioning.
+1. Submit the same one-beat graph and compiled picture RefPacks to `H3_ROLE=encoder` on a 4090 or 5090. For a cloud handoff, the client asks the Hub for a short-lived Xet upload ticket for a private dataset. Pass only `input.conditioning_upload` with `token` and `expires` (Unix seconds). Keep the ticket out of receipts, logs and saved requests. The general Hub write token stays on the client. The [encoder](h3_conditioning.py) uploads the file directly to Xet. It streams an upload receipt under `uploaded` with `path`, `size` and `sha256`, followed by statistics. There must be no file chunks. Without a ticket the original stream returns the complete private file to the client for comparison.
+2. The client commits an LFS pointer to the uploaded digest and size in the same private dataset. Check the committed SHA-256 and length against the receipt. The client sends the same graph and assets to `H3_ROLE=renderer` on a 5090, adding `input.conditioning` with the immutable commit `url`, `bytes` and `sha256`. The renderer reads the file directly from the Hub and checks digest, dimensions, values and binding to the model, shot and references. A reroll may change the seed and seed offset. Changing the prompt or selected media requires new conditioning.
 3. Check `stats.native.cache_hits` on a repeat. The encoder can retain Qwen. The renderer retains the transformer and drops the decoders. Confirm actual hits and worker identity before attributing a saving to residency. Count both GPU bills, the stream, the upload and the renderer download. A host-cached snapshot alone does not guarantee a GPU cache hit.
 4. For a sequence, begin encoding the next approved shot after the current rendering ticket is accepted. Preserve cut order. Measure from the first submission to the final playable movie and retain receipts for every take. Delete only temporary transfers after verification. Keep ordinary source packs and any material required by saved takes intact.
 
@@ -32,6 +32,31 @@ The [queue handler](h3_serverless.py) runs the whole shot when `H3_ROLE` is omit
 The baseline uses all 30 steps. Keep the other graph fields, seed, reference bytes, guidance and frame clock fixed. For the shorter ER SDE test change node 49 to `Custom` and set `preset.steps` to 16 with `er_sde` and `sgm_uniform`. For Pika Flex replace node 49's preset fields with the exact [Pika Flex 6-step choice](../../app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json). Preserve the two connections. This uses LCM and the six prescribed sigma intervals. The [adapter loader](h3_speed.py) downloads only the named [release pin](../images/render/weights.txt) on first use and verifies the SHA-256 before loading. Count that first transfer. Run Full again on the same worker to check the adapter leaves the base intact. Do not combine either comparison with residual reuse.
 
 Check dispatch and audio as well as the pictures. With the six-picture control, the expected counts for dense DeCo and sparse Sol are 7 and 23 at 30 steps, 4 and 12 at 16 steps and 1 and 5 with Pika Flex. A faster render alone does not establish equivalent picture or sound. For supported 124-frame shots up to 716,800 pixels the app also accepts the exact Pika preset and explicit Custom 16-step ER SDE with SGM Uniform. Other adapters and speed settings retain the established route.
+
+### Production routing checks · 25 December 2026
+
+[Studio](../../app/Sources/ConceptStudio/Production/NativeH3Shot.swift) selects a route before the render review. The app uses the combined worker on a 5090 for supported requests. The role-specific queues below are a separate transfer experiment. The combined worker and the split renderer used the same image digest. The encoder later received a separate [direct-upload build](NATIVE-H3-IMAGE.md).
+
+All rows returned 24 fps video and 32 kHz stereo, compiled from the same six-picture set. Each had 4,200 reference tokens. The Swift submission included Studio's shared style field. The other controls retain the earlier prompt and seed. The first two rows used the same worker image under the private and public names respectively. All five- and ten-second 0.72 MP runs used one head group. The 15-second run used eight.
+
+| Case | Pixels | Frames | Execution s | Playable s | Peak GiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Swift submission · 30 | 640 × 1120 | 124 | 189.18 | 203.98 | 24.70 |
+| Production queue · 30 | 640 × 1120 | 124 | 185.27 | 203.16 | 24.70 |
+| Custom · 16 | 640 × 1120 | 124 | 115.02 | 121.62 | 24.70 |
+| Pika Flex · 6 including first adapter fetch | 640 × 1120 | 124 | 77.22 | 80.99 | 26.54 |
+| Pika Flex · 6 on repeat | 640 × 1120 | 124 | 75.64 | 79.93 | 26.54 |
+| Full · 30 | 640 × 1120 | 243 | 338.28 | 352.47 | 27.75 |
+| Full · 30 | 640 × 1120 | 362 | 525.41 | 525.53 | 28.01 |
+| Full · 30 | 768 × 1344 | 124 | 245.12 | 250.03 | 26.58 |
+
+The 16-step shot sampled for 75.50 seconds. Pika Flex sampled for 31.07 and 31.09 seconds. The six-step version changed movement and the sound of water. Keep Full 30 as the default. One shot cannot establish visual or audio equivalence.
+
+#### Where conditioning travels
+
+A 4090 prepared the input and a separate 5090 rendered it. The first complete trip took 607.96 s including 357.90 s waiting for the encoder. With the same conditioning already uploaded, the same renderer returned the movie in 157.04 s including a 2.69 s queue. Its transformer load time went from 9.16 s to zero and its sampling time stayed near 139.5 s. This repeat excludes fresh encoding and transfer.
+
+On the first path the client received 60,385,855 bytes of stream pages and uploaded a 45,281,552-byte file to private storage in 15.06 s. On the direct path the encoder uploaded it and the client received just 1,437 bytes of stream pages. File digests matched. The repeat benefited from existing storage, so do not use it as a fresh upload timing. Two new inputs of 9.73 and 25.65 MB took about 5.6 and 6.6 s respectively for upload plus client confirmation. During the sequence the next encoder started only once the current render had an accepted ticket.
 
 ### 25 December 2026 · 5090 Serverless screening
 

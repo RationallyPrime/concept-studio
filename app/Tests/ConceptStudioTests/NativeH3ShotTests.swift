@@ -49,6 +49,8 @@ struct NativeH3ShotTests {
         }
         #expect(fit(124, 6, 4200)?.attentionGroups == 1)
         #expect(fit(243, 6, 4200)?.attentionGroups == 1)
+        #expect(fit(243, 6, 4200)?.referenceSeconds == 338)
+        #expect(fit(362, 6, 4200)?.referenceSeconds == 525)
         #expect(fit(362, 0, 0)?.attentionGroups == 1)
         #expect(fit(362, 2, 1400)?.attentionGroups == 8)
         #expect(fit(362, 6, 4200)?.attentionGroups == 8)
@@ -62,6 +64,30 @@ struct NativeH3ShotTests {
             canvas: .init(width: 1920, height: 1088),
             frames: 124, pictures: 6, referenceTokens: 4200, visionRows: 4200
         ) == nil)
+    }
+
+    @Test func largeCanvasUsesOnlyVerifiedSizesAndLengths() throws {
+        func fit(_ width: Int, _ height: Int, frames: Int = 124, speed: NativeH3Shot.Speed = .full) -> NativeH3Shot? {
+            NativeH3Shot(
+                canvas: .init(width: width, height: height), frames: frames,
+                pictures: 6, referenceTokens: 4200, visionRows: 4200, speed: speed
+            )
+        }
+        for (width, height) in [(768, 1344), (1344, 768)] {
+            let measured = try #require(fit(width, height))
+            #expect(measured.referenceSeconds == 245)
+            #expect(measured.attentionGroups == 1)
+            #expect(fit(width, height, frames: 243) == nil)
+            #expect(fit(width, height, frames: 362) == nil)
+            #expect(fit(width, height, speed: .pika) == nil)
+            #expect(fit(width, height, speed: .custom) == nil)
+        }
+        #expect(fit(768, 1312) == nil)
+        #expect(fit(768, 1376) == nil)
+        #expect(fit(896, 1152) == nil)
+        #expect(fit(1024, 1024) == nil)
+        #expect(fit(640, 1120, speed: .pika)?.referenceSeconds == 77)
+        #expect(fit(640, 1120, speed: .custom)?.referenceSeconds == 115)
     }
 
     @Test(arguments: [NativeH3Shot.Speed.full, .pika, .custom])

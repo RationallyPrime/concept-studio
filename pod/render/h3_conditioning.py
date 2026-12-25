@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import time
 from copy import deepcopy
 
 import torch
@@ -42,6 +43,43 @@ def save(path, state, key):
         path,
         metadata={"binding": key},
     )
+
+
+def validate_ticket(ticket):
+    if (
+        not isinstance(ticket, dict)
+        or ticket.keys() != {"token", "expires"}
+        or not isinstance(ticket["token"], str)
+        or not ticket["token"].strip()
+        or ticket["token"].startswith("hf_")
+        or type(ticket["expires"]) is not int
+        or ticket["expires"] <= time.time()
+    ):
+        raise ValueError("Expected an unexpired Xet conditioning upload ticket")
+
+
+def upload(path, ticket):
+    """Ingest one blob. The client alone can commit it in the private dataset."""
+    from hf_xet import XetSession
+
+    validate_ticket(ticket)
+    size = path.stat().st_size
+    with path.open("rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+    try:
+        with XetSession().new_upload_commit(
+            endpoint="https://cas-server.xethub.hf.co",
+            token=ticket["token"],
+            token_expiry_unix_secs=ticket["expires"],
+        ) as commit:
+            transfer = commit.start_upload_file(str(path), sha256=digest)
+        result = transfer.result().xet_info
+    except Exception:
+        # Library errors may contain access-bearing URLs or credential details.
+        raise RuntimeError("Private conditioning upload failed") from None
+    if result.file_size != size or result.sha256 != digest:
+        raise RuntimeError("The uploaded conditioning file failed verification")
+    return {"path": path.name, "size": size, "sha256": digest}
 
 
 def restore(root, asset, key, state, clip, tokenizer, device):

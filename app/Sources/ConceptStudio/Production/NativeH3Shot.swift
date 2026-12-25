@@ -71,40 +71,44 @@ struct NativeH3Shot: Equatable {
             let graph = H3CockpitGraph.Draft(nodes)
             guard let name = graph.input("49", "preset")?.stringValue, let speed = Self(rawValue: name),
                   speed.matches(graph),
-                  speed == .full || (graph.input("71", "frames_per_shot") == .int(124)
-                      && NativeH3Shot.fitsCanvas(graph)) else {
+                  let width = graph.input("18", "aspect_ratio.width")?.intValue,
+                  let height = graph.input("18", "aspect_ratio.height")?.intValue,
+                  let frames = graph.input("71", "frames_per_shot")?.intValue,
+                  NativeH3Shot.fitsCanvas(.init(width: width, height: height), frames: frames, speed: speed) else {
                 throw RunPodServerless.SubmissionRejected(detail: "Review the speed settings for the native worker.")
             }
         }
     }
 
-    private static func fitsCanvas(_ graph: H3CockpitGraph.Draft) -> Bool {
-        guard let width = graph.input("18", "aspect_ratio.width")?.intValue,
-              let height = graph.input("18", "aspect_ratio.height")?.intValue else { return false }
-        return fitsCanvas(ShotCanvas(width: width, height: height))
+    /// Only these exact higher-resolution Full 30-step grids have a measured execution time.
+    private static func largeCanvasSeconds(_ canvas: ShotCanvas, frames: Int) -> Int? {
+        guard min(canvas.width, canvas.height) == 768, max(canvas.width, canvas.height) == 1344 else { return nil }
+        return [124: 245][frames]
     }
 
-    private static func fitsCanvas(_ canvas: ShotCanvas) -> Bool {
-        canvas.isValid && canvas.width * canvas.height <= 640 * 1120
+    private static func fitsCanvas(_ canvas: ShotCanvas, frames: Int, speed: Speed) -> Bool {
+        guard canvas.isValid, (124 ... 362).contains(frames), FrameGrid.isValid(frames) else { return false }
+        if speed == .full, largeCanvasSeconds(canvas, frames: frames) != nil { return true }
+        return canvas.width * canvas.height <= 640 * 1120 && (speed == .full || frames == 124)
     }
 
     var attentionGroups: Int {
         frames > 243 && referenceTokens > 0 ? 8 : 1
     }
 
-    /// Round up to the next measured 0.7 MP row from the RefPack sweep. Execution excludes queue time.
+    /// Use exact higher-grid measurements, otherwise the next measured 0.7 MP row. Excludes queue time.
     var referenceSeconds: Int {
         if speed == .pika { return 77 }
         if speed == .custom { return 115 }
+        if let seconds = Self.largeCanvasSeconds(canvas, frames: frames) { return seconds }
         let column = max((max(referenceTokens, visionRows) + 1399) / 1400, (pictures + 1) / 2)
         if frames <= 124 { return [126, 148, 171, 182][column] }
-        if frames <= 243 { return [240, 274, 303, 343][column] }
-        return [392, 449, 489, 534][column]
+        if frames <= 243 { return [240, 274, 303, 338][column] }
+        return [392, 449, 489, 525][column]
     }
 
     init?(canvas: ShotCanvas, frames: Int, pictures: Int, referenceTokens: Int, visionRows: Int, speed: Speed = .full) {
-        guard Self.fitsCanvas(canvas), speed == .full || frames == 124,
-              (124 ... 362).contains(frames), FrameGrid.isValid(frames),
+        guard Self.fitsCanvas(canvas, frames: frames, speed: speed),
               (0 ... 6).contains(pictures), (0 ... 4200).contains(referenceTokens),
               (0 ... 4200).contains(visionRows),
               (pictures == 0) == (referenceTokens == 0), (pictures == 0) == (visionRows == 0),
