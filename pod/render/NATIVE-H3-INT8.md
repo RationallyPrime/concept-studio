@@ -109,17 +109,27 @@ With one head group and expandable segments on, four and eight feed-forward chun
 
 In a separate single-layer check, one real INT8 projection processed synthetic inputs with 76,251 rows. Complete dense and Sol outputs and the saved Sol statistics matched byte for byte across one, four and eight groups, including the next sparse call. Peak allocated PyTorch memory across those calls was 8.43, 6.24 and 5.62 GiB respectively. Grouping tradeoffs vary by call. With guidance off, streaming all heads through Sol took 5.37 GiB while eight groups used 5.60 GiB. These figures exclude the other model layers.
 
-### Isolated dense attention on the 5090
+### Attention comparisons on the 5090
 
-A private probe reused the normalized packed input from block index 8 of step one on the 362-frame shot. The three methods saw the same 76,251 rows and 56 heads together. Each ran in its own process with two warm-ups, then seven timed and synchronized calls including input preparation. The BF16 reference used PyTorch Flash Attention. The reference output hashes agreed across processes.
+A private probe reused the normalized packed input from block index 8 of step one on the 362-frame shot. The four methods saw the same 76,251 rows and 56 heads together. Each ran in its own process with two warm-ups, then seven timed and synchronized calls including input preparation. The BF16 reference used PyTorch Flash Attention. The reference output hashes agreed across processes.
 
 | Method | Median ms | Extra allocated GiB | Relative L2 vs BF16 | Video rows | Audio rows |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [NVIDIA DeCo](https://github.com/NVIDIA/TensorRT-LLM/tree/v1.4.0rc8/tensorrt_llm/_torch/visual_gen/cute_dsl_kernels/blackwell/deco_attention) NVFP4 | 187.35 | 2.62 | 4.13% | 4.12% | 4.70% |
 | FlashInfer NVFP4 | 189.38 | 4.97 | 9.47% | 9.46% | 10.20% |
+| Sol direct, sparse | 76.18 | 3.50 | 7.47% | 7.47% | 0.67% |
 | BF16 | 760.86 | 1.03 | Reference | Reference | Reference |
 
-The shared input stayed live for this isolated check. The table shows peak PyTorch allocation above that input. FlashInfer needed three contiguous copies while DeCo used direct views. DeCo ran prebuilt SM120a preparation and attention with NVFP4 for both products, rank 32/32, threshold 4 and no Q/K smoothing. The standalone probe used PyTorch 2.10's current-stream capture query. One input cannot establish a speed or quality advantage across a whole shot. DeCo remains outside the worker.
+The shared input stayed live for this isolated check. The table shows peak PyTorch allocation above that input. FlashInfer needed three contiguous copies while DeCo used direct views. DeCo ran prebuilt SM120a preparation and attention with NVFP4 for both products, rank 32/32, threshold 4 and no Q/K smoothing. The standalone probe used PyTorch 2.10's current-stream capture query. The Sol check used the same normalized input directly with the same sink blocks, tau and extra tokens. It excludes the worker’s chunked input projection and reuse of statistics across steps. This first-step comparison measures numerical error on one input. The recipe switches to sparse attention later.
+
+For the full render, a private test runner swapped only the first seven steps from FlashInfer NVFP4 to DeCo NVFP4. Both completed 362 frames with eight feed-forward chunks, one head group and expandable segments enabled. The runner verified 350 DeCo and 1,150 Sol calls across 50 blocks. The movie reopened at 24 fps with stereo AAC at 32 kHz. Both retained tensors were finite.
+
+| Dense steps 1–7 | Sparse steps 8–30 | Worker seconds | Sampling seconds | Peak GiB | GiB free at peak |
+| --- | --- | ---: | ---: | ---: | ---: |
+| FlashInfer | Sol | 391.69 | 338.39 | 30.46 | 1.39 |
+| DeCo | Sol | 391.64 | 339.63 | 29.58 | 2.26 |
+
+The DeCo run used 900 MiB less peak whole-card memory. These single observations show no meaningful time difference. No blind quality comparison or serverless run was performed. The prebuilt DeCo modules and test runner remain outside the repository. The worker’s default kernel is unchanged.
 
 ## GPU comparison commands
 
