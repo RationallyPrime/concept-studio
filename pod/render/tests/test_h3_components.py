@@ -117,6 +117,36 @@ def test_text_and_sparse_reference_labels(tiny):
     assert torch.equal(repeated.prompt_embeds, text.prompt_embeds)
 
 
+@torch.inference_mode()
+def test_qwen_flash_keeps_picture_and_language_attention_distinct(tiny, monkeypatch):
+    model = components._qwen().eval()
+    components.configure_qwen(model, "bf16")
+    state = PipelineState(
+        dict(
+            prompt="ABC",
+            normalized_references=[MiniMaxH3ImageReference(Image.new("RGB", (64, 64)))],
+        )
+    )
+    seen = []
+
+    def attention(q, k, v, *, is_causal, enable_gqa, scale):
+        assert q.dtype == k.dtype == v.dtype == torch.bfloat16
+        assert (
+            torch.backends.cuda.flash_sdp_enabled() and not torch.backends.cuda.math_sdp_enabled()
+        )
+        assert enable_gqa == (q.size(1) != k.size(1))
+        seen.append((is_causal, enable_gqa))
+        return torch.zeros_like(q)
+
+    monkeypatch.setattr(torch.nn.functional, "scaled_dot_product_attention", attention)
+    components.condition(
+        state, dict(negative="ABC", refpack_labels=["<Picture 1>"]), model, _tokenizer()
+    )
+    assert seen == [(False, False)] + [(True, True)] * 4
+    assert state.prompt_embeds.dtype == torch.float32
+    assert state.negative_embeds.shape == (1, 3, 128)
+
+
 def test_audio_stereo_level_and_layout():
     def decode(x):
         assert torch.equal(x, torch.tensor([[[3.0, 5.0]], [[-1.0, 3.0]]]))

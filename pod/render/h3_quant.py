@@ -109,7 +109,46 @@ class Packed(nn.Module):
         if kind == CONVROT:
             self.op = kernel("int8_linear", weight.device)
         elif kind == NVFP4:
-            self.op = kernel("dequantize_nvfp4", weight.device)
+            self.set_projection("reference")
+
+    def set_projection(self, mode):
+        """Select the Heretic linear kernel once, when the model is loaded."""
+        if self.kind != NVFP4 or mode not in ("reference", "bf16", "nvfp4"):
+            raise ValueError("Unsupported Qwen projection")
+        self.projection = mode
+        if mode == "nvfp4":
+            self.op = kernel("quantize_nvfp4", self.weight.device)
+            self.mm = kernel("scaled_mm_nvfp4", self.weight.device)
+        else:
+            self.op = kernel("dequantize_nvfp4", self.weight.device)
+
+    def _project(self, x):
+        if self.projection == "reference":
+            weight = self.op(self.weight, self.global_scale, self.scale, x.dtype)
+            return F.linear(x, weight, self.bias)
+        a = x.bfloat16()
+        bias = self.bias.bfloat16() if self.bias is not None else None
+        if self.projection == "bf16":
+            weight = self.op(self.weight, self.global_scale, self.scale, a.dtype)
+            return F.linear(a, weight, bias).to(x.dtype)
+
+        # Kitchen consumes the on-disk nibbles and swizzled scales directly.
+        # Pad the token dimension only. K and N are aligned by _packed_descriptor.
+        a = a.reshape(-1, x.shape[-1]).contiguous()
+        limit = 6.0 * torch.finfo(torch.float8_e4m3fn).max
+        scale = (a.abs().amax().float() / limit).clamp_min_(torch.finfo(torch.float32).tiny)
+        packed, blocks = self.op(a, scale, pad_16x=True)
+        out = self.mm(
+            packed,
+            self.weight,
+            scale,
+            self.global_scale,
+            blocks,
+            self.scale,
+            bias=bias,
+            out_dtype=a.dtype,
+        )
+        return out[: a.shape[0]].reshape(*x.shape[:-1], self.weight.shape[0]).to(x.dtype)
 
     def forward(
         self,
@@ -137,11 +176,7 @@ class Packed(nn.Module):
                 residual_scale=residual_scale,
             )
         elif self.kind == NVFP4:
-            # SDClipModel selects full_precision_mm. Keep the checkpoint packed
-            # and expand one projection for the FP32 text residual at a time.
-            result = F.linear(
-                x, self.op(self.weight, self.global_scale, self.scale, x.dtype), self.bias
-            )
+            result = self._project(x)
         else:
             result = F.embedding(x, self.weight).float().mul_(self.scale).bfloat16().float()
         self.calls += 1

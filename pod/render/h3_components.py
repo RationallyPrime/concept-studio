@@ -12,9 +12,9 @@ from diffusers.models.autoencoders.autoencoder_kl_minimax_h3 import MiniMaxH3Vid
 from diffusers.modular_pipelines.minimax_h3.encoders import MiniMaxH3Ref2VATextEncoderStep
 from torch import nn
 from torch.nn.attention import SDPBackend, sdpa_kernel
-from transformers import Qwen2Tokenizer, Qwen3VLConfig, Qwen3VLModel
+from transformers import AttentionInterface, Qwen2Tokenizer, Qwen3VLConfig, Qwen3VLModel
 
-from .h3_quant import install, kernel
+from .h3_quant import NVFP4, Packed, install, kernel
 
 # Comfy c5751c81, comfy/text_encoders/qwen25_tokenizer
 TOKENIZER_FILES = {
@@ -70,6 +70,37 @@ def _qwen():
     model = Qwen3VLModel(config)
     model.language_model.norm = nn.Identity()
     return model
+
+
+_QWEN_FLASH = "h3_sdpa_bf16"
+
+
+def _qwen_flash(module, query, key, value, attention_mask, *, dropout, scaling, **kwargs):
+    """Single unpadded prompt or picture. Retain causal GQA in the language model."""
+    if attention_mask is not None or dropout or query.size(-2) != key.size(-2):
+        raise ValueError("Qwen Flash requires unpadded, equal-length inference")
+    out = F.scaled_dot_product_attention(
+        query.bfloat16(),
+        key.bfloat16(),
+        value.bfloat16(),
+        is_causal=module.is_causal,
+        scale=scaling,
+        enable_gqa=query.size(1) != key.size(1),
+    )
+    return out.transpose(1, 2).to(query.dtype), None
+
+
+def configure_qwen(model, projection):
+    """Use full-context BF16 Flash on both Qwen branches and change only packed linears."""
+    AttentionInterface.register(_QWEN_FLASH, _qwen_flash)
+    model.set_attn_implementation(_QWEN_FLASH)
+    if any(
+        m.config._attn_implementation != _QWEN_FLASH for m in (model.visual, model.language_model)
+    ):
+        raise RuntimeError("Unable to enable Flash for both Qwen branches")
+    for layer in model.modules():
+        if isinstance(layer, Packed) and layer.kind == NVFP4:
+            layer.set_projection(projection)
 
 
 class PictureRotary(MiniMaxH3VideoRotaryPosEmbed):
@@ -243,9 +274,9 @@ def condition(state, clip, text_encoder, tokenizer):
             image_grid_thw=torch.tensor([grid for _, grid in images], device=device),
             mm_token_type_ids=(tokens == text_encoder.config.image_token_id).long(),
         )
-    # FP32 SDPA. In particular, do not silently downcast or enable a different
-    # attention implementation for grouped-query prompts with a new length.
-    with sdpa_kernel([SDPBackend.MATH]):
+    # Fail if the selected kernel cannot handle a new sequence length.
+    flash = text_encoder.config._attn_implementation == _QWEN_FLASH
+    with sdpa_kernel([SDPBackend.FLASH_ATTENTION if flash else SDPBackend.MATH]):
         try:
             output = text_encoder(input_ids=tokens, use_cache=False, **vision)
             state.set("prompt_embeds", output.last_hidden_state)
