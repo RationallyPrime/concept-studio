@@ -141,6 +141,7 @@ extension TakeRecord {
             }
             // The repair graph binds the bundled image-to-video transformer. Finishes need only its shared toolkit.
             if isServerlessPost, !isRefinement { return .fl2va }
+            if request.controls["41.unet_name"] == .string(NativeH3Shot.checkpoint) { return .nativeH3 }
             return try .h3(H3VideoVariant(graph: request.graph))
         }
     }

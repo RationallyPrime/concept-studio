@@ -25,6 +25,7 @@ struct ShotPage: View {
     @State private var renderError: String?
     @State private var showingServerless = false
     @State private var preparedKeys: LTXKeyReview?
+    @State private var nativeShot: NativeH3Shot?
     @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
 
     private var jobs: [ComputeJob] {
@@ -137,16 +138,14 @@ struct ShotPage: View {
             ServerlessRenderSheet(
                 session: session,
                 project: project, draft: draft, model: shot.model, keys: preparedKeys,
-                priorTakes: playable, renderRepos: $renderRepos,
+                priorTakes: playable, nativeShot: nativeShot, renderRepos: $renderRepos,
                 longTake: draft?.recipe(for: shot) == .longTake,
                 onCancel: { showingServerless = false },
                 onSubmit: { token, retainLatent, publication in
                     showingServerless = false
                     enqueue(
-                        serverlessToken: token,
-                        retainLatent: retainLatent,
-                        publication: publication,
-                        prepared: preparedKeys
+                        serverlessToken: token, retainLatent: retainLatent, publication: publication,
+                        prepared: preparedKeys, native: retainLatent ? nil : nativeShot
                     )
                 }
             )
@@ -482,6 +481,7 @@ extension ShotPage {
 
     private func reviewServerless() {
         preparedKeys = nil
+        nativeShot = draft.flatMap { NativeH3Shot(shot: shot, plan: $0, project: project) }
         guard shot.model == .ltx25, let draft, draft.ltxKeyframeMode != .none else {
             showingServerless = true
             return
@@ -499,7 +499,7 @@ extension ShotPage {
 
     private func enqueue(
         serverlessToken: String?, retainLatent: Bool = false, publication: RefPackPublishing.Review? = nil,
-        prepared: LTXKeyReview? = nil
+        prepared: LTXKeyReview? = nil, native: NativeH3Shot? = nil
     ) {
         guard canRender, let draft, session.flushShots() else { return }
         let account = session.gpu.runpodKeyFingerprint
@@ -508,7 +508,10 @@ extension ShotPage {
                 let access: StudioSession.HubRenderAccess?
                 if let serverlessToken {
                     try session.requireServerlessAccount(account)
-                    let variant = ServerlessRenderRoute(model: shot.model, plan: draft)
+                    if let native, native != NativeH3Shot(shot: shot, plan: draft, project: project) {
+                        throw StudioError.message("The shot changed. Review its render quality again.")
+                    }
+                    let variant = native == nil ? ServerlessRenderRoute(model: shot.model, plan: draft) : .nativeH3
                     access = try await session.preflightHubRender(
                         for: variant,
                         hasPendingRefPacks: !project.refPacksPendingPublication(for: draft.routes).isEmpty,
@@ -517,10 +520,6 @@ extension ShotPage {
                 } else {
                     access = nil
                 }
-                let estimate = ShotRenderEstimate.current(
-                    takes: takes, plan: draft, shot: shot, scene: scene, project: project,
-                    rental: session.compute.rental
-                )
                 var frozen: TakeRecord
                 if let prepared {
                     frozen = try prepared.reviewedTake(shot: shot, scene: scene, plan: draft)
@@ -536,6 +535,7 @@ extension ShotPage {
                     )
                 }
                 if let serverlessToken {
+                    try native?.prepare(&frozen)
                     frozen.execution.retainLatent = retainLatent
                     try await session.submitHubRender(
                         frozen, project: project, sceneID: scene.id, repositories: renderRepos, token: serverlessToken,
@@ -543,7 +543,10 @@ extension ShotPage {
                     )
                     return
                 }
-                if let estimate {
+                if let estimate = ShotRenderEstimate.current(
+                    takes: takes, plan: draft, shot: shot, scene: scene, project: project,
+                    rental: session.compute.rental
+                ) {
                     frozen.cost.quotedJobUSD = estimate.dollars
                     frozen.cost.quoteBasis = estimate.description
                 }
@@ -574,9 +577,7 @@ private extension ShotPage {
     var serverlessIssue: String? {
         if shot.model == .h3, draft?.timedGuide != nil { return ShotAnchor.podOnly }
         guard shot.model == .ltx25 else { return nil }
-        if let draft, !draft.supportsLTXQueue {
-            return ServerlessRenderRoute.unsupportedLTX
-        }
+        if let draft, !draft.supportsLTXQueue { return ServerlessRenderRoute.unsupportedLTX }
         return ServerlessRenderRoute.ltxImage == nil ? ServerlessRenderRoute.unavailable : nil
     }
 

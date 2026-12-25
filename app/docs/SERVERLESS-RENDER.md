@@ -81,17 +81,21 @@ records original URLs, byte lengths and SHA-256s. The graph still selects the
 latent upscaler and RIFE in node 140 during generation, so Comfy needs to see
 both filenames. User adapters and RefPacks stay outside this cache.
 
-The app selects the queue from the frozen checkpoint at node 41. Both use
-the same [worker image and release pins](../Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift).
-Each queue caches one snapshot of that same gated repository.
+For a new serverless take Studio resolves the quality setting before quoting.
+The frozen checkpoint at node 41 determines the queue. [The route](../Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift)
+owns the image, model snapshot, GPU pool, rate limit and timeouts. The two
+96 GB routes share a Comfy image. The 32 GB route uses a different image and
+[the native worker](../../pod/render/NATIVE-H3-INT8.md#native-serverless-queue).
+Grant the worker read access to the model used by the shot.
 
 | Route | Revision | Weight bytes |
 | --- | --- | ---: |
 | FL2VA | [runpod-render-fl2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/41cacf3a1e5d340a1d5a5667f1e5e72c1fbff0b9) | 70,595,511,559 |
 | Ref2VA | [runpod-render-ref2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/3c8cbd87412df3c81a6b46fd942b52e6279395d9) | 70,595,511,831 |
+| Native Ref2VA · RTX 5090 | [Singularity V2 INT8](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/tree/7d5c0838587ae55d44e61c91244103015f81550e) | 40,427,703,523 |
 
-H3 requires the release inventory pin (`RENDER_INVENTORY_SHA256`) and the
-configured snapshot. It checks the small inventory against that pin, then file
+The Comfy worker reads the inventory pin from `RENDER_INVENTORY_SHA256`.
+The native worker embeds its inventory pin alongside the snapshot revision. It checks the small inventory against that pin, then file
 sizes and any available LFS blob addresses. For a pinned flat mount the provider
 supplies the immutable file bytes. Reading all 70 GB once just to hash them added
 a 249-second staging phase on the first test. Personal files and the final bundle
@@ -120,7 +124,10 @@ changes and does not reserve a card.
 
 Set flex workers to min 0, max 1, one job per worker, idle timeout 5 s and an
 execution timeout long enough for startup, staging, generation and transfer.
-The app sets a 900-second execution timeout, 1,200-second job TTL and 820-second generation timeout.
+The 96 GB queues allow 900 seconds for execution and 820 for generation.
+The native 5090 queue allows 1,150 seconds for execution and 1,080 for rendering.
+The request lifetime adds 15 minutes for the queue and one minute for delivery
+to the selected execution limit.
 [Billing](https://docs.runpod.io/serverless/pricing) includes startup and the
 idle tail. Once scaled to zero there is no continuing worker charge. Avoid a
 persistent volume for this test. Compare total billed seconds and queue delay

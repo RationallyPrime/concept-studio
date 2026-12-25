@@ -5,7 +5,7 @@ import ShotsMedia
 import Testing
 
 /// A Runpod control plane that answers by method and path and records every request.
-private actor RunPodWire: HTTPTransport {
+actor RunPodWire: HTTPTransport {
     private(set) var requests: [(method: String, path: String, body: JSONObject?)] = []
     private let replies: [String: (Int, String)]
 

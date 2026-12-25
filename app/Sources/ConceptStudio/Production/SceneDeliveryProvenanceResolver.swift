@@ -209,6 +209,9 @@ private extension SceneDeliveryProvenanceResolver {
             }
             return hasAdapter ? "Distilled · \(mode) · Adapter" : "Distilled · \(mode)"
         }
+        if take.request.controls["41.unet_name"] == .string(NativeH3Shot.checkpoint) {
+            return ServerlessRenderRoute.nativeH3.title
+        }
         if let parsed = try? H3VideoVariant(graph: take.request.graph) { return parsed.title }
         return take.inputs.contains { $0.role == "refpack" } ? H3VideoVariant.ref2va.title : H3VideoVariant.fl2va.title
     }

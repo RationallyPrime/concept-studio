@@ -42,6 +42,7 @@ from torch.nn.attention import SDPBackend, sdpa_kernel
 from transformers import Qwen2TokenizerFast, Qwen3VLForConditionalGeneration, Qwen3VLProcessor
 
 from .h3_sampler import sample
+from .h3_workloads import compose_prompt, resolve_aliases
 
 # Import the repository's pure RefPack reader without entering the node registration package.
 sys.path.insert(0, str(Path(__file__).parent / "custom_nodes/ComfyUI-H3Forge"))
@@ -59,7 +60,7 @@ SECTIONS = (
 )
 
 
-def take(graph, sets, pictures):
+def take(graph, sets, pictures, *, int8=False):
     """Read the connected single-beat Generate lane, including Run's seed and CRF overrides."""
 
     def inputs(link, kind, slot=0):
@@ -114,7 +115,12 @@ def take(graph, sets, pictures):
         or any(k.endswith("_frame") for k in refs)
     ):
         raise ValueError("Expected a base generation with no LoRAs, anchors or draft controls")
-    if (speed["preset.sampler"], speed["preset.scheduler"], speed["preset.steps"]) != (
+    adapter = None
+    if int8:
+        from .h3_speed import speed_adapter
+
+        adapter = speed_adapter(speed)
+    elif (speed["preset.sampler"], speed["preset.scheduler"], speed["preset.steps"]) != (
         "er_sde",
         "sgm_uniform",
         30,
@@ -122,24 +128,28 @@ def take(graph, sets, pictures):
         raise ValueError("Only 30-step er_sde / sgm_uniform is supported")
     beat = beats[0]
     if (
-        any(prompt[key] for key in ("style", "music", "soundscape"))
-        or prompt["first_shot"] != 1
+        prompt["first_shot"] != 1
         or prompt["trigger_words"] != [refs["model"][0], 2]
         or any(k.startswith("text_") for k in prompt)
     ):
-        raise ValueError("Supply fully compiled prompt sections without overrides")
+        raise ValueError("Expected a single prompt without linked text overrides")
     sections = prompt["reference_sections"].strip()
     body = beat["text"].strip()
+    if not body:
+        raise ValueError("Expected a nonempty shot description")
+    # Studio keeps the shared glossary, style and sound controls separate.
+    # Match MMH3ShotPrompts' inline path for a one-take Ref2VA beat.
+    body = compose_prompt(
+        re.sub("^detailed_description:", "integrated_multimodal_description:", body),
+        style=prompt["style"],
+        soundscape=prompt["soundscape"],
+        music=prompt["music"],
+        hoist=False,
+        complete=True,
+    )
     if sections:
         body = re.sub("^integrated_multimodal_description:", "detailed_description:", body)
-        text = sections + "\n\n" + body
-        expected = SECTIONS
-    else:
-        # Direct descriptions already include the two sound sections.
-        text = body
-        expected = ("integrated_multimodal_description", *SECTIONS[-2:])
-    if tuple(re.findall(r"(?m)^([a-z_]+):", text)) != expected:
-        raise ValueError("Expected a complete Ref2VA prompt in section order")
+    expected = SECTIONS if sections else ("integrated_multimodal_description", *SECTIONS[-2:])
     width, height = size["aspect_ratio.width"], size["aspect_ratio.height"]
     frames = align_num_frames(
         round((beat.get("seconds") or size["seconds"]) * refpack_set.FPS),
@@ -181,6 +191,19 @@ def take(graph, sets, pictures):
             )
         )
     layout = list(refpack_set.reference_layout(merged))
+    if bundles:
+        # ClipLoops resolves aliases only in the beat, preserving glossary definitions and dialogue.
+        table = [
+            dict(
+                alias=g.get("alias") or f"{g['role'].title()} {g['role_id']}",
+                labels=[label for gi, _, _, label in layout if gi == index],
+            )
+            for index, g in enumerate(merged["groups"][: len(merged["groups"]) - len(plain)])
+        ]
+        body = resolve_aliases(body, table)
+    text = sections + "\n\n" + body if sections else body
+    if tuple(re.findall(r"(?m)^([a-z_]+):", text)) != expected:
+        raise ValueError("Expected a complete Ref2VA prompt in section order")
     if bundles:
         # Only one beat, so no overlaps. Selection sees the body before scoping
         # the shared glossary, exactly as in ClipLoops' one-take path.
@@ -237,6 +260,8 @@ def take(graph, sets, pictures):
         source_guidance=guidance,
         source_enhancement=settings,
     )
+    if adapter:
+        receipt["speed_adapter"] = adapter
     return state, receipt
 
 

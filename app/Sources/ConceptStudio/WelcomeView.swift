@@ -46,7 +46,8 @@ struct WelcomeView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             FilmSetupButton(session: session, label: "Set up your first take…")
                                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                            Text(FilmSetupView.price).font(.callout).foregroundStyle(StudioStyle.supportingText)
+                            Text(FilmSetupView.price(for: .fl2va)).font(.callout)
+                                .foregroundStyle(StudioStyle.supportingText)
                         }
                         Spacer(minLength: 12)
                         if session.busy { ProgressView(session.message) }

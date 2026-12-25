@@ -55,9 +55,11 @@ struct ServerlessRenderSheet: View {
     var model: ShotRenderModel = .h3
     var keys: LTXKeyReview?
     var priorTakes: [TakeRecord] = []
+    var nativeShot: NativeH3Shot?
 
     private var variant: ServerlessRenderRoute {
-        ServerlessRenderRoute(model: model, plan: draft)
+        if nativeShot != nil, !retainLatent { return .nativeH3 }
+        return ServerlessRenderRoute(model: model, plan: draft)
     }
 
     @Binding var renderRepos: String
@@ -85,12 +87,27 @@ struct ServerlessRenderSheet: View {
                 Text(previous).font(.callout).foregroundStyle(.secondary)
             }
             if missingKeys { Text("The shot changed. Cancel and review its frames again.") }
+            if let nativeShot, variant == .nativeH3 {
+                let seconds = nativeShot.referenceSeconds
+                let estimate = StudioMoney.format(Double(seconds) * variant.maximumRate / 3600)
+                Text("RTX 5090 · Singularity V2 INT8 · 30 steps")
+                    .help("Heretic text encoder · ER SDE / SGM Uniform · DeCo and Sol attention")
+                Text("A similar shot took about \(seconds) seconds. That’s \(estimate) at the rate limit. "
+                    + "A first render can take several extra minutes.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if variant == .ref2va {
+                Text("RTX PRO 6000 · Singularity V2 BF16")
+                if nativeShot != nil, retainLatent {
+                    Text("Keeping the latent for refinement uses the RTX PRO 6000.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
             let price = ServerlessPost.Price(
-                hourlyRate: H3VideoVariant.maximumRate, seconds: H3VideoVariant.timeout,
+                hourlyRate: variant.maximumRate, seconds: variant.timeout,
                 account: session.gpu.runpodKeyFingerprint
             )
             Text("Estimated execution charge up to \(StudioMoney.format(price.maximumExecutionCost)) "
-                + "at \(StudioMoney.perHour(price.hourlyRate)) for the full \(Int(price.seconds / 60)) minutes. "
+                + "at \(StudioMoney.perHour(price.hourlyRate)) for the full \(Int(price.seconds)) seconds. "
                 + ComputePresentation.serverlessExtras)
             if let keys {
                 HStack {
@@ -123,7 +140,8 @@ struct ServerlessRenderSheet: View {
             if !pending.isEmpty {
                 localRefPackNotice(pending, owner: publication?.owner)
             }
-            if case let .h3(h3) = variant {
+            if variant != .ltx25 {
+                let h3 = draft?.h3Variant ?? .fl2va
                 if let draft {
                     ShotSpeedAdvice(plan: draft)
                     ForEach(draft.routes) { route in
@@ -168,7 +186,7 @@ struct ServerlessRenderSheet: View {
         }
         .padding(24)
         .frame(width: 540)
-        .task(id: session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
+        .task(id: variant.rawValue + session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
             await session.filmAccounts.refresh(session, route: variant, transport: transport)
         }
         .task(id: operation) { await session.loadFilmConnections(operation) }

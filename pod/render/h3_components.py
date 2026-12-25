@@ -49,11 +49,14 @@ def load_tokenizer(path):
     return tokenizer
 
 
+QWEN_WIDTH = 5120
+
+
 def _qwen():
     # Heretic ends after block 49. There is no language head or terminal RMSNorm.
     config = Qwen3VLConfig(
         text_config=dict(
-            hidden_size=5120,
+            hidden_size=QWEN_WIDTH,
             intermediate_size=25600,
             num_hidden_layers=50,
             num_attention_heads=64,
@@ -64,7 +67,7 @@ def _qwen():
             ),
             use_cache=False,
         ),
-        vision_config=dict(out_hidden_size=5120),
+        vision_config=dict(out_hidden_size=QWEN_WIDTH),
         attn_implementation="sdpa",
     )
     model = Qwen3VLModel(config)
@@ -232,10 +235,7 @@ def load_component(role, source, device):
     return model
 
 
-def _image_patches(image):
-    """Qwen3-VL's 16-pixel patches, two identical temporal slices and 2x2 spatial merge."""
-    pixels = torch.from_numpy(np.array(image)).permute(2, 0, 1)[None].float() / 255
-    h, w = pixels.shape[-2:]
+def vision_size(w, h):
     height, width = round(h / 32) * 32, round(w / 32) * 32
     if height * width < 3136:
         scale = math.sqrt(3136 / (h * w))
@@ -243,29 +243,41 @@ def _image_patches(image):
     elif height * width > 12845056:
         scale = math.sqrt(12845056 / (h * w))
         height, width = max(1, int(h * scale / 32)) * 32, max(1, int(w * scale / 32)) * 32
+    return height, width
+
+
+def _image_patches(image):
+    """Qwen3-VL's 16-pixel patches, two identical temporal slices and 2x2 spatial merge."""
+    pixels = torch.from_numpy(np.array(image)).permute(2, 0, 1)[None].float() / 255
+    h, w = pixels.shape[-2:]
+    height, width = vision_size(w, h)
     resized = F.interpolate(pixels, (height, width), mode="bilinear", align_corners=False)
     pair = ((resized - 0.5) / 0.5).expand(2, -1, -1, -1)
     patches = pair.reshape(2, 3, height // 32, 2, 16, width // 32, 2, 16)
     return patches.permute(2, 5, 3, 6, 1, 0, 4, 7).reshape(-1, 1536), (1, height // 16, width // 16)
 
 
+def presentation(state, clip, tokenizer, counts):
+    from .native_h3 import TakeTokenizer
+
+    return MiniMaxH3Ref2VATextEncoderStep._build_presentation(
+        TakeTokenizer(tokenizer, clip["refpack_labels"]),
+        state.prompt,
+        state.normalized_references,
+        counts,
+        [],
+        [],
+    )
+
+
 @torch.inference_mode()
 def condition(state, clip, text_encoder, tokenizer):
     """Use raw prompt IDs and retained reference numbers. A voice contributes only its label."""
-    from .native_h3 import TakeTokenizer
-
     device = next(text_encoder.parameters()).device
     images = [
         _image_patches(ref.image) for ref in state.normalized_references if ref.kind == "image"
     ]
-    ids, tags = MiniMaxH3Ref2VATextEncoderStep._build_presentation(
-        TakeTokenizer(tokenizer, clip["refpack_labels"]),
-        state.prompt,
-        state.normalized_references,
-        [len(patches) // 4 for patches, _ in images],
-        [],
-        [],
-    )
+    ids, tags = presentation(state, clip, tokenizer, [len(patches) // 4 for patches, _ in images])
     tokens = torch.tensor([ids], device=device)
     vision = {}
     if images:

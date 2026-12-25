@@ -4,7 +4,7 @@
 
 ## Native Serverless queue
 
-The [native handler](h3_serverless.py) accepts one Ref2VA beat on a single RTX 5090. This is a separate queue. The Studio route still points at the prior renderer. The native worker runs without ComfyUI. Use [the image recipe](NATIVE-H3-IMAGE.md) to reproduce its Python environment and both DeCo head layouts.
+The [native handler](h3_serverless.py) accepts one Ref2VA beat on a single RTX 5090. This is a separate queue. The Studio client selects this route separately from the 96 GB BF16 route. The native worker runs without ComfyUI. The [first screening](#25-december-2026--5090-serverless-screening) predates the client changes. Use [the image recipe](NATIVE-H3-IMAGE.md) to reproduce its Python environment and both DeCo head layouts.
 
 Use a private queue template with the pinned image, read-only access to [the public, licence-gated cache](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8), and no additional volume. Attach the exact model revision in the handler as the RunPod model reference. Follow the [model licence](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/blob/main/LICENSE) when selecting locations and serving requests. The separate deployment uses Iceland and Norway, CUDA 13 or later, one GPU, zero minimum and one maximum worker, a five-second idle limit and a 1,150-second execution limit. Keep credentials and queue IDs out of the repository.
 
@@ -12,11 +12,26 @@ Before dispatch, check the image digest, actual pool membership, worker limits a
 
 Submit one asynchronous `/run` request. Retain its ticket and drain `/stream` alongside `/status` until completion and an empty stream. A status response alone cannot reconstruct the movie.
 
-- Use the existing `input.graph` and `input.assets` fields. Supply the four pinned model names, one take, Full 30-step, Sol enabled, no adapters and one or eight attention groups. A direct description needs its two audio sections. A compiled reference prompt needs all six sections.
+- Use the existing `input.graph` and `input.assets` fields. Supply the four pinned model names, one take, Full 30-step, Sol enabled, no adapters and one or eight attention groups for ordinary production jobs. A direct description needs its two audio sections. A compiled reference prompt needs all six sections.
 - The [existing transport](../scripts/render_serverless.py) handles staged assets and SHA-256 checks. A small compiled pack can also use a `.references.safetensors` asset with `zlib` (Base64 of the compressed file), `bytes` and `sha256` of the original bytes. The compressed path allows up to 64 MiB uncompressed per file. Check the size of the full serialized request before sending. Keep packs, prompts and results private.
 - Set `input.retain_latent` to true for a matching `source.h3latent` archive. Use compiled packs for pictures in retained takes. Validate the chunk counts, byte lengths and SHA-256 of both outputs, the movie digest in the archive and both decoded streams. Record time to the playable movie separately from the rest of the transfer.
 - Omit `input.reuse` for production. For a controlled comparison, use `{"mode":"measure","threshold":1.0}` as its value. This still calculates every step and reports the relative change in both predictions for possible skips. With mode `reuse`, a qualifying step uses the last full transformer residual and recalculates both output heads. The solver still runs every step. Both picture and sound must pass the threshold. The first five steps, last step, transitions and the step following a candidate always run in full. The threshold measures changes in transformer inputs and gives no guarantee about visible or audible quality.
 - Inspect `stats.native` for hardware, per-step dispatch, timing, allocated and reserved CUDA memory, and sampled whole-device use by stage at 100 ms intervals. A sampled peak can miss short allocations. Check that compiled packs skipped input VAE work. Qwen still processes their vision pixels.
+
+### Comparing one worker with two
+
+The [queue handler](h3_serverless.py) runs the whole shot when `H3_ROLE` is omitted. This is the app path. Its two other roles let an operator check how much time splitting the work saves after the cost of moving the encoded prompt. Each queue uses the same model revision, inventory and image. Keep zero minimum workers, a single maximum worker per queue and a private read token.
+
+1. Submit an unmodified one-beat request with compiled picture RefPacks to `H3_ROLE=encoder` on a 4090 or 5090. Save every stream chunk of `conditioning.safetensors` and check the returned file size and hash. Store this as private material. The result contains the encoded prompt and may contain the encoded negative prompt.
+2. Pin that exact file privately at a commit accessible to the rendering worker. Send the same graph and assets to `H3_ROLE=renderer` on a 5090. Add `input.conditioning` with the immutable `url`, `bytes` and `sha256`. The worker rechecks the digest, dimensions, values and [binding to the model, shot and references](h3_conditioning.py). A reroll can change the seed and seed offset. Changing the prompt or selected media requires new conditioning.
+3. Check `stats.native.cache_hits` on a repeat. The encoder can retain Qwen. The renderer retains the transformer and drops the decoders. Confirm actual hits and worker identity before attributing a saving to residency. Count both GPU bills, the stream, the upload and the renderer download. A host-cached snapshot alone does not guarantee a GPU cache hit.
+4. For a sequence, begin encoding the next approved shot after the current rendering ticket is accepted. Preserve cut order. Measure from the first submission to the final playable movie and retain receipts for every take. Delete only temporary transfers after verification. Keep ordinary source packs and any material required by saved takes intact.
+
+### Comparing sampling speed
+
+The baseline uses all 30 steps. Keep the other graph fields, seed, reference bytes, guidance and frame clock fixed. For the shorter ER SDE test change node 49 to `Custom` and set `preset.steps` to 16 with `er_sde` and `sgm_uniform`. For Pika Flex replace node 49's preset fields with the exact [Pika Flex 6-step choice](../../app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json). Preserve the two connections. This uses LCM and the six prescribed sigma intervals. The [adapter loader](h3_speed.py) downloads only the named [release pin](../images/render/weights.txt) on first use and verifies the SHA-256 before loading. Count that first transfer. Run Full again on the same worker to check the adapter leaves the base intact. Do not combine either comparison with residual reuse.
+
+Check dispatch and audio as well as the pictures. With the six-picture control, the expected counts for dense DeCo and sparse Sol are 7 and 23 at 30 steps, 4 and 12 at 16 steps and 1 and 5 with Pika Flex. A faster render alone does not establish equivalent picture or sound. These are operator tests. The app keeps the established route for explicit adapters and speed presets.
 
 ### 25 December 2026 · 5090 Serverless screening
 

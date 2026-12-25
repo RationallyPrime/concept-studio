@@ -73,6 +73,8 @@ struct SceneReferenceMap: Codable, Equatable, Sendable {
     let hasAudioRef: Bool
     let allowRawPromptWarning: String?
     let reportLines: [String]
+    /// Header preview only. The saved scene map keeps its original schema and latent counts.
+    var imageVisionRows: Int?
 
     enum CodingKeys: String, CodingKey {
         case target, groups
@@ -187,10 +189,38 @@ enum ReferenceAssetSafetensors {
         try Task.checkCancellation()
         let assigned = assignIdentifiers(loaded)
         let family = combinedTargetFamily(for: assigned)
-        return buildReferenceMap(
+        var map = buildReferenceMap(
             assigned: assigned, family: family, bundleName: bundleName, dropped: dropped,
             videoLatentLimit: videoLatentLimit
         )
+        var rows = 0
+        for pack in loaded {
+            for (entry, kind) in zip(pack.entries, pack.entryKinds) {
+                guard kind == .image, let key = entry["vision_key"]?.stringValue,
+                      let shape = pack.tensorShapes[key], let count = imageVisionRows(forVisionShape: shape)
+                else { return map }
+                rows += count
+            }
+        }
+        map.imageVisionRows = rows
+        return map
+    }
+
+    /// Match h3_components.vision_size and Qwen's 2 × 2 merge of 16-pixel patches.
+    static func imageVisionRows(forVisionShape shape: [Int]) -> Int? {
+        guard shape.count == 4, shape[0] == 1, shape[1] > 0, shape[2] > 0, shape[3] == 3 else { return nil }
+        let height = Double(shape[1]), width = Double(shape[2])
+        let rows = (height / 32).rounded(.toNearestOrEven) * (width / 32).rounded(.toNearestOrEven)
+        let pixels = rows * 32 * 32
+        if pixels < 3136 {
+            let scale = sqrt(3136 / (height * width))
+            return Int(exactly: ceil(height * scale / 32) * ceil(width * scale / 32))
+        }
+        if pixels > 12_845_056 {
+            let scale = sqrt(12_845_056 / (height * width))
+            return Int(exactly: max(1, floor(height * scale / 32)) * max(1, floor(width * scale / 32)))
+        }
+        return Int(exactly: rows)
     }
 
     static func visualTokens(forLatentShape shape: [Int]) -> Int {

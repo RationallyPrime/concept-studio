@@ -41,8 +41,9 @@ mv "$n/deco7/deco_attention" "$n/"
 for file in merges.txt vocab.json tokenizer_config.json; do
   git -C "$COMFY" show "c5751c81abe131202eea9e4c66d000589013dd0b:comfy/text_encoders/qwen25_tokenizer/$file" > "$n/tokenizer/$file"
 done
-cp --parents pod/scripts/render_serverless.py pod/render/h3_int8_weights.json \
-  pod/render/{native_h3,singularity,h3_{attention,baseline,components,int8,parity,quant,reuse,sampler,serverless,workloads}}.py \
+cp --parents pod/scripts/render_serverless.py pod/render/h3_int8_weights.json pod/images/render/weights.txt \
+  app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json \
+  pod/render/{native_h3,singularity,h3_{attention,baseline,components,conditioning,int8,parity,quant,reuse,sampler,serverless,speed,workloads}}.py \
   pod/render/custom_nodes/ComfyUI-H3Forge/{h3forge/*.py,LICENSE,docs/REFPACKS-NOTICE.md} \
   pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/{canvas,shot_prompt}.py "$n/"
 docker build --platform linux/amd64 --network=none -t native-h3:local -f - "$context" <<'IMAGE'
@@ -71,3 +72,5 @@ For replacement objects, use a Linux x86-64 CPU builder with `torch==2.10.0+cpu`
 Run `python -m pytest -q pod/render/tests/test_h3_serverless.py` in the [CPU test environment](NATIVE-H3-INT8.md#reproduce-offline). The tests use substitute kernels. A rebuilt export needs a separate 5090 check of both head layouts. Provision the exact `REPO`, `REVISION` and `INVENTORY` from [the handler](h3_serverless.py) together. Verify all four [weight pins](h3_int8_weights.json) at provisioning. The worker checks inventory, sizes and available blob addresses before loading.
 
 The 25 December 2026 OCI build recorded manifest `sha256:57ce28abdcfcf9f437634e8e98f0669e7bc1fefe03f745c4f3b777c11467f50b`. It appended a normalized PAX layer with gzip level 3 and zero timestamps. Docker can produce a different manifest for the same files. Record the actual image digest with the source revision, model revision and inventory digest for every release.
+
+The routing candidate applies a source-only layer over that first worker. It includes the shared ClipLoops prompt helper, pinned speed recipe and adapter manifest. Its private manifest digest is `sha256:0a250a80e1e81d415d1723c19bee5fb4544ccd7850cae06ec00b834a66180b03`. The standard role needs no extra variables. The [two-worker experiment](NATIVE-H3-INT8.md#comparing-one-worker-with-two) uses separate templates with `H3_ROLE=encoder` and `H3_ROLE=renderer`. Neither worker needs write access. The optional Pika adapter is fetched and verified on the GPU host only when requested.

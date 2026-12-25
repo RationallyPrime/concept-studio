@@ -177,6 +177,7 @@ def test_stream_native_take(payload, monkeypatch, retain):
     movie = b"movie" * 240
 
     class FakeWorker:
+        role = "combined"
         tokenizer = None
 
         def run(self, state, clip, directory, *, progress, cancelled, reuse):

@@ -115,8 +115,8 @@ def test_worker_reuse_and_measure(tmp_path, monkeypatch):
     draws = []
     noise = h3_sampler.sde_noise
 
-    def counted_noise(*args):
-        draw = noise(*args)
+    def counted_noise(*args, **kwargs):
+        draw = noise(*args, **kwargs)
 
         def record():
             draws.append(draw())
