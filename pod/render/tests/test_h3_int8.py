@@ -11,7 +11,7 @@ from safetensors import safe_open
 from safetensors.torch import load_file, save_file
 from torch import nn
 
-from pod.render import h3_int8, h3_quant
+from pod.render import h3_attention, h3_int8, h3_quant
 from pod.render.h3_attention import Attention, uses_sol
 from pod.render.h3_parity import Parity
 from pod.render.h3_quant import CONVROT, EMBEDDING, NVFP4, check_mount, install, kernel
@@ -158,6 +158,28 @@ def test_sparse_switch_and_no_fallback():
         attn(None, torch.ones(8, 256), 0, True, False)
 
 
+@torch.inference_mode()
+def test_flashinfer_reuses_contiguous_inputs_for_guidance(monkeypatch):
+    attn = Singularity(**DIMS).requires_grad_(False).blocks[0].attn
+    hidden = torch.randn(71, 256, dtype=torch.bfloat16)
+    rope = torch.ones(71, 1, 48, dtype=torch.bfloat16), torch.zeros(71, 1, 48, dtype=torch.bfloat16)
+    reference = Attention(guidance(), "flash", 2, 3, 5, rope)
+    expected = reference(attn, hidden, 0, False, True)
+
+    def dense(q, k, v):
+        for t in (q, k, v):
+            # FlashInfer consumes THD. Packing here would keep the original
+            # interleaved projection alive throughout the call.
+            assert t[0].transpose(0, 1).is_contiguous()
+        return torch.nn.functional.scaled_dot_product_attention(q, k, v)
+
+    monkeypatch.setattr(h3_attention, "flashinfer", dense)
+    attention = Attention(guidance(), "flashinfer", 2, 3, 5, rope)
+    split = attention(attn, hidden, 0, False, True)
+    for actual, target in zip(split, expected, strict=True):
+        assert torch.equal(actual, target)
+
+
 def synthetic_take(seed):
     state = PipelineState(
         dict(
@@ -171,7 +193,7 @@ def synthetic_take(seed):
         )
     )
     clip = dict(
-        source_profile={"profile.feedforward_chunks": 4},
+        source_profile={"profile.feedforward_chunks": 4, "profile.attention_head_chunks": 1},
         source_guidance=guidance(),
         width=32,
         height=32,
@@ -292,15 +314,22 @@ def test_prebuilt_blackwell_kernels():
     attn.requires_grad_(False)
     h = torch.randn(n, 5376, device=device, dtype=torch.bfloat16)
     rope = torch.randn(n, 1, 48, device=device)
-    apply = Attention(
-        guidance(), "flashinfer", 56, 195, 1005, (rope.cos().bfloat16(), rope.sin().bfloat16())
-    )
+    table = rope.cos().bfloat16(), rope.sin().bfloat16()
+    reference = Attention(guidance(), "flashinfer", 56, 195, 1005, table)
+    split = Attention(dict(guidance(), attention_head_chunks=8), "flashinfer", 56, 195, 1005, table)
     with sdpa_kernel([SDPBackend.FLASH_ATTENTION]):
         for sparse, guided in ((False, True), (True, False), (True, True)):
-            out, *sides = apply(attn, h, 0, sparse, guided)
+            out, *sides = reference(attn, h, 0, sparse, guided)
             assert out.shape == (1, 56, n, 128) and torch.isfinite(out).all()
-            del out, sides
-    assert attn.qkv_proj.calls == 2 + 2 * ((n + 4095) // 4096)
+            actual, *grouped = split(attn, h, 0, sparse, guided)
+            assert torch.equal(out, actual)
+            assert all(
+                b is None if a is None else torch.equal(a, b)
+                for a, b in zip(sides, grouped, strict=True)
+            )
+            del out, sides, actual, grouped
+    # The grouped path shares a single projection per block across all groups.
+    assert attn.qkv_proj.calls == 5 + 2 * ((n + 4095) // 4096)
     assert torch.isfinite(
         packed(5376, 14336)(packed(28672, 5376)(h[:4096]), input_act="swiglu")
     ).all()
@@ -338,3 +367,41 @@ def test_sol_pool_is_per_take_and_per_block(monkeypatch):
             assert out.shape == (1, 2, 71, 128)
             assert (q is None and k is None and v is None) == (idx == 1)
     assert seen == [None, None, 1, None, None, 4]
+
+
+@torch.inference_mode()
+def test_head_groups_preserve_order_and_sol_history(monkeypatch):
+    import comfy_kitchen as ck
+
+    heads, n = 5, 71
+    attn = Singularity(**dict(DIMS, heads=heads)).requires_grad_(False).blocks[0].attn
+    hidden = torch.randn(n, 256, dtype=torch.bfloat16)
+    rope = torch.ones(n, 1, 48, dtype=torch.bfloat16), torch.zeros(n, 1, 48, dtype=torch.bfloat16)
+    seen = []
+
+    def producer(chunks, tokens, width, table, weights, **kw):
+        assert tokens == n and table.shape[1] == n
+        q, k, v = torch.cat(list(chunks())).view(n, 3, width, 128).unbind(1)
+        mean, scale = k.float().mean(0), v.float().abs().amax(0)
+        seen.append(width)
+        if kw["kmean"] is not None:
+            assert torch.equal(kw["kmean"], mean)
+            assert torch.equal(kw["vscale"], scale)
+        return (q + k - v).unsqueeze(0), mean, scale
+
+    monkeypatch.setattr(ck, "sol_attn_is_available", lambda _: True)
+    monkeypatch.setattr(ck, "sol_attn_chunked", producer)
+    reference = Attention(guidance(), "flash", heads, 3, 5, rope)
+    policy = dict(guidance(), attention_head_chunks=2)
+    split = Attention(policy, "flash", heads, 3, 5, rope)
+    for sparse, guided in ((False, True), (True, True), (True, False)):
+        expected = reference(attn, hidden, 0, sparse, guided)
+        actual = split(attn, hidden, 0, sparse, guided)
+        for a, b in zip(actual, expected, strict=True):
+            if b is None:
+                assert a is None
+            else:
+                assert torch.equal(a, b)
+    assert seen == [5, 3, 2] * 2
+    with pytest.raises(ValueError, match="group"):
+        Attention(dict(policy, attention_head_chunks=6), "flash", heads, 3, 5, rope)

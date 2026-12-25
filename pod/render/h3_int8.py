@@ -94,7 +94,10 @@ def read_job(path, tokenizer, sets=None, pictures=None, packs=None):
         1,
     ):
         raise ValueError("Expected full-schedule FETA")
-    if profile["profile.attention_head_chunks"] != 1 or profile["profile.feedforward_chunks"] < 1:
+    if (
+        not 1 <= profile["profile.attention_head_chunks"] <= 56
+        or profile["profile.feedforward_chunks"] < 1
+    ):
         raise ValueError("Unsupported attention or feed-forward chunk count")
     uses_sol(guidance, 1, 0)
     return state, clip
@@ -281,6 +284,7 @@ class Worker:
                     clip["source_guidance"],
                     dense_kernel=self.dense,
                     feedforward_chunks=clip["source_profile"]["profile.feedforward_chunks"],
+                    attention_head_chunks=clip["source_profile"]["profile.attention_head_chunks"],
                     dispatch=[],
                 )
                 with (

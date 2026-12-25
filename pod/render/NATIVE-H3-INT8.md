@@ -48,7 +48,7 @@ Check the skip summary. Only the Blackwell kernel test should skip with the comp
 | `er_sde_only.json` | Same untiled setting plus the sampler and scheduler change. Pair with `euler.json` to isolate the recipe. |
 | `er_sde.json` | Main comparison. Also adopts v4 guidance and memory controls, including four feed-forward chunks, text offload setting, FETA, and active NAG-lite with the archived negative. No dummy image, route change, adapters, draft or refinement. |
 
-The pinned H3 VAE implements its own spatial and temporal windows. Its `decode_tiled` delegates to `decode`. Native uses these intrinsic windows with no outer tiling. Model residency is runner-specific. A PRO 6000 keeps loaded weights across jobs. A 5090 releases each stage before mapping the next, avoiding simultaneous host copies of both large models. Only the short text-only case below has been measured on a 5090.
+The pinned H3 VAE implements its own spatial and temporal windows. Its `decode_tiled` delegates to `decode`. Native uses these intrinsic windows with no outer tiling. Model residency is runner-specific. A PRO 6000 keeps loaded weights across jobs. A 5090 releases each stage before mapping the next, avoiding simultaneous host copies of both large models. The 5090 results below cover single text-only shots without adapters.
 
 ## RTX 5090 pod check · 25 December 2026
 
@@ -65,7 +65,7 @@ A separate native text-only render used the four full, digest-verified files on 
 | Load and decode audio | 0.81 | 1.72 |
 | Encode movie and verify | 2.06 | 1.50 |
 
-The worker took 117.93 s from beginning the monitored take through saving and verification. This excludes pod startup, software preparation, weight staging and download to the client. In 1,176 readings at a requested 100 ms interval, the peak was 25,928 of 32,607 MiB, leaving 6.52 GiB at that sample. Shorter peaks can be missed. PyTorch separately recorded 23.36 GiB allocated and 24.64 GiB reserved at their respective peaks. One pod run establishes neither a speedup nor a serverless result. Matched full-weight Comfy comparisons, long reference takes, and blind A/V review remain open.
+The worker took 117.93 s from beginning the monitored take through saving and verification. This excludes pod startup, software preparation, weight staging and download to the client. In 1,176 readings at a requested 100 ms interval, the peak was 25,928 of 32,607 MiB, leaving 6.52 GiB at that sample. Shorter peaks can be missed. PyTorch separately recorded 23.36 GiB allocated and 24.64 GiB reserved at their respective peaks. These pod timings cannot establish a serverless speedup. Matched full-weight Comfy comparisons, long reference takes, and blind A/V review remain open.
 
 The stock FlashInfer wheel lacked these prebuilt H3 modules. Before rental, on a Linux x86-64 build host with CUDA 13 development tools, build the five SM120a programs against the pinned FlashInfer package. Package their AOT paths with the same version in the runtime environment. The runtime does not need a compiler.
 
@@ -86,6 +86,50 @@ for spec in specs:
     shutil.copy2(spec.jit_library_path, spec.aot_path)
 PY_BUILD
 ```
+
+## RTX 5090 memory tests at 0.7 MP
+
+A second 32 GB RTX 5090 ran the same text-only shot, seed and four pinned weights in fresh processes at 640 × 1120 and 24 fps. At 10 seconds H3 aligned to 243 frames and 51,355 rows. At 15 seconds it aligned to 362 frames and 76,251 rows. Both include 145 text rows. We kept the original frames and stereo audio. This direct worker test leaves the 1344 × 768 reference workload, serverless and the full Comfy comparison open.
+
+Before the fix, both 15-second attempts failed on the first step. Going from four to eight feed-forward chunks reduced the first projection from 1,043 to 521 MiB. FlashInfer still needed another 1.02 GiB with only 570 MiB free. Releasing the last chunk view and retaining only the packed dense inputs through the FlashInfer call allowed the shot to finish with four chunks.
+
+The worker reads `profile.feedforward_chunks` and `profile.attention_head_chunks` from the job's VRAM profile. One head group processes all 56 heads. Eight groups process seven at a time, preserving every token and the original head order. Sol stores statistics by layer and head group. NAG and FETA run after the groups rejoin. To test expandable segments, start a fresh process with `PYTORCH_ALLOC_CONF=expandable_segments:True` before importing PyTorch. The worker inherits the caller's allocator settings. The matched Comfy launcher still requires the original one-group control.
+
+Each run used seven FlashInfer NVFP4 steps and 23 Sol steps. Worker time covers model loading through verification. The peak is the highest whole-card reading sampled at a target interval of 100 ms. Brief peaks can go unseen. The first row predates the memory fix.
+
+| Frames | Feed-forward chunks | Attention groups | Expandable segments | Worker seconds | Sampling seconds | Peak GiB | GiB free at peak |
+| ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 243 | 4 | 1 | Off | 246.65 | 196.05 | 29.82 | 2.02 |
+| 362 | 4 | 1 | Off | 389.13 | 337.08 | 30.29 | 1.55 |
+| 362 | 4 | 1 | On | 390.97 | 337.49 | 30.95 | 0.89 |
+| 362 | 8 | 1 | On | 391.69 | 338.39 | 30.46 | 1.39 |
+| 362 | 8 | 8 | On | 405.28 | 355.66 | 27.67 | 4.17 |
+
+With one head group and expandable segments on, four and eight feed-forward chunks had identical PyTorch peaks of 28.87 GiB allocated and 29.78 GiB reserved. The four-chunk run had a brief 507 MiB rise in whole-card usage. The eight-group run includes 3.01 s spent saving one input for a separate attention check. All complete movies decoded with the expected frame counts and 32 kHz stereo audio. These are single runs per configuration with a common seed. The final latents varied across runs, so the identical single-layer results below do not establish end-to-end equivalence.
+
+In a separate single-layer check, one real INT8 projection processed synthetic inputs with 76,251 rows. Complete dense and Sol outputs and the saved Sol statistics matched byte for byte across one, four and eight groups, including the next sparse call. Peak allocated PyTorch memory across those calls was 8.43, 6.24 and 5.62 GiB respectively. Grouping tradeoffs vary by call. With guidance off, streaming all heads through Sol took 5.37 GiB while eight groups used 5.60 GiB. These figures exclude the other model layers.
+
+### Attention comparisons on the 5090
+
+A private probe reused the normalized packed input from block index 8 of step one on the 362-frame shot. The four methods saw the same 76,251 rows and 56 heads together. Each ran in its own process with two warm-ups, then seven timed and synchronized calls including input preparation. The BF16 reference used PyTorch Flash Attention. The reference output hashes agreed across processes.
+
+| Method | Median ms | Extra allocated GiB | Relative L2 vs BF16 | Video rows | Audio rows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [NVIDIA DeCo](https://github.com/NVIDIA/TensorRT-LLM/tree/v1.4.0rc8/tensorrt_llm/_torch/visual_gen/cute_dsl_kernels/blackwell/deco_attention) NVFP4 | 187.35 | 2.62 | 4.13% | 4.12% | 4.70% |
+| FlashInfer NVFP4 | 189.38 | 4.97 | 9.47% | 9.46% | 10.20% |
+| Sol direct, sparse | 76.18 | 3.50 | 7.47% | 7.47% | 0.67% |
+| BF16 | 760.86 | 1.03 | Reference | Reference | Reference |
+
+The shared input stayed live for this isolated check. The table shows peak PyTorch allocation above that input. FlashInfer needed three contiguous copies while DeCo used direct views. DeCo ran prebuilt SM120a preparation and attention with NVFP4 for both products, rank 32/32, threshold 4 and no Q/K smoothing. The standalone probe used PyTorch 2.10's current-stream capture query. The Sol check used the same normalized input directly with the same sink blocks, tau and extra tokens. It excludes the worker’s chunked input projection and reuse of statistics across steps. This first-step comparison measures numerical error on one input. The recipe switches to sparse attention later.
+
+For the full render, a private test runner swapped only the first seven steps from FlashInfer NVFP4 to DeCo NVFP4. Both completed 362 frames with eight feed-forward chunks, one head group and expandable segments enabled. The runner verified 350 DeCo and 1,150 Sol calls across 50 blocks. The movie reopened at 24 fps with stereo AAC at 32 kHz. Both retained tensors were finite.
+
+| Dense steps 1–7 | Sparse steps 8–30 | Worker seconds | Sampling seconds | Peak GiB | GiB free at peak |
+| --- | --- | ---: | ---: | ---: | ---: |
+| FlashInfer | Sol | 391.69 | 338.39 | 30.46 | 1.39 |
+| DeCo | Sol | 391.64 | 339.63 | 29.58 | 2.26 |
+
+The DeCo run used 900 MiB less peak whole-card memory. These single observations show no meaningful time difference. No blind quality comparison or serverless run was performed. The prebuilt DeCo modules and test runner remain outside the repository. The worker’s default kernel is unchanged.
 
 ## GPU comparison commands
 
