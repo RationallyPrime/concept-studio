@@ -2,7 +2,9 @@
 
 Prefer the 5090 when the requested shot fits with room to spare. Keep the filmmaker’s framing, references, sound and quality settings intact. Use a verified RTX PRO 6000 configuration for heavier or uncertain jobs. If neither path has evidence, record the gap. Matched runs on both cards are useful for comparing delivery time and billed cost. The 5090 can establish its own capacity.
 
-This is guidance for the proposed calculator. [Studio’s serverless submission](../../app/Sources/ConceptStudio/Compute/StudioSession+HubRender.swift) still builds the H3 graph for the PRO 6000. The private DeCo runner has no live route. Choosing the card and [comparing native H3 with ComfyUI](NATIVE-H3-INT8.md) are separate decisions.
+[Automatic routing](../../app/Sources/ConceptStudio/Production/NativeH3Shot.swift) uses the tested native 5090 configuration for eligible one-beat Ref2VA requests. **Maximum quality** keeps the 96 GB BF16 path. [Studio](../../app/Sources/ConceptStudio/Compute/StudioSession+HubRender.swift) freezes the chosen checkpoint before submission. See [the Serverless measurements](NATIVE-H3-INT8.md#production-routing-checks--25-december-2026) for the current BF16 Flash encoder and real transfer times. The dedicated-pod table below used the earlier encoder.
+
+The higher-grid screening used 768 × 1344, six pictures and 4,200 saved tokens. Full 30-step at 124 frames used one head group and 26.58 GiB. At 243 frames eight groups used 28.11 GiB. The same eight groups at 362 frames used 31.055 GiB, leaving just 310 MiB free. Route that last case to the PRO. Studio also admits the two shorter grids rotated to landscape because their patch counts match. Only the portrait orientation was measured in that test.
 
 ## What fit on 25 December 2026
 
@@ -63,7 +65,7 @@ Difference is the relative L2 distance between the positive prompt embeddings an
 1. Resolve the actual canvas and aligned frames. Use the [window selection](../../app/Sources/ConceptStudio/Production/ShotRefPackWindows.swift), including references carried across overlaps. Read the saved tokens for the selected entries. Keep missing counts unknown even when a display total substitutes zero.
 2. Count the complete [text and vision input](h3_components.py) with the pinned tokenizer and actual labels. Add the selected [reference rows](native_h3.py), generated video and both audio channels once each. Retain the encoder input length separately. A total row count alone cannot predict both peaks.
 3. Match the model files, device, precision, guidance, adapters, memory settings and each window’s shape. For this staged worker take the highest peak across stages and windows. Compare it with device memory less the reserve. Prefer unsplit attention when verified to fit. Grouping can help when generation sets the peak. Check the encoder first when references dominate.
-4. Treat other sizes, models, mixed media, adapters and overlapping multi-window renders as unmeasured. In particular, 1344 × 768 with three to six pictures still needs evidence. These runs establish neither a six-picture limit nor the largest shot a 5090 can handle.
+4. Use the measured sizes and named recipes only. Keep unknown references, other adapters, mixed media and overlapping multi-window work on their established routes. The six-picture ceiling bounds the current selection. It does not establish the physical maximum.
 
 For this one-window study the three compiled sets used the first two, four or six of the same six 640 × 1120 stills. Each added 700 saved RefPack tokens, 700 vision rows and eight label and delimiter rows. The prompt used 145 rows. For aligned frames `F = 17k + 5`, the video had `(5k + 2) × 35 × 20` rows. Audio had `2 × round(F × 40 / 24)` rows. These ratios apply to the tested inputs.
 

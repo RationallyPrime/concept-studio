@@ -49,7 +49,7 @@ struct FilmSetupView: View {
                     Text(heading).font(.headline)
                     ForEach(required, id: \.self) { row($0, setup: setup) }
                     if case .take = operation {
-                        Text(Self.price).font(.callout).foregroundStyle(.secondary)
+                        Text(Self.price(for: route)).font(.callout).foregroundStyle(.secondary)
                     }
                     if forTraining {
                         Text("Checking accounts does not rent a GPU. Review your dataset and rental before starting.")
@@ -121,11 +121,11 @@ struct FilmSetupView: View {
         }
     }
 
-    static var price: String {
-        let minutes = Int(H3VideoVariant.timeout / 60)
+    static func price(for route: ServerlessRenderRoute) -> String {
+        let minutes = (route.timeout / 60).formatted(.number.precision(.fractionLength(0 ... 1)))
         return "Allow several minutes for a first take. Queue and startup times vary. "
-            + "At up to \(StudioMoney.perHour(H3VideoVariant.maximumRate)), 5 minutes of execution cost up to "
-            + "\(StudioMoney.format(H3VideoVariant.maximumRate / 12)). Execution stops after \(minutes) minutes. "
+            + "At up to \(StudioMoney.perHour(route.maximumRate)), 5 minutes of execution cost up to "
+            + "\(StudioMoney.format(route.maximumRate / 12)). Execution stops after \(minutes) minutes. "
             + ComputePresentation.serverlessExtras
     }
 

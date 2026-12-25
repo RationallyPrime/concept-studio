@@ -57,3 +57,16 @@ def compose_prompt(
     if score or complete:
         blocks.append(f"non_diegetic_music: {score}".rstrip())
     return "\n\n".join(blocks)
+
+
+def resolve_aliases(text, table):
+    """Only explicit <alias> spans change, and dialogue remains literal."""
+    aliases = {
+        row["alias"].casefold(): " and ".join(row["labels"]) for row in table if row["alias"]
+    }
+    return re.sub(
+        r"<d>.*?</d>|<[^<>\n]+>",
+        lambda match: aliases.get(match[0][1:-1].casefold(), match[0]),
+        text,
+        flags=re.DOTALL,
+    )

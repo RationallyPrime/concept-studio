@@ -23,7 +23,8 @@ extension ShotPlan {
     }
 
     var h3Variant: H3VideoVariant {
-        H3VideoVariant(hasRefPack: routes.contains { $0.method == .refpack })
+        if controls["41.unet_name"] == .string(Self.referenceCheckpoint) { return .ref2va }
+        return H3VideoVariant(hasRefPack: routes.contains { $0.method == .refpack })
     }
 
     func recipeDescription(for shot: Shot) -> String {
@@ -148,9 +149,10 @@ struct ShotAccountSummary: View {
     @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
 
     var body: some View {
-        let route = ServerlessRenderRoute(model: shot.model, plan: plan)
+        let route = NativeH3Shot(shot: shot, plan: plan, project: project) == nil
+            ? ServerlessRenderRoute(model: shot.model, plan: plan) : .nativeH3
         let publish = FilmSetup.needsPublisher(
-            localPacks: route == .ref2va && !project.refPacksPendingPublication(for: plan.routes).isEmpty,
+            localPacks: plan.h3Variant == .ref2va && !project.refPacksPendingPublication(for: plan.routes).isEmpty,
             repositories: renderRepos
         )
         let operation = FilmSetup.Operation.take(publish: publish, long: plan.recipe(for: shot) == .longTake)

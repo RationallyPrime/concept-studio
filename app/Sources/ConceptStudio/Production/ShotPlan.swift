@@ -93,6 +93,8 @@ struct ShotRoute: Codable, Equatable, Identifiable {
 }
 
 struct ShotPlan: Codable, Equatable {
+    enum ServerlessQuality: String, Codable { case automatic, maximum }
+    var serverlessQuality: ServerlessQuality?
     static let currentVersion = 5
     var version = Self.currentVersion
     // nil follows the current Blockout draft. An empty string is an intentional edit.

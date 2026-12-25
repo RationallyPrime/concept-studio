@@ -26,6 +26,7 @@ from server import PromptServer
 
 from . import openrouter, telemetry, vllm_server
 from .cockpit import compose_prompt, fixed_graph, format_prompt_file
+from .shot_prompt import resolve_aliases
 
 MAX_SHOTS = 8
 AUTO = "auto"
@@ -646,19 +647,6 @@ def check_labels(text, table):
     for label in REFERENCE_TAG.findall(text):
         if label not in allowed:
             raise ValueError(f"The prompt uses unknown reference label {label}.")
-
-
-def resolve_aliases(text, table):
-    """Only explicit <alias> spans change, and dialogue remains literal."""
-    aliases = {
-        row["alias"].casefold(): " and ".join(row["labels"]) for row in table if row["alias"]
-    }
-    return re.sub(
-        r"<d>.*?</d>|<[^<>\n]+>",
-        lambda match: aliases.get(match[0][1:-1].casefold(), match[0]),
-        text,
-        flags=re.DOTALL,
-    )
 
 
 def check_reference_sections(text, table):

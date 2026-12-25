@@ -14,6 +14,7 @@ import torch
 
 from pod.scripts import render_serverless as transport
 
+from . import h3_conditioning
 from .h3_components import load_tokenizer
 from .h3_int8 import Worker, hardware, read_job
 from .h3_quant import check_mount
@@ -72,16 +73,33 @@ def stage(graph, assets, root):
     transport.stage_inputs(graph, assets, root)
 
 
-def prepare(payload, root, tokenizer):
+def prepare(payload, root, tokenizer, *, role="combined"):
+    if (role == "renderer") != ("conditioning" in payload):
+        raise ValueError("Only the split renderer requires a conditioning file")
     graph = payload["graph"]
-    if payload.keys() - {"graph", "assets", "reuse", "retain_latent"}:
+    if payload.keys() - {
+        "graph",
+        "assets",
+        "reuse",
+        "retain_latent",
+        "conditioning",
+        "conditioning_upload",
+    }:
         raise ValueError("Unsupported native request fields")
+    if "conditioning_upload" in payload:
+        if role != "encoder":
+            raise ValueError("Only the split encoder can upload conditioning")
+        h3_conditioning.validate_ticket(payload["conditioning_upload"])
     retain = payload.get("retain_latent", False)
     if type(retain) is not bool:
         raise ValueError("Expected a boolean retain_latent")
     # The retained archive records RefPack sets, but strips plain picture links.
-    if retain and any(key.startswith("picture_") for key in graph["192"]["inputs"]):
-        raise ValueError("Use RefPacks instead of plain pictures to retain a native latent")
+    if (retain or role != "combined") and any(
+        key.startswith("picture_") for key in graph["192"]["inputs"]
+    ):
+        raise ValueError(
+            "Use RefPacks instead of plain pictures for split workers or retained takes"
+        )
     groups = node(graph, "MMH3VRAMProfile")["profile.attention_head_chunks"]
     if type(groups) is not int or groups not in (1, 8):
         raise ValueError("Choose one or eight attention groups for native DeCo")
@@ -91,7 +109,7 @@ def prepare(payload, root, tokenizer):
     state, clip = read_job(request, tokenizer, root / "models/refpacks/references", root / "input")
     if clip["source_guidance"]["sparse_attention"] != "sol-attn":
         raise ValueError("Native production takes require Sol attention")
-    if retain:
+    if retain and role != "encoder":
         packs = [
             v.removeprefix("refpack: ")
             for k, v in sorted(graph["192"]["inputs"].items())
@@ -107,7 +125,14 @@ def handler(job, worker, card):
     yield {"phase": "staging"}
     with tempfile.TemporaryDirectory(prefix="native-h3-") as tmp:
         root = Path(tmp)
-        state, clip = prepare(payload, root, worker.tokenizer)
+        role = worker.role
+        state, clip = prepare(payload, root, worker.tokenizer, role=role)
+        if role != "combined":
+            key = h3_conditioning.binding(payload, REVISION)
+            if role == "renderer":
+                h3_conditioning.restore(
+                    root, payload["conditioning"], key, state, clip, worker.tokenizer, worker.device
+                )
         directory = root / "render"
         current = "setup"
         peaks = {}
@@ -144,13 +169,21 @@ def handler(job, worker, card):
             done.set()
             tracker.join()
         rendered = time.monotonic()
-        movie = directory / clip["video"]
-        latent = (
-            transport.retain_latent(movie, payload["graph"])
-            if payload.get("retain_latent")
-            else None
-        )
-        yield from transport.stream(movie, latent)
+        if role == "encoder":
+            output = directory / h3_conditioning.FILENAME
+            h3_conditioning.save(output, state, key)
+            if "conditioning_upload" in payload:
+                yield {"uploaded": h3_conditioning.upload(output, payload["conditioning_upload"])}
+            else:
+                yield from transport.stream(output)
+        else:
+            movie = directory / clip["video"]
+            latent = (
+                transport.retain_latent(movie, payload["graph"])
+                if payload.get("retain_latent")
+                else None
+            )
+            yield from transport.stream(movie, latent)
         fields = (
             "frames",
             "width",
@@ -162,6 +195,11 @@ def handler(job, worker, card):
             "text_projection_calls",
             "stages",
             "step_times",
+            "steps",
+            "sampler",
+            "scheduler",
+            "speed_adapter",
+            "residency",
             "reuse",
             "cache_hits",
         )
@@ -172,6 +210,7 @@ def handler(job, worker, card):
                 "stream_s": time.monotonic() - rendered,
                 "native": dict(
                     card=card,
+                    role=role,
                     revision=REVISION,
                     device_peak_bytes=peaks,
                     **{k: clip[k] for k in fields if k in clip},
@@ -183,12 +222,19 @@ def handler(job, worker, card):
 def main():
     import runpod
 
-    card = hardware()
-    if "5090" not in card["card"]:
+    role = os.getenv("H3_ROLE", "combined")
+    card = hardware(encoder=role == "encoder")
+    if role != "encoder" and "5090" not in card["card"]:
         raise RuntimeError("The 5090 endpoint received another GPU")
     files = mounted_files(transport.CACHE)
+    if role != "encoder":
+        from .h3_speed import download_pika
+
+        files["pika"] = download_pika
     tokenizer = load_tokenizer(Path("/opt/native/tokenizer"))
-    worker = Worker(files, tokenizer, torch.device("cuda"), resident=False, dense="deco")
+    worker = Worker(
+        files, tokenizer, torch.device("cuda"), resident=role != "combined", dense="deco", role=role
+    )
 
     def serve(job):
         yield from handler(job, worker, card)

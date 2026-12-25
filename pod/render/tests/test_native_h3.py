@@ -109,8 +109,33 @@ def test_declines_unsupported_inputs(job, tmp_path):
     direct, _ = take(job, tmp_path, tmp_path)
     assert direct.prompt.startswith("integrated_multimodal_description:")
     job["35"]["inputs"]["shots_json"] = json.dumps([dict(text="A bell swings.", seconds=5)])
-    with pytest.raises(ValueError, match="section order"):
+    job["35"]["inputs"]["style"] = "Oil painting"
+    direct, _ = take(job, tmp_path, tmp_path)
+    assert direct.prompt == (
+        "integrated_multimodal_description: Oil painting. A bell swings."
+        "\n\noverall_soundscape:\n\nnon_diegetic_music:"
+    )
+    job["35"]["inputs"]["shots_json"] = json.dumps([dict(text=" ", seconds=5)])
+    with pytest.raises(ValueError, match="nonempty shot"):
         take(job, tmp_path, tmp_path)
+
+
+def test_studio_reference_prompt(job, tmp_path):
+    prompt = job["35"]["inputs"]
+    prompt.update(
+        style="Ink wash",
+        soundscape="Waves",
+        music="None",
+        shots_json=json.dumps(
+            [dict(text="<Item 1> rings. <d><Item 1></d>\n\noverall_soundscape: Chimes", seconds=5)]
+        ),
+    )
+    state, _ = take(job, tmp_path, tmp_path)
+    assert state.prompt == (
+        prompt["reference_sections"]
+        + "\n\ndetailed_description: Ink wash. <Picture 1> rings. <d><Item 1></d>"
+        + "\n\noverall_soundscape: Chimes\n\nnon_diegetic_music: None"
+    )
 
 
 def test_solver():

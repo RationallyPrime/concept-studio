@@ -21,7 +21,9 @@ from .h3_quant import MODEL_INPUTS
 
 # Load only the two pure ClipLoops modules. Importing the package registers Comfy nodes.
 CLIPLOOPS = Path(__file__).parent / "custom_nodes/ComfyUI-MMH3-ClipLoops"
-compose_prompt = run_path(str(CLIPLOOPS / "shot_prompt.py"))["compose_prompt"]
+_prompts = run_path(str(CLIPLOOPS / "shot_prompt.py"))
+compose_prompt = _prompts["compose_prompt"]
+resolve_aliases = _prompts["resolve_aliases"]
 grid_canvas = run_path(str(CLIPLOOPS / "canvas.py"))["grid_canvas"]
 ER = {"preset.sampler": "er_sde", "preset.scheduler": "sgm_uniform"}
 
@@ -291,7 +293,7 @@ def production_take(graph, assets, packs):
             target.parent.mkdir(parents=True, exist_ok=True)
             render_serverless.assemble(asset["layout"], packs, target)
             render_serverless.verify(target, asset["sha256"], asset["bytes"])
-        state, clip = take(graph, sets, None)
+        state, clip = take(graph, sets, None, int8=True)
     clip.update(
         source_profile=node(graph, "MMH3VRAMProfile"),
         source_negative=clip["negative"],

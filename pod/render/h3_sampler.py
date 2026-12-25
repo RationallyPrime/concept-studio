@@ -1,4 +1,4 @@
-"""H3 joint-flow sampling in packed rows. ER-SDE-Solver-3 (Cui et al.) or Euler."""
+"""H3 joint-flow sampling in packed rows. ER-SDE-Solver-3 (Cui et al.), Euler or Pika Flex LCM."""
 
 import torch
 from diffusers.modular_pipelines.minimax_h3.before_denoise import (
@@ -76,6 +76,17 @@ def euler(sigmas, x, predict_clean):
         x = x + ((x - clean) / sigma) * (sigmas[i + 1] - sigma)
 
 
+def lcm(sigmas, x, predict_clean, draw_noise):
+    """LCM with the H3 packed flow clock. The final clean prediction uses no noise."""
+    sigma = x.new_tensor(sigmas)
+    for i in range(len(sigmas)):
+        clean = predict_clean(i, x)
+        if i == len(sigmas) - 1:
+            return clean
+        target = sigma[i + 1]
+        x = target * draw_noise() + (1 - target) * clean
+
+
 def picture_rows(pipe, latents, seed, parity=None):
     """Each visual reference restarts the CPU stream in patch order."""
     cpu = torch.Generator(device="cpu")
@@ -101,7 +112,7 @@ def initial_noise(shape, audio_shape, seed, parity=None):
     return video, audio
 
 
-def sde_noise(numel, device, seed, parity=None):
+def sde_noise(numel, device, seed, parity=None, *, sampler="er_sde"):
     # Comfy's default noise sampler offsets the seed on CPU only.
     seed += int(device.type == "cpu")
     rng = torch.Generator(device=device).manual_seed(seed)
@@ -111,7 +122,7 @@ def sde_noise(numel, device, seed, parity=None):
         nonlocal step
         step += 1
         noise = torch.randn((1, 1, numel), generator=rng, dtype=torch.float32, device=device)
-        return parity.noise(f"er_sde_{step}", noise, seed) if parity else noise
+        return parity.noise(f"{sampler}_{step}", noise, seed) if parity else noise
 
     return draw
 
@@ -135,8 +146,16 @@ def sample(
         sigmas = sgm_uniform(steps, pipe.scheduler.shift)
     elif (sampler, scheduler) == ("euler", "simple"):
         sigmas = simple(steps, pipe.scheduler.shift)
+    elif (sampler, scheduler) == ("lcm", "simple"):
+        from .h3_speed import pika
+
+        recipe, _, _ = pika()
+        schedule = [float(s) for s in recipe["sigmas"].split(",")]
+        if steps != len(schedule) - 1 or schedule[-1] != 0:
+            raise ValueError("Expected the full Pika Flex sigma schedule")
+        sigmas = torch.tensor(schedule[:-1], dtype=torch.float32).tolist()
     else:
-        raise ValueError("Expected er_sde / sgm_uniform or euler / simple")
+        raise ValueError("Expected er_sde / sgm_uniform, euler / simple or Pika Flex LCM")
 
     MiniMaxH3Ref2VAPrepareLayoutStep()(pipe, state)
     device = state.position_ids.device
@@ -231,8 +250,8 @@ def sample(
         return torch.cat((clean_video, clean_audio))
 
     initial = torch.cat((video.flatten(), audio.flatten()))
-    if sampler == "er_sde":
-        draw = sde_noise(initial.numel(), device, seed, parity)
+    if sampler in ("er_sde", "lcm"):
+        draw = sde_noise(initial.numel(), device, seed, parity, sampler=sampler)
 
         def draw_noise():
             v, a = draw().flatten().split([video.numel(), audio.numel()])
@@ -243,7 +262,8 @@ def sample(
                 )
             )
 
-        result = er_sde(sigmas, initial, predict, draw_noise)
+        solve = er_sde if sampler == "er_sde" else lcm
+        result = solve(sigmas, initial, predict, draw_noise)
     else:
         result = euler(sigmas, initial, predict)
     video.copy_(result[: video.numel()].view_as(video))

@@ -6,7 +6,7 @@ import Foundation
 import ShotsMedia
 import Testing
 
-private struct TestRefPackEntry {
+struct TestRefPackEntry {
     let kind: RefPackMediaKind
     let latentShape: [Int]
     var visionShape: [Int]?
@@ -39,7 +39,7 @@ private func float32Bytes(_ values: [Float]) -> Data {
     return data
 }
 
-private func writeRefPackFixture(to url: URL, name: String, target: String, entries: [TestRefPackEntry]) throws {
+func writeRefPackFixture(to url: URL, name: String, target: String, entries: [TestRefPackEntry]) throws {
     var tensors: [String: SafetensorsTensor] = [:]
     let entryObjects: [JSONValue] = entries.enumerated().map { index, entry in
         var obj: JSONObject = ["kind": .string(entry.kind.rawValue)]

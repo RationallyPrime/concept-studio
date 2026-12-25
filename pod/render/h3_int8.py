@@ -77,13 +77,8 @@ def read_job(path, tokenizer, sets=None, pictures=None, packs=None):
     elif workloads.node(graph, "MMH3LongTake")["continuity"] == "relay":
         state, clip = workloads.archive_take(graph, tokenizer)
     else:
-        state, clip = take(graph, sets, pictures)
+        state, clip = take(graph, sets, pictures, int8=True)
     clip["job_sha256"] = hashlib.sha256(data).hexdigest()
-    speed = workloads.node(graph, "MMH3SpeedPreset")
-    if speed["preset"] != "Full 30-step" or any(
-        key.startswith(("preset.lora", "preset.shift", "preset.sigmas")) for key in speed
-    ):
-        raise ValueError("Use the unmodified 30-step preset without adapters or sigma overrides")
     profile = clip["source_profile"] = workloads.node(graph, "MMH3VRAMProfile")
     guidance = clip["source_guidance"]
     if not guidance["nag"]:
@@ -121,14 +116,13 @@ def bound_trace(directory, mode, job_hash, revision, dense):
     return Parity(directory, mode)
 
 
-def hardware():
+def hardware(*, encoder=False):
     props = torch.cuda.get_device_properties(0)
-    if (
-        torch.cuda.device_count() != 1
-        or (props.major, props.minor) != (12, 0)
-        or not ("RTX PRO 6000" in props.name or "RTX 5090" in props.name)
-    ):
-        raise RuntimeError("Expose one RTX PRO 6000 Blackwell or RTX 5090")
+    sm = (props.major, props.minor)
+    blackwell = sm == (12, 0) and ("RTX PRO 6000" in props.name or "RTX 5090" in props.name)
+    ada_encoder = encoder and sm == (8, 9) and "RTX 4090" in props.name
+    if torch.cuda.device_count() != 1 or not (blackwell or ada_encoder):
+        raise RuntimeError("Expected one Blackwell GPU or an RTX 4090 for the encoder")
     return dict(
         card=props.name,
         sm=props.multi_processor_count,
@@ -156,9 +150,14 @@ QWEN_PROJECTIONS = {
 
 
 class Worker:
-    """Reuse only weights. A 5090 drops each stage before loading the next from disk."""
+    """Reuse only model weights. Split workers retain Qwen or the DiT between jobs."""
 
-    def __init__(self, files, tokenizer, device, *, resident, dense, qwen=DEFAULT_QWEN):
+    def __init__(
+        self, files, tokenizer, device, *, resident, dense, qwen=DEFAULT_QWEN, role="combined"
+    ):
+        if role not in ("combined", "encoder", "renderer"):
+            raise ValueError("Unknown native H3 worker role")
+        self.role = role
         self.files = files
         self.tokenizer = tokenizer
         self.device = device
@@ -211,6 +210,8 @@ class Worker:
             weights={role: pin["sha256"] for role, pin in WEIGHTS.items()},
         )
         clip["residency"] = "resident" if self.resident else "staged"
+        if self.role == "renderer":
+            clip["residency"] = "transformer"
         clip["text_projection"] = QWEN_PROJECTIONS[self.qwen]
         clip["text_attention"] = "FP32 math" if self.qwen == "reference" else "BF16 Flash"
         clip["video_attention"] = "comfy-kitchen INT8"
@@ -244,7 +245,14 @@ class Worker:
             clip["stages"][name] = result
 
         def release():
-            if not self.resident:
+            # Keep the DiT across renders but remove the decoders before the
+            # next shot. They can cost the last few GiB on a long sequence.
+            if self.role == "renderer":
+                self.models.pop("video_vae", None)
+                self.models.pop("audio_vae", None)
+                if gpu:
+                    torch.cuda.empty_cache()
+            elif not self.resident:
                 self.models.clear()
                 if gpu:
                     torch.cuda.empty_cache()
@@ -288,25 +296,40 @@ class Worker:
                 state.set("latents", parity.load("latent_video"))
                 state.set("audio_latents", parity.load("latent_audio")[0].transpose(0, 1))
             else:
+                if self.role != "combined" and any(t is None for t in state.condition_latents):
+                    raise ValueError("Split workers require compiled picture RefPacks")
                 if any(t is None for t in state.condition_latents):
                     with stage("load_encoder"):
                         self.model("video_vae", clip)
                     with stage("references"):
                         components.encode_references(state, self.models["video_vae"])
                     release()
-                with stage("load_text"):
-                    self.model("clip_name", clip)
-                with stage("text"):
-                    components.condition(state, clip, self.models["clip_name"], self.tokenizer)
-                    calls("clip_name")
-                    if "tokens" in clip and state.prompt_embeds.shape[1] != clip["tokens"]["text"]:
-                        raise ValueError("Text encoder token count differs from the resolved job")
-                release()
+                if self.role != "renderer":
+                    with stage("load_text"):
+                        self.model("clip_name", clip)
+                    with stage("text"):
+                        components.condition(state, clip, self.models["clip_name"], self.tokenizer)
+                        calls("clip_name")
+                        if (
+                            "tokens" in clip
+                            and state.prompt_embeds.shape[1] != clip["tokens"]["text"]
+                        ):
+                            raise ValueError(
+                                "Text encoder token count differs from the resolved job"
+                            )
+                    if self.role == "encoder":
+                        return clip
+                    release()
+                elif state.get("prompt_embeds") is None:
+                    raise ValueError("Missing Qwen conditioning")
                 pipe = MiniMaxH3ModularPipeline()
                 pipe.scheduler = MiniMaxH3Scheduler(shift=12)
                 pipe.audio_scheduler = MiniMaxH3Scheduler(shift=3)
                 with stage("load_transformer"):
+                    from .h3_speed import apply_speed
+
                     pipe.transformer_ref = self.model("unet_name", clip)
+                    apply_speed(pipe.transformer_ref, clip, self.files)
                 guidance = dict(
                     clip["source_guidance"],
                     dense_kernel=self.dense,

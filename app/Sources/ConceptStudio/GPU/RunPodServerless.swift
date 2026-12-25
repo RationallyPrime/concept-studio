@@ -125,7 +125,7 @@ struct RunPodServerless {
 
     private func createTemplate(image: String) async throws -> String {
         let name = render?.name ?? Self.name
-        let body: JSONObject = [
+        var body: JSONObject = [
             "name": .string("\(name)-\(UUID().uuidString.prefix(8).lowercased())"),
             "image": .string(image),
             "serverless": .bool(true),
@@ -135,6 +135,12 @@ struct RunPodServerless {
                 "H3_VAE_REVISION": .string(Self.vaeRevision),
             ]),
         ]
+        if render == .nativeH3 {
+            body["public"] = .bool(false)
+            body["startSsh"] = .bool(false)
+            body["startJupyter"] = .bool(false)
+            body["ports"] = .array([])
+        }
         let reply = try await call(control.appendingPathComponent("templates"), method: "POST", body: body)
         guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue else {
             throw StudioError.message("Runpod created the worker template but returned no ID.")
@@ -147,10 +153,10 @@ struct RunPodServerless {
         mutation SaveEndpoint($input: EndpointInput!) { saveEndpoint(input: $input) { id } }
         """
         let reference = render?.reference ?? "https://huggingface.co/\(Self.vaeRepo):\(Self.vaeRevision)"
-        let input: JSONObject = [
+        var input: JSONObject = [
             "name": .string(render?.name ?? Self.name),
             "templateId": .string(templateID),
-            "gpuIds": .string(render == nil ? Self.gpuPools : H3VideoVariant.pool),
+            "gpuIds": .string(render?.pool ?? Self.gpuPools),
             "gpuCount": .int(1),
             "workersMin": .int(0),
             "workersMax": .int(1),
@@ -162,6 +168,9 @@ struct RunPodServerless {
             "flashBootType": .string("FLASHBOOT"),
             "modelReferences": .array([.string(reference)]),
         ]
+        if render == .nativeH3 {
+            input["locations"] = .string(NativeH3Shot.locations.joined(separator: ","))
+        }
         let reply = try await call(graphql, method: "POST", body: [
             "query": .string(query), "variables": .object(["input": .object(input)]),
         ])
@@ -189,10 +198,12 @@ struct RunPodServerless {
         let gpu = config?["gpu"]?.objectValue
         guard endpoint.image == image, config?["image"]?.stringValue == image,
               route.environment.pairs.allSatisfy({ config?["env"]?.objectValue?[$0.key] == $0.value }),
-              config?["timeout"]?.intValue == Int(H3VideoVariant.timeout * 1000),
+              config?["timeout"]?.intValue == Int(route.timeout * 1000),
               workers?["min"]?.intValue == 0, workers?["max"]?.intValue == 1,
               workers?["idleTimeout"]?.intValue == 5, gpu?["count"]?.intValue == 1,
-              gpu?["pools"]?.arrayValue == [.string(H3VideoVariant.pool)] else {
+              gpu?["pools"]?.arrayValue == [.string(route.pool)],
+              route != .nativeH3 || Set(config?["dataCenterIds"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+              == Set(NativeH3Shot.locations) else {
             throw StudioError
                 .message("The render endpoint settings changed. Check this queue in RunPod before rendering.")
         }
@@ -217,11 +228,12 @@ struct RunPodServerless {
     }
 
     func renderRate() async throws -> Double {
+        guard let render else { throw StudioError.message("Choose the render worker before pricing the take.") }
         let prices = try await serverlessGPUs().filter {
-            $0["pool"]?.stringValue == H3VideoVariant.pool
+            $0["pool"]?.stringValue == render.pool
         }.compactMap { $0["price"]?.objectValue?["serverless"]?.doubleValue }
-        guard let price = prices.max(), price > 0, price <= H3VideoVariant.maximumRate else {
-            throw StudioError.message("Cannot confirm the 96 GB serverless rate within the approved price.")
+        guard let price = prices.max(), price > 0, price <= render.maximumRate else {
+            throw StudioError.message("Cannot confirm the \(render.title) rate within the approved price.")
         }
         return price
     }
@@ -237,7 +249,7 @@ struct RunPodServerless {
 
     /// RunPod counts queueing AND execution against TTL. Include a minute for delivery.
     var executionLimit: TimeInterval {
-        render == nil ? Self.executionTimeout : H3VideoVariant.timeout
+        render?.timeout ?? Self.executionTimeout
     }
 
     var lifetime: TimeInterval {
@@ -246,8 +258,13 @@ struct RunPodServerless {
 
     func submission(_ input: JSONObject) throws -> JSONObject {
         var body: JSONObject = ["input": .object(input)]
-        if case .h3 = render, let graph = input["graph"]?.objectValue {
+        if let render, render != .ltx25, let graph = input["graph"]?.objectValue {
+            let native = H3CockpitGraph.Draft(graph).input("41", "unet_name") == .string(NativeH3Shot.checkpoint)
+            guard native == (render == .nativeH3) else {
+                throw SubmissionRejected(detail: "The shot and render worker need the same model.")
+            }
             try H3CockpitGraph.checkStockSampling(in: graph)
+            if native { try NativeH3Shot.Speed.validateNativeSubmission(graph) }
         }
         body["policy"] = .object([
             "executionTimeout": .int(Int(executionLimit * 1000)), "ttl": .int(Int(lifetime * 1000)),

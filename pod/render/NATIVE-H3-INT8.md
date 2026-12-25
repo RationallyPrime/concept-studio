@@ -4,7 +4,7 @@
 
 ## Native Serverless queue
 
-The [native handler](h3_serverless.py) accepts one Ref2VA beat on a single RTX 5090. This is a separate queue. The Studio route still points at the prior renderer. The native worker runs without ComfyUI. Use [the image recipe](NATIVE-H3-IMAGE.md) to reproduce its Python environment and both DeCo head layouts.
+The [native handler](h3_serverless.py) accepts one Ref2VA beat on a single RTX 5090. This is a separate queue. The Studio client selects this route separately from the 96 GB BF16 route. The native worker runs without ComfyUI. The [first screening](#25-december-2026--5090-serverless-screening) predates the client changes. Use [the image recipe](NATIVE-H3-IMAGE.md) to reproduce its Python environment and both DeCo head layouts.
 
 Use a private queue template with the pinned image, read-only access to [the public, licence-gated cache](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8), and no additional volume. Attach the exact model revision in the handler as the RunPod model reference. Follow the [model licence](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/blob/main/LICENSE) when selecting locations and serving requests. The separate deployment uses Iceland and Norway, CUDA 13 or later, one GPU, zero minimum and one maximum worker, a five-second idle limit and a 1,150-second execution limit. Keep credentials and queue IDs out of the repository.
 
@@ -12,11 +12,63 @@ Before dispatch, check the image digest, actual pool membership, worker limits a
 
 Submit one asynchronous `/run` request. Retain its ticket and drain `/stream` alongside `/status` until completion and an empty stream. A status response alone cannot reconstruct the movie.
 
-- Use the existing `input.graph` and `input.assets` fields. Supply the four pinned model names, one take, Full 30-step, Sol enabled, no adapters and one or eight attention groups. A direct description needs its two audio sections. A compiled reference prompt needs all six sections.
+- Use the existing `input.graph` and `input.assets` fields. Supply the four pinned model names, one take, Full 30-step, Sol enabled, no adapters and one or eight attention groups for ordinary production jobs. A direct description needs its two audio sections. A compiled reference prompt needs all six sections.
 - The [existing transport](../scripts/render_serverless.py) handles staged assets and SHA-256 checks. A small compiled pack can also use a `.references.safetensors` asset with `zlib` (Base64 of the compressed file), `bytes` and `sha256` of the original bytes. The compressed path allows up to 64 MiB uncompressed per file. Check the size of the full serialized request before sending. Keep packs, prompts and results private.
 - Set `input.retain_latent` to true for a matching `source.h3latent` archive. Use compiled packs for pictures in retained takes. Validate the chunk counts, byte lengths and SHA-256 of both outputs, the movie digest in the archive and both decoded streams. Record time to the playable movie separately from the rest of the transfer.
 - Omit `input.reuse` for production. For a controlled comparison, use `{"mode":"measure","threshold":1.0}` as its value. This still calculates every step and reports the relative change in both predictions for possible skips. With mode `reuse`, a qualifying step uses the last full transformer residual and recalculates both output heads. The solver still runs every step. Both picture and sound must pass the threshold. The first five steps, last step, transitions and the step following a candidate always run in full. The threshold measures changes in transformer inputs and gives no guarantee about visible or audible quality.
 - Inspect `stats.native` for hardware, per-step dispatch, timing, allocated and reserved CUDA memory, and sampled whole-device use by stage at 100 ms intervals. A sampled peak can miss short allocations. Check that compiled packs skipped input VAE work. Qwen still processes their vision pixels.
+
+### Comparing one worker with two
+
+The [queue handler](h3_serverless.py) runs the whole shot when `H3_ROLE` is omitted. This is the app path. Its two other roles let an operator check how much time splitting the work saves after the cost of moving the encoded prompt. Each queue uses the same model revision, inventory and image. Keep zero minimum workers, a single maximum worker per queue and a private read token.
+
+1. Submit the same one-beat graph and compiled picture RefPacks to `H3_ROLE=encoder` on a 4090 or 5090. For a cloud handoff, the client asks the Hub for a short-lived Xet upload ticket for a private dataset. Pass only `input.conditioning_upload` with `token` and `expires` (Unix seconds). Keep the ticket out of receipts, logs and saved requests. The general Hub write token stays on the client. The [encoder](h3_conditioning.py) uploads the file directly to Xet. It streams an upload receipt under `uploaded` with `path`, `size` and `sha256`, followed by statistics. There must be no file chunks. Without a ticket the original stream returns the complete private file to the client for comparison.
+2. The client commits an LFS pointer to the uploaded digest and size in the same private dataset. Check the committed SHA-256 and length against the receipt. The client sends the same graph and assets to `H3_ROLE=renderer` on a 5090, adding `input.conditioning` with the immutable commit `url`, `bytes` and `sha256`. The renderer reads the file directly from the Hub and checks digest, dimensions, values and binding to the model, shot and references. A reroll may change the seed and seed offset. Changing the prompt or selected media requires new conditioning.
+3. Check `stats.native.cache_hits` on a repeat. The encoder can retain Qwen. The renderer retains the transformer and drops the decoders. Confirm actual hits and worker identity before attributing a saving to residency. Count both GPU bills, the stream, the upload and the renderer download. A host-cached snapshot alone does not guarantee a GPU cache hit.
+4. For a sequence, begin encoding the next approved shot after the current rendering ticket is accepted. Preserve cut order. Measure from the first submission to the final playable movie and retain receipts for every take. Delete only temporary transfers after verification. Keep ordinary source packs and any material required by saved takes intact.
+
+### Comparing sampling speed
+
+The baseline uses all 30 steps. Keep the other graph fields, seed, reference bytes, guidance and frame clock fixed. For the shorter ER SDE test change node 49 to `Custom` and set `preset.steps` to 16 with `er_sde` and `sgm_uniform`. For Pika Flex replace node 49's preset fields with the exact [Pika Flex 6-step choice](../../app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json). Preserve the two connections. This uses LCM and the six prescribed sigma intervals. The [adapter loader](h3_speed.py) downloads only the named [release pin](../images/render/weights.txt) on first use and verifies the SHA-256 before loading. Count that first transfer. Run Full again on the same worker to check the adapter leaves the base intact. Do not combine either comparison with residual reuse.
+
+Check dispatch and audio as well as the pictures. With the six-picture control, the expected counts for dense DeCo and sparse Sol are 7 and 23 at 30 steps, 4 and 12 at 16 steps and 1 and 5 with Pika Flex. A faster render alone does not establish equivalent picture or sound. For supported 124-frame shots up to 716,800 pixels the app also accepts the exact Pika preset and explicit Custom 16-step ER SDE with SGM Uniform. Other adapters and speed settings retain the established route.
+
+### Production routing checks · 25 December 2026
+
+[Studio](../../app/Sources/ConceptStudio/Production/NativeH3Shot.swift) selects a route before the render review. The app uses the combined worker on a 5090 for supported requests. The role-specific queues below are a separate transfer experiment. The combined worker and the split renderer used the same image digest. The encoder later received a separate [direct-upload build](NATIVE-H3-IMAGE.md).
+
+All rows returned 24 fps video and 32 kHz stereo, compiled from the same six-picture set. Each had 4,200 reference tokens. The Swift submission included Studio's shared style field. The other controls retain the earlier prompt and seed. The first two rows used the same worker image under the private and public names respectively. All five- and ten-second 0.72 MP runs used one head group. The 15-second run used eight. At 768 × 1344, use one group for 124 frames and eight for 243. The MP4 can be playable while the worker is still streaming the latent.
+
+| Case | Pixels | Frames | Execution s | Playable s | Peak GiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Swift submission · 30 | 640 × 1120 | 124 | 189.18 | 203.98 | 24.70 |
+| Production queue · 30 | 640 × 1120 | 124 | 185.27 | 203.16 | 24.70 |
+| Custom · 16 | 640 × 1120 | 124 | 115.02 | 121.62 | 24.70 |
+| Pika Flex · 6 including first adapter fetch | 640 × 1120 | 124 | 77.22 | 80.99 | 26.54 |
+| Pika Flex · 6 on repeat | 640 × 1120 | 124 | 75.64 | 79.93 | 26.54 |
+| Full · 30 | 640 × 1120 | 243 | 338.28 | 352.47 | 27.75 |
+| Full · 30 | 640 × 1120 | 362 | 525.41 | 525.53 | 28.01 |
+| Full · 30 | 768 × 1344 | 124 | 245.12 | 250.03 | 26.58 |
+| Full · 30 | 768 × 1344 | 243 | 513.11 | 510.16 | 28.11 |
+| Full · 30 · capacity test only | 768 × 1344 | 362 | 883.15 | 890.81 | 31.055 |
+
+The 362-frame high-grid test used eight attention groups. The device reported 31.36 GiB available to CUDA and 310 MiB free at peak. That misses the 2 GiB reserve, so Automatic keeps this case on the PRO. Only the portrait higher grid was screened. Studio applies the same limits to the transposed grid.
+
+The 16-step shot sampled for 75.50 seconds. Pika Flex sampled for 31.07 and 31.09 seconds. The six-step version changed movement and the sound of water. Keep Full 30 as the default. One shot cannot establish visual or audio equivalence.
+
+#### Where conditioning travels
+
+A 4090 prepared the input and a separate 5090 rendered it. The first complete trip took 607.96 s including 357.90 s waiting for the encoder. With the same conditioning already uploaded, the same renderer returned the movie in 157.04 s including a 2.69 s queue. Its transformer load time went from 9.16 s to zero and its sampling time stayed near 139.5 s. This repeat excludes fresh encoding and transfer.
+
+On the first path the client received 60,385,855 bytes of stream pages and uploaded a 45,281,552-byte file to private storage in 15.06 s. On the direct path the encoder uploaded it and the client received just 1,437 bytes of stream pages. File digests matched. The repeat benefited from existing storage, so do not use it as a fresh upload timing. Two new inputs of 9.73 and 25.65 MB took about 5.6 and 6.6 s respectively for upload plus client confirmation. During the sequence the next encoder started only once the current render had an accepted ticket.
+
+#### Ten-shot sequence
+
+Ten consecutive frozen requests from the selected cut used 15 previously compiled source packs and eight distinct sets. The 1120 × 640 movies contained 158–192 frames each and one to five pictures. We used the native weight pins, eight feed-forward chunks and one attention group. The first four files passed through the Mac. The next six used direct cloud upload, with median upload plus confirmation of 6.05 s and a range of 4.93–33.30 s. Each of the nine follow-up encodes and transfers finished before the preceding movie became playable.
+
+Both the encoder and renderer recorded nine model hits in ten requests. The sequence took 1,954.89 s from the first encoder submission until the last playable movie. All ten movies and matching latents passed checksum and decode checks. A joined review copy preserved 1,784 H.264 frames and 74.33 s of stereo sound. Both queues together recorded 1,911.283 s of execution, about $0.99 at the catalog rates. This series included changing the handoff after shot four. It cannot isolate the effect of that change or establish a speedup against an unsplit ten-shot batch.
+
+Across the complete campaign 35 accepted requests completed without job failures or retries. One HTTP 409 before acceptance was reconciled against the empty queue before submission. The execution total of 5,467.790 s cost approximately $2.84 at the measured rates, excluding startup, idle time and disk. The test dataset was removed after the receipts and delivered files matched. The ordinary app route remains the combined worker. A separate split job can benefit a repeat with identical conditioning, but a fresh encoder worker and transfer can cost more than the model load they save.
 
 ### 25 December 2026 · 5090 Serverless screening
 

@@ -108,6 +108,9 @@ extension StudioSession {
     ) async throws {
         if let verifiedAccess { try requireServerlessAccount(verifiedAccess.account) }
         let route = try original.serverlessVariant
+        if let verifiedAccess, verifiedAccess.route != route {
+            throw StudioError.message("The render worker changed. Review the cost again.")
+        }
         let image = try route.image(ltxImage: ltxImage)
         let ltxPayload: JSONObject?
         if route == .ltx25 {
@@ -241,7 +244,10 @@ extension StudioSession {
             let pins = try await hub.pin(&take, in: project, repositories: repos) {
                 try await publishRefPacks($0, approved: access.publication)
             }
-            take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition").nodes
+            if access.route != .nativeH3 {
+                take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition")
+                    .nodes
+            }
             payload = try take.prepareHubTake(files: pins, directory: project.directory)
         }
         return payload
@@ -463,7 +469,7 @@ extension StudioSession {
                 } else if pages.collecting {
                     message = "Receiving the movie…"
                 } else if read.state == .queued {
-                    message = "Waiting for a 96 GB worker…"
+                    message = "Waiting for the \(client.render?.title ?? "render") worker…"
                 } else {
                     message = pages.stage == "staging" ? "Verifying Hub inputs…" : "Rendering on RunPod…"
                 }
