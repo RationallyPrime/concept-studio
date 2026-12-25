@@ -37,7 +37,26 @@ We used one fresh process per configuration and one seed throughout. Both 362-fr
 
 Each [picture entry](custom_nodes/ComfyUI-H3Forge/h3forge/refpack_set.py) stores a VAE latent and the corresponding pixels. The [worker](h3_int8.py) reuses the latent directly. All nine runs with pictures skipped both `load_encoder` and `references`, the input VAE stages. The same compiled file digest was verified at all three lengths for each set.
 
-“Read” is the separate Qwen step. It combines picture information with the current prompt. At six pictures Qwen saw 4,393 rows (145 text, 4,200 vision, 48 labels and delimiters). The 4,200 saved reference tokens enter generation separately. To reduce the 28.81 GiB peak, investigate grouping Qwen’s own attention heads while keeping the full input. The head groups in the table only affect generation. Encoder grouping has no GPU measurement here.
+“Read” is the separate Qwen step. It combines picture information with the current prompt. At six pictures Qwen saw 4,393 rows (145 text, 4,200 vision, 48 labels and delimiters). The 4,200 saved reference tokens enter generation separately. The head groups in the table only affect generation. The separate test below changed Qwen attention while keeping every input row.
+
+## Qwen attention on the 5090
+
+**Try BF16 Flash first for a complete render.** With six pictures it reduced the encoder's observed peak by 9.69 GiB and median time by 3.65 s (42%). All five new methods finished within 0.05 s of each other on median time. Keep the earlier table for routing until a full render verifies the change. For example, generation alone already reached 28.09 GiB at 362 frames with six pictures.
+
+| Qwen language attention, 4,200 saved tokens | Median s | Time range s | Peak MiB | Difference from Flash |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier FP32 math | 8.743 | 8.699–8.904 | 29,504 | Unavailable |
+| PyTorch Flash BF16 | 5.097 | 5.070–5.108 | 19,584 | Reference |
+| cuDNN BF16 | 5.082 | 5.059–5.099 | 19,584 | 0.54% |
+| FlashInfer FA2 BF16 | 5.076 | 5.060–5.092 | 19,724 | 1.63% |
+| SageAttention 2 INT8/FP8 | 5.056 | 5.013–5.073 | 19,584 | 26.61% |
+| SageAttention 3 FP4 | 5.052 | 5.041–5.055 | 19,584 | 127.48% |
+
+We reused the three previous six-picture FP32 measurements. Those fresh processes kept no encoder outputs. The new comparison used a second dedicated 5090 with the same memory capacity, Torch 2.10.0, CUDA 13.0 and the same NVFP4 Heretic file, prompt, negative and compiled packs. It kept Qwen loaded. Each new case had one initial pass and three timed repeats with CUDA synchronization. The table reports the median and range of the repeats, and the maximum whole-card reading across all passes. Sampling targeted 50 ms here and 100 ms in the earlier renders. Times cover positive and negative conditioning and exclude loading the model. First-pass Flash took 5.89 s.
+
+We held the vision branch on BF16 Flash throughout the new tests. The language branch used 64 query and eight key/value heads of width 128, with causal attention. We cast attention inputs to BF16 and restored the output to FP32. The packed projection path stayed unchanged. We checked all 50 language calls for each prompt and all 162 vision calls for six pictures. FlashInfer used a prebuilt SM120f ragged batch of one. Sage 2 used per-warp INT8 queries and keys with FP8 values. Sage 3 required expanding the key/value heads. It gave a large discrepancy on a short synthetic input, so we measured it separately on the largest case only.
+
+Difference is the relative L2 distance between the positive prompt embeddings and Flash. It measures disagreement, not picture or sound quality. No new video was generated. With zero, two and four pictures Flash peaked at 17,304, 18,104 and 18,824 MiB respectively. The other methods tested across those loads were within 0.03 s of Flash on median time.
 
 ## Count the work before choosing
 
