@@ -93,7 +93,7 @@ Check the skip summary. Only the Blackwell kernel test should skip with the comp
 | `er_sde_only.json` | Same untiled setting plus the sampler and scheduler change. Pair with `euler.json` to isolate the recipe. |
 | `er_sde.json` | Main comparison. Also adopts v4 guidance and memory controls, including four feed-forward chunks, text offload setting, FETA, and active NAG-lite with the archived negative. No dummy image, route change, adapters, draft or refinement. |
 
-The pinned H3 VAE implements its own spatial and temporal windows. Its `decode_tiled` delegates to `decode`. Native uses these intrinsic windows with no outer tiling. Model residency is runner-specific. A PRO 6000 keeps loaded weights across jobs. A 5090 releases each stage before mapping the next, avoiding simultaneous host copies of both large models. The 5090 results below cover single text-only shots without adapters.
+The pinned H3 VAE implements its own spatial and temporal windows. Its `decode_tiled` delegates to `decode`. Native uses these intrinsic windows with no outer tiling. Model residency is runner-specific. A PRO 6000 keeps loaded weights across jobs. A 5090 releases each stage before mapping the next, avoiding simultaneous host copies of both large models. The 5090 runs below cover single shots without adapters, including a [separate RefPack study](H3-GPU-SELECTION.md).
 
 ## Native encoder and feed-forward changes
 
@@ -177,7 +177,7 @@ Each run used seven FlashInfer NVFP4 steps and 23 Sol steps. Worker time covers 
 | 362 | 8 | 1 | On | 391.69 | 338.39 | 30.46 | 1.39 |
 | 362 | 8 | 8 | On | 405.28 | 355.66 | 27.67 | 4.17 |
 
-With one head group and expandable segments on, four and eight feed-forward chunks had identical PyTorch peaks of 28.87 GiB allocated and 29.78 GiB reserved. The four-chunk run had a brief 507 MiB rise in whole-card usage. The eight-group run includes 3.01 s spent saving one input for a separate attention check. All complete movies decoded with the expected frame counts and 32 kHz stereo audio. These are single runs per configuration with a common seed. The final latents varied across runs, so the identical single-layer results below do not establish end-to-end equivalence.
+With one head group and expandable segments on, four and eight feed-forward chunks had identical PyTorch peaks of 28.87 GiB allocated and 29.78 GiB reserved. The four-chunk run had a brief 507 MiB rise in whole-card usage. The FlashInfer eight-group run includes 3.01 s spent saving one input for a separate attention check. All complete movies decoded with the expected frame counts and 32 kHz stereo audio. These are single runs per configuration with a common seed. The final latents varied across runs, so the identical FlashInfer and Sol single-layer results below do not establish end-to-end equivalence.
 
 In a separate single-layer check, one real INT8 projection processed synthetic inputs with 76,251 rows. Complete dense and Sol outputs and the saved Sol statistics matched byte for byte across one, four and eight groups, including the next sparse call. Peak allocated PyTorch memory across those calls was 8.43, 6.24 and 5.62 GiB respectively. Grouping tradeoffs vary by call. With guidance off, streaming all heads through Sol took 5.37 GiB while eight groups used 5.60 GiB. These figures exclude the other model layers.
 
@@ -196,12 +196,22 @@ The shared input stayed live for this isolated check. The table shows peak PyTor
 
 For the full render, a private test runner swapped only the first seven steps from FlashInfer NVFP4 to DeCo NVFP4. Both completed 362 frames with eight feed-forward chunks, one head group and expandable segments enabled. The runner verified 350 DeCo and 1,150 Sol calls across 50 blocks. The movie reopened at 24 fps with stereo AAC at 32 kHz. Both retained tensors were finite.
 
-| Dense steps 1–7 | Sparse steps 8–30 | Worker seconds | Sampling seconds | Peak GiB | GiB free at peak |
-| --- | --- | ---: | ---: | ---: | ---: |
-| FlashInfer | Sol | 391.69 | 338.39 | 30.46 | 1.39 |
-| DeCo | Sol | 391.64 | 339.63 | 29.58 | 2.26 |
+| Dense steps 1–7 | Sparse steps 8–30 | Head groups | Worker seconds | Sampling seconds | Peak GiB | GiB free at peak |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| FlashInfer | Sol | 1 | 391.69 | 338.39 | 30.46 | 1.39 |
+| DeCo | Sol | 1 | 391.64 | 339.63 | 29.58 | 2.26 |
+| FlashInfer | Sol | 8 | 405.28 | 355.66 | 27.67 | 4.17 |
+| DeCo | Sol | 8 | 404.19 | 351.12 | 27.10 | 4.75 |
 
-The DeCo run used 900 MiB less peak whole-card memory. These single observations show no meaningful time difference. That pod comparison did not cover Serverless or blind quality. The prebuilt DeCo modules and test runner remain outside the repository. The standalone CLI keeps its default kernel. The separate queue uses DeCo for the dense steps.
+With one head group, DeCo used 900 MiB less peak whole-card memory than FlashInfer and the two runs finished within 0.1 s of each other. That pod comparison did not cover Serverless or blind quality. The prebuilt DeCo modules and test runner remain outside the repository. The standalone CLI keeps its default kernel. The separate queue uses DeCo for the dense steps.
+
+**Eight groups with DeCo and Sol.** We repeated the DeCo shot with eight groups of seven heads for both methods. Only the attention group count changed. DeCo used the same prebuilt SM120a NVFP4 attention kernel and a preparation kernel compiled off the pod for the smaller groups. On the same saved input, the grouped DeCo output differed from the ungrouped output by 0.073% relative L2. That measures one layer. No visual or sound preference follows from it.
+
+The full run verified 2,800 DeCo and 9,200 Sol group calls, all 362 frames, stereo sound and finite retained tensors. Grouping freed 2.48 GiB of peak memory and added 12.55 s. The seven dense steps took 1.05 s less, the 23 sparse steps took 12.53 s more and the remaining work took 1.07 s more. At the held pod rate of $1.39/hour, worker time alone works out to $0.151 and $0.156. These estimates exclude storage, setup and idle time.
+
+### RefPack cost by shot length
+
+The [GPU selection guide](H3-GPU-SELECTION.md) records the full 124-, 243- and 362-frame comparison using the same compiled RefPacks. At 124 frames all four loads fit with attention unsplit. With 4,200 saved tokens, reading the text and pictures used more memory than generating the clip. That held at all three lengths. Use the stage measurements in the guide when estimating whether a window fits.
 
 ## GPU comparison commands
 
