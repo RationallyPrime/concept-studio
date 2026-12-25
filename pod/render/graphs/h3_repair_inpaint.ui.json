@@ -1,5 +1,5 @@
 {
-  "id": "ba44bae3-957e-49ea-9947-75796edf707d",
+  "id": "5edab886-f708-4904-8ca7-1840584adf82",
   "revision": 0,
   "last_node_id": 44,
   "last_link_id": 34,
@@ -33,11 +33,11 @@
       ],
       "title": "H3 video model (FL2VA)",
       "widgets_values": [
-        "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "minimax_h3_fl2va_pruned_bf16.safetensors",
         "default"
       ],
       "widgets_values_named": {
-        "unet_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "unet_name": "minimax_h3_fl2va_pruned_bf16.safetensors",
         "weight_dtype": "default"
       }
     },

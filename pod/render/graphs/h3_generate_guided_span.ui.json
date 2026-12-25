@@ -1,0 +1,1245 @@
+{
+  "id": "36e778fc-aa21-4723-86fd-82d9eb59bc3c",
+  "revision": 0,
+  "last_node_id": 301,
+  "last_link_id": 18,
+  "nodes": [
+    {
+      "id": 15,
+      "type": "MMH3Run",
+      "pos": [
+        512,
+        484
+      ],
+      "size": [
+        380,
+        448
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3Run"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "run",
+          "type": "MMH3_RUN",
+          "links": [
+            7
+          ]
+        },
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "title": "Run (name of the folder the takes go to)",
+      "widgets_values": [
+        "cockpit",
+        1,
+        "fixed",
+        false,
+        false,
+        false,
+        false,
+        "",
+        "",
+        "",
+        "",
+        42,
+        "fixed",
+        15
+      ],
+      "widgets_values_named": {
+        "run_name": "cockpit",
+        "run_number": 1,
+        "control_after_generate": "fixed",
+        "next_free": false,
+        "draft": false,
+        "seed_from_run": false,
+        "validate_only": false,
+        "notes": "",
+        "project": "",
+        "scene": "",
+        "shot": "",
+        "seed": 42,
+        "control_after_generate#1": "fixed",
+        "crf": 15
+      }
+    },
+    {
+      "id": 18,
+      "type": "MMH3ShotSettings",
+      "pos": [
+        512,
+        982
+      ],
+      "size": [
+        380,
+        214
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3ShotSettings"
+      },
+      "inputs": [
+        {
+          "name": "options",
+          "shape": 7,
+          "type": "MMH3_OPTIONS",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "width",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "frames_per_shot",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "seconds",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "title": "Shot settings",
+      "widgets_values": [
+        "16:9",
+        0.5,
+        10
+      ],
+      "widgets_values_named": {
+        "aspect_ratio": "16:9",
+        "aspect_ratio.megapixels": 0.5,
+        "seconds": 10
+      }
+    },
+    {
+      "id": 27,
+      "type": "MMH3LongTake",
+      "pos": [
+        512,
+        1246
+      ],
+      "size": [
+        380,
+        290
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3LongTake"
+      },
+      "inputs": [
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "links": [
+            4
+          ]
+        },
+        {
+          "name": "shot_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "continuity",
+          "type": "COMBO",
+          "links": null
+        }
+      ],
+      "title": "Continuity (one take or relay)",
+      "widgets_values": [
+        "one take",
+        3,
+        33,
+        15.5,
+        true,
+        true,
+        2,
+        0,
+        false
+      ],
+      "widgets_values_named": {
+        "continuity": "one take",
+        "continuity.overlap_seconds": 3,
+        "continuity.max_window_seconds": 33,
+        "continuity.refine_window_seconds": 15.5,
+        "continuity.stagger": true,
+        "continuity.freenoise": true,
+        "shot_count": 2,
+        "frozen_steps": 0,
+        "window_per_beat": false
+      }
+    },
+    {
+      "id": 35,
+      "type": "MMH3ShotPrompts",
+      "pos": [
+        1067.9986328125,
+        484
+      ],
+      "size": [
+        380,
+        784
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3ShotPrompts"
+      },
+      "inputs": [
+        {
+          "name": "trigger_words",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "name": "draft",
+          "shape": 7,
+          "type": "MMH3_DRAFT",
+          "link": null
+        },
+        {
+          "name": "reference_sections",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "label": "text 1",
+          "name": "text_1",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "label": "text 2",
+          "name": "text_2",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "shots",
+          "type": "MMH3_SHOTS",
+          "links": [
+            10
+          ]
+        },
+        {
+          "name": "prompts",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "title": "Shot prompts",
+      "widgets_values": [
+        1,
+        "",
+        "",
+        "",
+        "[{\"text\":\"Rain falls on an empty train platform.\",\"seconds\":0,\"seed_offset\":0},{\"text\":\"The camera moves gently toward the station clock.\",\"seconds\":0,\"seed_offset\":0}]",
+        "",
+        "",
+        null,
+        null
+      ],
+      "widgets_values_named": {
+        "first_shot": 1,
+        "style": "",
+        "soundscape": "",
+        "music": "",
+        "shots_json": "[{\"text\":\"Rain falls on an empty train platform.\",\"seconds\":0,\"seed_offset\":0},{\"text\":\"The camera moves gently toward the station clock.\",\"seconds\":0,\"seed_offset\":0}]",
+        "negative": "",
+        "draft_applied": "",
+        "Load prompts…": null,
+        "Save prompts…": null
+      }
+    },
+    {
+      "id": 41,
+      "type": "MMH3Models",
+      "pos": [
+        24,
+        484
+      ],
+      "size": [
+        380,
+        222
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3Models"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            17
+          ]
+        },
+        {
+          "name": "models",
+          "type": "MMH3_MODELS",
+          "links": [
+            11
+          ]
+        }
+      ],
+      "title": "H3 models",
+      "widgets_values": [
+        "minimax_h3_fl2va_pruned_bf16.safetensors",
+        "default",
+        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "minimax",
+        "default",
+        "minimax_h3_video_vae_int8_convrot.safetensors",
+        "minimax_h3_audio_vae_fp32.safetensors"
+      ],
+      "widgets_values_named": {
+        "unet_name": "minimax_h3_fl2va_pruned_bf16.safetensors",
+        "weight_dtype": "default",
+        "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "clip_type": "minimax",
+        "clip_device": "default",
+        "video_vae": "minimax_h3_video_vae_int8_convrot.safetensors",
+        "audio_vae": "minimax_h3_audio_vae_fp32.safetensors"
+      }
+    },
+    {
+      "id": 49,
+      "type": "MMH3SpeedPreset",
+      "pos": [
+        1555.9986328125,
+        484
+      ],
+      "size": [
+        380,
+        294
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3SpeedPreset"
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 3
+        },
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "link": 4
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            5
+          ]
+        },
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "links": [
+            6
+          ]
+        }
+      ],
+      "title": "Speed preset (Full 30-step)",
+      "widgets_values": [
+        "Full 30-step",
+        30,
+        8,
+        "euler",
+        "simple",
+        "lcm",
+        "normal",
+        0.25
+      ],
+      "widgets_values_named": {
+        "preset": "Full 30-step",
+        "preset.steps": 30,
+        "preset.refine_steps": 8,
+        "preset.sampler": "euler",
+        "preset.scheduler": "simple",
+        "preset.refine_sampler": "lcm",
+        "preset.refine_scheduler": "normal",
+        "preset.refine_denoise": 0.25
+      }
+    },
+    {
+      "id": 50,
+      "type": "MMH3VRAMProfile",
+      "pos": [
+        1555.9986328125,
+        828
+      ],
+      "size": [
+        380,
+        294
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3VRAMProfile"
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 5
+        },
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "link": 6
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            18
+          ]
+        },
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "links": [
+            16
+          ]
+        }
+      ],
+      "title": "VRAM profile (96 GB)",
+      "widgets_values": [
+        "96 GB · RTX PRO 6000",
+        4,
+        1,
+        false,
+        1024,
+        64,
+        64,
+        8,
+        true,
+        true
+      ],
+      "widgets_values_named": {
+        "profile": "96 GB · RTX PRO 6000",
+        "profile.feedforward_chunks": 4,
+        "profile.attention_head_chunks": 1,
+        "profile.tiled_vae": false,
+        "profile.tile_size": 1024,
+        "profile.tile_overlap": 64,
+        "profile.temporal_size": 64,
+        "profile.temporal_overlap": 8,
+        "profile.offload_text_encoder": true,
+        "profile.clear_allocator": true
+      }
+    },
+    {
+      "id": 71,
+      "type": "MMH3GenerateTakes",
+      "pos": [
+        2043.9986328125,
+        484
+      ],
+      "size": [
+        380,
+        606
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3GenerateTakes"
+      },
+      "inputs": [
+        {
+          "name": "run",
+          "type": "MMH3_RUN",
+          "link": 7
+        },
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "link": 8
+        },
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 9
+        },
+        {
+          "name": "shots",
+          "type": "MMH3_SHOTS",
+          "link": 10
+        },
+        {
+          "name": "text_encoder",
+          "shape": 7,
+          "type": "CLIP",
+          "link": null
+        },
+        {
+          "name": "video_vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        },
+        {
+          "name": "audio_vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        },
+        {
+          "name": "models",
+          "shape": 7,
+          "type": "MMH3_MODELS",
+          "link": 11
+        },
+        {
+          "name": "first_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "references",
+          "shape": 7,
+          "type": "MMH3_REFERENCES",
+          "link": 12
+        },
+        {
+          "name": "anchor_images",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 13
+        },
+        {
+          "name": "anchor_audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 14
+        },
+        {
+          "name": "last_frame_1",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "last_frame_2",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MMH3_RUN",
+          "type": "MMH3_RUN",
+          "links": null
+        }
+      ],
+      "title": "Generate",
+      "widgets_values": [
+        1344,
+        768,
+        243,
+        42,
+        18,
+        "skip",
+        "generate",
+        0,
+        "off",
+        1,
+        96,
+        22,
+        null
+      ],
+      "widgets_values_named": {
+        "width": 1344,
+        "height": 768,
+        "frames_per_shot": 243,
+        "base_seed": 42,
+        "crf": 18,
+        "if_exists": "skip",
+        "action": "generate",
+        "anchor_offset": 0,
+        "color_match": "off",
+        "color_match_strength": 1,
+        "anchor_frame": 96,
+        "anchor_frames": 22,
+        "⟳ New take of last shot": null
+      }
+    },
+    {
+      "id": 88,
+      "type": "LoadVideo",
+      "pos": [
+        512,
+        1586
+      ],
+      "size": [
+        447.9986328125,
+        82
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "LoadVideo"
+      },
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            15
+          ]
+        }
+      ],
+      "title": "Guide clip: exactly 22 frames at 24 fps (5 + 17), with its sound",
+      "widgets_values": [
+        "guide.mp4",
+        "image"
+      ],
+      "widgets_values_named": {
+        "file": "guide.mp4",
+        "upload": "image"
+      }
+    },
+    {
+      "id": 106,
+      "type": "GetVideoComponents",
+      "pos": [
+        512,
+        1718
+      ],
+      "size": [
+        380,
+        106
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "GetVideoComponents"
+      },
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 15
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [
+            13
+          ]
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "links": [
+            14
+          ]
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "bit_depth",
+          "type": "COMBO",
+          "links": null
+        },
+        {
+          "name": "color_space",
+          "type": "COMBO",
+          "links": null
+        }
+      ],
+      "title": "Split the guide clip"
+    },
+    {
+      "id": 140,
+      "type": "MMH3EnhanceSettings",
+      "pos": [
+        1555.9986328125,
+        1172
+      ],
+      "size": [
+        380,
+        250
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3EnhanceSettings"
+      },
+      "inputs": [
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "link": 16
+        }
+      ],
+      "outputs": [
+        {
+          "name": "options",
+          "type": "MMH3_OPTIONS",
+          "links": [
+            8
+          ]
+        }
+      ],
+      "title": "Enhance settings (all off here)",
+      "widgets_values": [
+        false,
+        "off",
+        "off",
+        "off",
+        true,
+        "off",
+        24,
+        false,
+        "auto"
+      ],
+      "widgets_values_named": {
+        "refine": false,
+        "latent_upscale": "off",
+        "pixel_upscale": "off",
+        "interpolation": "off",
+        "trim_interpolation_pad": true,
+        "hdr": "off",
+        "chunk_frames": 24,
+        "interpolate_first": false,
+        "suffix": "auto"
+      }
+    },
+    {
+      "id": 192,
+      "type": "MMH3References",
+      "pos": [
+        1067.9986328125,
+        1318
+      ],
+      "size": [
+        380,
+        432
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "MMH3References"
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 17
+        },
+        {
+          "name": "start_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "end_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "picture_1",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "picture_2",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "picture_3",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "picture_4",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "picture_5",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "picture_6",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "picture_7",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "picture_8",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            3
+          ]
+        },
+        {
+          "name": "references",
+          "type": "MMH3_REFERENCES",
+          "links": [
+            12
+          ]
+        },
+        {
+          "name": "preview",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "title": "References (RefPacks, up to six)",
+      "widgets_values": [
+        "(none)",
+        "(none)",
+        "(none)",
+        "(none)",
+        "(none)",
+        "(none)",
+        ""
+      ],
+      "widgets_values_named": {
+        "item_1": "(none)",
+        "item_2": "(none)",
+        "item_3": "(none)",
+        "item_4": "(none)",
+        "item_5": "(none)",
+        "item_6": "(none)",
+        "labels": ""
+      }
+    },
+    {
+      "id": 300,
+      "type": "H3ForgeGuidance",
+      "pos": [
+        1555.9986328125,
+        1472
+      ],
+      "size": [
+        380,
+        654
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "properties": {
+        "Node name for S&R": "H3ForgeGuidance"
+      },
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 18
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            9
+          ]
+        },
+        {
+          "name": "summary",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "title": "Guidance (Sol, FETA, NAG)",
+      "widgets_values": [
+        "sol-attn",
+        1.3,
+        0.2,
+        1,
+        12288,
+        256,
+        "exact_kv_and_rows",
+        true,
+        0.25,
+        -1,
+        2,
+        6,
+        42,
+        0,
+        1,
+        true,
+        "lite",
+        7,
+        2.5,
+        0.5,
+        0.7,
+        8,
+        28,
+        1,
+        0.5
+      ],
+      "widgets_values_named": {
+        "sparse_attention": "sol-attn",
+        "sol_tau": 1.3,
+        "sol_start_percent": 0.2,
+        "sol_end_percent": 1,
+        "sol_min_tokens": 12288,
+        "sol_extra_tokens": 256,
+        "sol_sink_conditioning": "exact_kv_and_rows",
+        "feta": true,
+        "feta_weight_per_frame": 0.25,
+        "feta_weight": -1,
+        "feta_max_gain": 2,
+        "feta_first_layer": 6,
+        "feta_last_layer": 42,
+        "feta_start_percent": 0,
+        "feta_end_percent": 1,
+        "nag": true,
+        "nag_mode": "lite",
+        "nag_scale": 7,
+        "nag_tau": 2.5,
+        "nag_alpha": 0.5,
+        "nag_sigma_end": 0.7,
+        "nag_first_block": 8,
+        "nag_last_block": 28,
+        "nag_video_strength": 1,
+        "nag_audio_strength": 0.5
+      }
+    },
+    {
+      "id": 301,
+      "type": "MarkdownNote",
+      "pos": [
+        0,
+        0
+      ],
+      "size": [
+        760,
+        300
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "properties": {},
+      "inputs": [],
+      "outputs": [],
+      "title": "About this graph",
+      "widgets_values": [
+        "## H3 generate around a guided span\nInside the shot: a still, a movement or a sound is placed at a frame of one H3 window (here 22 frames starting at frame 96) and the model generates around it.\n\nThis is the cockpit's generate path on its own, with the writer, enhance and assemble stations left out, so it folds back by station. The shot prompts carry the negatives, which is how NAG gets its text; Sol and FETA act as in the cockpit.\n\n1. **Run**: `run_name` and `run_number` name the folder under `output/MMH3_sequences`. `next_free` is off, so a run that already has takes is read, not duplicated; `if_exists` skip keeps takes that still match.\n2. **Shot settings**, **Continuity**: aspect, megapixels and seconds for the shot; one take in overlapping windows, or a relay.\n3. **References**: choose RefPacks (they appear once built or pulled); name each by its alias in the prompts.\n4. **Shot prompts**: one box per shot in `shots_json` (text, seconds, seed_offset), plus `negative`.\n5. **Speed preset** is Full 30-step; the cockpit's other presets (Turbo, Pika Flex) are on that node.\n\nFinish the takes with the enhance and assemble graphs."
+      ],
+      "widgets_values_named": {
+        "text": "## H3 generate around a guided span\nInside the shot: a still, a movement or a sound is placed at a frame of one H3 window (here 22 frames starting at frame 96) and the model generates around it.\n\nThis is the cockpit's generate path on its own, with the writer, enhance and assemble stations left out, so it folds back by station. The shot prompts carry the negatives, which is how NAG gets its text; Sol and FETA act as in the cockpit.\n\n1. **Run**: `run_name` and `run_number` name the folder under `output/MMH3_sequences`. `next_free` is off, so a run that already has takes is read, not duplicated; `if_exists` skip keeps takes that still match.\n2. **Shot settings**, **Continuity**: aspect, megapixels and seconds for the shot; one take in overlapping windows, or a relay.\n3. **References**: choose RefPacks (they appear once built or pulled); name each by its alias in the prompts.\n4. **Shot prompts**: one box per shot in `shots_json` (text, seconds, seed_offset), plus `negative`.\n5. **Speed preset** is Full 30-step; the cockpit's other presets (Turbo, Pika Flex) are on that node.\n\nFinish the takes with the enhance and assemble graphs."
+      },
+      "color": "#432",
+      "bgcolor": "#653"
+    }
+  ],
+  "links": [
+    [
+      1,
+      15,
+      1,
+      18,
+      0,
+      "MMH3_OPTIONS"
+    ],
+    [
+      2,
+      18,
+      4,
+      27,
+      0,
+      "MMH3_OPTIONS"
+    ],
+    [
+      3,
+      192,
+      0,
+      49,
+      0,
+      "MODEL"
+    ],
+    [
+      4,
+      27,
+      0,
+      49,
+      1,
+      "MMH3_OPTIONS"
+    ],
+    [
+      5,
+      49,
+      0,
+      50,
+      0,
+      "MODEL"
+    ],
+    [
+      6,
+      49,
+      1,
+      50,
+      1,
+      "MMH3_OPTIONS"
+    ],
+    [
+      7,
+      15,
+      0,
+      71,
+      0,
+      "MMH3_RUN"
+    ],
+    [
+      8,
+      140,
+      0,
+      71,
+      1,
+      "MMH3_OPTIONS"
+    ],
+    [
+      9,
+      300,
+      0,
+      71,
+      2,
+      "MODEL"
+    ],
+    [
+      10,
+      35,
+      0,
+      71,
+      3,
+      "MMH3_SHOTS"
+    ],
+    [
+      11,
+      41,
+      1,
+      71,
+      7,
+      "MMH3_MODELS"
+    ],
+    [
+      12,
+      192,
+      1,
+      71,
+      9,
+      "MMH3_REFERENCES"
+    ],
+    [
+      13,
+      106,
+      0,
+      71,
+      10,
+      "IMAGE"
+    ],
+    [
+      14,
+      106,
+      1,
+      71,
+      11,
+      "AUDIO"
+    ],
+    [
+      15,
+      88,
+      0,
+      106,
+      0,
+      "VIDEO"
+    ],
+    [
+      16,
+      50,
+      1,
+      140,
+      0,
+      "MMH3_OPTIONS"
+    ],
+    [
+      17,
+      41,
+      0,
+      192,
+      0,
+      "MODEL"
+    ],
+    [
+      18,
+      50,
+      0,
+      300,
+      0,
+      "MODEL"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "Models",
+      "bounding": [
+        0,
+        400,
+        428,
+        336
+      ],
+      "color": "#3f789e",
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "Inputs",
+      "bounding": [
+        488,
+        400,
+        495.9986328125,
+        1454
+      ],
+      "color": "#8A8",
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "Prompt",
+      "bounding": [
+        1043.9986328125,
+        400,
+        428,
+        1380
+      ],
+      "color": "#a1309b",
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "Sampling",
+      "bounding": [
+        1531.9986328125,
+        400,
+        428,
+        1756
+      ],
+      "color": "#b58b2a",
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "Output",
+      "bounding": [
+        2019.9986328125,
+        400,
+        428,
+        720
+      ],
+      "color": "#88A",
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [
+        416,
+        110
+      ]
+    },
+    "frontendVersion": "1.62.3"
+  },
+  "version": 0.4
+}

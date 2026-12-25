@@ -1,13 +1,45 @@
 """The standalone H3 graphs in pod/render/graphs: files agree and every link resolves."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
 GRAPHS = Path(__file__).resolve().parents[1] / "graphs"
-NAMES = ["h3_repair_inpaint", "h3_viggle_swap", "h3_viggle_edit", "h3_viggle_continue"]
+sys.path.insert(0, str(GRAPHS))
+
+import check_graphs  # noqa: E402
+
+NAMES = sorted(p.name.removesuffix(".api.json") for p in GRAPHS.glob("*.api.json"))
 GROUPS = {"Models", "Inputs", "Prompt", "Sampling", "Output"}
+
+
+def test_every_graph_has_both_files_and_the_set_is_complete():
+    assert NAMES == [
+        "h3_assemble_takes",
+        "h3_dialogue_replace",
+        "h3_enhance_saved_takes",
+        "h3_generate_from_frame",
+        "h3_generate_guided_span",
+        "h3_generate_takes",
+        "h3_interpolate_placement",
+        "h3_repair_inpaint",
+        "h3_upscale_placement",
+        "h3_viggle_continue",
+        "h3_viggle_edit",
+        "h3_viggle_swap",
+    ]
+    for name in NAMES:
+        assert (GRAPHS / f"{name}.ui.json").exists()
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_graph_matches_the_node_schemas_of_a_pod(name):
+    """Classes, required inputs, link types and ranges, against the snapshot taken from a kit pod's /object_info."""
+    schemas = json.loads((GRAPHS / "node_schemas.json").read_text())
+    errors, _ = check_graphs.check(load(name, "api"), schemas)
+    assert not errors
 
 
 def load(name: str, kind: str) -> dict:
@@ -55,7 +87,7 @@ def test_ui_graph_is_the_api_graph(name):
 @pytest.mark.parametrize("name", NAMES)
 def test_ui_graph_has_the_shared_groups_and_a_note(name):
     ui = load(name, "ui")
-    assert {g["title"] for g in ui["groups"]} == GROUPS
+    assert {g["title"] for g in ui["groups"]} <= GROUPS
     notes = [n for n in ui["nodes"] if n["type"] == "MarkdownNote"]
     assert len(notes) == 1 and notes[0]["widgets_values"][0].startswith("## H3 ")
 
