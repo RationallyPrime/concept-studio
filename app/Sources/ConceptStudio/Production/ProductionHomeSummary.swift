@@ -136,15 +136,17 @@ struct ProductionHomeSummary {
         let prefix = "production.decision.\(projectID).\(scene.id).\(shot.id)"
         let chosen = playable.first { $0.id.uuidString == edit.chosenTakeByShot[shot.id] }
         let chosenAt = chosen.flatMap { edit.chosenAtByShot?[shot.id] ?? $0.completedMovie?.downloadedAt }
-        if let last = takes.last, last.execution.state == .failed, !last.execution.wasStopped,
-           (last.execution.observedCompletionAt ?? last.execution.queuedAt) > (chosenAt ?? .distantPast) {
-            enqueue(Waiting(
-                area: scene.name, title: "Render failed for “\(shot.name)”",
-                reason: "Open Takes to check what happened before trying again.",
-                link: "Open takes", action: .failure(scene.id, shot.id),
-                date: last.execution.observedCompletionAt ?? last.execution.queuedAt,
-                key: prefix + ".failure", revision: [last.id.uuidString, last.execution.attemptID.uuidString]
-            ), defaults: defaults, now: now)
+        if let last = takes.last, last.execution.state == .failed, !last.execution.wasStopped {
+            let failedAt = last.execution.failedAt ?? last.execution.observedCompletionAt ?? last.execution.queuedAt
+            if failedAt > (chosenAt ?? .distantPast) {
+                enqueue(Waiting(
+                    area: scene.name, title: "Render failed for “\(shot.name)”",
+                    reason: "Open Takes to check what happened before trying again.",
+                    link: "Open takes", action: .failure(scene.id, shot.id),
+                    date: failedAt,
+                    key: prefix + ".failure", revision: [last.id.uuidString, last.execution.attemptID.uuidString]
+                ), defaults: defaults, now: now)
+            }
         }
 
         // Seeing an alternative is enough when the shot already has a choice.

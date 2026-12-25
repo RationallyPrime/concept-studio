@@ -372,6 +372,8 @@ In an older shot, choose **Use the scene’s cast** to bring it in. Anything onl
 
 ### One cloak, two ways to film it
 
+Build as many RefPacks as you find useful. Studio encodes the pictures once when you build a pack. Reuse it across shots without paying to encode those pictures again. Only the packs you include in a shot count towards its reference tokens.
+
 In *Lanternfall*, Amara wears a blue cloak. For a scene where she takes it off and lends it to a friend, keep the cloak separate. You can change who wears it without changing either character.
 
 For a close-up of Amara wrapped in the cloak, a single picture of her wearing it can do both jobs. Choose *Amara · Travelling cloak* and leave the separate cloak out of that shot.

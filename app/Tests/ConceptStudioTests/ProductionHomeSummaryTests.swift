@@ -125,6 +125,36 @@ struct ProductionHomeSummaryTests {
         #expect(after.waiting.isEmpty)
     }
 
+    @Test func choosingDuringARenderDoesNotSettleItsLaterFailure() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (defaults, suite) = try temporaryPreferences()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Fork")
+        let shot = scene.shots[0].id
+        let first = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot, frames: 4)
+        var next = TakeRecord(
+            takeID: UUID(), shotID: shot, sceneRevision: 1,
+            request: .init(recipeID: .clip, seed: 2, expectedFrameCount: 124, graph: [:]), inputs: []
+        )
+        next.execution.state = .running
+        try project.saveTake(next, sceneID: scene.id)
+        func chooseFirst() async throws {
+            let choice = try await project.prepareChoice(sceneID: scene.id, shotID: shot, takeID: first.id)
+            try project.commitChoice(choice)
+        }
+        try await chooseFirst()
+        next.execution.state = .failed
+        next.execution.failure = "Worker failed"
+        try project.saveTake(next, sceneID: scene.id)
+        let failed = try await ProductionHomeSummary.load(project, defaults: defaults)
+        #expect(failed.waiting.map(\.link) == ["Open takes"])
+        try await chooseFirst()
+        let settled = try await ProductionHomeSummary.load(project, defaults: defaults)
+        #expect(settled.waiting.isEmpty)
+    }
+
     @Test func failedAttemptNeedsActionUntilDismissedStoppedOrSuperseded() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
