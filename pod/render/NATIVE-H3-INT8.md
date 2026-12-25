@@ -37,7 +37,7 @@ Check dispatch and audio as well as the pictures. With the six-picture control, 
 
 [Studio](../../app/Sources/ConceptStudio/Production/NativeH3Shot.swift) selects a route before the render review. The app uses the combined worker on a 5090 for supported requests. The role-specific queues below are a separate transfer experiment. The combined worker and the split renderer used the same image digest. The encoder later received a separate [direct-upload build](NATIVE-H3-IMAGE.md).
 
-All rows returned 24 fps video and 32 kHz stereo, compiled from the same six-picture set. Each had 4,200 reference tokens. The Swift submission included Studio's shared style field. The other controls retain the earlier prompt and seed. The first two rows used the same worker image under the private and public names respectively. All five- and ten-second 0.72 MP runs used one head group. The 15-second run used eight.
+All rows returned 24 fps video and 32 kHz stereo, compiled from the same six-picture set. Each had 4,200 reference tokens. The Swift submission included Studio's shared style field. The other controls retain the earlier prompt and seed. The first two rows used the same worker image under the private and public names respectively. All five- and ten-second 0.72 MP runs used one head group. The 15-second run used eight. At 768 × 1344, use one group for 124 frames and eight for 243. The MP4 can be playable while the worker is still streaming the latent.
 
 | Case | Pixels | Frames | Execution s | Playable s | Peak GiB |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -49,6 +49,7 @@ All rows returned 24 fps video and 32 kHz stereo, compiled from the same six-pic
 | Full · 30 | 640 × 1120 | 243 | 338.28 | 352.47 | 27.75 |
 | Full · 30 | 640 × 1120 | 362 | 525.41 | 525.53 | 28.01 |
 | Full · 30 | 768 × 1344 | 124 | 245.12 | 250.03 | 26.58 |
+| Full · 30 | 768 × 1344 | 243 | 513.11 | 510.16 | 28.11 |
 
 The 16-step shot sampled for 75.50 seconds. Pika Flex sampled for 31.07 and 31.09 seconds. The six-step version changed movement and the sound of water. Keep Full 30 as the default. One shot cannot establish visual or audio equivalence.
 

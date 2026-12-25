@@ -81,26 +81,27 @@ struct NativeH3Shot: Equatable {
     }
 
     /// Only these exact higher-resolution Full 30-step grids have a measured execution time.
-    private static func largeCanvasSeconds(_ canvas: ShotCanvas, frames: Int) -> Int? {
+    private static func largeCanvas(_ canvas: ShotCanvas, frames: Int) -> (seconds: Int, groups: Int)? {
         guard min(canvas.width, canvas.height) == 768, max(canvas.width, canvas.height) == 1344 else { return nil }
-        return [124: 245][frames]
+        return [124: (245, 1), 243: (513, 8)][frames]
     }
 
     private static func fitsCanvas(_ canvas: ShotCanvas, frames: Int, speed: Speed) -> Bool {
         guard canvas.isValid, (124 ... 362).contains(frames), FrameGrid.isValid(frames) else { return false }
-        if speed == .full, largeCanvasSeconds(canvas, frames: frames) != nil { return true }
+        if speed == .full, largeCanvas(canvas, frames: frames) != nil { return true }
         return canvas.width * canvas.height <= 640 * 1120 && (speed == .full || frames == 124)
     }
 
     var attentionGroups: Int {
-        frames > 243 && referenceTokens > 0 ? 8 : 1
+        if let measured = Self.largeCanvas(canvas, frames: frames) { return measured.groups }
+        return frames > 243 && referenceTokens > 0 ? 8 : 1
     }
 
     /// Use exact higher-grid measurements, otherwise the next measured 0.7 MP row. Excludes queue time.
     var referenceSeconds: Int {
         if speed == .pika { return 77 }
         if speed == .custom { return 115 }
-        if let seconds = Self.largeCanvasSeconds(canvas, frames: frames) { return seconds }
+        if let measured = Self.largeCanvas(canvas, frames: frames) { return measured.seconds }
         let column = max((max(referenceTokens, visionRows) + 1399) / 1400, (pictures + 1) / 2)
         if frames <= 124 { return [126, 148, 171, 182][column] }
         if frames <= 243 { return [240, 274, 303, 338][column] }
