@@ -60,7 +60,11 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     }
 
     var picturesNeedingCut: [ProductionPicture] {
-        requiresCut ? pictures.filter { $0.approvedCut == nil } : []
+        pictures.filter(needsPictureReview)
+    }
+
+    func needsPictureReview(_ picture: ProductionPicture) -> Bool {
+        requiresCut && picture.approvedCut == nil && picture.originalApproved != true
     }
 
     func usedShots(in scene: PrevisScene) -> [Shot] {
@@ -111,6 +115,8 @@ struct ProductionPicture: Identifiable, Codable, Equatable, Sendable {
     let name: String
     var original: String
     var approvedCut: String?
+    /// An explicit choice. A legacy picture without a cut may never have been reviewed.
+    var originalApproved: Bool?
     /// Set when the picture is a frame of a take.
     var excerpt: TakeExcerpt?
 
@@ -183,6 +189,7 @@ extension ProductionProject {
                     cut: picture.approvedCut.map { _ in try picture.source(in: directory) },
                     name: picture.name, assetID: copy.id, written: &written
                 )
+                copied.originalApproved = picture.originalApproved
                 copied.excerpt = picture.excerpt
                 copy.pictures.append(copied)
             }
@@ -208,20 +215,22 @@ extension ProductionProject {
         )
     }
 
-    mutating func addPictures(_ files: [URL], cuts: [URL: URL], to assetID: UUID) throws {
+    mutating func addPictures(_ files: [URL], cuts: [URL: URL], originals: Set<URL> = [], to assetID: UUID) throws {
         guard var asset = assets.first(where: { $0.id == assetID }) else {
             throw StudioError.message("Choose a cast or world asset for these pictures.")
         }
         var written: [URL] = []
         do {
             for file in files {
-                try asset.pictures.append(copyPicture(
+                var picture = try copyPicture(
                     file,
                     cut: cuts[file],
                     name: file.lastPathComponent,
                     assetID: assetID,
                     written: &written
-                ))
+                )
+                if cuts[file] == nil, originals.contains(file) { picture.originalApproved = true }
+                asset.pictures.append(picture)
             }
             try storeAsset(asset)
         } catch {
@@ -233,14 +242,18 @@ extension ProductionProject {
     }
 
     /// Apply reviewed cuts to the existing pictures. Shot routes keep the picture IDs they selected.
-    mutating func approveCuts(_ cuts: [URL: URL], for assetID: UUID) throws {
-        guard !cuts.isEmpty, var asset = assets.first(where: { $0.id == assetID }) else { return }
+    mutating func approveCuts(_ cuts: [URL: URL], originals: Set<URL> = [], for assetID: UUID) throws {
+        guard !cuts.isEmpty || !originals.isEmpty, var asset = assets.first(where: { $0.id == assetID }) else { return }
         var written: [URL] = []
         do {
             for index in asset.pictures.indices where asset.pictures[index].approvedCut == nil {
                 let picture = asset.pictures[index]
                 let original = try picture.source(in: directory, useCut: false)
-                guard let cut = cuts[original] else { continue }
+                guard let cut = cuts[original] else {
+                    if originals.contains(original) { asset.pictures[index].originalApproved = true }
+                    continue
+                }
+                asset.pictures[index].originalApproved = nil
                 let path = "Cast & World/\(asset.id.uuidString)/pictures/\(UUID().uuidString)-cut.png"
                 guard let target = ReferenceAssetCatalog.safeRelativeURL(path, base: directory) else {
                     throw StudioError.message("Restore this asset’s picture folder.")
@@ -265,6 +278,7 @@ extension ProductionProject {
         let oldCutPath = asset.pictures[index].approvedCut
         var written: URL?
         do {
+            asset.pictures[index].originalApproved = cutURL == nil ? true : nil
             if let cutURL {
                 let path = "Cast & World/\(asset.id.uuidString)/pictures/\(UUID().uuidString)-cut.png"
                 guard let target = ReferenceAssetCatalog.safeRelativeURL(path, base: directory) else {
@@ -312,6 +326,7 @@ extension ProductionProject {
             written = target
             if let receipt = PictureReceipt.read(originalURL) { try receipt.write(beside: target) }
             asset.pictures[index].original = newPath
+            asset.pictures[index].originalApproved = nil
             asset.pictures[index].approvedCut = nil
             try storeAsset(asset)
         } catch {
@@ -390,13 +405,8 @@ extension ProductionProject {
             for picture in source.pictures {
                 let file = try picture.source(in: original, useCut: false)
                 let cut = try picture.approvedCut.map { _ in try picture.source(in: original) }
-                var copied = try copyPicture(
-                    file,
-                    cut: cut,
-                    name: picture.name,
-                    assetID: copy.id,
-                    written: &written
-                )
+                var copied = try copyPicture(file, cut: cut, name: picture.name, assetID: copy.id, written: &written)
+                copied.originalApproved = picture.originalApproved
                 copied.excerpt = picture.excerpt
                 copy.pictures.append(copied)
             }

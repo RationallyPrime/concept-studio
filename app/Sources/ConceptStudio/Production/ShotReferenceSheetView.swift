@@ -143,7 +143,7 @@ struct ShotReferenceSheetEditor: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Cast & World reference sheet").font(.title3.weight(.semibold))
                 Text(
-                    "Priority subjects receive larger panels. Approved cuts are required for cast, outfits, and props; "
+                    "Priority subjects receive larger panels. Approve the original or a cutout for each subject. "
                         + "H3 RefPack bundles stay untouched."
                 )
                 .font(.caption).foregroundStyle(.secondary)
@@ -541,8 +541,8 @@ private extension ShotReferenceSheetEditor {
                 }
                 : nil
             let wearerNote = wearer.map { " · Worn by \($0)" } ?? ""
-            if asset.requiresCut, picture.approvedCut == nil {
-                return (asset.name, "\(picture.name) · Approved cut required\(wearerNote)", true)
+            if asset.needsPictureReview(picture) {
+                return (asset.name, "\(picture.name) · Review picture\(wearerNote)", true)
             }
             let sourceNote = picture.approvedCut != nil ? "Approved cut" : "Original"
             return (asset.name, "\(picture.name) · \(sourceNote)\(wearerNote)", false)

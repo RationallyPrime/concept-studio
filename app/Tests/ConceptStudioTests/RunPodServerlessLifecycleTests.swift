@@ -479,6 +479,7 @@ extension RunPodServerlessTests {
         #expect(cancelledTake.execution.state == .failed)
         #expect(cancelledJob.state == .failed)
         #expect(cancelledTake.execution.failure == "Cancelled by user")
+        #expect(cancelledTake.execution.wasStopped)
         #expect(cancelledJob.detail == "Cancelled by user")
         #expect(cancelledTake.cost.serverlessDelayMS == nil)
         #expect(cancelledTake.cost.serverlessExecutionMS == 7200)

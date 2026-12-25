@@ -17,8 +17,7 @@ struct ProductionHomeSummary {
     }
 
     enum Action {
-        case plan(SceneID, ShotID)
-        case cast(UUID?)
+        case failure(SceneID, ShotID)
         case review(PrevisScene, Shot, [TakeRecord], UUID)
     }
 
@@ -27,20 +26,37 @@ struct ProductionHomeSummary {
         let title: String
         let reason: String
         let link: String
-        var primary: String?
         let action: Action
+        let date: Date
+        let key: String
+        let revision: [String]
+        var keep: String?
+
+        /// A decision applies to this set of delivered takes or this failed attempt only.
+        func hide(in defaults: UserDefaults, until: Date = .distantFuture) {
+            defaults.set(["revision": revision, "until": until], forKey: key)
+        }
+
+        func hiddenUntil(in defaults: UserDefaults) -> Date? {
+            guard let saved = defaults.dictionary(forKey: key),
+                  saved["revision"] as? [String] == revision else { return nil }
+            return saved["until"] as? Date
+        }
     }
 
     var newest: Result?
     var scenes: [SceneID: Row] = [:]
     var waiting: [Waiting] = []
+    var nextReminder: Date?
     /// Takes whose file could not be read; they are left out of every count here.
     var unreadableTakes = 0
 
-    @MainActor static func load(_ project: ProductionProject, defaults: UserDefaults) async throws -> Self {
+    @MainActor static func load(
+        _ project: ProductionProject,
+        defaults: UserDefaults,
+        now: Date = Date()
+    ) async throws -> Self {
         var summary = Self()
-        var review: (Date, Waiting)?
-        var plan: Waiting?
         for scene in project.scenes {
             try Task.checkCancellation()
             let edit = try project.edit(for: scene.id)
@@ -57,51 +73,16 @@ struct ProductionHomeSummary {
                 }
                 movies[shot.id] = matched.chosen
                 media[shot.id] = takes.first { $0.id.uuidString == chosen }?.playableOutput?.media
-                let fresh = ShotTakeVisits.newTakes(
-                    in: takes,
-                    projectID: project.id,
-                    sceneID: scene.id,
-                    shotID: shot.id,
-                    chosen: chosen,
-                    defaults: defaults
+                summary.collectDecisions(
+                    projectID: project.id, scene: scene, shot: shot, takes: takes, edit: edit,
+                    playable: matched.playable, defaults: defaults, now: now
                 )
-                if let latest = fresh.max(by: { ($0.playableOutput?.downloadedAt ?? .distantPast)
-                           < ($1.playableOutput?.downloadedAt ?? .distantPast)
-                   }), let date = latest.playableOutput?.downloadedAt,
-                   date >= review?.0 ?? .distantPast {
-                    let count = fresh.count
-                    let noun = count == 1 ? "take" : "takes"
-                    let chosenNumber = takes.firstIndex { $0.id.uuidString == chosen }
-                    let choice = chosenNumber.map { "Take \($0 + 1) is still the chosen one." }
-                        ?? "Choose one for the scene."
-                    let age = date.formatted(.relative(presentation: .named))
-                    review = (date, Waiting(
-                        area: scene.name,
-                        title: "Choose a take for “\(shot.name)”",
-                        reason: "\(count) new \(noun) finished \(age). \(choice)",
-                        link: "Review takes",
-                        primary: "Review \(count) new \(noun)",
-                        action: .review(scene, shot, takes, latest.id)
-                    ))
-                }
-                if plan == nil, let shotPlan = try? project.plan(sceneID: scene.id, shot: shot, scene: scene),
-                   !shotPlan.hasShotText(for: shot) {
-                    let placed = edit.placements.contains { $0.shotID == shot.id }
-                    plan = Waiting(
-                        area: scene.name,
-                        title: "“\(shot.name)” has no plan yet",
-                        reason: placed ? "It holds its place in the scene as a storyboard card."
-                            : ShotPlan.emptyShotMessage,
-                        link: "Plan shot",
-                        action: .plan(scene.id, shot.id)
-                    )
-                }
             }
             let duration = SceneRowSummary.recordedDuration(scene, edit: edit, media: media)
             let facts = SceneRowSummary(scene: scene, edit: edit, duration: duration)
             summary.scenes[scene.id] = Row(facts: facts, movies: movies)
         }
-        summary.waiting = [review?.1, plan, castAction(project)].compactMap(\.self)
+        summary.waiting.sort { $0.date > $1.date }
         return summary
     }
 
@@ -111,13 +92,15 @@ struct ProductionHomeSummary {
         shot: Shot,
         takes: [TakeRecord],
         chosen: String?
-    ) -> (result: Result?, chosen: URL?) {
+    ) -> (result: Result?, chosen: URL?, playable: [TakeRecord]) {
+        var playable: [TakeRecord] = []
         var newest: Result?
         var movie: URL?
         for (index, take) in takes.enumerated() {
             guard take.execution.state == .done, let output = take.playableOutput,
                   let url = try? project.reviewMovieURL(output, sceneID: scene.id, shotID: shot.id, takeID: take.id)
             else { continue }
+            playable.append(take)
             if take.id.uuidString == chosen { movie = url }
             guard output.downloadedAt >= newest?.date ?? .distantPast else { continue }
             let caption = take.request.reviewedPrompt.isEmpty ? shot.prompt?.text : take.request.reviewedPrompt
@@ -143,31 +126,60 @@ struct ProductionHomeSummary {
                 caption: shot.prompt?.text ?? shot.name
             )
         }
-        return (newest, movie)
+        return (newest, movie, playable)
     }
 
-    private static func castAction(_ project: ProductionProject) -> Waiting? {
-        if let asset = project.assets.first(where: { !$0.picturesNeedingCut.isEmpty }) {
-            let count = asset.picturesNeedingCut.count
-            let scenes = project.scenes.count { !asset.usedShots(in: $0).isEmpty }
-            let usage = scenes == 0 ? "" : "Used by \(scenes) \(scenes == 1 ? "scene" : "scenes"). "
-            return Waiting(
-                area: "Cast & World",
-                title: "\(asset.title): \(count) reference \(count == 1 ? "picture needs" : "pictures need") a cut",
-                reason: usage + "A background left in a picture can replace the room in a take.",
-                link: "Review pictures",
-                action: .cast(asset.id)
-            )
+    private mutating func collectDecisions(
+        projectID: UUID, scene: PrevisScene, shot: Shot, takes: [TakeRecord], edit: SceneEdit,
+        playable: [TakeRecord], defaults: UserDefaults, now: Date
+    ) {
+        let prefix = "production.decision.\(projectID).\(scene.id).\(shot.id)"
+        let chosen = playable.first { $0.id.uuidString == edit.chosenTakeByShot[shot.id] }
+        let chosenAt = chosen.flatMap { edit.chosenAtByShot?[shot.id] ?? $0.completedMovie?.downloadedAt }
+        if let last = takes.last, last.execution.state == .failed, !last.execution.wasStopped {
+            let failedAt = last.execution.failedAt ?? last.execution.observedCompletionAt ?? last.execution.queuedAt
+            if failedAt > (chosenAt ?? .distantPast) {
+                enqueue(Waiting(
+                    area: scene.name, title: "Render failed for “\(shot.name)”",
+                    reason: "Open Takes to check what happened before trying again.",
+                    link: "Open takes", action: .failure(scene.id, shot.id),
+                    date: failedAt,
+                    key: prefix + ".failure", revision: [last.id.uuidString, last.execution.attemptID.uuidString]
+                ), defaults: defaults, now: now)
+            }
         }
-        if project.assets.isEmpty {
-            return Waiting(
-                area: "Cast & World",
-                title: "Add the first member of Cast & World",
-                reason: "Every scene in this project can use it.",
-                link: "Add asset",
-                action: .cast(nil)
-            )
+
+        // Seeing an alternative is enough when the shot already has a choice.
+        // Several playable takes without a choice still need a decision.
+        let needsChoice = chosen == nil && playable.count > 1
+        let candidates = needsChoice ? playable : ShotTakeVisits.newTakes(
+            in: playable, projectID: projectID, sceneID: scene.id, shotID: shot.id,
+            chosen: chosen?.id.uuidString, chosenAt: chosenAt, defaults: defaults
+        )
+        guard let latest = candidates.max(by: {
+            ($0.completedMovie?.downloadedAt ?? .distantPast) < ($1.completedMovie?.downloadedAt ?? .distantPast)
+        }), let date = latest.completedMovie?.downloadedAt else { return }
+        let keep = chosen.flatMap { current in takes.firstIndex { $0.id == current.id } }.map { "Keep Take \($0 + 1)" }
+        let count = candidates.count
+        let age = date.formatted(.relative(presentation: .named))
+        let noun = count == 1 ? "take" : "takes"
+        let reason = needsChoice ? "\(count) takes are ready. Choose one for the edit."
+            : "\(count) new \(noun) finished \(age)."
+        enqueue(Waiting(
+            area: scene.name,
+            title: chosen == nil ? "Choose a take for “\(shot.name)”" : "Review new \(noun) for “\(shot.name)”",
+            reason: reason, link: "Review takes", action: .review(scene, shot, takes, latest.id),
+            date: date, key: prefix + ".review",
+            revision: [chosen?.id.uuidString ?? ""] + playable.map(\.id.uuidString).sorted(),
+            keep: keep
+        ), defaults: defaults, now: now)
+    }
+
+    private mutating func enqueue(_ item: Waiting, defaults: UserDefaults, now: Date) {
+        if let until = item.hiddenUntil(in: defaults), until > now {
+            if until < nextReminder ?? .distantFuture { nextReminder = until }
+        } else {
+            waiting.append(item)
         }
-        return nil
     }
 }

@@ -76,7 +76,14 @@ struct TakeOutput: Codable {
 }
 
 struct TakeExecution: Codable {
-    var state = ComputeJob.State.waiting
+    var state = ComputeJob.State.waiting {
+        didSet {
+            if state != oldValue { failedAt = state == .failed ? Date() : nil }
+        }
+    }
+
+    /// Collection can fail after the worker finished. Keep its timing separate.
+    private(set) var failedAt: Date?
     let attemptID: UUID
     var server: URL?
     var renderEndpoint: RunPodServerless.Endpoint?
@@ -118,10 +125,16 @@ extension TakeExecution {
         return beats.isEmpty ? nil : beats.joined(separator: "\n\n")
     }
 
+    var wasStopped: Bool {
+        state == .failed && failure.flatMap(StopReason.init(rawValue:)) != nil
+    }
+
     enum StopReason: String {
         case removed = "Removed from queue."
         case interrupted = "ComfyUI interrupted the take."
         case stopped = "Stopped."
+        case cancelled = "Cancelled by user"
+        case cancelledJob = "Serverless job CANCELLED."
     }
 
     mutating func readHistory(_ history: JSONObject, outputNode: String) {

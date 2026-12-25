@@ -6,6 +6,7 @@ struct ProductionHome: View {
     let session: StudioSession
     var review: ((ShotReviewSelection) -> Void)?
     @State private var summary = ProductionHomeSummary()
+    @State private var expanded = false
     @State private var refreshID = 0
     @State private var previewing = false
     @State private var triggers: [String] = []
@@ -33,7 +34,11 @@ struct ProductionHome: View {
                                     resultPrint(result)
                                         .frame(width: max(200, min(438, (geometry.size.width - 64) * 0.42)))
                                 }
-                                waiting(project)
+                                if !summary.waiting.isEmpty { waiting(project) }
+                            }
+                            if summary.unreadableTakes > 0 {
+                                Text(ProductionProject.unreadableTakesNotice(summary.unreadableTakes))
+                                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                             }
                             scenes(project)
                         }
@@ -53,6 +58,12 @@ struct ProductionHome: View {
                     }
                 } catch { if !Task.isCancelled { session.errorMessage = StudioSession.describe(error) } }
             }
+            .task(id: summary.nextReminder) {
+                guard let date = summary.nextReminder else { return }
+                try? await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow)))
+                if !Task.isCancelled { refreshID += 1 }
+            }
+            .onChange(of: project.id) { summary = .init(); expanded = false; refreshID += 1 }
             .onChange(of: project.scenes) { refreshID += 1 }
             .onChange(of: project.assets) { refreshID += 1 }
             .onChange(of: session.compute.jobs.records) { refreshID += 1 }
@@ -90,7 +101,8 @@ struct ProductionHome: View {
     private func waiting(_ project: ProductionProject) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Waiting on you").font(.system(size: 15, weight: .bold)).accessibilityAddTraits(.isHeader)
-            ForEach(Array(summary.waiting.enumerated()), id: \.offset) { index, item in
+            let items = summary.waiting.prefix(expanded ? summary.waiting.count : 3)
+            ForEach(Array(items.enumerated()), id: \.element.key) { index, item in
                 Divider()
                 HStack(alignment: .top, spacing: 10) {
                     Text("\(index + 1)").font(.system(size: 13, weight: .bold))
@@ -101,17 +113,29 @@ struct ProductionHome: View {
                         Text(item.reason).font(.system(size: 13)).foregroundStyle(StudioStyle.supportingText)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     link(item.link) { perform(item.action, in: project) }
+                    Menu {
+                        if let keep = item.keep {
+                            Button(keep) { item.hide(in: session.preferences); refreshID += 1 }
+                        }
+                        Menu("Remind me later") {
+                            Button("In one hour") { postpone(item, seconds: 3600) }
+                            Button("In 24 hours") { postpone(item, seconds: 86400) }
+                        }
+                        Button("Dismiss") { item.hide(in: session.preferences); refreshID += 1 }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel("Options for \(item.title)")
                 }
             }
-            if summary.unreadableTakes > 0 {
-                Text(ProductionProject.unreadableTakesNotice(summary.unreadableTakes))
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-            }
-            if summary.waiting.isEmpty {
-                Text("No decisions waiting. Open a scene below to continue.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            if summary.waiting.count > 3 {
+                link(expanded ? "Show fewer" : "Show all \(summary.waiting.count) decisions") { expanded.toggle() }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func postpone(_ item: ProductionHomeSummary.Waiting, seconds: TimeInterval) {
+        item.hide(in: session.preferences, until: Date().addingTimeInterval(seconds))
+        refreshID += 1
     }
 
     private func scenes(_ project: ProductionProject) -> some View {
@@ -174,7 +198,7 @@ struct ProductionHome: View {
 
     private func primary(_ project: ProductionProject) -> ShotPrimaryAction.Action {
         if let first = summary.waiting.first {
-            return .init(title: first.primary ?? first.link) { perform(first.action, in: project) }
+            return .init(title: first.link) { perform(first.action, in: project) }
         }
         if let scene = session.selectedSceneID ?? project.scenes.first?.id {
             return .init(title: "Resume Shots") { session.openScene(scene) }
@@ -184,10 +208,9 @@ struct ProductionHome: View {
 
     private func perform(_ action: ProductionHomeSummary.Action, in project: ProductionProject) {
         switch action {
-        case let .plan(scene, shot): session.openScene(scene, shotID: shot)
-        case let .cast(id):
-            session.selectCast()
-            session.castSelection = id
+        case let .failure(scene, shot):
+            session.openScene(scene, shotID: shot)
+            if session.showsSteps(for: shot, in: scene) { session.showShotStep(.takes) }
         case let .review(scene, shot, takes, selected):
             if let review {
                 review(.init(
