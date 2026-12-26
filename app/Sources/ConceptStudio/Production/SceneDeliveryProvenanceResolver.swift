@@ -222,21 +222,23 @@ private extension SceneDeliveryProvenanceResolver {
         spec: PlacementSpec,
         trace: inout PlacementTrace
     ) -> TakeRecord? {
-        guard let settings = spec.placement.finish(using: spec.sceneFinish),
-              let sourceOutput = take.playableOutput,
-              let sourceMedia = sourceOutput.media else { return nil }
-        let expected = SceneFinish(
-            placementID: spec.placement.placementID, sourceTakeID: take.id, sourceDigest: sourceOutput.digest,
-            trim: spec.inFrame ..< spec.outFrame, settings: settings, media: sourceMedia
-        )
-        let matches = finishes
-            .filter { $0.finish == expected && $0.execution.state == .done }
-            .sorted { $0.execution.queuedAt > $1.execution.queuedAt }
+        guard spec.placement.finishOverride != .source,
+              let sourceOutput = take.playableOutput, let sourceMedia = sourceOutput.media else { return nil }
+        var matches: [TakeRecord] = []
+        if let settings = spec.placement.finish(using: spec.sceneFinish) {
+            let expected = SceneFinish(
+                placementID: spec.placement.placementID, sourceTakeID: take.id, sourceDigest: sourceOutput.digest,
+                trim: spec.inFrame ..< spec.outFrame, settings: settings, media: sourceMedia
+            )
+            matches = finishes.filter { $0.finish == expected && $0.execution.state == .done }
+                .sorted { $0.execution.queuedAt > $1.execution.queuedAt }
+        }
+        if let whole = take.finishedRecord(in: finishes) { matches.append(whole) }
         let resolvedPath = spec.resolved?.url?.standardizedFileURL.path
 
         var applied: TakeRecord?
         for attempt in matches {
-            guard let output = attempt.playableOutput, let media = output.media, expected.accepts(media),
+            guard let output = attempt.playableOutput, let media = output.media, attempt.finish?.accepts(media) == true,
                   let folder = try? project.finishFolder(sceneID: scene.id, id: attempt.id),
                   let url = ReferenceAssetPaths.confinedURL(relativePath: output.relativePath, in: project.directory),
                   url.deletingLastPathComponent().standardizedFileURL.path ==

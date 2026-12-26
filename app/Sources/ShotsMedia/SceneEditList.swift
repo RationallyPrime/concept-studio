@@ -76,8 +76,9 @@ enum SceneEditList {
             if let crop = p.crop, let framing = framing(crop, source: source.size, canvas: cut.size) {
                 element("adjust-transform", framing, parent: clip)
             }
-            if source.hasAudio, gainDB != 0 {
-                element("adjust-volume", ["amount": "\(gainDB)dB"], parent: clip)
+            let gain = gainDB + p.gainDB
+            if source.hasAudio, gain != 0 {
+                element("adjust-volume", ["amount": "\(gain)dB"], parent: clip)
             }
         }
         let document = XMLDocument(rootElement: root)

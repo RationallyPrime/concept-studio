@@ -175,6 +175,10 @@ extension PreviewRenderTests {
             captures: &captures,
             settleFor: .milliseconds(500)
         )
+        try await capture(
+            "production-film", view: FilmSheet(session: session, project: project), output: output, filter: filter,
+            captures: &captures, settleFor: .seconds(2)
+        )
         session.openScene(scene.id, shotID: scene.shots[1].id)
         let screens: [(ShotStep, String)] = [
             (.setup, "production-shot"), (.cast, "production-shot-cast"),
