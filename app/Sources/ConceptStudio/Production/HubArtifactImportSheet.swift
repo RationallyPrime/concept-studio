@@ -4,8 +4,16 @@ import ShotsMedia
 import SwiftUI
 
 struct HubArtifactImportSheet: View {
+    /// A repository to open at once, and where its adapter goes.
+    struct Start {
+        let repo: String
+        var asset: UUID?
+        var name = ""
+    }
+
     let session: StudioSession
     let project: ProductionProject
+    var start: Start?
     let onImport: (ProductionAsset) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -23,6 +31,18 @@ struct HubArtifactImportSheet: View {
     @State private var task: Task<Void, Never>?
     @State private var progress = ""
     @State private var error = ""
+
+    init(
+        session: StudioSession, project: ProductionProject, start: Start? = nil,
+        onImport: @escaping (ProductionAsset) -> Void
+    ) {
+        self.session = session
+        self.project = project
+        self.start = start
+        self.onImport = onImport
+        _link = State(initialValue: start?.repo ?? "")
+        _destination = State(initialValue: start?.asset)
+    }
 
     private var existing: ProductionAsset? {
         project.assets.first { $0.id == destination }
@@ -64,6 +84,7 @@ struct HubArtifactImportSheet: View {
         .onChange(of: kind) { _, _ in chooseFirst() }
         .onChange(of: path) { _, _ in clearPrepared() }
         .onChange(of: destination) { _, _ in useSuggestion = false }
+        .onAppear { if start != nil, catalog == nil { load() } }
         .onDisappear { clearPrepared() }
     }
 
@@ -150,7 +171,7 @@ struct HubArtifactImportSheet: View {
         run("Downloading and checking files…") {
             let result = try await HubArtifactImport.prepare(path: path, kind: type, catalog: catalog, client: client)
             prepared = result
-            name = result.name
+            name = start.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? result.name
             switch result.payload {
             case let .adapter(_, detected, suggestedTrigger):
                 variant = detected
@@ -222,7 +243,7 @@ struct HubArtifactImportSheet: View {
         if let catalog, let file = catalog.location.file, choices.contains(file) {
             path = file
         } else {
-            path = choices.count == 1 ? choices.first : nil
+            path = choices.count == 1 ? choices.first : start == nil ? nil : catalog?.newestAdapter
         }
     }
 

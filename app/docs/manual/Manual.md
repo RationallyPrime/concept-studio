@@ -775,7 +775,17 @@ On a training rental with temporary storage, Studio saves checkpoints to your Ma
 
 For the finished adapter, choose **Save trained model to this Mac** or publish to your intended Hub repository. Check the saved files before stopping. Saving a copy lets you start on a different machine next time.
 
-Find the result in **Adapter library**. In **Cast & World**, link an adapter trained for the shot’s model. Check the checkpoint, trigger and strength. For a blind comparison, use matching scenes with the adapter switched off and on. Score the pictures before revealing which is which.
+### Put the character in your film
+
+Keep the film open while you train. When a video model has finished, choose **Use in** followed by the film’s name under **Your trained model**.
+
+1. For a published model, Studio opens its repository and suggests the final file. Choose **Inspect file**. Studio downloads the file and checks it.
+2. Under **Asset**, pick the character or create a new one. Then choose **Import**. A model saved only on this Mac needs just the character and **Use model**.
+3. Add the character to a shot. In **Cast & References**, set **Method** to **Adapter** if the character also has a RefPack.
+
+A character that is already linked to the training project offers its published runs there too. Choose **Get** followed by the repository’s name.
+
+Older results are in **Adapter library**. Check the checkpoint, trigger and strength. For a blind comparison, use matching scenes with the adapter switched off and on. Score the pictures before revealing which is which.
 
 [Contents](#contents)
 
