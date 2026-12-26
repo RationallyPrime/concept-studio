@@ -58,7 +58,16 @@ struct SceneEditLayoutTests {
         #expect(duration == TakeReviewTiming.shotTime(2 * shot.frameCount))
         let frame = viewer.convert(viewer.bounds, to: host)
         #expect(frame.width >= 260 && frame.height >= 180, "viewer is \(frame.size)")
+        // The strip of shots, the last thing that scrolls sideways, is on screen without scrolling the page.
+        let page = try #require(Self.scrollViews(in: host).first)
+        let strip = try #require(Self.scrollViews(in: page).last)
+        let shown = strip.convert(strip.bounds, to: page)
+        #expect(page.bounds.contains(shown), "strip is \(shown) in \(page.bounds)")
         #expect(!window.isVisible)
+    }
+
+    private static func scrollViews(in view: NSView) -> [NSScrollView] {
+        view.subviews.flatMap { [$0 as? NSScrollView].compactMap(\.self) + scrollViews(in: $0) }
     }
 
     private static func playerView(in view: NSView) -> AVPlayerView? {

@@ -302,19 +302,19 @@ private extension EditorialReviewSheet {
             Button("Full cut") {
                 Task { await engine.playFullCut(autoplay: true) }
             }
-            .buttonStyle(InkSegmentStyle(selected: engine.activeMode == .fullCut))
+            .buttonStyle(InkSegmentStyle(selected: engine.activeMode == .fullCut, onFrame: true))
 
             Button("Replay") { engine.replayActiveWindow() }
 
             Button(engine.halfSpeed ? "Normal speed" : "½ speed") {
                 engine.toggleHalfSpeed()
             }
-            .buttonStyle(InkSegmentStyle(selected: engine.halfSpeed))
+            .buttonStyle(InkSegmentStyle(selected: engine.halfSpeed, onFrame: true))
 
             Button(engine.looping ? "Loop on" : "Loop off") {
                 engine.toggleLooping()
             }
-            .buttonStyle(InkSegmentStyle(selected: engine.looping))
+            .buttonStyle(InkSegmentStyle(selected: engine.looping, onFrame: true))
         }
     }
 

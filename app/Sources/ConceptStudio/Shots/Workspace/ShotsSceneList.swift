@@ -126,7 +126,13 @@ struct ShotsSceneList: View {
 
     @ViewBuilder private func shotActions(_ shot: Shot) -> some View {
         Button("Rename shot…") { beginRename(.shot(shot.id), name: shot.name) }
-        Button("Duplicate shot") { attempt { try store.copyShot(shot.id) } }
+        Button("Duplicate shot") {
+            attempt {
+                if isProductionScene, let session { try session.duplicateShot(shot.id) } else {
+                    try store.copyShot(shot.id)
+                }
+            }
+        }
         Button("Delete shot", role: .destructive) { store.run(.deleteShot(shot.id)) }
     }
 

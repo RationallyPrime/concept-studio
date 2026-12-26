@@ -121,6 +121,29 @@ struct TakeSettingsTests {
         #expect(store.currentScene?.shots == [original])
     }
 
+    @Test func aDuplicatedShotKeepsItsWordsCastAndSettingsAsItsOwn() throws {
+        defer { clean() }
+        let project = try #require(session.production)
+        let original = scene.shots[0]
+        var plan = ShotPlan(writtenShot: "Ava looks up.", routes: [route])
+        plan.fixedSeed = 72
+        plan.controls[ShotPlan.steps.fieldID] = .int(12)
+        plan.runName = "Night test"
+        try project.savePlan(plan, sceneID: scene.id, shotID: original.id)
+
+        try session.duplicateShot(original.id)
+        let copy = try #require(store.currentShot)
+        #expect(copy.id != original.id && store.currentScene?.shots.map(\.id) == [original.id, copy.id])
+        var expected = plan
+        expected.runName = nil
+        #expect(try project.plan(sceneID: scene.id, shot: copy, scene: store.currentScene) == expected)
+
+        try project.savePlan(ShotPlan(writtenShot: "Ava leaves."), sceneID: scene.id, shotID: copy.id)
+        #expect(try project.plan(sceneID: scene.id, shot: original, scene: store.currentScene) == plan)
+        store.undo()
+        #expect(store.currentScene?.shots == [original])
+    }
+
     @Test func missingPiecesAreNamedAndNothingIsSwappedIn() async throws {
         defer { clean() }
         var take = try await freeze()

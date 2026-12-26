@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 @testable import ConceptStudio
 import Foundation
+import ShotsMedia
 import Testing
 
 /// Local media fixtures have an exact 24 fps timebase and never require a hardware encoder.
@@ -114,6 +115,11 @@ enum ProductionMovieFixture {
 
     /// The number each frame of a numbered movie carries in its four bands, in playback order.
     static func frameNumbers(_ movie: URL) async throws -> [Int] {
+        // Three of these at once held every shared thread on the CI runner, and none of them returned.
+        try await withTaskExecutorPreference(SceneReadExecutor.shared) { try await readFrameNumbers(movie) }
+    }
+
+    private static func readFrameNumbers(_ movie: URL) async throws -> [Int] {
         let asset = AVURLAsset(url: movie)
         let reader = try AVAssetReader(asset: asset)
         let track = try #require(try await asset.loadTracks(withMediaType: .video).first)

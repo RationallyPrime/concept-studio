@@ -247,6 +247,18 @@ extension StudioSession {
         } catch { errorMessage = Self.describe(error) }
     }
 
+    /// The written shot, cast methods and render settings live beside the scene, so a copy needs its own.
+    func duplicateShot(_ shotID: ShotID) throws {
+        guard let production, let store = sceneShots, let scene = store.currentScene,
+              let shot = scene.shots.first(where: { $0.id == shotID }) else { return }
+        guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
+        var plan = try production.plan(sceneID: scene.id, shot: shot, scene: scene)
+        plan.runName = nil
+        plan.runNumberOffset = nil
+        plan.frameHistory = nil
+        try store.copyShot(shotID) { try production.savePlan(plan, sceneID: scene.id, shotID: $0) }
+    }
+
     private func openDraft(
         _ draft: TakeDraft, after source: ShotID, in sceneID: SceneID, project production: ProductionProject,
         store: ShotsStore
