@@ -90,8 +90,11 @@ struct NativeH3SequenceTests {
                 preparingAfter: previous.id
             )
         }
-        #expect(throws: StudioError.self) { try dispatch() }
+        #expect(throws: CancellationError.self) { try dispatch() }
         try list.update(previous.id, state: .running, remoteID: "render-job")
+        list.nativeStops.insert(previous.id)
+        #expect(throws: CancellationError.self) { try dispatch() }
+        list.nativeStops.remove(previous.id)
         try dispatch()
         try list.beginServerlessSubmission(next.id, lifetime: 60)
         try list.update(next.id, state: .submitted, remoteID: "encoder-job")
@@ -102,7 +105,9 @@ struct NativeH3SequenceTests {
         try list.advanceToRenderer(next.id, encoderJob: "encoder-job", endpoint: render)
         let row = try #require(list.records.last)
         #expect(row.remoteID == nil && row.externalEndpoint == render && row.state == .preparing)
-        #expect(row.serverlessExpiry == nil)
+        #expect(row.serverlessExpiry != nil)
+        try list.beginServerlessSubmission(next.id, lifetime: 300)
+        #expect((list.records.last?.serverlessExpiry?.timeIntervalSinceNow ?? 0) > 200)
     }
 
     @Test func distinctWorkerRolesAndRateLimits() throws {

@@ -15,20 +15,13 @@ struct NativeH3Plan: Equatable {
         var result = [Self]()
         guard let first = scene.shots.firstIndex(of: shot) else { return [] }
         for item in scene.shots[first...] {
-            guard let plan = item.id == shot.id ? draft : try? project.plan(
-                sceneID: scene.id,
-                shot: item,
-                scene: scene
-            ),
-                plan.hasShotText(for: item),
-                let fit = NativeH3Shot(shot: item, plan: plan, project: project),
-                project.shotRequirements(
-                    scene: scene,
-                    shot: item,
-                    plan: plan,
-                    edit: edit,
-                    adapterFolder: adapterFolder
-                ).problems.isEmpty else { break }
+            let saved = item == shot ? draft : try? project.plan(sceneID: scene.id, shot: item, scene: scene)
+            guard let plan = saved, plan.hasShotText(for: item),
+                  let fit = NativeH3Shot(shot: item, plan: plan, project: project) else { break }
+            let requirements = project.shotRequirements(
+                scene: scene, shot: item, plan: plan, edit: edit, adapterFolder: adapterFolder
+            )
+            guard requirements.problems.isEmpty else { break }
             result.append(Self(shot: item, plan: plan, fit: fit))
         }
         return result

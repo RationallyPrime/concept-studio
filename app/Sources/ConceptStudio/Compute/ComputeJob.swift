@@ -311,6 +311,12 @@ final class ComputeJobList {
         else {
             throw StudioError.message("This job is waiting for a compatible GPU in Compute.")
         }
+        if let previous {
+            guard !nativeStops.contains(previous),
+                  let prior = records.first(where: { $0.id == previous }),
+                  prior.stopRequested != true, prior.isServerlessRender, prior.remoteID != nil,
+                  prior.state.occupiesGPU || prior.state == .done else { throw CancellationError() }
+        }
         let active = records.filter(\.state.occupiesGPU)
         let overlap = active.count == 1 && active.first?.id == previous &&
             active.first?.isServerlessRender == true && active.first?.remoteID != nil &&
@@ -402,7 +408,7 @@ final class ComputeJobList {
               permitsDispatch(nil, endpoint) else { throw CancellationError() }
         job.externalEndpoint = endpoint
         job.remoteID = nil
-        job.serverlessExpiry = nil
+        // Keep the encoder expiry until beginServerlessSubmission arms the new ticket.
         job.state = .preparing
         job.detail = "Prepared. Starting the render."
         try store(job)

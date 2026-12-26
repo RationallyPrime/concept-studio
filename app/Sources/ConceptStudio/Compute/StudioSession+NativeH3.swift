@@ -82,9 +82,8 @@ extension StudioSession {
             first.take.execution.conditioning = try await cache.lookup(first.path)
             if first.take.execution.conditioning == nil {
                 let combined = try await nativeQueue(.nativeH3, account: account)
-                first
-                    .payload["conditioning_upload"] = try await .object(cache.writer
-                        .workerUploadTicket(repo: cache.repo))
+                let ticket = try await cache.writer.workerUploadTicket(repo: cache.repo)
+                first.payload["conditioning_upload"] = .object(ticket)
                 combined.apply(to: &first.take)
                 try checkNativeDispatch(account, cache: cache)
                 let submitted = try await startHubJob(

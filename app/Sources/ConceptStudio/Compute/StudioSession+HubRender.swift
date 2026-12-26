@@ -276,7 +276,7 @@ extension StudioSession {
         guard let row = compute.jobs.records.first(where: { $0.id == id }),
               row.canRequestHubStop, let job = row.remoteID, let provider = gpu.provider as? RunPodProvider,
               let endpoint = ServerlessRenderRoute.allCases.compactMap({ gpu.renderEndpoint($0) })
-              .first(where: { $0.queueURL == row.externalEndpoint }) else {
+                  .first(where: { $0.queueURL == row.externalEndpoint }) else {
             throw StudioError.message("Check the original RunPod account and wait for the queued job ID.")
         }
         let client = RunPodServerless(key: provider.key, transport: provider.transport)

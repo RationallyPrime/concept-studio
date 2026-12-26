@@ -67,8 +67,7 @@ struct ServerlessRenderSheet: View {
     }
 
     private var previous: TakeRecord? {
-        guard let first = sequence.first else { return nil }
-        guard let last = priorTakes.last, first.canReroll(last) else { return nil }
+        guard let first = sequence.first, let last = priorTakes.last, first.canReroll(last) else { return nil }
         return last
     }
 
