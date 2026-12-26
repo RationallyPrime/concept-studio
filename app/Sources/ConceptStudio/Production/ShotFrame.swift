@@ -31,6 +31,17 @@ enum ShotAspect: CaseIterable, RawRepresentable, Codable {
         shape.aspect
     }
 
+    /// The canvas a new shot of this shape starts with, about half a megapixel. It is what choosing the shape in Setup
+    /// gives, except that a 9:16 shot starts at the size it always has.
+    var startingCanvas: ShotCanvas {
+        self == .portrait ? .portrait9x16 : ShotFrame.documentCanvas(for: self, megapixels: 0.5)
+    }
+
+    /// The shape to name in Setup for a new shot whose canvas rounds to a slightly different ratio.
+    static func named(startingWith canvas: ShotCanvas) -> Self? {
+        choices.first { $0 != .portrait && $0.startingCanvas == canvas }
+    }
+
     /// The pod names its 1536 × 640 nominal canvas "21:9".
     fileprivate var podShape: ShotCanvas {
         self == .cinema ? .init(width: 1536, height: 640) : shape
@@ -166,7 +177,7 @@ struct ShotFrame {
         return .init(width: unit.width * multiple, height: unit.height * multiple)
     }
 
-    private static func documentCanvas(for aspect: ShotAspect, megapixels: Double) -> ShotCanvas {
+    fileprivate static func documentCanvas(for aspect: ShotAspect, megapixels: Double) -> ShotCanvas {
         gridCanvas(aspect.podShape, megapixels: megapixels, maximumSide: 2048)
     }
 

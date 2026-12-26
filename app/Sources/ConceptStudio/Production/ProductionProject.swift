@@ -56,12 +56,16 @@ private struct ProductionRecord: Codable {
     var entries: [WorldEntry] = []
     var materials: [ProductionAsset] = []
     var defaultRenderModel: ShotRenderModel?
+    /// Nil until someone chooses one.
+    var defaultShape: ShotAspect?
+    var defaultStyle: ShotStyle?
     /// Scenes in story order. A scene missing from it comes after the ones it lists, by name.
     var storyboard: [SceneID]?
     var world: WorldPin
 
     private enum CodingKeys: String, CodingKey {
-        case version, projectID, name, entries, materials, defaultRenderModel, storyboard, world
+        case version, projectID, name, entries, materials, defaultRenderModel, defaultShape, defaultStyle, storyboard,
+             world
     }
 
     private enum FlatKeys: String, CodingKey {
@@ -85,6 +89,8 @@ private struct ProductionRecord: Codable {
         world = .new(projectID, name: name)
         guard (1 ... Self.currentVersion).contains(version) else { return }
         defaultRenderModel = try box.decodeIfPresent(ShotRenderModel.self, forKey: .defaultRenderModel)
+        defaultShape = try box.decodeIfPresent(ShotAspect.self, forKey: .defaultShape)
+        defaultStyle = try box.decodeIfPresent(ShotStyle.self, forKey: .defaultStyle)
         if version == 1 {
             let flat = try decoder.container(keyedBy: FlatKeys.self)
             for asset in try flat.decodeIfPresent([ProductionAsset].self, forKey: .assets) ?? [] {
@@ -190,6 +196,26 @@ struct ProductionProject: Identifiable {
         record = updated
     }
 
+    /// The shape new shots in this film start with.
+    var defaultShape: ShotAspect {
+        record.defaultShape ?? .portrait
+    }
+
+    /// The style chosen for this film, or the one its World brought.
+    var chosenStyle: ShotStyle? {
+        record.defaultStyle
+    }
+
+    /// New shots start with these. Shots that already have settings of their own keep them.
+    mutating func saveDefaults(shape: ShotAspect? = nil, style: ShotStyle? = nil) throws {
+        try requireWritable()
+        var updated = record
+        updated.defaultShape = shape ?? record.defaultShape
+        updated.defaultStyle = style ?? record.defaultStyle
+        try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
+        record = updated
+    }
+
     /// The one World this film belongs to, and the exact version of it the film uses.
     var world: WorldPin {
         record.world
@@ -199,9 +225,13 @@ struct ProductionProject: Identifiable {
         try saveWorld(entries: entries, materials: materials, pin: record.world)
     }
 
-    mutating func saveWorld(entries: [WorldEntry], materials: [ProductionAsset], pin: WorldPin) throws {
+    /// `style` replaces the film's own when the World brings one.
+    mutating func saveWorld(
+        entries: [WorldEntry], materials: [ProductionAsset], pin: WorldPin, style: ShotStyle? = nil
+    ) throws {
         try requireWritable()
         var updated = record
+        updated.defaultStyle = style ?? record.defaultStyle
         updated.entries = entries
         updated.materials = materials
         updated.world = pin
@@ -283,15 +313,20 @@ struct ProductionProject: Identifiable {
         return scene
     }
 
-    mutating func createScene(named name: String) throws -> PrevisScene {
+    /// `cast` is who and what the scene starts with, and its first shot gets them too. `style` is only for a scene that
+    /// looks different from the rest of the film.
+    mutating func createScene(
+        named name: String, cast: [SceneCastMember] = [], style: ShotStyle? = nil
+    ) throws -> PrevisScene {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { throw StudioError.message("Enter a scene name.") }
         var scene = PrevisScene.make(
             id: UUID().uuidString, name: title, takeID: UUID().uuidString,
             shotID: UUID().uuidString, cameraMarkID: UUID().uuidString
         )
-        scene.shots[0].canvas = .portrait9x16
+        scene.shots[0].canvas = defaultShape.startingCanvas
         scene.shots[0].setRenderModel(defaultRenderModel)
+        scene.shots[0].referenceAssetSlugs = cast.map(\.slug)
         let files = FileManager.default
         let staging = scenesDirectory.appendingPathComponent(".\(scene.id)", isDirectory: true)
         try files.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -301,6 +336,12 @@ struct ProductionProject: Identifiable {
             to: staging.appendingPathComponent("shots.json")
         )
         try AtomicFile.write(JSONEncoder().encode(SceneEdit()), to: staging.appendingPathComponent("scene.json"))
+        if !cast.isEmpty {
+            try AtomicFile.write(JSONEncoder().encode(cast), to: staging.appendingPathComponent(Self.sceneCastFile))
+        }
+        if let style {
+            try AtomicFile.write(JSONEncoder().encode(style), to: staging.appendingPathComponent(Self.sceneStyleFile))
+        }
         // The order goes first: a listed scene with no folder is ignored, so a failed move leaves nothing behind.
         try saveStoryboard(storyboard + [scene.id])
         try files.moveItem(at: staging, to: scenesDirectory.appendingPathComponent(scene.id, isDirectory: true))

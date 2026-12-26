@@ -16,6 +16,8 @@ extension ShotPlan {
 }
 
 extension ProductionProject {
+    static let sceneCastFile = "cast.json"
+
     /// The scene's characters, locations and artifacts, and who wears which outfit. New shots start with it.
     func sceneCast(_ scene: SceneID) -> [SceneCastMember] {
         let known = (savedSceneCast(scene) ?? []).filter { member in assets.contains { $0.slug == member.slug } }
@@ -32,7 +34,7 @@ extension ProductionProject {
     }
 
     private func castURL(_ scene: SceneID) -> URL {
-        shotsURL(for: scene).deletingLastPathComponent().appendingPathComponent("cast.json")
+        shotsURL(for: scene).deletingLastPathComponent().appendingPathComponent(Self.sceneCastFile)
     }
 
     private func saveSceneCast(_ cast: [SceneCastMember]?, for scene: SceneID) throws {
@@ -42,6 +44,27 @@ extension ProductionProject {
             return
         }
         try AtomicFile.write(JSONEncoder().encode(cast), to: castURL(scene))
+    }
+
+    /// Who and what another scene can start with: this scene's cast, or what its shots use when nobody has chosen one.
+    func castToReuse(from scene: PrevisScene) -> [SceneCastMember] {
+        if savedSceneCast(scene.id) != nil { return sceneCast(scene.id) }
+        var cast: [SceneCastMember] = []
+        for shot in scene.shots {
+            for member in (try? plan(sceneID: scene.id, shot: shot, scene: scene).cast) ?? [] {
+                let looks = [member.slug] + appearances(besides: member.slug).map(\.slug)
+                guard assets.contains(where: { $0.slug == member.slug }),
+                      !cast.contains(where: { looks.contains($0.slug) }) else { continue }
+                var member = member
+                // The first outfit someone wears in the scene is the one they keep.
+                if cast.contains(where: { $0.wornBy != nil && $0.wornBy == member.wornBy }) { member.wornBy = nil }
+                cast.append(member)
+            }
+        }
+        for index in cast.indices where !cast.contains(where: { $0.slug == cast[index].wornBy }) {
+            cast[index].wornBy = nil
+        }
+        return cast
     }
 
     /// The other appearances this one can be swapped for.

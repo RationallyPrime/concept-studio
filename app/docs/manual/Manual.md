@@ -87,7 +87,8 @@ A night bus passes without stopping. Nora watches it go, checks the timetable an
 
 1. Choose **Start a scene** on Welcome or File → **New scene**. Enter *Night market* in **Name**. This is the scene title.
 2. Under **Project**, choose **New project**. Name it *My City Lights* so you can tell your work apart from the *City Lights* practice project.
-3. Select *My City Lights* and choose **Start scene**.
+3. Select *My City Lights*. Set **Shape** to **16:9** and leave **Style** on **Photorealistic**. Every new shot in the film starts with them.
+4. Choose **Start scene**.
 
 ![Night market is the scene name. City Lights is selected, with Nora, two outfits and one skyline in its shared library.](Images/new-scene.png)
 
@@ -106,9 +107,9 @@ The screenshots use the supplied *City Lights* project. Its cast and rooftop sce
 ### Frame the action
 
 1. Select the first shot under *Night market*. In **Setup**, enter *The wait* under **Shot name**.
-2. Under **Production** on the left, choose **16:9** in **Aspect Ratio** to leave room for the bus to cross the frame. **Resolution** shows the picture size in pixels.
+2. Under **Production** on the left, check that **Aspect Ratio** is **16:9**. That leaves room for the bus to cross the frame. **Resolution** shows the picture size in pixels.
 3. Set **Duration** to five seconds. That gives Nora time to watch the lights fade before she looks down. Leave the other settings as they are.
-4. Set **Style** to **Photorealistic**, as in Figure 03. Enter the description below in **Creative Direction → Shot**. Leave both frame sources set to **None** in **Staging** so the words guide the picture.
+4. Check that **Style** is **Photorealistic**, as in Figure 03. Enter the description below in **Creative Direction → Shot**. Leave both frame sources set to **None** in **Staging** so the words guide the picture.
 
 > A passenger stands under a glass bus shelter at night. The camera stays across the road. Headlights sweep from left to right across the passenger’s face. The passenger watches them disappear, then looks down at the timetable. Rain taps the glass. We hear tyres on wet asphalt.
 
@@ -329,7 +330,7 @@ Every film belongs to a *World*, which holds its characters, places and artifact
 
 1. In *City Lights*, open **Cast & World** and choose **Save to** followed by the film’s name. Name the World, select what to share and choose **Save**.
 2. In the sequel, open **Cast & World**, choose **Use another World…** and pick it. The film moves to that World. Nora arrives with her appearances, pictures, RefPacks and chosen voice. Characters the film already has stay as they are, even one with the same name.
-3. When you change Nora in one film, choose **Save to** followed by the World’s name. Select what to save and write what changed. This makes a new version.
+3. When you change Nora in one film, choose **Save to** followed by the World’s name. Select what to save and write what changed. This makes a new version. The film’s style can go with it. Another film then starts its new shots with that style, unless it has chosen its own.
 4. The other film keeps the version it has until you choose **Update from** in that film. If you changed Nora in both, that film keeps its own Nora and tells you.
 
 **Earlier versions…** lists every version saved on this Mac. Going back moves only the film you’re in. **Undo changes** replaces your changes to one entry with the World’s copy.
@@ -392,6 +393,14 @@ Most shots in a scene share the same people, clothes and place. Choose them once
 Come back here when the scene changes. If Nora takes the jacket off, every shot that uses the scene’s cast follows, and one Undo puts them all back. A shot you gave its own cast changes only where it had the same person, place or outfit. Studio names any shot it left alone because its blocking or its text depends on who is in it.
 
 In an older shot, choose **Use the scene’s cast** to bring it in. Anything only that shot has stays. To change one shot and leave the rest, use **Appearance** and **Wears** on the right.
+
+When the next scene has the same people, open **New scene** and pick *Rooftop scene* under **Cast**. The new scene gets its own copy, so changing one scene leaves the other alone.
+
+### Set the look for the whole film
+
+**New shots start with** on the production page sets the film’s shape and style. Shots you have already set up keep theirs.
+
+One scene can look different, such as a dream in **3D CG**. Choose its **Style** in **New scene**. In a scene you already have, set the style on a shot in **Setup**, then choose **Use for new shots in this scene**.
 
 ### One cloak, two ways to film it
 

@@ -18,6 +18,8 @@ struct WorldPin: Codable, Equatable, Sendable {
     var retained: Set<String> = []
     /// Appearances the World's version doesn't have, kept because this film uses them.
     var retainedAppearances: Set<UUID> = []
+    /// The default style in that version.
+    var style: ShotStyle?
     /// Where that exact version is on Hugging Face, once it is there.
     var hub: WorldHubCommit?
 
@@ -37,11 +39,12 @@ extension WorldVersion {
         let store = EntryStore(folder: folder)
         return try Self.contentID(name: manifest.name, entries: Dictionary(
             uniqueKeysWithValues: entries.map { try ($0.id.uuidString, store.fingerprint($0)) }
-        ))
+        ), style: manifest.style)
     }
 
-    static func contentID(name: String, entries: [String: String]) -> String {
+    static func contentID(name: String, entries: [String: String], style: ShotStyle? = nil) -> String {
         let content = entries.sorted { $0.key < $1.key }.map { $0.key + $0.value }.joined(separator: "\n")
+            + (style.map { "\nstyle " + $0.rawValue } ?? "")
         return String(digest(Data((name + "\n" + content).utf8)).prefix(40))
     }
 }
@@ -199,15 +202,21 @@ extension ProductionProject {
         })
     }
 
-    /// Saves the chosen entries as the World's next version, and moves this film to it.
+    /// This film's style isn't the one its World has.
+    var styleDiffersFromWorld: Bool {
+        chosenStyle != nil && chosenStyle != world.style
+    }
+
+    /// Saves the chosen entries, and the film's style if asked, as the World's next version. It moves this film to it.
     mutating func saveToWorld(
-        _ ids: Set<UUID>, note: String, named name: String? = nil, in library: WorldLibrary
+        _ ids: Set<UUID>, style: Bool = false, note: String, named name: String? = nil, in library: WorldLibrary
     ) throws {
         try requireWritable()
         try library.start(world)
         var pin = world
         let chosen = entries.filter { ids.contains($0.id) }
-        guard !chosen.isEmpty else { throw StudioError.message("Choose what to save to “\(pin.name)”.") }
+        let sendsStyle = style && styleDiffersFromWorld
+        guard !chosen.isEmpty || sendsStyle else { throw StudioError.message("Choose what to save to “\(pin.name)”.") }
         guard let latest = library.world(pin.worldID)?.versions.last else { throw Self.missing(pin) }
         guard latest.id == pin.version else {
             throw StudioError.message("“\(pin.name)” has a newer version. Update this film, then save your changes.")
@@ -217,6 +226,7 @@ extension ProductionProject {
             pin.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !pin.name.isEmpty else { throw StudioError.message("Enter a name for the World.") }
         }
+        pin.style = sendsStyle ? chosenStyle : base.manifest.style
         try saveWorld(
             entries: entries, materials: materials, pin: write(chosen, over: base, pin: pin, note: note, in: library)
         )
@@ -353,11 +363,16 @@ extension ProductionProject {
                 pin.retainedAppearances.formUnion(used.map(\.id))
                 entries[current] = local.including(used)
             }
+            // Like an entry, a style chosen in this film stays, and one the World brought follows it.
+            let style = chosenStyle == pin.style ? opened.manifest.style : nil
+            if !pin.version.isEmpty, style == nil, let next = opened.manifest.style,
+               next != pin.style, next != chosenStyle { kept.append("The style") }
+            pin.style = opened.manifest.style
             pin.name = opened.manifest.name
             pin.version = version
             pin.hub = library.world(pin.worldID)?.commit(for: version)
             pin.entries = taken
-            try saveWorld(entries: entries, materials: materials, pin: pin)
+            try saveWorld(entries: entries, materials: materials, pin: pin, style: style)
         }
         return kept
     }
@@ -420,7 +435,7 @@ extension ProductionProject {
         let files = FileManager.default
         try files.createDirectory(at: staged.appendingPathComponent("entries"), withIntermediateDirectories: true)
         try AtomicFile.write(
-            WorldVersion.data(WorldVersion.Manifest(worldID: pin.worldID, name: pin.name)),
+            WorldVersion.data(WorldVersion.Manifest(worldID: pin.worldID, name: pin.name, style: pin.style)),
             to: WorldVersion.manifestURL(in: staged)
         )
         let store = EntryStore(folder: staged)
@@ -429,7 +444,7 @@ extension ProductionProject {
             try AtomicFile.write(WorldVersion.data(entry), to: WorldVersion.entryURL(entry.id, in: staged))
             pin.entries[entry.id.uuidString] = try store.fingerprint(entry)
         }
-        pin.version = WorldVersion.contentID(name: pin.name, entries: pin.entries)
+        pin.version = WorldVersion.contentID(name: pin.name, entries: pin.entries, style: pin.style)
         pin.hub = library.world(pin.worldID)?.commit(for: pin.version)
         try library.add(staged, as: pin.version, note: note)
         return pin
