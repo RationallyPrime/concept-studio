@@ -4,12 +4,23 @@ import Testing
 
 extension RunPodServerlessTests {
     /// The take was submitted before a relaunch, so nothing in the app is following it.
-    @Test func aTakeLeftRenderingIsCollectedOnceItFinishes() async throws {
+    @Test(arguments: [true, false])
+    func aTakeLeftRenderingIsCollectedOnceItFinishes(computeSavedTheID: Bool) async throws {
         let wire = ServerlessLifecycleWire(streams: [])
         let f = try await makeServerlessTakeFixture(wire: wire)
         defer { f.cleanup() }
+        if !computeSavedTheID {
+            // Studio quit between the two saves.
+            try f.project.saveTake(f.take, sceneID: f.sceneID)
+            var row = try #require(f.session.compute.jobs.records.first)
+            row.remoteID = nil
+            row.state = .unknown
+            row.serverlessExpiry = .distantFuture
+            f.session.compute.jobs.restore([row])
+        }
         await f.session.collectFinishedServerlessRenders()
-        #expect(f.session.compute.jobs.records.first?.state == .submitted && !f.session.busy)
+        #expect(f.session.compute.jobs.records.first?.state == (computeSavedTheID ? .submitted : .unknown))
+        #expect(!f.session.busy)
         #expect(await wire.statusRequests == 1)
         #expect(await wire.streamRequests == 0)
 
@@ -78,6 +89,13 @@ extension RunPodServerlessTests {
         row.serverlessExpiry = .distantFuture
         compute.jobs.restore([row])
         #expect(compute.keepsMacAwake)
+        // A finished result that couldn't be saved is still tried again until RunPod drops it.
+        try compute.jobs.update(row.id, state: .retained)
+        #expect(compute.keepsMacAwake)
+        row = try #require(compute.jobs.records.first)
+        row.finishedAt = Date(timeIntervalSinceNow: -1801)
+        compute.jobs.restore([row])
+        #expect(!compute.keepsMacAwake)
         try compute.jobs.update(row.id, state: .done)
         #expect(!compute.keepsMacAwake)
         compute.buildingServerless = true
