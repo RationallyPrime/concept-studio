@@ -39,6 +39,8 @@ private struct SceneEditView: View {
     @State private var showingExport = false
     @State private var exportCut: SceneCut?
     @State private var lastExport: URL?
+    /// In a short window the settings scroll beside the viewer, so the strip of shots stays in view.
+    @State private var short = false
 
     var body: some View {
         ScrollView {
@@ -48,8 +50,16 @@ private struct SceneEditView: View {
                         cut: cut, player: player, takeNumbers: takeNumbers, boards: boards,
                         playback: boardPlayback, time: $time, playing: $playing
                     )
-                    exportSettings.frame(idealWidth: 236, maxWidth: 240)
+                    if short {
+                        // The overlay takes the viewer's height instead of adding its own.
+                        Color.clear.frame(width: 240).frame(maxHeight: .infinity).overlay {
+                            ScrollView { exportSettings.padding(.trailing, 12) }.scrollIndicatorsFlash(onAppear: true)
+                        }
+                    } else {
+                        exportSettings.frame(idealWidth: 236, maxWidth: 240)
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(InstantPrint.frameText)
                 .padding(.horizontal, 24).padding(.vertical, 18).background(InstantPrint.frame)
                 .environment(\.colorScheme, .dark)
@@ -57,8 +67,10 @@ private struct SceneEditView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(scene.name).font(.system(size: 20, weight: .bold)).accessibilityAddTraits(.isHeader)
-                            Text("Put the chosen takes in order, trim them, and export the finished scene.")
-                                .font(.callout).foregroundStyle(.secondary)
+                            if !short {
+                                Text("Put the chosen takes in order, trim them, and export the finished scene.")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
                         if let change = history.done.last {
@@ -108,6 +120,7 @@ private struct SceneEditView: View {
                 .padding(.horizontal, 24).padding(.vertical, 16)
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.height < 700 } action: { short = $0 }
         .instantPrintGround()
         .task(id: revision) { await reload() }
         .modifier(SceneBoards(

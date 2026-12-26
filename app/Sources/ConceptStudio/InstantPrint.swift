@@ -258,15 +258,22 @@ struct StudioDefinitionsList: View {
 /// An ink selection on a neutral track, including when the window is in dark appearance.
 struct InkSegmentStyle: ButtonStyle {
     let selected: Bool
+    /// On the charcoal film-back the same selection is drawn the other way round.
+    var onFrame = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13)).lineLimit(1)
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .foregroundStyle(selected ? InstantPrint.frameText : InstantPrint.ink)
-            .background(selected ? InstantPrint.filterSelected : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .foregroundStyle(selected == onFrame ? InstantPrint.ink : InstantPrint.frameText)
+            .background(fill, in: RoundedRectangle(cornerRadius: 6))
             .opacity(configuration.isPressed ? 0.75 : 1)
             .contentShape(Rectangle())
             .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var fill: Color {
+        guard selected else { return .clear }
+        return onFrame ? InstantPrint.frameItem : InstantPrint.filterSelected
     }
 }
