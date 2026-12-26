@@ -49,6 +49,13 @@ struct SceneExportSheet: View {
                     }
                 }.padding(12).background(InstantPrint.attentionWash, in: RoundedRectangle(cornerRadius: 5))
             }
+            if !cut.missingFinishes.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("These shots will be exported without the finish you asked for.").font(.headline)
+                    ForEach(Array(cut.missingFinishes.enumerated()), id: \.offset) { Text($0.element) }
+                    Text("Queue it from each shot’s placement options in Edit, or export without it.").font(.callout)
+                }.fixedSize(horizontal: false, vertical: true)
+            }
             if let provenance {
                 SceneDeliveryProvenanceSection(report: provenance)
             }

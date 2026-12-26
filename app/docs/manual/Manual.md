@@ -87,7 +87,8 @@ A night bus passes without stopping. Nora watches it go, checks the timetable an
 
 1. Choose **Start a scene** on Welcome or File → **New scene**. Enter *Night market* in **Name**. This is the scene title.
 2. Under **Project**, choose **New project**. Name it *My City Lights* so you can tell your work apart from the *City Lights* practice project.
-3. Select *My City Lights* and choose **Start scene**.
+3. Select *My City Lights*. Set **Shape** to **16:9** and leave **Style** on **Photorealistic**. Every new shot in the film starts with them.
+4. Choose **Start scene**.
 
 ![Night market is the scene name. City Lights is selected, with Nora, two outfits and one skyline in its shared library.](Images/new-scene.png)
 
@@ -106,9 +107,9 @@ The screenshots use the supplied *City Lights* project. Its cast and rooftop sce
 ### Frame the action
 
 1. Select the first shot under *Night market*. In **Setup**, enter *The wait* under **Shot name**.
-2. Under **Production** on the left, choose **16:9** in **Aspect Ratio** to leave room for the bus to cross the frame. **Resolution** shows the picture size in pixels.
+2. Under **Production** on the left, check that **Aspect Ratio** is **16:9**. That leaves room for the bus to cross the frame. **Resolution** shows the picture size in pixels.
 3. Set **Duration** to five seconds. That gives Nora time to watch the lights fade before she looks down. Leave the other settings as they are.
-4. Set **Style** to **Photorealistic**, as in Figure 03. Enter the description below in **Creative Direction → Shot**. Leave both frame sources set to **None** in **Staging** so the words guide the picture.
+4. Check that **Style** is **Photorealistic**, as in Figure 03. Enter the description below in **Creative Direction → Shot**. Leave both frame sources set to **None** in **Staging** so the words guide the picture.
 
 > A passenger stands under a glass bus shelter at night. The camera stays across the road. Headlights sweep from left to right across the passenger’s face. The passenger watches them disappear, then looks down at the timetable. Rain taps the glass. We hear tyres on wet asphalt.
 
@@ -329,7 +330,7 @@ Every film belongs to a *World*, which holds its characters, places and artifact
 
 1. In *City Lights*, open **Cast & World** and choose **Save to** followed by the film’s name. Name the World, select what to share and choose **Save**.
 2. In the sequel, open **Cast & World**, choose **Use another World…** and pick it. The film moves to that World. Nora arrives with her appearances, pictures, RefPacks and chosen voice. Characters the film already has stay as they are, even one with the same name.
-3. When you change Nora in one film, choose **Save to** followed by the World’s name. Select what to save and write what changed. This makes a new version.
+3. When you change Nora in one film, choose **Save to** followed by the World’s name. Select what to save and write what changed. This makes a new version. The film’s style can go with it. Another film then starts its new shots with that style, unless it has chosen its own.
 4. The other film keeps the version it has until you choose **Update from** in that film. If you changed Nora in both, that film keeps its own Nora and tells you.
 
 **Earlier versions…** lists every version saved on this Mac. Going back moves only the film you’re in. **Undo changes** replaces your changes to one entry with the World’s copy.
@@ -392,6 +393,14 @@ Most shots in a scene share the same people, clothes and place. Choose them once
 Come back here when the scene changes. If Nora takes the jacket off, every shot that uses the scene’s cast follows, and one Undo puts them all back. A shot you gave its own cast changes only where it had the same person, place or outfit. Studio names any shot it left alone because its blocking or its text depends on who is in it.
 
 In an older shot, choose **Use the scene’s cast** to bring it in. Anything only that shot has stays. To change one shot and leave the rest, use **Appearance** and **Wears** on the right.
+
+When the next scene has the same people, open **New scene** and pick *Rooftop scene* under **Cast**. The new scene gets its own copy, so changing one scene leaves the other alone.
+
+### Set the look for the whole film
+
+**New shots start with** on the production page sets the film’s shape and style. Shots you have already set up keep theirs.
+
+One scene can look different, such as a dream in **3D CG**. Choose its **Style** in **New scene**. In a scene you already have, set the style on a shot in **Setup**, then choose **Use for new shots in this scene**.
 
 ### One cloak, two ways to film it
 
@@ -574,7 +583,7 @@ For a delivered 24 fps take, approve a mask from the first frame to the last. Ch
 
 Open **Edit** and play the cut from the beginning. Check the first and last frame of each placement. Listen across every join. Under **Export**, choose a delivery format.
 
-- **One movie** gives you a single file. Pick H.264 for an easy-to-share review copy or ProRes for further finishing. Check **Canvas** before exporting.
+- **One movie** gives you a single file. It is H.264 unless you pick ProRes for further finishing under **Output settings**. Check **Canvas** before exporting.
 - **Each shot as its own finished clip** gives you separate files if another editor wants to work shot by shot.
 - **Edit list for Final Cut or Resolve** gives you a timeline and media to take into another editor. Keep the folder together. If you deliberately leave a shot unfinished, use the named, timed gap option when offered.
 
@@ -586,6 +595,8 @@ Open **Edit** and play the cut from the beginning. Check the first and last fram
 
 **Upscale 2×** makes a larger picture. **Smooth motion to 48 fps** creates intermediate frames inside shots. Choose one GPU finish for the trimmed shots and queue it from the placement options. Check the price in **Compute**.
 
+A take you finished in **Takes** plays its finished version in Edit and in every export. **Use original take** in the placement options brings back the original for that placement. If a finish you asked for is missing, the export names the shot before you write the file.
+
 For a review copy, try **Loudness to −16 LUFS**. LUFS measures perceived loudness across the scene. Compare the before and after readings and listen to quiet dialogue. Loudness adjustment runs on your Mac.
 
 ### Write and check the files
@@ -594,7 +605,13 @@ Choose **Export scene**. If Studio lists missing media, restore those movies or 
 
 If anybody speaks in the scene, you can tick **Subtitles as an .srt file**. The file is saved beside the movie under the same name, so most players find it. Each clip gets its own, and an edit list has one for the whole scene. Subtitles use the lines the chosen takes were made from, and follow your trims. They are timed to the marks in Blockout, so a voice that comes in early or late will not match exactly. Watch the scene once with them on.
 
-Click **Choose folder…** and wait for the export to finish. Open the result in Finder. Play the whole file, including the tail of the sound. Keep the production folder for revisions. It holds your shot settings and earlier takes.
+Click **Choose folder…** and wait for the export to finish. Then add the movie to Photos, share it or show it in Finder. Play the whole file, including the tail of the sound. Keep the production folder for revisions. It holds your shot settings and earlier takes.
+
+### Watch and export the whole film
+
+Choose **Play film** beside the scenes on the production page. Every scene's cut plays in story order. Choose a scene under the player to jump to it. A scene with nothing in its cut stays out, and Studio lists it with any shot that still needs a take.
+
+**Export film…** writes one movie for the whole film. Each scene keeps the loudness you set in Edit. The film takes the shape most of its running time has, and a scene with another shape gets black bars. When the file is ready, choose **Add to Photos**, **Share…** or **Show in Finder**. To put the film on YouTube, upload the H.264 file there.
 
 [Contents](#contents)
 
@@ -607,6 +624,8 @@ Click **Choose folder…** and wait for the export to finish. Open the result in
 ### Pay for one job or rent a machine?
 
 **Serverless** suits an occasional take. Submit through the shot’s serverless review. RunPod starts workers when needed and scales them down after idle time. RunPod handles shutdown for you. A request to stop one job still needs confirmation.
+
+Studio keeps your Mac awake while a serverless take renders. Closing the lid can still put it to sleep. If you quit and leave the take rendering, open Studio again soon. It saves the finished take by itself. RunPod keeps a result for only 30 minutes after it finishes. If a take isn’t saved, open the job in **Compute** and choose **Check job** or **Collect**.
 
 A **pod** is a rented cloud computer. Use it for a series of takes or a tool that requires a running machine. In **Compute**, open the render GPU controls, choose a profile and refresh the offers. Check the hourly price, spending limit and idle interval before selecting **Rent GPU**. Startup and downloads use rental time.
 
@@ -1086,6 +1105,8 @@ mkdir -p "$P/Exports"
 "$APP" production export "$P" --scene "SCENE_ID" \
   --out "$P/Exports" --codec h264
 ```
+
+Leave out `--scene` to export the whole film in story order. The command stops if a scene has nothing in its cut.
 
 Inspection lists the saved shots, takes and placements. Frame counting begins at zero and the out frame is excluded. The export uses the saved cut without starting a render job. Add `--subtitles` to save the spoken lines as an .srt file beside the movie.
 

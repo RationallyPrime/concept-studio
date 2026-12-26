@@ -52,7 +52,17 @@ public enum SceneMovie {
                 )
             }
             let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: video)
-            try await layer.setTransform(fit(source, into: cut.size, crop: placement.crop), at: placement.offset)
+            let frame = placement.frame ?? cut.size
+            let framed = try await fit(source, into: frame, crop: placement.crop)
+            layer.setTransform(
+                framed.concatenating(fit(CGRect(origin: .zero, size: frame), into: cut.size)), at: placement.offset
+            )
+            // A crop fills its frame and runs over the edges. They must not show beside it on a wider canvas.
+            if placement.frame != nil {
+                layer.setCropRectangle(
+                    CGRect(origin: .zero, size: frame).applying(framed.inverted()), at: placement.offset
+                )
+            }
             instruction.layerInstructions = [layer]
             for (index, audio) in try await asset.loadTracks(withMediaType: .audio).enumerated() {
                 var sound: SceneSound.Source?
@@ -134,13 +144,17 @@ public enum SceneMovie {
                 .concatenating(CGAffineTransform(scaleX: scale, y: scale))
                 .concatenating(CGAffineTransform(translationX: canvas.width / 2, y: canvas.height / 2))
         }
-        let scale = min(canvas.width / oriented.width, canvas.height / oriented.height)
-        return transform
-            .concatenating(CGAffineTransform(translationX: -oriented.minX, y: -oriented.minY))
+        return transform.concatenating(fit(oriented, into: canvas))
+    }
+
+    /// Centres the whole of `picture` on the canvas.
+    private static func fit(_ picture: CGRect, into canvas: CGSize) -> CGAffineTransform {
+        let scale = min(canvas.width / picture.width, canvas.height / picture.height)
+        return CGAffineTransform(translationX: -picture.minX, y: -picture.minY)
             .concatenating(CGAffineTransform(scaleX: scale, y: scale))
             .concatenating(CGAffineTransform(
-                translationX: (canvas.width - oriented.width * scale) / 2,
-                y: (canvas.height - oriented.height * scale) / 2
+                translationX: (canvas.width - picture.width * scale) / 2,
+                y: (canvas.height - picture.height * scale) / 2
             ))
     }
 }

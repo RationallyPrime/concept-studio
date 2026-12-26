@@ -62,6 +62,7 @@ struct ConceptStudioApp: App {
             StudioRootView(session: session).disclosureGroupStyle(StudioDisclosureStyle()).onAppear {
                 delegate.attach(session)
             }
+            .task { await session.collectServerlessRenders() }
             .sheet(isPresented: $showNewHub) { NewHubProjectSheet(session: session) }
             .sheet(
                 isPresented: Binding(

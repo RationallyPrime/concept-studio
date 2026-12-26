@@ -23,6 +23,8 @@ enum ShotsEditingError: Error, LocalizedError {
 @MainActor @Observable
 final class ShotsStore {
     var defaultRenderModel: ShotRenderModel = .h3
+    /// The film's shape for new shots. Nil outside a production.
+    var defaultCanvas: ShotCanvas?
     let catalog: ContentCatalog
     private(set) var document: ShotsDocument
     let isReadOnly: Bool

@@ -1,7 +1,7 @@
 import PrevisCore
 import ShotsMedia
 
-enum ShotStyle: String, CaseIterable {
+enum ShotStyle: String, CaseIterable, Codable, Sendable {
     case photorealistic = "Photorealistic"
     case eastAsianRealism = "East Asian realism"
     case threeDCG = "3D CG"

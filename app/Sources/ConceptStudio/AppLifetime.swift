@@ -226,7 +226,8 @@ extension StudioSession {
                     + "Leaving keeps the submission record but cannot recover an unidentified result."
             } else if saved != nil {
                 work.serverlessNotice = "RunPod may keep billing until the job stops. If you leave it rendering, "
-                    + "reopen Compute and check the job promptly. Results expire 30 minutes after completion."
+                    + "open ConceptStudio again soon and it collects the result. "
+                    + "Results expire 30 minutes after completion."
             } else {
                 work.serverlessNotice = "RunPod may still be billing. Check the job in the original account."
             }

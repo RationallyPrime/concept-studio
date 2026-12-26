@@ -191,6 +191,9 @@ struct ShotSetupStep: View {
                 plan.stylePreset = ShotStyle(rawValue: title)
             }
             .frame(maxWidth: 230, alignment: .leading)
+            if let scene = store.currentSceneID {
+                SceneStyleLink(session: session, project: project, scene: scene, style: plan.stylePreset)
+            }
         }
         VStack(alignment: .leading, spacing: 5) {
             HStack {

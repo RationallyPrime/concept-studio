@@ -13,6 +13,8 @@ struct WorldVersion: Sendable {
         var format = Self.currentFormat
         let worldID: UUID
         var name: String
+        /// The style its films start with, when the World has one.
+        var style: ShotStyle?
     }
 
     let folder: URL
