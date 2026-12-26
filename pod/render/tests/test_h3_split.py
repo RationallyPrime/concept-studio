@@ -26,6 +26,7 @@ def test_same_conditioning_on_reroll_only(payload):
     key = conditioning.binding(payload, server.REVISION)
     assert original == payload
     graph = payload["graph"]
+    graph["15"]["inputs"]["run_name"] = "new-take"
     graph["15"]["inputs"]["seed"] = 17
     graph["71"]["inputs"]["base_seed"] = 17
     prompts = graph["35"]["inputs"]
@@ -262,7 +263,37 @@ def test_encoder_upload_only_streams_a_receipt(payload, monkeypatch):
 )
 def test_upload_ticket_rejected_before_inference(payload, ticket, tmp_path):
     payload["conditioning_upload"] = ticket
-    with pytest.raises(ValueError, match="Only the split encoder"):
+    with pytest.raises(ValueError, match="ticket"):
         server.prepare(payload, tmp_path, None)
     with pytest.raises(ValueError, match="ticket"):
         server.prepare(payload, tmp_path, None, role="encoder")
+    payload["conditioning"] = {}
+    with pytest.raises(ValueError, match="renderer cannot upload"):
+        server.prepare(payload, tmp_path, None, role="renderer")
+
+
+@pytest.mark.parametrize("expired", [True, False])
+def test_standalone_reroll_cache_keeps_the_movie(payload, monkeypatch, expired):
+    import time
+
+    payload["conditioning_upload"] = {"token": "temporary", "expires": int(time.time()) + 900}
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (1, 2))
+
+    def run(state, clip, directory, **kwargs):
+        directory.mkdir()
+        state.set("prompt_embeds", torch.ones(1, 3, 64))
+        clip["video"] = "shot.mp4"
+        (directory / clip["video"]).write_bytes(b"movie")
+
+    def upload(path, ticket):
+        if expired:
+            raise ValueError("Expired")
+        return {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+    monkeypatch.setattr(conditioning, "upload", upload)
+    worker = SimpleNamespace(role="combined", tokenizer=None, run=run)
+    events = list(server.handler({"input": payload}, worker, {}))
+    assert any("files" in row for row in events)
+    assert any("uploaded" in row for row in events) != expired
+    assert any("conditioning_unavailable" in row for row in events) == expired
+    assert "temporary" not in json.dumps(events)

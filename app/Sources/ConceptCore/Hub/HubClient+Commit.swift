@@ -192,6 +192,21 @@ extension HubClient {
         )
     }
 
+    package func commitWorkerFile(repo: RepoID, file: HubFile) async throws -> String {
+        try await requirePrivateDataset(repo)
+        let params = CommitParameters(
+            repo: repo, operations: [], message: "Save private render preparation", description: "",
+            revision: "main", expectedParentCommit: nil, createPR: false, skipPreflight: false
+        )
+        return try await sendCommit(params, lines: [
+            .object(["key": .string("header"), "value": .object(["summary": .string(params.message)])]),
+            .object(["key": .string("lfsFile"), "value": .object([
+                "path": .string(file.path), "algo": .string("sha256"), "oid": .string(file.oid),
+                "size": .int(file.size),
+            ])]),
+        ]).commitOID
+    }
+
     private func sendCommit(_ params: CommitParameters, lines: [JSONValue]) async throws -> CommitResult {
         var request = try await request(
             "POST",

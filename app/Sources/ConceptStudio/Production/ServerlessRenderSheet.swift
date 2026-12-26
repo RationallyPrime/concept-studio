@@ -56,6 +56,58 @@ struct ServerlessRenderSheet: View {
     var keys: LTXKeyReview?
     var priorTakes: [TakeRecord] = []
     var nativeShot: NativeH3Shot?
+    var sequence: [NativeH3Plan] = []
+    var submitNative: ((NativeH3Review, String) -> Void)?
+    @State private var selection = 1
+
+    private var cacheOwner: String? {
+        guard variant == .nativeH3, !sequence.isEmpty, submitNative != nil,
+              session.huggingFace.isConnected else { return nil }
+        return session.huggingFace.username
+    }
+
+    private var previous: TakeRecord? {
+        guard let first = sequence.first, let last = priorTakes.last, first.canReroll(last) else { return nil }
+        return last
+    }
+
+    private var selected: [NativeH3Plan] {
+        cacheOwner == nil ? [] : Array(sequence.prefix(max(1, selection)))
+    }
+
+    private var action: String {
+        if cacheOwner != nil, selection == 0 { return "Reroll last take" }
+        return selected.count > 1 ? "Render \(selected.count) shots" : "Render one take"
+    }
+
+    @ViewBuilder private var nativeOptions: some View {
+        if let cacheOwner {
+            if sequence.count > 1 || previous != nil {
+                Picker("Render", selection: $selection) {
+                    if previous != nil { Text("Reroll last take with a new seed").tag(0) }
+                    Text("This shot").tag(1)
+                    ForEach(Array(sequence.indices.dropFirst()), id: \.self) { index in
+                        Text("Through \(sequence[index].shot.name) · \(index + 1) shots").tag(index + 1)
+                    }
+                }
+            }
+            if selected.count > 1 {
+                let encoder = ServerlessRenderRoute.h3Encoder
+                let rate = StudioMoney.perHour(encoder.maximumRate)
+                let total = Double(selected.count) *
+                    (encoder.maximumRate * encoder.timeout + variant.maximumRate * variant.timeout) / 3600
+                Text(selected.map(\.shot.name).joined(separator: " → "))
+                Text("Prepare the next shot while this one renders. Preparation up to \(rate) for "
+                    + "\(Int(encoder.timeout)) seconds per shot. All shots together up to "
+                    + StudioMoney.format(total) + " for execution.")
+            }
+            Text("Save prepared prompts and pictures in \(cacheOwner)/\(NativeH3Cache.name) "
+                + "on Hugging Face for faster rerolls. This dataset is private and needs read access.")
+                .font(.callout)
+        } else if !sequence.isEmpty, variant == .nativeH3 {
+            Text("Sign in to Hugging Face in Settings for sequences and faster rerolls.")
+        }
+    }
 
     private var variant: ServerlessRenderRoute {
         if nativeShot != nil, !retainLatent { return .nativeH3 }
@@ -71,7 +123,8 @@ struct ServerlessRenderSheet: View {
     let onSubmit: (String, Bool, RefPackPublishing.Review?) -> Void
 
     var body: some View {
-        let pending = draft.map { project.refPacksPendingPublication(for: $0.routes) } ?? []
+        let plans = selected.isEmpty ? [draft].compactMap(\.self) : selected.map(\.plan)
+        let pending = plans.flatMap { project.refPacksPendingPublication(for: $0.routes) }
         let publication = !pending.isEmpty && session.huggingFace.isConnected ? session.huggingFace.username.map {
             RefPackPublishing.Review(owner: $0, files: pending.flatMap(\.files))
         } : nil
@@ -82,7 +135,8 @@ struct ServerlessRenderSheet: View {
         let missingKeys = variant == .ltx25 && (draft?.ltxKeyframeMode ?? .none) != .none && keys == nil
         let remaining = session.filmSetup(for: variant).outstanding(for: operation)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Render one take on RunPod").font(.title2)
+            Text(selected.count > 1 ? "Render a sequence on RunPod" : "Render one take on RunPod").font(.title2)
+            nativeOptions
             if let previous = Self.lastTiming(priorTakes, endpoint: session.gpu.renderEndpoint(variant)) {
                 Text(previous).font(.callout).foregroundStyle(.secondary)
             }
@@ -106,7 +160,8 @@ struct ServerlessRenderSheet: View {
                 hourlyRate: variant.maximumRate, seconds: variant.timeout,
                 account: session.gpu.runpodKeyFingerprint
             )
-            Text("Estimated execution charge up to \(StudioMoney.format(price.maximumExecutionCost)) "
+            Text((selected.count > 1 ? "Rendering per shot up to " : "Estimated execution charge up to ")
+                + "\(StudioMoney.format(price.maximumExecutionCost)) "
                 + "at \(StudioMoney.perHour(price.hourlyRate)) for the full \(Int(price.seconds)) seconds. "
                 + ComputePresentation.serverlessExtras)
             if let keys {
@@ -170,7 +225,7 @@ struct ServerlessRenderSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", action: onCancel)
-                Button("Render one take") {
+                Button(action) {
                     guard remaining.isEmpty, !missingKeys else { return }
                     guard let token = session.checkedRenderToken(for: variant) else {
                         credentialsChanged = true
@@ -178,9 +233,16 @@ struct ServerlessRenderSheet: View {
                         return
                     }
                     credentialsChanged = false
-                    onSubmit(token, retainLatent, publication)
+                    if let cacheOwner, let submitNative {
+                        submitNative(NativeH3Review(
+                            plans: selected, owner: cacheOwner, reroll: selection == 0 ? previous : nil,
+                            publication: publication
+                        ), token)
+                    } else {
+                        onSubmit(token, retainLatent, publication)
+                    }
                 }
-                .disabled(!remaining.isEmpty || missingKeys)
+                .disabled(!remaining.isEmpty || missingKeys || (selection == 0 && cacheOwner != nil && previous == nil))
                 .help("Starts a paid RunPod Serverless take.")
             }
         }
@@ -189,7 +251,11 @@ struct ServerlessRenderSheet: View {
         .task(id: variant.rawValue + session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
             await session.filmAccounts.refresh(session, route: variant, transport: transport)
         }
-        .task(id: operation) { await session.loadFilmConnections(operation) }
+        .task(id: operation) {
+            await session.loadFilmConnections(operation)
+            if !sequence.isEmpty { _ = try? await session.huggingFace.loadPublishingProfile() }
+        }
+        .onChange(of: variant) { _, _ in selection = 1 }
     }
 
     private func localRefPackNotice(_ pending: [RefPackPublishing.Upload], owner: String?) -> some View {

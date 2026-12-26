@@ -9,6 +9,7 @@ struct ServerlessMovie {
     private var nextPage: Int
     private(set) var collecting = false
     private(set) var stage: String?
+    private(set) var uploaded: JSONObject?
 
     init(output: URL) throws {
         folder = output.appendingPathComponent(".stream")
@@ -32,6 +33,7 @@ struct ServerlessMovie {
         try AtomicFile.write(JSONValue.array(items).pythonDumpsData(), to: page)
         nextPage += 1
         for item in items {
+            if let receipt = item.objectValue?["uploaded"]?.objectValue { uploaded = receipt }
             if item.objectValue?["chunk"] != nil { collecting = true }
             if let phase = item.objectValue?["phase"]?.stringValue { stage = phase }
         }

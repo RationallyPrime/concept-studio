@@ -26,22 +26,8 @@ struct ShotPage: View {
     @State private var showingServerless = false
     @State private var preparedKeys: LTXKeyReview?
     @State private var nativeShot: NativeH3Shot?
+    @State private var sequence: [NativeH3Plan] = []
     @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
-
-    private var jobs: [ComputeJob] {
-        session.compute.jobs.records.filter {
-            guard case let .productionTake(sceneID, shotID) = $0.request else { return false }
-            return sceneID == scene.id && shotID == shot.id && $0.originPath == project.directory.standardizedFileURL
-                .path
-        }
-    }
-
-    private var finishJobs: [ComputeJob] {
-        session.compute.jobs.records.filter {
-            $0.request == .productionFinish(sceneID: scene.id, shotID: shot.id)
-                && $0.originPath == project.directory.standardizedFileURL.path
-        }
-    }
 
     private var playable: [TakeRecord] {
         takes.filter { $0.completedMovie != nil }
@@ -138,7 +124,8 @@ struct ShotPage: View {
             ServerlessRenderSheet(
                 session: session,
                 project: project, draft: draft, model: shot.model, keys: preparedKeys,
-                priorTakes: playable, nativeShot: nativeShot, renderRepos: $renderRepos,
+                priorTakes: playable, nativeShot: nativeShot, sequence: sequence,
+                submitNative: submitNative, renderRepos: $renderRepos,
                 longTake: draft?.recipe(for: shot) == .longTake,
                 onCancel: { showingServerless = false },
                 onSubmit: { token, retainLatent, publication in
@@ -195,16 +182,6 @@ struct ShotPage: View {
             if updated.followHistory(to: restored) { try persist(updated) }
             draft = updated
         } catch { session.errorMessage = StudioSession.describe(error) }
-    }
-
-    private var livePrompt: ShotLivePrompt? {
-        guard !store.isReadOnly else { return nil }
-        let rental = session.compute.rental
-        return ShotLivePrompt(
-            job: jobs.first(where: { $0.state.occupiesGPU }),
-            podID: rental.renderLease?.id,
-            server: rental.renderLease?.endpoint
-        )
     }
 
     @ViewBuilder private var stepContent: some View {
@@ -358,35 +335,6 @@ extension ShotPage {
         }
     }
 
-    private func stopTake(_ take: TakeRecord) {
-        guard !store.isReadOnly, let job = jobs.first(where: { $0.id == take.id }) else { return }
-        Task {
-            do {
-                if job.state == .waiting {
-                    try session.compute.jobs.cancelWaiting(job.id)
-                } else if take.execution.renderEndpoint != nil {
-                    try await session.requestHubStop(job.id)
-                } else if let prompt = livePrompt, prompt.client == take.id {
-                    let client = try CockpitComfyClient(baseURL: prompt.server)
-                    if try await client.stop(promptID: prompt.prompt) {
-                        try session.compute.jobs.confirmStopRequest(job.id)
-                    }
-                    if !session.busy, let current = jobs.first(where: { $0.id == take.id }) {
-                        session.checkComputeJob(current)
-                    }
-                } else {
-                    throw StudioError.message("Open Compute to reconnect to this take’s GPU.")
-                }
-            } catch { session.errorMessage = StudioSession.describe(error) }
-        }
-    }
-
-    private func nextShot() {
-        if let index = scene.shots.firstIndex(where: { $0.id == shot.id }), index + 1 < scene.shots.count {
-            session.openScene(scene.id, shotID: scene.shots[index + 1].id)
-        } else { session.openScene(scene.id, edit: true) }
-    }
-
     func refreshTakes() {
         do {
             if !store.isReadOnly, session.compute.store.failure == nil {
@@ -479,9 +427,29 @@ extension ShotPage {
         enqueue(serverlessToken: nil)
     }
 
+    private func submitNative(_ review: NativeH3Review, token: String) {
+        showingServerless = false
+        guard canRender, session.flushShots() else { return }
+        let account = session.gpu.runpodKeyFingerprint
+        session.perform("Preparing the reviewed shots…", gate: .run) {
+            try await session.renderReviewedSequence(
+                review, project: project, scene: scene, store: store, token: token,
+                repositories: renderRepos, account: account
+            )
+            refreshTakes()
+        }
+    }
+
     private func reviewServerless() {
         preparedKeys = nil
         nativeShot = draft.flatMap { NativeH3Shot(shot: shot, plan: $0, project: project) }
+        sequence = []
+        if nativeShot != nil, let draft {
+            sequence = NativeH3Plan.sequence(
+                from: shot, draft: draft, scene: scene, project: project, edit: edit,
+                adapterFolder: session.adapterLibrary.resolve
+            )
+        }
         guard shot.model == .ltx25, let draft, draft.ltxKeyframeMode != .none else {
             showingServerless = true
             return

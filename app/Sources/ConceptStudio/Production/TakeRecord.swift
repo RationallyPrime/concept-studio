@@ -88,6 +88,11 @@ struct TakeExecution: Codable {
     var server: URL?
     var renderEndpoint: RunPodServerless.Endpoint?
     var retainLatent: Bool?
+    var preparingNativeInput: Bool?
+    var conditioning: RenderHubFile?
+    var encoderJob: String?
+    var encoderEndpoint: RunPodServerless.Endpoint?
+    var preparedAt: Date?
     var hubFiles: [String: RenderHubFile]?
     var podID: String?
     var hardware: String?
@@ -159,6 +164,7 @@ struct TakeCost: Codable {
     var currency = "USD"
     var operationQuote: ProductionOperationQuote?
     var serverlessQuote: ServerlessPost.Price?
+    var encoderCost: Double?
     var serverlessDelayMS: Int?
     var serverlessExecutionMS: Int?
     var approvedHourlyRate: Double?

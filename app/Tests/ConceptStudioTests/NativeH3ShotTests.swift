@@ -303,7 +303,7 @@ extension RunPodServerlessTests {
         ]
         let wire = RunPodWire([
             "POST api.runpod.io/v2/templates": (200, #"{"id":"tpl"}"#),
-            "POST api.runpod.io/graphql": (200, #"{"data":{"saveEndpoint":{"id":"queue"}}}"#),
+            "POST api.runpod.io/graphql": (200, #"{"data":{"myself":{"endpoints":[]},"saveEndpoint":{"id":"queue"}}}"#),
             "GET api.runpod.io/v2/serverless/queue": (200, JSONValue.object(config).pythonDumps()),
             "GET api.runpod.io/v2/catalog/gpus": (200, """
             {"gpus":[{"pool":"BLACKWELL_96","price":{"serverless":3.69}},
@@ -321,7 +321,7 @@ extension RunPodServerlessTests {
         #expect(template["public"] == .bool(false))
         #expect(template["startSsh"] == .bool(false))
         #expect(template["startJupyter"] == .bool(false))
-        let graphql = try #require(requests.first(where: { $0.path.hasSuffix("/graphql") })?.body)
+        let graphql = try #require(requests.last(where: { $0.path.hasSuffix("/graphql") })?.body)
         let input = try #require(graphql["variables"]?.objectValue?["input"]?.objectValue)
         #expect(input["gpuIds"] == .string("ADA_32_PRO"))
         #expect(input["modelReferences"] == .array([.string(route.reference)]))
