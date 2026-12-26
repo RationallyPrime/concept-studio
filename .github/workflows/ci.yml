@@ -33,6 +33,7 @@ jobs:
       UI_CASES: >-
         earlyPlayWaitsForBothReelsUnlessScrubbed|SceneEditLayoutTests|ExternalProjectOpenTests|RunPodSignUpLinkTests|theSheetFollowsStopsAtTheLostFrameAndApprovesWhatHolds|onlyThePreviewedSetIsUsedAndTheSameFileCanBeChosenAgain|approveJustThePauseInTheSheetThenUndoWithNoComputeJobs|ingredientsSheet|pixelSheet|TakeExcerptTests|ShotRevealTests
       MEDIA_CASES: 'ShotsMediaTests[.]'
+      LATE_CASES: 'ConceptStudioTests[.][S-Z]'
     defaults:
       run:
         working-directory: app
@@ -74,8 +75,12 @@ jobs:
         run: ../.github/scripts/swift-test-watchdog.sh --skip-build --no-parallel --filter "$UI_CASES"
       - name: Media rendering and export
         run: ../.github/scripts/swift-test-watchdog.sh --skip-build --filter "$MEDIA_CASES"
-      - name: Remaining app tests
-        run: ../.github/scripts/swift-test-watchdog.sh --skip-build --skip "$UI_CASES|$MEDIA_CASES"
+      # Together these came close to the watchdog's five minutes on a slow runner and once passed it. Each half takes
+      # about two minutes. Running them side by side saves little: the tests already use all the runner's cores.
+      - name: Remaining app tests, suites S to Z
+        run: ../.github/scripts/swift-test-watchdog.sh --skip-build --filter "$LATE_CASES" --skip "$UI_CASES"
+      - name: Remaining app tests, all other suites
+        run: ../.github/scripts/swift-test-watchdog.sh --skip-build --skip "$UI_CASES|$MEDIA_CASES|$LATE_CASES"
       # The build above fetched Sparkle's tools; the release script signs a fixture with a throwaway key,
       # and the symbolication check verifies OTLP crash stacks resolve against a real dSYM.
       - run: python3 -m unittest discover -s ../scripts/tests -p 'test_*.py' -v
