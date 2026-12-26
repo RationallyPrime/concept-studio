@@ -41,7 +41,7 @@ extension StudioSession {
             let shotID = store.newID("shot")
             try store.perform([
                 .addShot(sceneID, id: shotID, name: "New shot", cameraMarkID: store.newID("camera")),
-                .setCanvas(shotID, .portrait9x16),
+                .setCanvas(shotID, (production?.defaultShape ?? .portrait).startingCanvas),
                 .setRenderModel(shotID, store.defaultRenderModel),
                 .setShotReferenceAssets(shotID, production?.sceneCast(sceneID).map(\.slug) ?? []),
             ])

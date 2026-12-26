@@ -267,6 +267,7 @@ struct ShotPlan: Codable, Equatable {
             }
         }
         if !shot.guideFrames.isEmpty { plan.branches.insert(.controlVideo) }
+        plan.namedAspect = ShotAspect.named(startingWith: shot.canvas)
         return plan
     }
 
@@ -344,6 +345,7 @@ extension ProductionProject {
             }
         }
         if isNew {
+            if plan.stylePreset != nil { plan.stylePreset = style(for: sceneID) }
             for member in sceneCast(sceneID) {
                 if let person = member.wornBy { plan.assignOutfit(member.slug, to: person, assets: assets) }
             }

@@ -69,11 +69,15 @@ extension StudioSession {
         changeProduction(at: directory, creating: true, sceneName: nil)
     }
 
-    func startScene(named name: String, in directory: URL, creatingProduction: Bool) {
-        changeProduction(at: directory, creating: creatingProduction, sceneName: name)
+    func startScene(
+        named name: String, in directory: URL, creatingProduction: Bool, start: SceneStart = SceneStart()
+    ) {
+        changeProduction(at: directory, creating: creatingProduction, sceneName: name, start: start)
     }
 
-    private func changeProduction(at directory: URL, creating: Bool, sceneName: String?) {
+    private func changeProduction(
+        at directory: URL, creating: Bool, sceneName: String?, start: SceneStart = SceneStart()
+    ) {
         let same = production?.directory.standardizedFileURL == directory.standardizedFileURL
         guard same || !refuseWhileComputerBusy(
             "Finish the current cloud GPU action or Stop everything before changing projects.", opensProject: true
@@ -87,7 +91,10 @@ extension StudioSession {
                 guard self.flushShots() else { return }
                 var opened = try creating ? ProductionProject.create(at: directory) : ProductionProject
                     .open(at: directory)
-                let scene = try sceneName.map { try opened.createScene(named: $0) }
+                if creating, start.shape != nil || start.style != nil {
+                    try opened.saveDefaults(shape: start.shape, style: start.style)
+                }
+                let scene = try sceneName.map { try opened.createScene(named: $0, start: start, asFilm: creating) }
                 if same {
                     self.production = opened
                 } else {
@@ -127,6 +134,7 @@ extension StudioSession {
             shotStep = .setup
             sceneShots = sceneStores[id]
             sceneShots?.defaultRenderModel = production.defaultRenderModel
+            sceneShots?.defaultCanvas = production.defaultShape.startingCanvas
             if let shotID { sceneShots?.selectShot(shotID) }
             workspace = edit ? .sceneEdit(production.id, id) : .sceneShots(production.id, id)
             recents.rememberScene(id, in: production.directory)

@@ -86,7 +86,7 @@ extension PreviewRenderTests {
             output: output,
             filter: filter,
             captures: &captures,
-            renderSizes: [("sheet", CGSize(width: 720, height: 600))],
+            renderSizes: [("sheet", CGSize(width: 720, height: 660))],
             settleFor: .milliseconds(400)
         )
     }

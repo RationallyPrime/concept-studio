@@ -21,6 +21,7 @@ struct ProductionHome: View {
                             Text(project.name).font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
                             Text("Everything in Cast & World is shared by every scene in this project.")
                                 .font(.system(size: 14)).foregroundStyle(StudioStyle.supportingText)
+                            FilmDefaultsRow(session: session, project: project).padding(.top, 6)
                         }
                         if project.scenes.isEmpty {
                             StudioSection(title: "Start this production") {
