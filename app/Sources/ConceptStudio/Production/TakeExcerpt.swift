@@ -237,6 +237,15 @@ enum TakeExcerptWriter {
 
     /// The exact samples under the chosen frames, uncompressed.
     static func sound(_ movie: URL, track index: Int, range: CMTimeRange, to file: URL) async throws {
+        // The read waits on CoreMedia, so it must not hold one of the few threads all other tasks share.
+        try await withTaskExecutorPreference(SceneReadExecutor.shared) {
+            try await readSound(movie, track: index, range: range, to: file)
+        }
+    }
+
+    private static func readSound(
+        _ movie: URL, track index: Int, range: CMTimeRange, to file: URL
+    ) async throws {
         let asset = AVURLAsset(url: movie)
         let tracks = try await asset.loadTracks(withMediaType: .audio)
         guard tracks.indices.contains(index) else { throw StudioError.message("This take has no sound to save.") }
