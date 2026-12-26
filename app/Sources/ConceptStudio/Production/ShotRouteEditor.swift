@@ -32,6 +32,9 @@ struct ShotRouteEditor: View {
     /// The selected pack's clips as this shot will send them.
     var clips: [ShotVideoReference] = []
     @State private var checkpoints: [String: [String]] = [:]
+    /// Published runs of the linked adapter that aren't on this Mac.
+    @State private var published: [TrainedModel] = []
+    @State private var fetching: TrainedModel?
     @State private var builds: [ReferenceAssetRecord] = []
 
     private var asset: ProductionAsset? {
@@ -88,6 +91,15 @@ struct ShotRouteEditor: View {
                 }
             }.buttonStyle(.link)
         }
+        .sheet(item: $fetching) { trained in
+            if case let .hub(repo) = trained.place {
+                HubArtifactImportSheet(
+                    session: session, project: project, start: .init(repo: repo, asset: asset?.id)
+                ) { imported, adapter in
+                    if imported.slug == route.slug, let adapter { route.importedAdapterID = adapter.id }
+                }
+            }
+        }
         .task(id: "\(route.method.rawValue)-\(model.rawValue)") {
             if route.method == .refpack, model == .h3 {
                 builds = project.refPackBuilds(slug: route.slug)
@@ -99,6 +111,13 @@ struct ShotRouteEditor: View {
             } else if route.method == .adapter {
                 if let id = asset?.adapterID, let folder = try? session.adapterLibrary.resolve(id) {
                     checkpoints = ShotPlan.checkpoints(in: folder, model: model)
+                    published = TrainedModel.published(in: folder, adapter: id, model: model)
+                    if route.runID == nil, route.importedAdapterID == nil {
+                        if let newest = ShotPlan.newestCheckpoint(in: folder, choices: checkpoints) {
+                            route.runID = newest.run
+                            route.checkpoint = newest.path
+                        } else { route.importedAdapterID = compatibleAdapters.last?.id }
+                    }
                 } else if route.importedAdapterID == nil {
                     route.importedAdapterID = compatibleAdapters.last?.id
                 }
@@ -155,6 +174,11 @@ struct ShotRouteEditor: View {
         if route.importedAdapterID == nil,
            adapters.isEmpty || asset?.adapterID != nil {
             trainingCheckpointSettings
+        }
+        ForEach(published) { trained in
+            if case let .hub(repo) = trained.place {
+                Button("Get \(repo) from Hugging Face…") { fetching = trained }.buttonStyle(.link)
+            }
         }
         if model == .h3, let warning = project.adapterVariantWarning(
             for: route, takeVariant: takeVariant, adapterFolder: session.adapterLibrary.resolve

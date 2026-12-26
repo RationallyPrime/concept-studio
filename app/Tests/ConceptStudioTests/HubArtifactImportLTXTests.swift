@@ -250,6 +250,8 @@ extension HubArtifactImportTests {
         )
         let h3Adapter = try #require(updatedActor.hubAdapters.first { $0.renderModel == .h3 })
         let ltxAdapter = try #require(updatedActor.hubAdapters.first { $0.renderModel == .ltx25 })
+        // Picking the earlier file again means that file, not the one added last.
+        #expect(prepH3.adapter(in: updatedActor) == h3Adapter && prepLTX.adapter(in: updatedActor) == ltxAdapter)
 
         var scene = try project.createScene(named: "Switch")
         scene.shots[0].setRenderModel(.ltx25)

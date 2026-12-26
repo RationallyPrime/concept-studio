@@ -210,6 +210,7 @@ extension PreviewRenderTests {
             settleFor: .milliseconds(600)
         )
         try await captureProductionNewScene(project: project, output: output, filter: filter, captures: &captures)
+        try await captureUseInFilm(output: output, filter: filter, captures: &captures)
     }
 
     static func populatedPreviewProject(at root: URL, images: [ProjectImage]) async throws -> ProductionProject {

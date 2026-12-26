@@ -147,7 +147,7 @@ struct CastWorldView: View {
                 CastAssetEditor(session: session) { asset in session.castSelection = asset.id }
             }
             .sheet(isPresented: $importingHub) {
-                HubArtifactImportSheet(session: session, project: project) { asset in
+                HubArtifactImportSheet(session: session, project: project) { asset, _ in
                     session.castSelection = asset.id
                     revision += 1
                 }

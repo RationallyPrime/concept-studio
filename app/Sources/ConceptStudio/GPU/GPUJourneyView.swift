@@ -434,6 +434,7 @@ extension GPUJourneyView {
             ) {
                 Task { await workspace.collectMonitoredRun() }
             }
+            UseTrainedModelButton(session: session)
         }
     }
 }
