@@ -398,3 +398,11 @@ extension ProductionProject {
         }
     }
 }
+
+extension HubArtifactImport {
+    /// The adapter this import stands for, which an earlier import of the same file may have added.
+    func adapter(in asset: ProductionAsset) -> HubImportedAdapter? {
+        guard case let .adapter(file, _, _) = payload else { return nil }
+        return asset.hubAdapters.first { $0.source == file.origin }
+    }
+}

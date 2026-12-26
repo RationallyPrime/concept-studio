@@ -107,7 +107,7 @@ struct UseTrainedModelButton: View {
                     HubArtifactImportSheet(
                         session: session, project: project,
                         start: .init(repo: repo, asset: linked, name: trained.name)
-                    ) { session.showInCast($0) }
+                    ) { asset, _ in session.showInCast(asset) }
                 } else {
                     LinkTrainedModelSheet(session: session, project: project, trained: trained, destination: linked)
                 }

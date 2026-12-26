@@ -95,8 +95,7 @@ struct ShotRouteEditor: View {
             if case let .hub(repo) = trained.place {
                 HubArtifactImportSheet(
                     session: session, project: project, start: .init(repo: repo, asset: asset?.id)
-                ) { imported in
-                    let adapter = imported.hubAdapters.last { $0.isCompatible(with: model) && $0.source.repo == repo }
+                ) { imported, adapter in
                     if imported.slug == route.slug, let adapter { route.importedAdapterID = adapter.id }
                 }
             }
@@ -176,6 +175,11 @@ struct ShotRouteEditor: View {
            adapters.isEmpty || asset?.adapterID != nil {
             trainingCheckpointSettings
         }
+        ForEach(published) { trained in
+            if case let .hub(repo) = trained.place {
+                Button("Get \(repo) from Hugging Face…") { fetching = trained }.buttonStyle(.link)
+            }
+        }
         if model == .h3, let warning = project.adapterVariantWarning(
             for: route, takeVariant: takeVariant, adapterFolder: session.adapterLibrary.resolve
         ) {
@@ -208,11 +212,6 @@ struct ShotRouteEditor: View {
                 let title = titles[index]
                 let unique = titles.filter { $0 == title }.count == 1
                 Text(unique ? title : "\(title) (\(index + 1))").tag(Optional(weights[index]))
-            }
-        }
-        ForEach(published) { trained in
-            if case let .hub(repo) = trained.place {
-                Button("Get \(repo) from Hugging Face…") { fetching = trained }.buttonStyle(.link)
             }
         }
         if let adapter = asset?.adapterID {

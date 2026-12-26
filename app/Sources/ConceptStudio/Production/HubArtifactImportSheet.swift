@@ -14,7 +14,8 @@ struct HubArtifactImportSheet: View {
     let session: StudioSession
     let project: ProductionProject
     var start: Start?
-    let onImport: (ProductionAsset) -> Void
+    /// The asset, and the adapter that was picked. A RefPack has none.
+    let onImport: (ProductionAsset, HubImportedAdapter?) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var link = ""
@@ -34,7 +35,7 @@ struct HubArtifactImportSheet: View {
 
     init(
         session: StudioSession, project: ProductionProject, start: Start? = nil,
-        onImport: @escaping (ProductionAsset) -> Void
+        onImport: @escaping (ProductionAsset, HubImportedAdapter?) -> Void
     ) {
         self.session = session
         self.project = project
@@ -206,7 +207,7 @@ struct HubArtifactImportSheet: View {
             } onCancel: { write.cancel() }
             if session.production?.id == updated.id {
                 session.production = updated
-                onImport(asset)
+                onImport(asset, prepared.adapter(in: asset))
             }
             dismiss()
         }
