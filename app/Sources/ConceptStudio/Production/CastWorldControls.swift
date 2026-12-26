@@ -79,7 +79,7 @@ struct CastWorldControls: View {
     }
 
     private var unsaved: Int {
-        membership.values.count { $0 != .shared }
+        membership.values.count { $0 != .shared } + (project.styleDiffersFromWorld ? 1 : 0)
     }
 
     private func isHere(_ pin: WorldPin) -> Bool {
@@ -98,11 +98,13 @@ struct CastWorldControls: View {
     private func status(_ pin: WorldPin) -> String {
         guard loaded else { return "" }
         if !isHere(pin) { return "Not on this Mac. The film has its own copy of everything it uses." }
-        if pin.isNew, project.entries.isEmpty { return "Made with this film. Nothing in it yet." }
+        if pin.isNew, project.entries.isEmpty,
+           !project.styleDiffersFromWorld { return "Made with this film. Nothing in it yet." }
         if hasUpdate(pin) { return "A newer version is ready." }
         let own = membership.values.count { $0 == .own }, changed = membership.values.count { $0 == .changed }
         let parts = [
             changed > 0 ? "\(changed) changed here" : nil, own > 0 ? "\(own) only in this film" : nil,
+            project.styleDiffersFromWorld ? "style changed here" : nil,
         ].compactMap(\.self)
         return parts.isEmpty ? "Up to date" : parts.joined(separator: " · ")
     }
@@ -135,6 +137,7 @@ private struct CastWorldSheet: View {
     @State private var name = ""
     @State private var note = ""
     @State private var chosen: Set<UUID> = []
+    @State private var sendsStyle = false
     @State private var working = false
     @State private var problem: String?
     @State private var kept: [String] = []
@@ -168,6 +171,7 @@ private struct CastWorldSheet: View {
             if case let .save(membership) = action {
                 name = project.world.name
                 chosen = Set(membership.filter { project.world.isNew || $0.value == .changed }.keys)
+                sendsStyle = project.styleDiffersFromWorld
             }
         }
     }
@@ -184,6 +188,12 @@ private struct CastWorldSheet: View {
                     Text(entry.name)
                     Text(membership[entry.id] == .own ? "New to the World" : "Changed in this film")
                         .foregroundStyle(.secondary)
+                }
+            }
+            if project.styleDiffersFromWorld, let style = project.chosenStyle {
+                Toggle(isOn: $sendsStyle) {
+                    Text("Style: \(style.rawValue)")
+                    Text("New shots in the World’s films start with it").foregroundStyle(.secondary)
                 }
             }
             TextField("What changed", text: $note, prompt: Text("For example, Nora’s scar"))
@@ -204,7 +214,7 @@ private struct CastWorldSheet: View {
         switch action {
         case .save where project.world.isNew:
             "Other films can then use these characters, locations and artifacts. Scenes, takes, voice auditions, "
-                + "styles, clips and sounds stay in this film."
+                + "style references, clips and sounds stay in this film."
         case .save:
             "This makes a new version. Other films keep the version they have until you update them."
         case .update:
@@ -225,7 +235,7 @@ private struct CastWorldSheet: View {
 
     private var ready: Bool {
         switch action {
-        case .save: !chosen.isEmpty && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .save: (!chosen.isEmpty || sendsStyle) && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .update, .use, .versions: true
         }
     }
@@ -233,6 +243,7 @@ private struct CastWorldSheet: View {
     private func run() {
         guard session.flushShots(), let current = session.production, current.id == project.id else { return }
         let library = session.worldLibrary, action = action, name = name, note = note, chosen = chosen
+        let sendsStyle = sendsStyle
         working = true
         problem = nil
         Task {
@@ -242,7 +253,7 @@ private struct CastWorldSheet: View {
                     var changed = current
                     var kept: [String] = []
                     switch action {
-                    case .save: try changed.saveToWorld(chosen, note: note, named: name, in: library)
+                    case .save: try changed.saveToWorld(chosen, style: sendsStyle, note: note, named: name, in: library)
                     case .update: kept = try changed.updateFromWorld(in: library)
                     case let .use(world), let .versions(world):
                         guard let latest = world.versions.last else { break }

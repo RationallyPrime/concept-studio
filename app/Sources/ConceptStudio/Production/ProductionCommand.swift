@@ -8,7 +8,7 @@ import ShotsMedia
     ConceptStudio production inspect PROJECT
     ConceptStudio production choose PROJECT --scene ID --shot ID --take ID [--accept-moved-trims]
     ConceptStudio production trim PROJECT --scene ID --placement ID --in-frame N --out-frame-exclusive M
-    ConceptStudio production export PROJECT --scene ID --out FOLDER [--codec prores|h264] [--subtitles]
+    ConceptStudio production export PROJECT --out FOLDER [--scene ID] [--codec prores|h264] [--subtitles]
     ConceptStudio production spend PROJECT
 
     Inspect prints JSON with scene and shot IDs, takes, saved cost estimates and the cut in playback order.
@@ -20,6 +20,7 @@ import ShotsMedia
     Trim sets which of the take's own frames one placement plays. Frames count from zero and M is excluded.
     Choose and trim print the scene after the change. Add --dry-run to see that result without saving it.
     Export writes one movie to an existing folder using the saved loudness target. Default is ProRes.
+    Without --scene it writes the whole film, every scene's cut in story order. --revision needs --scene.
     Add --subtitles for an .srt file of the spoken lines beside it. Its path is printed on a second line.
     For the installed app, open the project in Studio once, then close it. Export inside the project folder.
     Spend prints the estimates saved with each attempt, as Render costs shows them in Studio. One job is one
@@ -143,8 +144,12 @@ import ShotsMedia
         case "h264": codec = .h264
         default: throw StudioError.message(usage)
         }
-        let scene = try scene(options.required("--scene"), in: project)
         let folder = try options.required("--out")
+        guard let id = options["--scene"] else {
+            guard options["--revision"] == nil else { throw StudioError.message(usage) }
+            return try await exportFilm(options, codec: codec, to: folder, in: project)
+        }
+        let scene = try scene(id, in: project)
         let edit = try project.edit(for: scene.id)
         try require(options["--revision"], names: edit)
         let cut = try await project.resolveCut(scene: scene, edit: edit)
@@ -159,6 +164,27 @@ import ShotsMedia
             to: URL(fileURLWithPath: folder, isDirectory: true)
         )
         return lines.isEmpty ? output.path : output.path + "\n" + SceneSubtitles.url(beside: output).path
+    }
+
+    /// A scene that cannot be in the film stops the command, because nobody is there to read a notice.
+    private static func exportFilm(
+        _ options: Options, codec: SceneCodec, to folder: String, in project: ProductionProject
+    ) async throws -> String {
+        let film = try await project.resolveFilm()
+        guard film.leftOut.isEmpty else {
+            throw StudioError.message(
+                "These scenes are not in the film:\n" + film.leftOut.map { "\($0.name): \($0.reason)" }
+                    .joined(separator: "\n") + "\nFinish them, or export single scenes with --scene."
+            )
+        }
+        let subtitles = options.has("--subtitles")
+        guard try !subtitles || !SceneSubtitles(film.cut, lines: project.spokenLines(in: film)).cues.isEmpty else {
+            throw StudioError.message("Nobody speaks in this film, so there are no subtitles. Leave out --subtitles.")
+        }
+        let output = try await project.export(
+            film, codec: codec, subtitles: subtitles, to: URL(fileURLWithPath: folder, isDirectory: true)
+        )
+        return subtitles ? output.path + "\n" + SceneSubtitles.url(beside: output).path : output.path
     }
 
     private static func scene(_ id: String, in project: ProductionProject) throws -> PrevisScene {

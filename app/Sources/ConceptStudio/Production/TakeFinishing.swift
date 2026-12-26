@@ -84,6 +84,11 @@ extension ProductionProject {
 
 extension TakeRecord {
     func finishedMovie(in finishes: [TakeRecord]) -> TakeOutput? {
+        finishedRecord(in: finishes)?.completedMovie
+    }
+
+    /// The delivered finish of this whole take, or the last of two when smooth motion followed the upscale.
+    func finishedRecord(in finishes: [TakeRecord]) -> TakeRecord? {
         guard let source = completedMovie else { return nil }
         let intermediate = Set(finishes.compactMap { $0.finish?.upstreamFinishID })
         return finishes.reversed().first { record in
@@ -91,6 +96,6 @@ extension TakeRecord {
                   finish.sourceDigest == source.digest, !intermediate.contains(record.id),
                   let media = record.completedMovie?.media else { return false }
             return finish.accepts(media)
-        }?.completedMovie
+        }
     }
 }

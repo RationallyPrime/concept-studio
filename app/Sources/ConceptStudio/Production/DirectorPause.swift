@@ -31,11 +31,15 @@ struct DirectorPause {
         func available(_ position: Int) throws -> Bool {
             let item = cut.placements[position]
             let placement = edit.placements[position]
-            guard let url = item.url, item.issue == nil, placement.finish(using: edit.sceneFinish) == nil,
+            guard item.url != nil, item.issue == nil, placement.finish(using: edit.sceneFinish) == nil,
                   let id = edit.chosenTakeByShot[placement.shotID].flatMap(UUID.init(uuidString:)),
                   let output = try project.take(sceneID: scene.id, shotID: placement.shotID, id: id).completedMovie,
                   let media = output.media, let first = media.presentationTimes.first,
                   media.matchesClock(count: item.frameCount, fps: FrameGrid.fps, startingAt: first),
+                  // The cut may play the finished take, which has the same moments.
+                  case let url = try project.reviewMovieURL(
+                      output, sceneID: scene.id, shotID: placement.shotID, takeID: id
+                  ),
                   try RunArtifacts.sha256(of: url) == output.digest else { return false }
             return true
         }

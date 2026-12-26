@@ -1,3 +1,4 @@
+import PrevisCore
 import SwiftUI
 
 /// Folder selection belongs to the sheet until Start scene. Cancel can discard every choice.
@@ -9,6 +10,7 @@ struct NewSceneSheet: View {
     @State private var choices: [Destination] = []
     @State private var directory: URL?
     @State private var grants: [URL] = []
+    @State private var start = SceneStart()
     @FocusState private var editingName: Bool
 
     init(session: StudioSession, name: String = "", resolveRecent: @escaping (Data) throws -> URL = {
@@ -22,6 +24,7 @@ struct NewSceneSheet: View {
     private struct Destination: Identifiable {
         let url: URL
         let project: ProductionProject?
+        var casts: [SceneID: String] = [:]
         var lastOpened: Date?
         var thumbnail: URL?
         var id: URL {
@@ -73,7 +76,10 @@ struct NewSceneSheet: View {
                 }.padding(2)
             }
             .frame(maxHeight: CGFloat(min(choices.count + 1, 3)) * 65)
-            if let selection { castStrip(selection) }
+            if let selection {
+                SceneStartFields(project: selection.project, casts: selection.casts, start: $start)
+                castStrip(selection)
+            }
             Spacer(minLength: 0)
             HStack {
                 Spacer()
@@ -81,17 +87,21 @@ struct NewSceneSheet: View {
                     .keyboardShortcut(.cancelAction).disabled(session.busy)
                 Button("Start scene") {
                     if let selection {
-                        session.startScene(named: name, in: selection.url, creatingProduction: selection.project == nil)
+                        session.startScene(
+                            named: name, in: selection.url, creatingProduction: selection.project == nil, start: start
+                        )
                     }
                 }
                 .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .disabled(session.busy || selection == nil || trimmedName.isEmpty)
             }.controlSize(.large)
         }
-        .padding(.horizontal, 30).padding(.vertical, 24).frame(width: 720, height: 590)
+        .padding(.horizontal, 30).padding(.vertical, 24).frame(width: 720, height: 650)
         .instantPrintGround()
         .interactiveDismissDisabled(session.busy)
         .onAppear { loadChoices() }
+        // Another project has other scenes and another style.
+        .onChange(of: directory) { start = SceneStart() }
         .onDisappear {
             for grant in grants {
                 grant.stopAccessingSecurityScopedResource()
@@ -179,7 +189,10 @@ struct NewSceneSheet: View {
     private func loadChoices() {
         choices = []
         if let project = session.production {
-            add(.init(url: project.directory, project: project, thumbnail: project.representativePicture()))
+            add(.init(
+                url: project.directory, project: project, casts: project.reusableCasts(),
+                thumbnail: project.representativePicture()
+            ))
         }
         for entry in session.recents.entries {
             guard let url = try? resolveRecent(entry.bookmark),
@@ -199,6 +212,7 @@ struct NewSceneSheet: View {
             return Destination(
                 url: url,
                 project: project,
+                casts: project.reusableCasts(),
                 lastOpened: lastOpened,
                 thumbnail: project.representativePicture()
             )

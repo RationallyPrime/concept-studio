@@ -143,7 +143,9 @@ extension ProductionProject {
         }
         var single = edit
         single.placements = [placement]
-        let cut = try await resolveCut(scene: scene, edit: single, finishRecords: [])
+        let cut = try await resolveCut(
+            scene: scene, edit: single, finishRecords: [], takeFinishes: []
+        )
         guard let frozen = cut.placements.first, let file = frozen.url,
               try RunArtifacts.sha256(of: file) == output.digest else {
             throw StudioError.message("Restore the chosen take's original movie before finishing.")

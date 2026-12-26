@@ -16,6 +16,8 @@ struct SceneCutViewer: View {
     let takeNumbers: [UUID: Int]
     var boards: [UUID: SceneBoard] = [:]
     var playback: SceneBoardPlayback?
+    /// What is playing, for labels.
+    var noun = "scene"
     @Binding var time: CMTime
     @Binding var playing: Bool
     @State private var observer: Any?
@@ -56,7 +58,7 @@ struct SceneCutViewer: View {
                 Button { togglePlayback() } label: {
                     Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill")
                         .font(.system(size: 28))
-                }.buttonStyle(.plain).accessibilityLabel(playing ? "Pause scene" : "Play scene")
+                }.buttonStyle(.plain).accessibilityLabel((playing ? "Pause " : "Play ") + noun)
                     .keyboardShortcut(.space, modifiers: [])
                 Text(clock(time)).bold()
                 Text("of " + clock(cut?.duration ?? .zero)).foregroundStyle(InstantPrint.frameMuted)
@@ -64,7 +66,7 @@ struct SceneCutViewer: View {
                     value: Binding(get: { time.isNumeric ? time.seconds : 0 }, set: { seek($0) }),
                     in: 0 ... max(cut?.duration.seconds ?? 0, 0.01)
                 )
-                .accessibilityLabel("Scene playhead")
+                .accessibilityLabel(noun.capitalized + " playhead")
                 ViewThatFits {
                     Text("space plays · J K L shuttle")
                     Text("J K L shuttle")
@@ -107,7 +109,7 @@ struct SceneCutViewer: View {
 
     private var caption: String {
         guard let cut, let item = current, let index = cut.placements.firstIndex(where: { $0.id == item.id })
-        else { return cut == nil ? "Loading scene…" : "Scene viewer" }
+        else { return cut == nil ? "Loading \(noun)…" : noun.capitalized + " viewer" }
         let take = takeNumbers[item.id].map { " · take \($0)" } ?? ""
         return "\(index + 1) · \(item.name)\(take) · " + Self.timestamp(item.duration)
     }

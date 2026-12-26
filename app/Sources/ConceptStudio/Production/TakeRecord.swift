@@ -323,8 +323,12 @@ extension ProductionProject {
     }
 
     func takeFinishes(sceneID: String, shotID: String) throws -> [TakeRecord] {
-        var attempts = try finishRecords(sceneID: sceneID)
-            .filter { $0.finish?.placementID == nil && $0.shotID == shotID }
+        try takeFinishes(sceneID: sceneID).filter { $0.shotID == shotID }
+    }
+
+    /// Finishes of whole takes, for every shot in the scene.
+    func takeFinishes(sceneID: String) throws -> [TakeRecord] {
+        var attempts = try finishRecords(sceneID: sceneID).filter { $0.finish?.placementID == nil }
         let failed = Set(attempts.filter { $0.execution.state == .failed }.map(\.id))
         for index in attempts.indices where attempts[index].execution.state == .waiting {
             if let upstream = attempts[index].finish?.upstreamFinishID, failed.contains(upstream) {

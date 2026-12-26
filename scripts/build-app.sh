@@ -95,6 +95,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPhotoLibraryUsageDescription</key><string>Browse your Photos library, match faces on this Mac, and import the photos and clips you select.</string>
+<key>NSPhotoLibraryAddUsageDescription</key><string>Add the films and scenes you export to your Photos library.</string>
 </dict></plist>
 PLIST
 entitlements="$repo_dir/app/ConceptStudio.entitlements"

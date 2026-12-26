@@ -9,6 +9,7 @@ struct ProductionHome: View {
     @State private var expanded = false
     @State private var refreshID = 0
     @State private var previewing = false
+    @State private var playingFilm = false
     @State private var triggers: [String] = []
 
     var body: some View {
@@ -20,6 +21,7 @@ struct ProductionHome: View {
                             Text(project.name).font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
                             Text("Everything in Cast & World is shared by every scene in this project.")
                                 .font(.system(size: 14)).foregroundStyle(StudioStyle.supportingText)
+                            FilmDefaultsRow(session: session, project: project).padding(.top, 6)
                         }
                         if project.scenes.isEmpty {
                             StudioSection(title: "Start this production") {
@@ -144,8 +146,12 @@ struct ProductionHome: View {
                 Text("Scenes").font(.system(size: 15, weight: .bold))
                 Text("· \(project.scenes.count) in \(project.name)").foregroundStyle(StudioStyle.supportingText)
                 Spacer()
+                if summary.scenes.values.contains(where: { !$0.movies.isEmpty }) {
+                    link("Play film") { playingFilm = true }.padding(.trailing, 12)
+                }
                 link("New scene…") { session.showingNewScene = true }
             }
+            .sheet(isPresented: $playingFilm) { FilmSheet(session: session, project: project) }
             ForEach(Array(project.scenes.enumerated()), id: \.element.id) { index, scene in
                 let row = summary.scenes[scene.id]
                 Divider()

@@ -39,7 +39,7 @@ extension ShotsStore {
             .addShot(sceneID, id: id, name: "New shot", cameraMarkID: newID("camera")),
             .setRenderModel(id, defaultRenderModel),
             .setShotReferenceAssets(id, cast),
-        ])
+        ] + (defaultCanvas.map { [.setCanvas(id, $0)] } ?? []))
         selectShot(id)
         return id
     }
