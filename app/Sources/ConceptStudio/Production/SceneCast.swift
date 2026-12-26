@@ -49,20 +49,23 @@ extension ProductionProject {
     /// Who and what another scene can start with: this scene's cast, or what its shots use when nobody has chosen one.
     func castToReuse(from scene: PrevisScene) -> [SceneCastMember] {
         if savedSceneCast(scene.id) != nil { return sceneCast(scene.id) }
+        let shots = scene.shots.compactMap { try? plan(sceneID: scene.id, shot: $0, scene: scene).cast }
         var cast: [SceneCastMember] = []
-        for shot in scene.shots {
-            for member in (try? plan(sceneID: scene.id, shot: shot, scene: scene).cast) ?? [] {
-                let looks = [member.slug] + appearances(besides: member.slug).map(\.slug)
-                guard assets.contains(where: { $0.slug == member.slug }),
-                      !cast.contains(where: { looks.contains($0.slug) }) else { continue }
-                var member = member
-                // The first outfit someone wears in the scene is the one they keep.
-                if cast.contains(where: { $0.wornBy != nil && $0.wornBy == member.wornBy }) { member.wornBy = nil }
-                cast.append(member)
+        // Shots can show the same person in different appearances. The first one stands for all of them.
+        var chosen: [String: String] = [:]
+        for member in shots.joined() where chosen[member.slug] == nil {
+            guard assets.contains(where: { $0.slug == member.slug }) else { continue }
+            for look in [member.slug] + appearances(besides: member.slug).map(\.slug) {
+                chosen[look] = member.slug
             }
+            cast.append(SceneCastMember(slug: member.slug))
         }
-        for index in cast.indices where !cast.contains(where: { $0.slug == cast[index].wornBy }) {
-            cast[index].wornBy = nil
+        // The first outfit someone wears in the scene is the one they keep.
+        for member in shots.joined() {
+            guard let wearer = member.wornBy.flatMap({ chosen[$0] }),
+                  let index = cast.firstIndex(where: { $0.slug == chosen[member.slug] }), cast[index].wornBy == nil,
+                  !cast.contains(where: { $0.wornBy == wearer }) else { continue }
+            cast[index].wornBy = wearer
         }
         return cast
     }

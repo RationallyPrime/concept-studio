@@ -104,6 +104,31 @@ import Testing
         #expect(project.savedSceneCast(first.id) == nil)
     }
 
+    @Test func anOutfitStaysOnSomeoneWhoLooksDifferentInTheShotThatHasIt() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let dry = project.newAsset(name: "Woman", role: .character)
+        try project.storeAsset(dry)
+        let coat = project.newAsset(name: "Coat", role: .outfit)
+        try project.storeAsset(coat)
+        let wet = try project.addAppearance(named: "Soaked", copying: dry.id)
+        var scene = try project.createScene(named: "Pier", cast: [.init(slug: dry.slug)])
+        try FileManager.default.removeItem(
+            at: project.shotsURL(for: scene.id).deletingLastPathComponent().appendingPathComponent("cast.json")
+        )
+        var second = scene.shots[0]
+        second.id = "shot-2"
+        second.referenceAssetSlugs = [coat.slug, wet.slug]
+        scene.shots.append(second)
+        var plan = try project.plan(sceneID: scene.id, shot: second, scene: scene)
+        plan.assignOutfit(coat.slug, to: wet.slug, assets: project.assets)
+        try project.savePlan(plan, sceneID: scene.id, shotID: second.id)
+        #expect(byName(project.castToReuse(from: scene)) == byName([
+            .init(slug: dry.slug), .init(slug: coat.slug, wornBy: dry.slug),
+        ]))
+    }
+
     @Test func aWorldHandsItsStyleToFilmsThatHaveNotChosenOne() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -131,6 +156,23 @@ import Testing
         #expect(try ProductionProject.open(at: second.directory).chosenStyle == .threeDCG)
         #expect(try third.updateFromWorld(in: library) == ["The style"])
         #expect(third.chosenStyle == .cinematicCG)
+
+        // A film that follows its World goes back with it, and follows another World's style after moving.
+        try second.useWorldVersion(plain.version, in: library)
+        #expect(second.chosenStyle == nil && !second.styleDiffersFromWorld)
+        try second.updateFromWorld(in: library)
+        #expect(second.chosenStyle == .threeDCG)
+        var fourth = try film("Fourth")
+        try fourth.saveDefaults(style: .eastAsianRealism)
+        try fourth.saveToWorld([], style: true, note: "Style", named: "Coast", in: library)
+        try second.useWorld(fourth.world.worldID, version: fourth.world.version, in: library)
+        #expect(second.chosenStyle == .eastAsianRealism && !second.styleDiffersFromWorld)
+
+        // A World with nothing but a style can be kept on a Mac that has never had it.
+        let elsewhere = WorldLibrary(root: root.appendingPathComponent("Another Mac"))
+        try fourth.restoreWorld(in: elsewhere)
+        let kept = try elsewhere.open(fourth.world.version, of: fourth.world.worldID)
+        #expect(kept.manifest.style == .eastAsianRealism)
 
         // Saving something else must not send this film's style along unasked, or lose the World's.
         try third.storeAsset(third.newAsset(name: "Harbour", role: .location))

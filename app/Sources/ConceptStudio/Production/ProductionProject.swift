@@ -225,13 +225,17 @@ struct ProductionProject: Identifiable {
         try saveWorld(entries: entries, materials: materials, pin: record.world)
     }
 
-    /// `style` replaces the film's own when the World brings one.
+    mutating func saveWorld(entries: [WorldEntry], materials: [ProductionAsset], pin: WorldPin) throws {
+        try saveWorld(entries: entries, materials: materials, pin: pin, style: record.defaultStyle)
+    }
+
+    /// `style` becomes the film's own, also when it is nil.
     mutating func saveWorld(
-        entries: [WorldEntry], materials: [ProductionAsset], pin: WorldPin, style: ShotStyle? = nil
+        entries: [WorldEntry], materials: [ProductionAsset], pin: WorldPin, style: ShotStyle?
     ) throws {
         try requireWritable()
         var updated = record
-        updated.defaultStyle = style ?? record.defaultStyle
+        updated.defaultStyle = style
         updated.entries = entries
         updated.materials = materials
         updated.world = pin

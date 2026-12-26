@@ -262,7 +262,7 @@ extension ProductionProject {
         try requireWritable()
         guard library.world(world.worldID) == nil else { return }
         let held = entries.filter { world.entries[$0.id.uuidString] != nil }
-        guard !held.isEmpty else { return try library.start(world) }
+        guard !held.isEmpty || world.style != nil else { return try library.start(world) }
         let from = world
         try saveWorld(
             entries: entries, materials: materials,
@@ -363,16 +363,18 @@ extension ProductionProject {
                 pin.retainedAppearances.formUnion(used.map(\.id))
                 entries[current] = local.including(used)
             }
-            // Like an entry, a style chosen in this film stays, and one the World brought follows it.
-            let style = chosenStyle == pin.style ? opened.manifest.style : nil
-            if !pin.version.isEmpty, style == nil, let next = opened.manifest.style,
-               next != pin.style, next != chosenStyle { kept.append("The style") }
+            // Like an entry, a style chosen in this film stays, and one its World brought follows the World. The film's
+            // own pin says which it is, because a move to another World starts from an empty one.
+            let next = opened.manifest.style, follows = chosenStyle == self.world.style
+            if !follows, next != nil, next != chosenStyle, pin.worldID == self.world.worldID, next != self.world.style {
+                kept.append("The style")
+            }
             pin.style = opened.manifest.style
             pin.name = opened.manifest.name
             pin.version = version
             pin.hub = library.world(pin.worldID)?.commit(for: version)
             pin.entries = taken
-            try saveWorld(entries: entries, materials: materials, pin: pin, style: style)
+            try saveWorld(entries: entries, materials: materials, pin: pin, style: follows ? next : chosenStyle)
         }
         return kept
     }
