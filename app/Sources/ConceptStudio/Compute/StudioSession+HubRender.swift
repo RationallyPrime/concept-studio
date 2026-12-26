@@ -480,6 +480,9 @@ extension StudioSession {
                 take.execution.failure = state?
                     .error ?? (terminal ? error.localizedDescription : "Check the job in Compute.")
             }
+            if [.retained, .unknown].contains(take.execution.state) {
+                compute.lostRenderConnection = Self.describe(error)
+            }
             try project.saveTake(take, sceneID: sceneID)
             try compute.jobs.update(
                 take.id, state: take.execution.state, detail: take.execution.failure ?? "",

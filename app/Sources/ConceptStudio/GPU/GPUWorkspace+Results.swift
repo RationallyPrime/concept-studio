@@ -113,8 +113,8 @@ enum RunArtifacts {
     }
 }
 
-/// Keeps the Mac out of idle sleep (and the app out of App Nap) while a pod bills, so the budget
-/// and idle guards keep running. Closing the lid without an external display still sleeps the Mac.
+/// Keeps the Mac out of idle sleep (and the app out of App Nap) while a cloud GPU works, so spending guards run and
+/// serverless results are collected in time. Closing the lid without an external display still sleeps the Mac.
 @MainActor
 final class SleepAssertion {
     private let begin: () -> any NSObjectProtocol
@@ -131,7 +131,7 @@ final class SleepAssertion {
             begin: {
                 ProcessInfo.processInfo.beginActivity(
                     options: [.userInitiated, .idleSystemSleepDisabled],
-                    reason: "A rented GPU is billing; its spending limit and idle stop need this Mac awake."
+                    reason: "A cloud GPU is working. Its spending limits and results need this Mac awake."
                 )
             },
             end: { ProcessInfo.processInfo.endActivity($0) }

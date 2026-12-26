@@ -40,7 +40,12 @@ final class ComputeService {
     private(set) var swap: ComputeSwap?
     private(set) var isStarting = false
     var stoppingAll = false
-    var buildingServerless = false
+    var buildingServerless = false {
+        didSet { refreshAwake() }
+    }
+
+    @ObservationIgnored var automaticCollections: [UUID: Int] = [:]
+    @ObservationIgnored var lostRenderConnection: String?
     var leaveServerlessRendering = false
     /// Keep an unanswered submission in the queue across quit, without suggesting it can be collected.
     var savedRendersForClose: [UUID: String?]? {
@@ -60,7 +65,7 @@ final class ComputeService {
     }
 
     @ObservationIgnored private var admission: Task<Void, Never>?
-    @ObservationIgnored private let awake = SleepAssertion.system()
+    @ObservationIgnored let awake = SleepAssertion.system()
     @ObservationIgnored var presentLicenceNotice: (@MainActor (ModelRow.License) async -> Bool)?
     @ObservationIgnored var confirmRefPackStop: (@MainActor (String) async -> Bool)?
     @ObservationIgnored var presentRefPackEndpointNotice: (@MainActor () async -> Bool)?
@@ -84,6 +89,7 @@ final class ComputeService {
         problem = store.failure
         attachTraining(gpu)
         attachRender(rental)
+        jobs.changed = { [weak self] in self?.refreshAwake() }
         refreshAwake()
         jobs.permitsDispatch = { [weak self] id, endpoint in self?.canDispatch(to: id, external: endpoint) == true }
     }
@@ -269,15 +275,6 @@ final class ComputeService {
         swap = nil
         admission?.cancel()
         await admission?.value
-    }
-
-    var keepsMacAwake: Bool {
-        awake.isHeld
-    }
-
-    func refreshAwake() {
-        awake.hold(isStarting || pendingTrainingName != nil || gpu.hasRunningPod || rental.mayBeBilling ||
-            !gpu.strayPods.isEmpty || store.records.training?.pod.isRunning == true)
     }
 
     private func executeStart(_ request: ComputeStart, decision: ComputeSwap?) async {

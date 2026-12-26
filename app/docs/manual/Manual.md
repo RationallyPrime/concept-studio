@@ -625,6 +625,8 @@ Choose **Play film** beside the scenes on the production page. Every scene's cut
 
 **Serverless** suits an occasional take. Submit through the shot’s serverless review. RunPod starts workers when needed and scales them down after idle time. RunPod handles shutdown for you. A request to stop one job still needs confirmation.
 
+Studio keeps your Mac awake while a serverless take renders. Closing the lid can still put it to sleep. If you quit and leave the take rendering, open Studio again soon. It saves the finished take by itself. RunPod keeps a result for only 30 minutes after it finishes. If a take isn’t saved, open the job in **Compute** and choose **Check job** or **Collect**.
+
 A **pod** is a rented cloud computer. Use it for a series of takes or a tool that requires a running machine. In **Compute**, open the render GPU controls, choose a profile and refresh the offers. Check the hourly price, spending limit and idle interval before selecting **Rent GPU**. Startup and downloads use rental time.
 
 **LTX-2.5 only** loads the five standard LTX files. It requires access to the approved template and the model files. The normal download is roughly 40 GB. **H3 + LTX-2.5** prepares both families. Allow extra startup time and room for the files.
