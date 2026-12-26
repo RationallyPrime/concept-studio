@@ -42,6 +42,8 @@ public struct SceneCut: Sendable {
         public let outFrameExclusive: Int
         /// Optional reversible framing crop applied inside this placement without altering the source take.
         public var crop: SceneCrop?
+        /// The canvas the picture was framed for, when it isn't the cut's own. A film sets it to the scene's canvas.
+        public var frame: CGSize?
         /// When each frame of the whole take starts, then when the last one ends. Empty when the movie wasn't measured.
         public var frameTimes: [CMTime] = []
         /// Length on the sequence frame grid. A coarse source clock can put a cut between two output frames.

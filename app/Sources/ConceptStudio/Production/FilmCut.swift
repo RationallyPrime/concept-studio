@@ -90,6 +90,8 @@ extension ProductionProject {
                 section.cut.placements.map { item in
                     var item = item
                     item.name = section.scene.name + " · " + item.name
+                    // A crop fills the scene's own frame. The film then shows that frame whole.
+                    if section.cut.size != size { item.frame = section.cut.size }
                     return item
                 }
             }

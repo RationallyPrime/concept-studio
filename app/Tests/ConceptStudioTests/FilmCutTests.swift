@@ -94,5 +94,7 @@ import Testing
         let short = try #require(film.sections.first { $0.id == f.second })
         #expect(film.cut.size == long.cut.size && film.cut.size != short.cut.size)
         #expect(!long.barred && short.barred)
+        #expect(film.cut.placements.contains { $0.frame == nil })
+        #expect(film.cut.placements.contains { $0.frame == short.cut.size })
     }
 }

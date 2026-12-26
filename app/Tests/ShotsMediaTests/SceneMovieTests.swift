@@ -234,6 +234,56 @@ struct SceneMovieTests {
         #expect(abs(rect.midX - cut.size.width / 2) < 0.01 && abs(rect.midY - cut.size.height / 2) < 0.01)
     }
 
+    /// The numbered picture is white along one side. Both crops leave some of it just outside the scene's frame.
+    @Test(arguments: [
+        (0.0, SceneCrop(x: 0.625, y: 0, width: 0.25, height: 1)),
+        (Double.pi / 2, SceneCrop(x: 0.25, y: 0.5, width: 0.5, height: 0.5)),
+    ])
+    @MainActor func aFilmShowsACroppedShotAsItsOwnSceneFramedIt(turn: Double, crop: SceneCrop) async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try await SceneMovieFixture.source(
+            first: 8,
+            count: 4,
+            in: folder,
+            audible: true,
+            rotation: CGAffineTransform(rotationAngle: turn)
+        )
+        var item = SceneMovieFixture.placement("Close", source: source, frames: 0 ..< 4)
+        item.crop = crop
+        let scene = CGSize(width: 48, height: 96), film = CGSize(width: 144, height: 96)
+        let alone = try await picture(item, canvas: scene)
+        item.frame = scene
+        let shown = try await picture(item, canvas: film)
+        #expect(alone.contains { $0 > 100 })
+        for y in 0 ..< 96 {
+            // One pixel on each side of the frame's edge may be blended.
+            for x in 0 ..< 144 where abs(x - 48) > 1 && abs(x - 96) > 1 {
+                let expected = (48 ..< 96).contains(x) ? Int(alone[y * 48 + x - 48]) : 0
+                #expect(abs(Int(shown[y * 144 + x]) - expected) <= 12, "\(x), \(y)")
+            }
+        }
+    }
+
+    /// The first frame's grey levels, row by row.
+    @MainActor private func picture(_ item: SceneCut.Placement, canvas: CGSize) async throws -> [UInt8] {
+        let movie = try await SceneMovie.playerItem(SceneCut(
+            name: "Frame", size: canvas, frameDuration: SceneMovieFixture.cadence, placements: [item]
+        ))
+        let generator = AVAssetImageGenerator(asset: movie.asset)
+        generator.videoComposition = movie.videoComposition
+        let image = try await generator.image(at: .zero).image
+        let width = Int(canvas.width), height = Int(canvas.height)
+        #expect(image.width == width && image.height == height)
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let context = try #require(CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ))
+        context.draw(image, in: CGRect(origin: .zero, size: canvas))
+        return pixels
+    }
+
     @Test func cancelAfterFirstEncodedFrameRemovesPartialMovie() async throws {
         let folder = try scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
