@@ -66,7 +66,8 @@ the navigation shell around the existing shot plan, stage, render queue, take re
 
   Run identity comes from submission. Takes can finish the whole chosen take at its original size or
   twice its size, and at 24 or 48 fps. When both operations are selected, interpolation uses the
-  delivered upscale. Edit finishes each trimmed placement independently.
+  delivered upscale. Edit finishes each trimmed placement independently. A placement without a finish of
+  its own plays the finished take, trimmed to the same moments.
 
 - **Take review (full window, dark):** two takes side by side locked to shot time, frame counter, a scrub bar
   with a marked span, Choose, and Repair (span, region such as a face, or a line of dialogue) that makes a new

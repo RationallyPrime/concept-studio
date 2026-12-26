@@ -30,9 +30,9 @@ struct SceneFinishControls: View {
                     "Placement override",
                     selection: Binding(get: { placement.finishOverride }, set: { select($0) })
                 ) {
-                    Text("Scene setting · " + (edit.sceneFinish?.title ?? "Use source"))
+                    Text("Scene setting · " + (edit.sceneFinish?.title ?? "No extra finish"))
                         .tag(SceneEdit.FinishOverride.inherit)
-                    Text("Use source").tag(SceneEdit.FinishOverride.source)
+                    Text("Use original take").tag(SceneEdit.FinishOverride.source)
                     ForEach(SceneFinish.Settings.allCases, id: \.self) { setting in
                         Text(setting.title).tag(SceneEdit.FinishOverride.operation(setting))
                     }

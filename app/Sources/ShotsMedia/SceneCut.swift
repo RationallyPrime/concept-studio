@@ -22,7 +22,7 @@ public struct SceneCut: Sendable {
 
     public struct Placement: Identifiable, Sendable {
         public let id: UUID
-        public let name: String
+        public var name: String
         public let source: Source?
         public var url: URL? {
             source?.url
@@ -30,6 +30,10 @@ public struct SceneCut: Sendable {
 
         public let range: CMTimeRange
         public var finishStatus: String?
+        /// The finish asked for here that has no movie yet, so the cut plays the take without it.
+        public var missingFinish: String?
+        /// A level change for this placement alone, added to the gain of the whole movie.
+        public var gainDB = 0.0
         /// The unprocessed take size used to quote another finish of this placement.
         public var originalSize: CGSize?
         public let issue: String?

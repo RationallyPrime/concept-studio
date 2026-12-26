@@ -97,10 +97,19 @@ struct SceneMovieTests {
         return frames
     }
 
-    @Test func nativePCMGainScalesEachTrimmedFrameWithoutChangingSourceBytes() async throws {
+    @Test func eachPlacementsOwnGainAddsToTheMoviesWithoutChangingSourceBytes() async throws {
         let folder = try scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let cut = try await SceneMovieFixture.cut(in: folder)
+        let fixture = try await SceneMovieFixture.cut(in: folder)
+        let cut = SceneCut(
+            name: fixture.name, size: fixture.size, frameDuration: fixture.frameDuration,
+            placements: zip(fixture.placements, [6.0, -6, 0, 0]).map { item, gain in
+                var item = item
+                item.gainDB = gain
+                return item
+            }
+        )
+        let levels = SceneLevels(cut, gainDB: 3)
         let sources = Set(cut.placements.compactMap(\.url))
         let original = try sources.map { try Data(contentsOf: $0) }
         let movie = try await SceneMovie.composition(cut)
@@ -114,7 +123,7 @@ struct SceneMovieTests {
         var peaks = Array(repeating: Float(0), count: labels.count)
         while let sample = output.copyNextSampleBuffer() {
             guard sample.numSamples > 0 else { continue }
-            try SceneMovie.scalePCM(sample, by: 2)
+            try SceneMovie.scalePCM(sample, by: levels)
             let values = try ScenePCM.samples(sample)
             let start = Int(sample.outputPresentationTimeStamp.convertScale(48000, method: .roundHalfAwayFromZero)
                 .value)
@@ -124,9 +133,17 @@ struct SceneMovieTests {
             }
         }
         #expect(reader.status == .completed)
-        for (peak, label) in zip(peaks, labels) {
-            #expect(abs(Double(peak) - 2 * SceneMovieFixture.amplitude(for: label)) < 0.0001)
+        let gains = [9.0, 9, -3, -3, -3, -3, -3, -3, -3, 3, 3]
+        for ((peak, label), gain) in zip(zip(peaks, labels), gains) {
+            #expect(
+                abs(Double(peak) - pow(10, gain / 20) * SceneMovieFixture.amplitude(for: label)) < 0.0001,
+                "\(label) at \(gain) dB peaks at \(peak)"
+            )
         }
+        // The meter hears the same levels the encoder writes.
+        let loudness = try await SceneLoudness.measure(cut, target: .noChange)
+        let loudest = pow(10, 6 / 20.0) * SceneMovieFixture.amplitude(for: 10)
+        #expect(try abs(pow(10, #require(loudness.beforePeakDB) / 20) - loudest) < 0.001)
         #expect(try sources.map { try Data(contentsOf: $0) } == original)
     }
 

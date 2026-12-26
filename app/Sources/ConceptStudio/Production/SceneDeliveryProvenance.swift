@@ -157,7 +157,8 @@ extension ProductionProject {
         exportCodec: SceneCodec? = nil,
         finishRecords: [TakeRecord]? = nil
     ) -> SceneDeliveryProvenance {
-        let finishes = (try? finishRecords ?? finishes(sceneID: scene.id)) ?? []
+        let finishes = ((try? finishRecords ?? finishes(sceneID: scene.id)) ?? [])
+            + ((try? takeFinishes(sceneID: scene.id)) ?? [])
         let shots = Dictionary(scene.shots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let cutByID = Dictionary((cut?.placements ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var resolver = SceneDeliveryProvenanceResolver(project: self, scene: scene, finishes: finishes)

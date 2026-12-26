@@ -27,19 +27,21 @@ public struct SceneLoudness: Sendable {
 
     public static func measure(_ cut: SceneCut, target: LoudnessTarget) async throws -> Self {
         let composition = try await SceneMovie.composition(cut)
-        return try await measure(composition, target: target)
+        return try await measure(composition, target: target, levels: SceneLevels(cut))
     }
 
     public static func measure(url: URL, target: LoudnessTarget = .minus16) async throws -> Self {
         try await measure(AVURLAsset(url: url), target: target)
     }
 
-    static func measure(_ asset: AVAsset, target: LoudnessTarget) async throws -> Self {
+    static func measure(
+        _ asset: AVAsset, target: LoudnessTarget, levels: SceneLevels? = nil
+    ) async throws -> Self {
         try await withTaskExecutorPreference(SceneReadExecutor.shared) {
             try Task.checkCancellation()
             let tracks = try await asset.loadTracks(withMediaType: .audio)
             let duration = try await asset.load(.duration)
-            return try read(asset: asset, tracks: tracks, duration: duration, target: target)
+            return try read(asset: asset, tracks: tracks, duration: duration, target: target, levels: levels)
         }
     }
 
@@ -47,7 +49,8 @@ public struct SceneLoudness: Sendable {
         asset: AVAsset,
         tracks: [AVAssetTrack],
         duration: CMTime,
-        target: LoudnessTarget
+        target: LoudnessTarget,
+        levels: SceneLevels?
     ) throws -> Self {
         var meter = ProgramLoudnessMeter()
         guard !tracks.isEmpty else { return meter.result(target: target) }
@@ -64,7 +67,8 @@ public struct SceneLoudness: Sendable {
             let start = sample.presentationTimeStamp.convertScale(ScenePCM.rate, method: .roundHalfAwayFromZero).value
             try meter.addSilence(frames: min(start, end) - position)
             position = max(position, min(start, end))
-            let samples = try ScenePCM.samples(sample)
+            var samples = try ScenePCM.samples(sample)
+            if let levels, !levels.isUnity { levels.scale(&samples, from: start) }
             let skip = Int(min(max(0, position - start), Int64(samples.count / 2))) * 2
             let length = min(Int(end - position) * 2, samples.count - skip)
             for index in stride(from: skip, to: skip + length, by: 2) {

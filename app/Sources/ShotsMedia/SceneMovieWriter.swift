@@ -64,7 +64,7 @@ extension SceneMovie {
                 type: .audio,
                 settings: settings,
                 format: codec == .h264 ? "AAC stereo for H.264" : "24-bit PCM stereo for ProRes",
-                gain: Float(pow(10, gainDB / 20))
+                levels: SceneLevels(cut, gainDB: gainDB)
             ))
         }
         writer.movieTimeScale = clockScale
@@ -113,7 +113,7 @@ extension SceneMovie {
     private struct Stream {
         let input: AVAssetWriterInput
         let output: AVAssetReaderOutput
-        let gain: Float
+        let levels: SceneLevels?
 
         init(
             reader: AVAssetReader,
@@ -122,10 +122,10 @@ extension SceneMovie {
             type: AVMediaType,
             settings: [String: Any],
             format: String,
-            gain: Float = 1
+            levels: SceneLevels? = nil
         ) throws {
             self.output = output
-            self.gain = gain
+            self.levels = levels
             guard reader.canAdd(output) else {
                 throw ShotsMediaError(
                     "Cannot read the scene’s \(type == .video ? "video" : "audio mix") for \(format)."
@@ -142,21 +142,20 @@ extension SceneMovie {
         }
 
         func append(_ sample: CMSampleBuffer, writer: AVAssetWriter) throws {
-            if gain != 1 { try SceneMovie.scalePCM(sample, by: gain) }
+            if let levels, !levels.isUnity { try SceneMovie.scalePCM(sample, by: levels) }
             guard input.append(sample) else { throw writer.error ?? ShotsMediaError("Couldn't append movie data.") }
         }
     }
 
-    static func scalePCM(_ sample: CMSampleBuffer, by gain: Float) throws {
+    static func scalePCM(_ sample: CMSampleBuffer, by levels: SceneLevels) throws {
         // alwaysCopiesSampleData is true. Scale the private decoded buffer, never the source file.
         guard let buffer = CMSampleBufferGetDataBuffer(sample) else {
             throw ShotsMediaError("Cannot read the scene's PCM samples.")
         }
         var scaled = try ScenePCM.samples(sample)
         guard !scaled.isEmpty else { return }
-        for index in scaled.indices {
-            scaled[index] *= gain
-        }
+        let start = sample.outputPresentationTimeStamp.convertScale(ScenePCM.rate, method: .roundHalfAwayFromZero).value
+        levels.scale(&scaled, from: start)
         let result = scaled.withUnsafeBytes { bytes in
             CMBlockBufferReplaceDataBytes(
                 with: bytes.baseAddress!,

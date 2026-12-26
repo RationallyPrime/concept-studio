@@ -35,7 +35,7 @@ private struct SceneEditView: View {
     @State private var revision = 0
     @State private var canvas: ShotCanvas?
     @State private var mode = SceneExportMode.movie
-    @State private var codec = SceneCodec.proRes
+    @State private var chosenCodec: SceneCodec?
     @State private var showingExport = false
     @State private var exportCut: SceneCut?
     @State private var lastExport: URL?
@@ -100,9 +100,7 @@ private struct SceneEditView: View {
                         Text("Add a shot to start the cut.").foregroundStyle(.secondary)
                     }
                     if let lastExport {
-                        Button("Show \(lastExport.lastPathComponent) in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([lastExport])
-                        }.buttonStyle(.link).foregroundStyle(StudioStyle.accent)
+                        DeliveredFileActions(url: lastExport)
                     }
                 }
                 .padding(.horizontal, 24).padding(.vertical, 16)
@@ -156,6 +154,11 @@ private struct SceneEditView: View {
         })
     }
 
+    /// One movie is for watching. Clips and an edit list go to another editor, which wants every detail.
+    private var codec: SceneCodec {
+        chosenCodec ?? (mode == .movie ? .h264 : .proRes)
+    }
+
     private var history: SceneEditHistory {
         session.editHistory(for: scene.id)
     }
@@ -187,13 +190,13 @@ private struct SceneEditView: View {
             }.toggleStyle(.checkbox).disabled(edit == nil)
             Text("Export").font(.headline)
             Picker("Export as", selection: $mode) {
-                Text("One movie (ProRes or H.264)").tag(SceneExportMode.movie)
+                Text("One movie").tag(SceneExportMode.movie)
                 Text("Each shot as its own finished clip").tag(SceneExportMode.clips)
                 Text("Edit list for Final Cut or Resolve").tag(SceneExportMode.fcpxml)
             }.pickerStyle(.radioGroup).labelsHidden()
             DisclosureGroup("Output settings") {
                 // The edit list ships movie copies of the sources; the codec is theirs.
-                Picker("Codec", selection: $codec) {
+                Picker("Codec", selection: Binding(get: { codec }, set: { chosenCodec = $0 })) {
                     ForEach(SceneCodec.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 Picker("Canvas", selection: $canvas) {

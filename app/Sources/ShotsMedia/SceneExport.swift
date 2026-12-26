@@ -4,7 +4,7 @@ import Foundation
 public enum SceneExport {
     /// Keep staging and publication on the granted volume. A set of clips becomes visible in one rename.
     /// `lines` adds an .srt file: beside a movie and beside each clip under the same name, or in the edit
-    /// list's folder. Nothing is written where nobody speaks.
+    /// list's folder. Nothing is written where nobody speaks. `progress` follows the frames of one movie.
     public static func write(
         _ cut: SceneCut,
         mode: SceneExportMode,
@@ -12,7 +12,8 @@ public enum SceneExport {
         gainDB: Double,
         allowGaps: Bool,
         lines: [UUID: [SceneSubtitles.Line]] = [:],
-        to folder: URL
+        to folder: URL,
+        progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> URL {
         try Task.checkCancellation()
         try validate(cut, mode: mode, allowGaps: allowGaps)
@@ -28,7 +29,10 @@ public enum SceneExport {
         ) { payload in
             switch mode {
             case .movie:
-                try await SceneMovie.write(cut, codec: codec, gainDB: gainDB, to: payload)
+                let length = cut.duration.seconds
+                try await SceneMovie.write(cut, codec: codec, gainDB: gainDB, to: payload) { time in
+                    progress?(min(1, time.seconds / length))
+                }
             case .clips:
                 try FileManager.default.createDirectory(at: payload, withIntermediateDirectories: false)
                 let digits = max(2, String(cut.placements.count).count)

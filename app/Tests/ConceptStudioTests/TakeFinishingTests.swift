@@ -1,7 +1,9 @@
+import AVFoundation
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
+import ShotsMedia
 import Testing
 
 private extension OperationFixture {
@@ -64,6 +66,45 @@ private extension OperationFixture {
         let result = try reopened.finish(sceneID: scene, id: job.id)
         try #require(result.completedMovie != nil)
         return result
+    }
+
+    /// Placement 0 plays source frames 1 and 2 and asks for smooth motion. `finished` is the whole take's finish.
+    func checkCut(
+        in project: ProductionProject, edit saved: SceneEdit, original: TakeRecord, finished: TakeOutput,
+        settings: [SceneFinish.Settings]
+    ) async throws -> SceneCut.Placement {
+        let scene = try #require(project.scenes.first { $0.id == self.scene })
+        let smooth = settings.contains(.interpolate)
+        let cut = try await project.resolveCut(scene: scene, edit: saved)
+        let item = try #require(cut.placements.first)
+        #expect(item.inFrame == 1 && item.outFrameExclusive == 3)
+        // The cut plays the finished take, trimmed to the same moments.
+        #expect(item.url?.path == project.directory.appendingPathComponent(finished.relativePath).path)
+        let frames = try await MediaEditor.videoTimeline(url: #require(item.url)).times
+        let step = smooth ? 2 : 1
+        #expect(item.range.start == frames[step] && item.range.end == frames[3 * step])
+        #expect(item.duration == TakeReviewTiming.shotTime(2))
+        #expect(cut.frameDuration == CMTime(value: 1, timescale: smooth ? 48 : 24))
+        // This placement asked for smooth motion. An enlarged take alone does not give it that.
+        #expect((item.missingFinish == nil) == smooth)
+        let report = project.deliveryProvenance(scene: scene, edit: saved, cut: cut)
+        #expect(report.placements.first?.finishOperations == settings.map(\.title))
+        #expect(report.placements.first?.outputDigest == finished.digest)
+
+        var originalOnly = saved
+        originalOnly.placements[0].finishOverride = .source
+        let unfinished = try await project.resolveCut(scene: scene, edit: originalOnly).placements.first
+        #expect(unfinished?.missingFinish == nil && unfinished?.url?.path == original.completedMovie
+            .map { project.directory.appendingPathComponent($0.relativePath).path })
+
+        // A damaged finish falls back to the take and says so.
+        let file = project.directory.appendingPathComponent(finished.relativePath)
+        let bytes = try Data(contentsOf: file)
+        try Data("damaged".utf8).write(to: file)
+        let fallback = try await project.resolveCut(scene: scene, edit: saved).placements.first
+        #expect(fallback?.url == unfinished?.url && fallback?.missingFinish != nil)
+        try bytes.write(to: file)
+        return item
     }
 }
 
@@ -145,11 +186,9 @@ extension CockpitComfyClientTests {
         #expect(try reopened.finishes(sceneID: f.scene).isEmpty)
         let saved = try reopened.edit(for: f.scene)
         #expect(saved.placements.first == trimmed.placements.first)
-        let cut = try await reopened.resolveCut(scene: scene, edit: saved)
-        let item = try #require(cut.placements.first)
-        #expect(item.inFrame == 1 && item.outFrameExclusive == 3)
-        #expect(item.url?.path == original.completedMovie
-            .map { reopened.directory.appendingPathComponent($0.relativePath).path })
+        let item = try await f.checkCut(
+            in: reopened, edit: saved, original: original, finished: input, settings: settings
+        )
         let placement = try await reopened.freezeFinish(scene: scene, edit: saved, placementID: item.id)
         #expect(placement.request.expectedFrameCount == 4 && placement.finish?.trim == 1 ..< 3)
     }
