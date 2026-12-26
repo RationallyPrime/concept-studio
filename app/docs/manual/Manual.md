@@ -212,6 +212,18 @@ For an H3 shot that uses reference pictures, open **Setup → Serverless quality
 
 The render review shows which computer Studio will use and what it can cost. Keeping a take for later refinement uses the larger worker. Check the price again after changing that option. The first request on a new machine can take several extra minutes while it gets the model ready.
 
+### Render several shots or try another take
+
+Sign in to Hugging Face in **Settings**. For a supported H3 shot with reference pictures, choose **Automatic** and open the Serverless render review.
+
+- Choose **This shot** for one movie. Studio saves the prepared prompt and pictures so it can use them again.
+- For a sequence, start on the first shot and choose **Through** followed by the last shot’s name. Check the names in order and the total price before you confirm. The list stops at the first shot that needs a different setup. Studio prepares the next shot while the current one renders. Each movie appears in its own **Takes** list.
+- Choose **Reroll last take with a new seed** to keep the last take’s exact directions and references and try a new performance. You keep the original movie. Changing the words, pictures or render settings can require fresh preparation.
+
+Studio keeps this preparation in your private Hugging Face dataset **conceptstudio-h3-cache**. Give your worker’s read token access to it. The saved data can contain details of your pictures and prompt. You can delete the dataset on Hugging Face after rendering. Studio will prepare the next shot again when needed.
+
+If a sequence stops, check **Compute** for any unfinished jobs. Review the remaining shots before starting them. Preparation can incur a charge even when you stop before the movie starts.
+
 ### Judge the action
 
 Watch once at normal speed with sound. Does the light pass across the passenger’s face? How long before Nora looks down? If she looks away too soon, change just that action. Try *She watches the dark road for a full second. Then she lowers her eyes to the timetable.*

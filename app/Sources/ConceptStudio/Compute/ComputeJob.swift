@@ -102,6 +102,7 @@ struct ComputeDispatchGrant: Equatable {
 @MainActor @Observable
 final class ComputeJobList {
     private(set) var records: [ComputeJob]
+    @ObservationIgnored var nativeStops = Set<UUID>()
     @ObservationIgnored private var interruptedPreparations: Set<UUID>
     @ObservationIgnored var ready: () -> Void = {}
     @ObservationIgnored var scheduledOn: ComputeDispatchGrant?
@@ -300,14 +301,22 @@ final class ComputeJobList {
         return takes
     }
 
-    func dispatch(_ id: UUID, podID: String?, external: URL? = nil, ceiling: Double?, spend: Double?) throws {
+    func dispatch(
+        _ id: UUID, podID: String?, external: URL? = nil, ceiling: Double?, spend: Double?,
+        preparingAfter previous: UUID? = nil
+    ) throws {
         guard var job = records.first(where: { $0.id == id }), job.state == .waiting,
               podID != nil || external != nil, permitsDispatch(podID, external),
               scheduledOn == nil || scheduledOn == ComputeDispatchGrant(jobID: id, podID: podID, external: external)
         else {
             throw StudioError.message("This job is waiting for a compatible GPU in Compute.")
         }
-        guard !records.contains(where: \.state.occupiesGPU),
+        let active = records.filter(\.state.occupiesGPU)
+        let overlap = active.count == 1 && active.first?.id == previous &&
+            active.first?.isServerlessRender == true && active.first?.remoteID != nil &&
+            active.first?.externalEndpoint != external && external?.host == "api.runpod.ai" &&
+            active.first?.stopRequested != true && active.first?.originPath == job.originPath
+        guard active.isEmpty || overlap,
               records.first(where: { $0.state == .waiting })?.id == id else {
             throw StudioError.message("This job is waiting behind an earlier Compute job.")
         }
@@ -383,6 +392,20 @@ final class ComputeJobList {
             records = updated
         } else { try store(job) }
         if job.finishedAt != nil { ready() }
+    }
+
+    /// Swap a completed encoder ticket for a fresh submission on the same take.
+    func advanceToRenderer(_ id: UUID, encoderJob: String, endpoint: URL) throws {
+        guard var job = records.first(where: { $0.id == id }), job.isServerlessRender,
+              job.remoteID == encoderJob, job.state.occupiesGPU, job.stopRequested != true, !nativeStops.contains(id),
+              !records.contains(where: { $0.id != id && $0.state.occupiesGPU }),
+              permitsDispatch(nil, endpoint) else { throw CancellationError() }
+        job.externalEndpoint = endpoint
+        job.remoteID = nil
+        job.serverlessExpiry = nil
+        job.state = .preparing
+        job.detail = "Prepared. Starting the render."
+        try store(job)
     }
 
     func beginServerlessSubmission(_ id: UUID, lifetime: TimeInterval) throws {

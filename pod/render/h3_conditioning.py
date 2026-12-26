@@ -20,6 +20,8 @@ def binding(payload, revision):
     # The sampler, not Qwen, owns the random streams. Retain every other graph
     # setting and the verified digests of the actual (possibly assembled) assets.
     graph = deepcopy(payload["graph"])
+    # Studio assigns a fresh output directory to every take, including rerolls.
+    graph["15"]["inputs"].pop("run_name", None)
     graph["15"]["inputs"].pop("seed", None)
     graph["71"]["inputs"].pop("base_seed", None)
     prompts = graph["35"]["inputs"]

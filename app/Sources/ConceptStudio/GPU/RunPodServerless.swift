@@ -89,6 +89,9 @@ struct RunPodServerless {
             }
             return saved
         }
+        if let render, render.isNative, let existing = try await existingNativeQueue(render, image: image) {
+            return existing
+        }
         if let saved { try? await remove(templateOnly: saved) }
         let templateID = try await createTemplate(image: image)
         do {
@@ -101,6 +104,32 @@ struct RunPodServerless {
             _ = try? await call(control.appendingPathComponent("templates/\(templateID)"), method: "DELETE")
             throw error
         }
+    }
+
+    /// Another Mac may already have provisioned the account. Never take ownership of a namesake
+    /// unless its private template and cached revision are the exact production pins.
+    private func existingNativeQueue(_ route: ServerlessRenderRoute, image: String) async throws -> Endpoint? {
+        let query = """
+        query { myself { endpoints { id name templateId modelReferences template { id imageName isPublic } } } }
+        """
+        let reply = try await call(graphql, method: "POST", body: ["query": .string(query)])
+        let root = try JSONValue(parsing: reply.body).objectValue
+        guard root?["errors"] == nil,
+              let rows = root?["data"]?.objectValue?["myself"]?.objectValue?["endpoints"]?.arrayValue else {
+            throw StudioError.message("Could not check existing RunPod queues.")
+        }
+        let matches = rows.compactMap(\.objectValue).filter { $0["name"] == .string(route.name) }
+        guard let row = matches.first else { return nil }
+        guard matches.count == 1, let id = row["id"]?.stringValue, !id.isEmpty,
+              let templateID = row["templateId"]?.stringValue, !templateID.isEmpty,
+              let template = row["template"]?.objectValue, template["id"] == .string(templateID),
+              template["imageName"] == .string(image), template["isPublic"] == .bool(false),
+              row["modelReferences"] == .array([.string(route.reference)]) else {
+            throw StudioError.message("Check the existing \(route.title) queue and cached model on RunPod.")
+        }
+        let endpoint = Endpoint(endpointID: id, templateID: templateID, image: image)
+        try await verifyRenderEndpoint(endpoint, route: route)
+        return endpoint
     }
 
     /// Deletes the endpoint and then its template; Runpod refuses to delete a template an endpoint uses.
@@ -135,7 +164,7 @@ struct RunPodServerless {
                 "H3_VAE_REVISION": .string(Self.vaeRevision),
             ]),
         ]
-        if render == .nativeH3 {
+        if render?.isNative == true {
             body["public"] = .bool(false)
             body["startSsh"] = .bool(false)
             body["startJupyter"] = .bool(false)
@@ -168,7 +197,7 @@ struct RunPodServerless {
             "flashBootType": .string("FLASHBOOT"),
             "modelReferences": .array([.string(reference)]),
         ]
-        if render == .nativeH3 {
+        if render?.isNative == true {
             input["locations"] = .string(NativeH3Shot.locations.joined(separator: ","))
         }
         let reply = try await call(graphql, method: "POST", body: [
@@ -197,12 +226,13 @@ struct RunPodServerless {
         let workers = config?["workers"]?.objectValue
         let gpu = config?["gpu"]?.objectValue
         guard endpoint.image == image, config?["image"]?.stringValue == image,
+              !route.isNative || config?["env"]?.objectValue?["H3_ROLE"] == route.environment["H3_ROLE"],
               route.environment.pairs.allSatisfy({ config?["env"]?.objectValue?[$0.key] == $0.value }),
               config?["timeout"]?.intValue == Int(route.timeout * 1000),
               workers?["min"]?.intValue == 0, workers?["max"]?.intValue == 1,
               workers?["idleTimeout"]?.intValue == 5, gpu?["count"]?.intValue == 1,
               gpu?["pools"]?.arrayValue == [.string(route.pool)],
-              route != .nativeH3 || Set(config?["dataCenterIds"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+              !route.isNative || Set(config?["dataCenterIds"]?.arrayValue?.compactMap(\.stringValue) ?? [])
               == Set(NativeH3Shot.locations) else {
             throw StudioError
                 .message("The render endpoint settings changed. Check this queue in RunPod before rendering.")
@@ -260,11 +290,18 @@ struct RunPodServerless {
         var body: JSONObject = ["input": .object(input)]
         if let render, render != .ltx25, let graph = input["graph"]?.objectValue {
             let native = H3CockpitGraph.Draft(graph).input("41", "unet_name") == .string(NativeH3Shot.checkpoint)
-            guard native == (render == .nativeH3) else {
+            guard native == render.isNative else {
                 throw SubmissionRejected(detail: "The shot and render worker need the same model.")
             }
             try H3CockpitGraph.checkStockSampling(in: graph)
-            if native { try NativeH3Shot.Speed.validateNativeSubmission(graph) }
+            if native {
+                try NativeH3Shot.Speed.validateNativeSubmission(graph)
+                guard (render == .h3Renderer) == (input["conditioning"] != nil),
+                      render != .h3Encoder || input["conditioning_upload"] != nil,
+                      render != .h3Renderer || input["conditioning_upload"] == nil else {
+                    throw SubmissionRejected(detail: "Review the native worker and its prepared input.")
+                }
+            }
         }
         body["policy"] = .object([
             "executionTimeout": .int(Int(executionLimit * 1000)), "ttl": .int(Int(lifetime * 1000)),
@@ -346,6 +383,13 @@ struct RunPodServerless {
         let response = try await transport.refusingRedirects().send(request)
         guard (200 ..< 300).contains(response.status) || accepted.contains(response.status) else {
             let problem = try? JSONValue(parsing: response.body).objectValue
+            if body?["input"]?.objectValue?["conditioning_upload"] != nil {
+                let detail = "Private render submission returned HTTP \(response.status)."
+                if (400 ..< 500).contains(response.status), response.status != 408 {
+                    throw SubmissionRejected(detail: detail)
+                }
+                throw StudioError.message(detail)
+            }
             let detail = problem?["detail"]?.stringValue ?? problem?["message"]?.stringValue
                 ?? problem?["error"]?.stringValue ?? "HTTP \(response.status)"
             if url.lastPathComponent == "run", (400 ..< 500).contains(response.status),

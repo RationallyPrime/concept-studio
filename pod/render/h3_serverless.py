@@ -87,8 +87,8 @@ def prepare(payload, root, tokenizer, *, role="combined"):
     }:
         raise ValueError("Unsupported native request fields")
     if "conditioning_upload" in payload:
-        if role != "encoder":
-            raise ValueError("Only the split encoder can upload conditioning")
+        if role == "renderer":
+            raise ValueError("The renderer cannot upload conditioning")
         h3_conditioning.validate_ticket(payload["conditioning_upload"])
     retain = payload.get("retain_latent", False)
     if type(retain) is not bool:
@@ -127,7 +127,7 @@ def handler(job, worker, card):
         root = Path(tmp)
         role = worker.role
         state, clip = prepare(payload, root, worker.tokenizer, role=role)
-        if role != "combined":
+        if role != "combined" or "conditioning_upload" in payload:
             key = h3_conditioning.binding(payload, REVISION)
             if role == "renderer":
                 h3_conditioning.restore(
@@ -177,6 +177,16 @@ def handler(job, worker, card):
             else:
                 yield from transport.stream(output)
         else:
+            if "conditioning_upload" in payload:
+                # A slow start can outlive the short ticket. Keep the paid movie.
+                try:
+                    output = directory / h3_conditioning.FILENAME
+                    h3_conditioning.save(output, state, key)
+                    receipt = h3_conditioning.upload(output, payload["conditioning_upload"])
+                except (RuntimeError, ValueError, OSError):
+                    yield {"conditioning_unavailable": True}
+                else:
+                    yield {"uploaded": receipt}
             movie = directory / clip["video"]
             latent = (
                 transport.retain_latent(movie, payload["graph"])

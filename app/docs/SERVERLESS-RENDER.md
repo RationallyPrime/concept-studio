@@ -1,4 +1,4 @@
-# One H3 take on a Runpod queue worker
+# Serverless rendering on RunPod
 
 Generation and H3 latent refinement return MP4 takes. Repairs and pixel or frame-rate finishes return MOV files.
 Each job runs one frozen graph. Cut assembly stays in the project.
@@ -107,6 +107,14 @@ a 249-second staging phase on the first test. Personal files and the final bundl
 are always hashed. Only verified inputs still required by the next job are reused
 in the same worker process. Two queues can each start a worker, so keep a single
 take in flight for cost comparisons.
+
+## Native sequences and rerolls
+
+[The render sheet](../Sources/ConceptStudio/Production/ServerlessRenderSheet.swift) offers a contiguous range starting at the current scene shot. It stops at the first incompatible or unready plan. Studio prices all render and preparation stages, checks the saved plans, freezes every approved shot, and resolves all required RefPacks before submitting. Maximum quality, keeping the latent for refinement and unsupported shots retain their existing routes.
+
+[StudioSession](../Sources/ConceptStudio/Compute/StudioSession+NativeH3.swift) uses three roles with the same pinned native image and model revision. A first standalone take uses the combined 5090. A sequence uses the 4090 for missing inputs and a dedicated 5090 for the movie. The next preparation starts only after the previous renderer returns a ticket. A cache hit needs just the renderer. The encoder has a 330-second execution limit and a $1.34 hourly rate ceiling. Each role scales from zero to one. Startup and idle charges are additional. A fresh Studio installation checks the account for a matching private template and cached model before provisioning.
+
+[NativeH3Cache](../Sources/ConceptStudio/Compute/NativeH3Cache.swift) uses the signed-in owner's private dataset. The worker receives a short-lived Xet upload ticket and returns a checksum and size. Studio commits the pointer and checks it with the reader before using the pinned revision. A seed-only change and the output folder can differ. The worker independently checks the original graph, model and reference digests. A failed cache write on a standalone render leaves the movie available. A split preparation must be verified before rendering. An interrupted handoff needs a new review to start the next paid stage.
 
 ## Which GPU for 20 seconds?
 

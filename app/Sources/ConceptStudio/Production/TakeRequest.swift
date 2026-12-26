@@ -12,7 +12,7 @@ struct TakeRequest: Codable {
     enum SeedPolicy: String, Codable { case fixed, independentRandom }
 
     let recipeID: ShotRecipe
-    let seed: Int
+    var seed: Int
     let expectedFrameCount: Int
     var graph: JSONObject
     var renderModel: ShotRenderModel?

@@ -1,0 +1,264 @@
+import ConceptCore
+import Foundation
+
+struct NativeH3Input {
+    var take: TakeRecord
+    var payload: JSONObject
+    let path: String
+
+    init(take: TakeRecord, payload: JSONObject) throws {
+        self.take = take
+        self.payload = payload
+        path = try NativeH3Cache.path(payload)
+    }
+}
+
+struct NativeH3Queue {
+    let client: RunPodServerless
+    let endpoint: RunPodServerless.Endpoint
+    let rate: Double
+
+    func apply(to take: inout TakeRecord) {
+        let route = ServerlessRenderRoute.nativeH3
+        take.execution.renderEndpoint = endpoint
+        take.execution.server = endpoint.queueURL
+        take.execution.modelRevisions = [route.repo: route.revision]
+        take.execution.imageDigest = endpoint.image.components(separatedBy: "@").last
+        take.cost.approvedHourlyRate = rate
+    }
+}
+
+extension StudioSession {
+    func submitNativeTakes(
+        _ takes: [TakeRecord], project: ProductionProject, sceneID: String, repositories: String,
+        token: String, access: HubRenderAccess, owner: String
+    ) async throws {
+        let provider = try requireServerlessComputeReady()
+        try requireServerlessAccount(access.account)
+        guard access.route == .nativeH3, try await refPackPublisher() == owner else {
+            throw StudioError.message("Review the current Hugging Face account and shot settings.")
+        }
+        let hub = RenderHub(token: token, transport: URLSessionTransport(timeout: 30))
+        let cache = try NativeH3Cache(
+            repo: RepoID(owner + "/" + NativeH3Cache.name), writer: hubClient(),
+            reader: HubClient(token: token, transport: hub.transport)
+        )
+        var inputs = [NativeH3Input]()
+        for var take in takes {
+            guard try take.serverlessVariant == .nativeH3, take.execution.retainLatent != true else {
+                throw StudioError.message("Review this shot separately before rendering.")
+            }
+            let payload = try await serverlessPayload(
+                for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
+                post: nil, access: access, rate: ServerlessRenderRoute.nativeH3.maximumRate
+            )
+            try inputs.append(NativeH3Input(take: take, payload: payload))
+        }
+        try requireServerlessAccount(access.account)
+        try await storeRenderToken(token, provider: provider)
+        try await renderNative(inputs, project: project, sceneID: sceneID, cache: cache, account: access.account)
+    }
+
+    private func nativeQueue(_ route: ServerlessRenderRoute, account: String) async throws -> NativeH3Queue {
+        try requireServerlessAccount(account)
+        let provider = try requireServerlessComputeReady()
+        let client = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
+        let rate = try await client.renderRate()
+        try requireServerlessAccount(account)
+        let endpoint = try await client.ensureEndpoint(gpu.renderEndpoint(route), image: route.image())
+        try requireServerlessAccount(account)
+        try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
+        try await client.verifyRenderEndpoint(endpoint, route: route)
+        return NativeH3Queue(client: client, endpoint: endpoint, rate: rate)
+    }
+
+    func renderNative(
+        _ inputs: [NativeH3Input], project: ProductionProject, sceneID: String, cache: NativeH3Cache, account: String
+    ) async throws {
+        guard var first = inputs.first else { return }
+        defer { compute.jobs.nativeStops.subtract(inputs.map(\.take.id)) }
+        try await cache.open()
+        if inputs.count == 1 {
+            first.take.execution.conditioning = try await cache.lookup(first.path)
+            if first.take.execution.conditioning == nil {
+                let combined = try await nativeQueue(.nativeH3, account: account)
+                first
+                    .payload["conditioning_upload"] = try await .object(cache.writer
+                        .workerUploadTicket(repo: cache.repo))
+                combined.apply(to: &first.take)
+                try checkNativeDispatch(account, cache: cache)
+                let submitted = try await startHubJob(
+                    first.take, project: project, sceneID: sceneID, runpod: combined.client,
+                    endpoint: combined.endpoint, payload: first.payload
+                )
+                let path = first.path
+                try await followHubRender(submitted, project: project, sceneID: sceneID) { receipt in
+                    _ = try await cache.commit(receipt, path: path)
+                }
+                return
+            }
+        }
+        let renderer = try await nativeQueue(.h3Renderer, account: account)
+        let encoder = inputs.count > 1 ? try await nativeQueue(.h3Encoder, account: account) : nil
+        func prepare(_ input: NativeH3Input, previous: UUID?) async throws -> NativeH3Input {
+            var input = input
+            if let encoder {
+                input.take.execution.conditioning = try await cache.lookup(input.path)
+                if input.take.execution.conditioning == nil {
+                    input.take = try await encodeNative(
+                        input, project: project, sceneID: sceneID, queue: encoder, cache: cache,
+                        account: account, previous: previous
+                    )
+                }
+            }
+            input.payload["conditioning"] = input.take.execution.conditioning?.value
+            return input
+        }
+        do {
+            var ready = try await prepare(first, previous: nil)
+            for index in inputs.indices {
+                try checkNativeDispatch(account, cache: cache)
+                renderer.apply(to: &ready.take)
+                let submitted = try await startHubJob(
+                    ready.take, project: project, sceneID: sceneID, runpod: renderer.client,
+                    endpoint: renderer.endpoint, payload: ready.payload
+                )
+                // The caller owns the foreground render. A preparation error must not discard its movie.
+                let next = index + 1
+                if next == inputs.count {
+                    try await followHubRender(submitted, project: project, sceneID: sceneID)
+                    return
+                }
+                let upcoming = inputs[next]
+                async let prepared = prepare(upcoming, previous: submitted.id)
+                try await followHubRender(submitted, project: project, sceneID: sceneID)
+                ready = try await prepared
+                guard !compute.jobs.nativeStops.contains(submitted.id) else { throw CancellationError() }
+            }
+        } catch {
+            // An already prepared successor may have finished before its predecessor failed.
+            // Join the child first, then settle any remaining encoder receipt without starting a render.
+            let outstanding = Set(inputs.map(\.take.id))
+            await Task { @MainActor in
+                for row in self.compute.jobs.records where outstanding.contains(row.id) && row.state.occupiesGPU {
+                    guard let saved = try? row.request?.productionAttempt(row.id, in: project),
+                          saved.execution.preparingNativeInput == true,
+                          saved.execution.promptID != nil else { continue }
+                    do {
+                        try await self.recoverNativeEncoder(saved, project: project, sceneID: sceneID)
+                    } catch { self.errorMessage = Self.describe(error) }
+                }
+            }.value
+            throw error
+        }
+    }
+
+    private func checkNativeDispatch(_ account: String, cache: NativeH3Cache) throws {
+        try Task.checkCancellation()
+        try requireServerlessAccount(account)
+        guard !demoMode, !gpu.hasRunningPod, !compute.rental.mayBeBilling,
+              !compute.stoppingAll, huggingFace.username == cache.repo.namespace else {
+            throw StudioError.message("The account or Compute session changed. Review the sequence again.")
+        }
+    }
+
+    private func encodeNative(
+        _ input: NativeH3Input, project: ProductionProject, sceneID: String, queue: NativeH3Queue,
+        cache: NativeH3Cache, account: String, previous: UUID?
+    ) async throws -> TakeRecord {
+        var payload = input.payload
+        payload["conditioning_upload"] = try await .object(cache.writer.workerUploadTicket(repo: cache.repo))
+        try checkNativeDispatch(account, cache: cache)
+        var take = input.take
+        queue.apply(to: &take)
+        take.execution.preparingNativeInput = true
+        take = try await startHubJob(
+            take, project: project, sceneID: sceneID, runpod: queue.client, endpoint: queue.endpoint,
+            payload: payload, preparingAfter: previous
+        )
+        guard let job = take.execution.promptID else { throw CancellationError() }
+        do {
+            let receipt = try await queue.uploadReceipt(job)
+            let status = try await queue.client.status(of: job, on: queue.endpoint)
+            take.cost.encoderCost = status.executionCost(hourlyRate: queue.rate)
+            try checkNativeDispatch(account, cache: cache)
+            take.execution.conditioning = try await cache.commit(receipt, path: input.path)
+            take.execution.encoderJob = job
+            take.execution.encoderEndpoint = queue.endpoint
+            take.execution.preparedAt = Date()
+            take.execution.preparingNativeInput = false
+            take.execution.promptID = nil
+            take.execution.submittedAt = nil
+            return take
+        } catch {
+            let saved = take
+            try await Task { @MainActor in
+                if let state = try? await queue.client.status(of: job, on: queue.endpoint),
+                   !state.isTerminal { try await self.requestHubStop(saved.id) }
+                try await self.reconcileNativePreparation(
+                    saved, project: project, sceneID: sceneID, endpoint: queue.endpoint, job: job
+                )
+            }.value
+            throw error
+        }
+    }
+
+    func recoverNativeEncoder(_ take: TakeRecord, project: ProductionProject, sceneID: String) async throws {
+        // The row changes endpoints before the take is saved and before the renderer POST.
+        if let row = compute.jobs.records.first(where: { $0.id == take.id }),
+           row.state == .preparing, row.remoteID == nil, let job = take.execution.promptID,
+           let encoder = take.execution.renderEndpoint,
+           row.externalEndpoint == gpu.renderEndpoint(.h3Renderer)?.queueURL {
+            try await reconcileNativePreparation(take, project: project, sceneID: sceneID, endpoint: encoder, job: job)
+            return
+        }
+        let (endpoint, job) = try savedHubJob(take)
+        try await reconcileNativePreparation(take, project: project, sceneID: sceneID, endpoint: endpoint, job: job)
+    }
+
+    /// A reconnect never starts the second paid stage without another review.
+    func reconcileNativePreparation(
+        _ original: TakeRecord, project: ProductionProject, sceneID: String,
+        endpoint: RunPodServerless.Endpoint, job: String
+    ) async throws {
+        guard let provider = gpu.provider as? RunPodProvider, gpu.renderEndpoint(.h3Encoder) == endpoint else {
+            throw StudioError.message("Check the preparation on its original account.")
+        }
+        let client = RunPodServerless(key: provider.key, transport: provider.transport, render: .h3Encoder)
+        let expiry = compute.jobs.records.first { $0.id == original.id }?.serverlessExpiry
+        let status = try await client.status(of: job, on: endpoint, expiry: expiry)
+        guard status.isTerminal else { throw StudioError.message("Preparation is still running. Check Compute.") }
+        var take = original
+        take.execution.state = .failed
+        let detail = "Preparation ended before rendering. Review the shot again."
+        take.execution.failure = detail
+        take.cost.gpuCost = status.executionCost(hourlyRate: take.cost.approvedHourlyRate)
+        try project.saveTake(take, sceneID: sceneID)
+        try compute.jobs.update(take.id, state: .failed, detail: detail, executionCost: take.cost.gpuCost)
+    }
+}
+
+extension NativeH3Queue {
+    func uploadReceipt(_ job: String) async throws -> JSONObject {
+        var receipt: JSONObject?
+        while true {
+            try Task.checkCancellation()
+            let read = try await client.stream(of: job, on: endpoint)
+            for item in read.items {
+                if let uploaded = item.objectValue?["uploaded"]?.objectValue {
+                    guard receipt == nil else { throw StudioError.message("Duplicate preparation receipt.") }
+                    receipt = uploaded
+                }
+            }
+            switch read.state {
+            case .completed:
+                if let receipt { return receipt }
+                if read.items.isEmpty { throw StudioError.message("No private preparation receipt arrived.") }
+            case .failed, .cancelled, .timedOut:
+                throw StudioError.message("The preparation worker stopped. Check Compute.")
+            default:
+                if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
+            }
+        }
+    }
+}
