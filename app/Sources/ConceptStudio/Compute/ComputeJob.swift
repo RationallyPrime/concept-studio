@@ -101,7 +101,11 @@ struct ComputeDispatchGrant: Equatable {
 /// the matching run or prompt is collected, fails definitively, or its pod is confirmed stopped.
 @MainActor @Observable
 final class ComputeJobList {
-    private(set) var records: [ComputeJob]
+    private(set) var records: [ComputeJob] {
+        didSet { changed() }
+    }
+
+    @ObservationIgnored var changed: () -> Void = {}
     @ObservationIgnored var nativeStops = Set<UUID>()
     @ObservationIgnored private var interruptedPreparations: Set<UUID>
     @ObservationIgnored var ready: () -> Void = {}
