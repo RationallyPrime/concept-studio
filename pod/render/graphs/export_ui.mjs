@@ -6,12 +6,17 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
-const [url, layoutPath] = process.argv.slice(2);
+const [url, layoutPath, objectInfoPath] = process.argv.slice(2);
 const jobs = JSON.parse(readFileSync(layoutPath, "utf8"));
 const COLORS = { Models: "#3f789e", Inputs: "#8A8", Prompt: "#a1309b", Sampling: "#b58b2a", Output: "#88A", About: "#444" };
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1800, height: 1100 } });
+if (objectInfoPath) {
+  // Give the frontend the schemas of a server that has every node, whatever this server loaded.
+  const info = readFileSync(objectInfoPath, "utf8");
+  await page.route(/\/object_info(\?.*)?$/, (route) => route.fulfill({ contentType: "application/json", body: info }));
+}
 page.on("pageerror", (e) => console.error("pageerror", e.message.slice(0, 300)));
 await page.goto(url, { waitUntil: "networkidle" });
 await page.waitForFunction(() => window.app && window.app.graph, null, { timeout: 60000 });
@@ -67,9 +72,9 @@ for (const job of jobs) {
   const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
   for (const [id, n] of Object.entries(api)) {
     const out = result.output[id];
-    if (!out || out.class_type !== n.class_type) { failed = true; console.error(job.name, "node", id, "is not", n.class_type); continue; }
+    if (!out || out.class_type !== n.class_type) { failed = true; console.error(job.name, "node", id, "is not", n.class_type, "but", out && out.class_type); continue; }
     for (const [k, v] of Object.entries(n.inputs)) {
-      if (!same(v, out.inputs[k])) { failed = true; console.error(job.name, "node", id, k, "wrote", JSON.stringify(v).slice(0, 200), "got", JSON.stringify(out.inputs[k]).slice(0, 200)); }
+      if (!same(v, out.inputs[k])) { failed = true; console.error(job.name, "node", id, k, "wrote", JSON.stringify(v).slice(0, 200), "got", String(JSON.stringify(out.inputs[k])).slice(0, 200)); }
     }
   }
   if (Object.keys(api).length !== Object.keys(result.output).length) { failed = true; console.error(job.name, "node count differs"); }

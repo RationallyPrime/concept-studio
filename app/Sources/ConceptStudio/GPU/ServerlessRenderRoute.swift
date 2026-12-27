@@ -26,8 +26,8 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     var rawValue: String {
         switch self {
-        case .h3Encoder: "native-h3-encoder-4090"
-        case .h3Renderer: "native-h3-renderer-5090"
+        case .h3Encoder: "native-h3-encoder-4090-v2"
+        case .h3Renderer: "native-h3-renderer-5090-v2"
         case .nativeH3: "native-h3-ref2va-v2-5090"
         case let .h3(variant): variant.rawValue
         case .ltx25: ShotRenderModel.ltx25.rawValue
@@ -46,7 +46,9 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     var repo: String {
         switch self {
-        case .nativeH3, .h3Encoder, .h3Renderer: "RationallyPrime/h3-native-ref2va-v2-int8"
+        case .nativeH3: "RationallyPrime/h3-native-ref2va-v2-int8"
+        case .h3Encoder: "RationallyPrime/h3-native-qwen-encoder-nvfp4"
+        case .h3Renderer: "RationallyPrime/h3-native-ref2va-v2-renderer-int8"
         case .ltx25: Self.ltx?.modelRef ?? ""
         case .h3: H3VideoVariant.repo
         }
@@ -58,7 +60,9 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     var revision: String {
         switch self {
-        case .nativeH3, .h3Encoder, .h3Renderer: "7d5c0838587ae55d44e61c91244103015f81550e"
+        case .nativeH3: "7d5c0838587ae55d44e61c91244103015f81550e"
+        case .h3Encoder: "af6abeda1bd54b2711925ac7585406d89c3965f1"
+        case .h3Renderer: "d877fbd39f3897c3f05aa0f573a7913358cc2ce6"
         case let .h3(variant): variant.revision
         case .ltx25: Self.ltx?.source.revision ?? ""
         }
@@ -108,7 +112,11 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     func image(ltxImage: String? = Self.ltxImage) throws -> String {
-        if isNative {
+        if self == .h3Encoder || self == .h3Renderer {
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-ref2va-b6ad7eac2316"
+                + "@sha256:907a6bbe783d320e5cb45c04c6badb3a6980db33eda6198d4a71f1abcaca3d99"
+        }
+        if self == .nativeH3 {
             return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-ref2va-cf5bd98ab169"
                 + "@sha256:83bcf390b319dd7888fb1fc5dd05c42b99f52d572b8940804d6676c50feddddf"
         }
@@ -248,6 +256,7 @@ struct RenderHub {
     func checkAccess(_ route: ServerlessRenderRoute) async throws {
         try await checkReadToken()
         try await checkModel(route)
+        if route == .h3Renderer { try await checkModel(.h3Encoder) }
     }
 
     func checkReadToken() async throws {
@@ -328,7 +337,8 @@ struct RenderHub {
         }
         if !allowMissing, let missing = digests.subtracting(found.keys).sorted().first {
             throw StudioError
-                .message("No matching Hub file for \(missing.prefix(12)). Check the selected builds and repositories.")
+                .message("No matching Hub file for \(missing.prefix(12)). Check the selected builds and repositories, "
+                    + "or rent a render GPU in Compute to use files that are only on this Mac.")
         }
         return found
     }

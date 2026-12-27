@@ -4,7 +4,9 @@ import Foundation
 extension StudioSession {
     func checkComputeJob(_ job: ComputeJob) {
         guard job.state.occupiesGPU || job.state == .retained, !gpu.isBusy else { return }
-        perform("Checking " + job.title, reporting: job.telemetryOperation) {
+        perform(
+            "Checking " + job.title, reporting: job.telemetryOperation, usesPod: !job.isServerlessRender
+        ) {
             if job.isPendingRefPack {
                 try await self.checkInterruptedBuild(job, stop: false)
                 return

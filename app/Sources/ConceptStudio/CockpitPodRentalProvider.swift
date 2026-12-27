@@ -166,7 +166,7 @@ struct CockpitPodRejection: LocalizedError {
             } else {
                 "The H3 Lab pod template is unavailable to this RunPod account. "
                     + "Pod rendering requires access to the H3 Lab boot kit; "
-                    + "use Render on RunPod Serverless… on the shot page instead."
+                    + "use Render… on the shot page instead."
             }
         case 409, 429: "This GPU is no longer available. Refresh the GPU list."
         default:

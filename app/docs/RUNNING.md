@@ -301,7 +301,8 @@ or training to filter offers by the relevant model. Rental and caption-server st
 progress and wait for boot. Mapping, captioning and advice requests hold off the idle stop;
 its interval accepts typed minutes.
 
-Hosted captioning needs no GPU rental. For self-hosted captioning, choose **Rent or choose a
+Hosted captioning needs no GPU rental. For self-hosted captioning, turn on **Advanced user** in
+Settings, choose **Rent or choose a
 cloud GPU for captioning**, rent on Cloud GPU, then return and choose **Start caption server
 and use this cloud GPU**. ConceptStudio starts the server and checks its authenticated vLLM
 endpoint. The default caption model,
@@ -427,6 +428,8 @@ one per endpoint, with a five-second idle timeout. Shutdown can take longer. Che
 for the actual worker state.
 [RunPod bills for worker startup, execution and the idle wait](https://docs.runpod.io/serverless/pricing).
 GPU charges end when the worker stops. Container storage costs extra.
+RunPod sets an endpoint's maximum to zero after 14 days without a request. ConceptStudio sets it
+back to one before it sends the next job.
 
 RefPack builds have a ten-minute execution timeout. A rebuild that reuses every encoded
 input locally sends no job. A render, repair or finishing pass has a 15-minute execution

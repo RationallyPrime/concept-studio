@@ -118,8 +118,77 @@ struct NativeH3SequenceTests {
         #expect(encoder.pool == "ADA_24" && encoder.timeout == 330 && encoder.maximumRate == 1.34)
         #expect(renderer.pool == "ADA_32_PRO" && renderer.timeout == 1150)
         #expect(try encoder.image() == renderer.image())
-        #expect(renderer.revision == encoder.revision)
+        let combined = ServerlessRenderRoute.nativeH3
+        #expect(try encoder.image() != combined.image())
+        #expect(Set([combined, encoder, renderer].map(\.repo)).count == 3)
+        #expect(Set([combined, encoder, renderer].map(\.revision)).count == 3)
+        #expect(encoder.repo.hasSuffix("-qwen-encoder-nvfp4"))
+        #expect(renderer.repo.hasSuffix("-renderer-int8"))
         #expect(Set(ServerlessRenderRoute.allCases.map(\.name)).count == ServerlessRenderRoute.allCases.count)
+    }
+
+    @Test func sequenceChecksBothPhysicalCachesBeforeDispatch() async throws {
+        func path(_ route: ServerlessRenderRoute) -> String {
+            "huggingface.co/\(route.repo)/resolve/\(route.revision)/inventory.json"
+        }
+        let identity = "huggingface.co/api/whoami-v2"
+        let wire = RunPodWire([
+            "GET \(identity)": (200, #"{"auth":{"accessToken":{"role":"read"}}}"#),
+            "HEAD \(path(.h3Renderer))": (200, ""),
+            "HEAD \(path(.h3Encoder))": (200, ""),
+        ])
+        let hub = RenderHub(token: "fixture", transport: wire)
+        try await hub.checkAccess(.h3Renderer)
+        #expect(await wire.requests.map(\.path) == [identity, path(.h3Renderer), path(.h3Encoder)])
+    }
+
+    @Test(arguments: [true, false])
+    func refusesFullCacheOnSplitEndpoint(saved: Bool) async throws {
+        let route = ServerlessRenderRoute.h3Renderer
+        let image = try route.image()
+        let template: JSONObject = ["id": .string("tpl"), "isPublic": .bool(false), "imageName": .string(image)]
+        let queue: JSONObject = [
+            "id": .string("existing"), "name": .string(route.name), "template": .object(template),
+            "templateId": .string("tpl"),
+            "modelReferences": .array([.string(ServerlessRenderRoute.nativeH3.reference)]),
+        ]
+        let response: JSONValue =
+            .object(["data": .object(["myself": .object(["endpoints": .array([.object(queue)])])])])
+        let wire = RunPodWire([
+            "POST api.runpod.io/graphql": (200, response.pythonDumps()),
+            "GET api.runpod.io/v2/serverless/existing": (200, "{}"),
+        ])
+        let client = RunPodServerless(key: "fixture", transport: wire, render: route)
+        let prior = RunPodServerless.Endpoint(endpointID: "existing", templateID: "tpl", image: image)
+        await #expect(throws: StudioError.self) { try await client.ensureEndpoint(saved ? prior : nil, image: image) }
+        #expect(await wire.requests.last?.path == "api.runpod.io/graphql")
+        #expect(await wire.requests.count == (saved ? 2 : 1))
+    }
+
+    @Test func oldQueueIsOnlyForRecoveryOnTheOriginalAccount() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let preferences = IsolatedDefaults()
+        let session = StudioSession(
+            preferences: preferences.defaults, secrets: MemorySecretStore(),
+            computeURL: root.appendingPathComponent("compute.json")
+        )
+        let wire = RunPodWire([:])
+        session.gpu.provider = RunPodProvider(key: "rpa_first", transport: wire)
+        let gpu = session.gpu
+        let key = "ConceptStudio.render.\(gpu.runpodKeyFingerprint).native-h3-encoder-4090."
+            + ServerlessRenderRoute.nativeH3.revision
+        let old = RunPodServerless.Endpoint(endpointID: "previous", templateID: "tpl", image: "old")
+        let new = RunPodServerless.Endpoint(endpointID: "current", templateID: "tpl2", image: "new")
+        try gpu.preferences.set(JSONEncoder().encode(old), forKey: key)
+        #expect(gpu.renderEndpoint(.h3Encoder) == nil)
+        try gpu.preferences.set(JSONEncoder().encode(new), forKey: gpu.renderEndpointKey(.h3Encoder))
+        #expect(gpu.renderEndpoint(.h3Encoder) == new)
+        #expect(gpu.receiptEndpoint(old.queueURL) == old)
+        #expect(gpu.receiptEndpoint(old.queueURL, route: .h3Encoder) == old)
+        #expect(gpu.receiptEndpoint(old.queueURL, route: .h3Renderer) == nil)
+        gpu.provider = RunPodProvider(key: "rpa_other", transport: wire)
+        #expect(gpu.receiptEndpoint(old.queueURL) == nil)
     }
 
     @Test func restoredTakeRerollReusesPreparedInput() async throws {
@@ -189,6 +258,6 @@ struct NativeH3SequenceTests {
         let client = RunPodServerless(key: "fixture", transport: wire, render: route)
         let endpoint = try await client.ensureEndpoint(nil, image: image)
         #expect(endpoint.endpointID == "existing")
-        #expect(await wire.requests.count == 2)
+        #expect(await wire.requests.allSatisfy { $0.method == "GET" || $0.path.hasSuffix("/graphql") })
     }
 }

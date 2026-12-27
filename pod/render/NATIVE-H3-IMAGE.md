@@ -69,7 +69,7 @@ For replacement objects, use a Linux x86-64 CPU builder with `torch==2.10.0+cpu`
 | 56 heads | `a8cccf2921c52d0129c72be7dfc42ad73ecddc66eba6c4b4d46650494b2af526` |
 | 7 heads | `7d6d8aa9288803765b0b5bd5dd4f40f213f3b0cba5ec5d34bb4aa52281ed00e0` |
 
-Run `python -m pytest -q pod/render/tests/test_h3_serverless.py` in the [CPU test environment](NATIVE-H3-INT8.md#reproduce-offline). The tests use substitute kernels. A rebuilt export needs a separate 5090 check of both head layouts. Provision the exact `REPO`, `REVISION` and `INVENTORY` from [the handler](h3_serverless.py) together. Verify all four [weight pins](h3_int8_weights.json) at provisioning. The worker checks inventory, sizes and available blob addresses before loading.
+Run `python -m pytest -q pod/render/tests/test_h3_serverless.py` in the [CPU test environment](NATIVE-H3-INT8.md#reproduce-offline). The tests use substitute kernels. A rebuilt export needs a separate 5090 check of both head layouts. Provision the exact repository, revision and inventory digest from `snapshot(role)` in [the handler](h3_serverless.py). Verify the required [weight pins](h3_int8_weights.json) for that role at provisioning. The worker checks inventory, sizes and available blob addresses before loading.
 
 The 25 December 2026 OCI build recorded manifest `sha256:57ce28abdcfcf9f437634e8e98f0669e7bc1fefe03f745c4f3b777c11467f50b`. It appended a normalized PAX layer with gzip level 3 and zero timestamps. Docker can produce a different manifest for the same files. Record the actual image digest with the source revision, model revision and inventory digest for every release.
 
@@ -79,4 +79,37 @@ For the optional direct handoff, the encoder image `ghcr.io/rationallyprime/conc
 
 ### Studio sequence worker
 
-The public image for all three roles is pinned in [ServerlessRenderRoute.swift](../../app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift). Its source overlay updates the cache binding and lets an ordinary render return a private preparation receipt alongside the movie. Use the same image for all three roles. The private template sets the role. Keep the short upload ticket in the request alone. Run the offline round trip and combined upload failure tests with `python -m pytest -q pod/render/tests/test_h3_split.py`.
+The public image for each role is pinned in [ServerlessRenderRoute.swift](../../app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift). Its source overlay updates the cache binding and lets an ordinary render return a private preparation receipt alongside the movie. Keep the standalone image stable because its digest is part of the private preparation key. The private template sets the role. Keep the short upload ticket in the request alone. Run the offline round trip and combined upload failure tests with `python -m pytest -q pod/render/tests/test_h3_split.py`.
+
+### Separate model caches
+
+The two new queues have a `-v2` suffix. Both use the split image in Studio and the cache for their own role. Earlier queues use the complete snapshot. Preserve their templates for clients running the previous version. The private templates set `H3_ROLE` to `encoder` or `renderer`. An inventory mismatch fails before sampling. Check the account’s maximum worker quota before enabling new routes. A stopped queue with a maximum of zero can be woken by an older Studio client.
+
+| Worker role | Pinned snapshot | Weight files | Bytes |
+| --- | --- | --- | ---: |
+| Combined | [Full](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/tree/7d5c0838587ae55d44e61c91244103015f81550e) | All four | 40,427,703,523 |
+| Encoder | [Qwen](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4/tree/af6abeda1bd54b2711925ac7585406d89c3965f1) | Text and vision encoder | 15,683,129,587 |
+| Renderer | [Singularity V2 and decoders](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8/tree/d877fbd39f3897c3f05aa0f573a7913358cc2ce6) | Transformer, video VAE and audio VAE | 24,744,573,936 |
+
+The renderer keeps the H3 licence gate. The encoder repository distributes only the Apache-licensed Qwen file. Both worker roles still need the private read secret for user files. The tokenizer lives in the image. Keep the common logical model revision in the conditioning binding so a renderer accepts the matching encoder output. The separate `stats.native.cache_revision` identifies the physical snapshot.
+
+For a live comparison, record request time, host assignment, model availability, first worker log, handler start, model loading, sampling and playable delivery. Leave unobserved intervals unassigned. Compare a new host, immediate repeat and after-idle repeat on matched inputs, including a changed-seed reroll. For sequences, count both workers. A smaller inventory alone cannot establish a faster first render.
+
+### 27 December · live split queues
+
+[Studio and worker changes](https://github.com/RationallyPrime/concept-studio/pull/414) were verified against the same 640 × 1120, 124-frame, six-picture workload as the earlier split test. Both used 30 steps. Each took one encoder job and a private handoff before the first movie. The earlier observations are historical and the worker assignments varied.
+
+| Phase | Original full cache | Per-role caches |
+| --- | ---: | ---: |
+| First encoder queue delay | 357.90 s | 406.45 s |
+| First encoder execution | 37.23 s | 30.63 s |
+| Preparation through verification plus handoff | 422.27 s | 472.85 s |
+| First renderer dispatch to playable | 183.86 s | 181.22 s |
+| Immediate renderer repeat | 157.04 s | 156.76 s |
+| Renderer after idle | unmeasured | 187.93 s |
+
+The prior reported end-to-end time also included client work around these phases. The new first preparation had an earlier HTTP 409 during allocation, outside the accepted request’s clock. Check for a job ID before retrying. Both physical model mounts were ready while the runtime was still unpacking its 3.76 GB Python layer. A queue delay alone cannot distinguish host assignment, deployment and model loading.
+
+The two new encoder results were byte-identical. The repeat spent 2.30 s in queue and 5.54 s executing. The renderer reused the transformer on the immediate repeat and reloaded it in 9.59 s after idle. Peak usage was 19.02 GiB for preparation and up to 24.55 GiB for rendering. Compared with the previous first render, mean absolute RGB difference averaged 1.00 at 160 × 280 over all frames and audio correlation was 0.9955. Earlier repeat values were 1.02 and 0.9957. These are repeatability checks. Human preference remains unscored.
+
+Separately, Studio’s native dispatch code prepared two 124-frame shots, collected both and rerolled the first from its saved conditioning digest. The second preparation finished 133.51 s before the first movie arrived. All three movie hashes matched the take receipts. Each fully decoded with stereo sound. The live test used isolated preferences and a temporary private dataset, entering at `StudioSession.renderNative`. It exercised no interactive controls.

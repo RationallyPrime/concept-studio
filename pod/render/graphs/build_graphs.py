@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import check_graphs
 import specs
 
 HERE = Path(__file__).parent
@@ -29,6 +30,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--server", default="http://127.0.0.1:8188")
     parser.add_argument("--api-only", action="store_true", help="skip the frontend export")
+    parser.add_argument(
+        "--object-info",
+        help="a saved /object_info of a server that has every node (a pod); the frontend uses it for the node "
+        "schemas, the graphs are checked against it and node_schemas.json is rewritten from it",
+    )
     args = parser.parse_args()
     jobs = []
     for make in specs.SPECS:
@@ -50,11 +56,27 @@ def main() -> int:
     layout = HERE / ".layout.json"
     layout.write_text(json.dumps(jobs))
     try:
-        return subprocess.run(
-            ["node", str(HERE / "export_ui.mjs"), args.server, str(layout)], check=False
-        ).returncode
+        command = ["node", str(HERE / "export_ui.mjs"), args.server, str(layout)]
+        if args.object_info:
+            command.append(args.object_info)
+        status = subprocess.run(command, check=False).returncode
     finally:
         layout.unlink()
+    if args.object_info:
+        info = json.loads(Path(args.object_info).read_text())
+        apis = {job["name"]: json.loads(Path(job["api"]).read_text()) for job in jobs}
+        for name, api in apis.items():
+            errors, warnings = check_graphs.check(api, info)
+            for line in errors:
+                print(f"{name}: ERROR {line}")
+            for line in warnings:
+                print(f"{name}: note {line}")
+            status = status or int(bool(errors))
+        snapshot = check_graphs.snapshot(apis.values(), info)
+        (HERE / "node_schemas.json").write_text(
+            json.dumps(snapshot, indent=1, sort_keys=True) + "\n"
+        )
+    return status
 
 
 if __name__ == "__main__":

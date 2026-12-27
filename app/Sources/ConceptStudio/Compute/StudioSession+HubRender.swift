@@ -17,8 +17,24 @@ extension GPUWorkspace {
     }
 
     func renderEndpoint(_ route: ServerlessRenderRoute) -> RunPodServerless.Endpoint? {
-        preferences.data(forKey: renderEndpointKey(route))
-            .flatMap { try? JSONDecoder().decode(RunPodServerless.Endpoint.self, from: $0) }
+        savedRenderEndpoint(renderEndpointKey(route))
+    }
+
+    private func savedRenderEndpoint(_ key: String) -> RunPodServerless.Endpoint? {
+        preferences.data(forKey: key).flatMap { try? JSONDecoder().decode(RunPodServerless.Endpoint.self, from: $0) }
+    }
+
+    /// Only a job already saved on this account can refer to a queue from before the cache split.
+    func receiptEndpoint(_ url: URL?, route: ServerlessRenderRoute? = nil) -> RunPodServerless.Endpoint? {
+        guard let url else { return nil }
+        for candidate in route.map({ [$0] }) ?? ServerlessRenderRoute.allCases {
+            if let current = renderEndpoint(candidate), current.queueURL == url { return current }
+            guard candidate == .h3Encoder || candidate == .h3Renderer else { continue }
+            let prior = candidate == .h3Encoder ? "native-h3-encoder-4090" : "native-h3-renderer-5090"
+            let key = "ConceptStudio.render.\(runpodKeyFingerprint).\(prior).\(ServerlessRenderRoute.nativeH3.revision)"
+            if let saved = savedRenderEndpoint(key), saved.queueURL == url { return saved }
+        }
+        return nil
     }
 }
 
@@ -48,10 +64,10 @@ extension StudioSession {
         guard let provider = gpu.provider as? RunPodProvider else {
             throw StudioError.message("Add your RunPod API key in Settings to render on RunPod Serverless.")
         }
-        guard !gpu.hasRunningPod, !compute.rental.mayBeBilling,
-              !compute.jobs.records.contains(where: { $0.state == .waiting || $0.state.occupiesGPU })
-        else {
-            throw StudioError.message("Finish the current Compute queue and stop any rental before using serverless.")
+        guard !compute.rental.mayBeBilling, !compute.jobs.records.contains(where: {
+            $0.state == .waiting || ($0.state.occupiesGPU && !$0.runsBesideServerless)
+        }) else {
+            throw StudioError.message("Finish the waiting jobs in Compute and stop the render pod first.")
         }
         return provider
     }
@@ -168,7 +184,7 @@ extension StudioSession {
         take.execution.imageDigest = endpoint.image.components(separatedBy: "@").last
         take.cost.approvedHourlyRate = rate
         take.cost.basis = "Serverless execution rate. Startup and idle time are charged separately."
-        guard gpu.runpodKeyFingerprint == account, !gpu.hasRunningPod, !compute.rental.mayBeBilling,
+        guard gpu.runpodKeyFingerprint == account, !compute.rental.mayBeBilling,
               jobs.permitsDispatch(nil, endpoint.queueURL) else {
             throw StudioError.message("The Compute account, rental or queue changed during preparation.")
         }
@@ -262,7 +278,7 @@ extension StudioSession {
             let pins = try await hub.pin(&take, in: project, repositories: repos) {
                 try await publishRefPacks($0, approved: access.publication)
             }
-            if access.route != .nativeH3 {
+            if !access.route.isNative {
                 take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition")
                     .nodes
             }
@@ -275,12 +291,12 @@ extension StudioSession {
     func requestHubStop(_ id: UUID) async throws {
         guard let row = compute.jobs.records.first(where: { $0.id == id }),
               row.canRequestHubStop, let job = row.remoteID, let provider = gpu.provider as? RunPodProvider,
-              let endpoint = ServerlessRenderRoute.allCases.compactMap({ gpu.renderEndpoint($0) })
-                  .first(where: { $0.queueURL == row.externalEndpoint }) else {
+              let endpoint = gpu.receiptEndpoint(row.externalEndpoint) else {
             throw StudioError.message("Check the original RunPod account and wait for the queued job ID.")
         }
         let client = RunPodServerless(key: provider.key, transport: provider.transport)
-        if endpoint == gpu.renderEndpoint(.h3Encoder) || endpoint == gpu.renderEndpoint(.h3Renderer) {
+        if gpu.receiptEndpoint(endpoint.queueURL, route: .h3Encoder) != nil ||
+            gpu.receiptEndpoint(endpoint.queueURL, route: .h3Renderer) != nil {
             compute.jobs.nativeStops.insert(id)
         }
         if try await client.cancel(job, on: endpoint),
@@ -328,7 +344,7 @@ extension StudioSession {
         }
         let (endpoint, job) = try savedHubJob(take)
         guard let provider = gpu.provider as? RunPodProvider,
-              try gpu.renderEndpoint(take.serverlessVariant)?.endpointID == endpoint.endpointID else {
+              try gpu.receiptEndpoint(endpoint.queueURL, route: take.serverlessVariant) != nil else {
             throw StudioError.message("Check the serverless job on its original RunPod account.")
         }
         let client = RunPodServerless(key: provider.key, transport: provider.transport)
@@ -398,7 +414,7 @@ extension StudioSession {
         if pages.drained { return nil }
         let route = try take.serverlessVariant
         guard let provider = gpu.provider as? RunPodProvider,
-              gpu.renderEndpoint(route)?.endpointID == endpoint.endpointID else {
+              gpu.receiptEndpoint(endpoint.queueURL, route: route) != nil else {
             throw StudioError.message("Check this submission on the original RunPod account before trying again.")
         }
         return RunPodServerless(key: provider.key, transport: provider.transport, render: route)

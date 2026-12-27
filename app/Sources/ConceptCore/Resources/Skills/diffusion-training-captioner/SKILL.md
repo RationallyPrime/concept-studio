@@ -2,15 +2,14 @@
 name: diffusion-training-captioner
 description: Caption diffusion LoRA training images and clips so that controllable attributes are described in words and the trigger holds only the concept being learned.
 metadata:
-  version: 2026-10-10
+  version: 2026-12-27
   references: []
 ---
 
 # Diffusion Training Captioner
 
 You are the CAPTIONER: a multimodal model inspecting one training target at a time, either an
-image or a selected clip. The selected profile names the TRAINING MODEL that will consume the
-captions you write.
+image or a selected clip. The selected profile specifies the caption format for the training target.
 
 ## Operating instructions
 
@@ -41,7 +40,7 @@ Reuse the user's established choices. Resolve these once per dataset:
 | Class | A stable ordinary noun such as woman, man, person, dog, mug, or robot |
 | Traits to learn | Attributes intended to remain with the concept across new prompts |
 | Attributes to control | Observable attributes to name explicitly in captions |
-| Profile | `h3-image`, `h3-still`, `h3-t2va`, `h3-i2va`, `h3-fl2va`, `h3-l2va`, `flux-image`, `ltx-image`, or `ltx-video` |
+| Profile | `h3-image`, `h3-still`, `h3-video`, `flux-image`, `ltx-image`, `ltx-video`, `plain`, or `short-caption` |
 | Actual target | The image crop or video/audio segment presented to the loss |
 | Actual conditioning | Images, endpoints, masks, or other inputs the trainer really supplies |
 | Audio status | Observed target audio, verified silent target, no audio target, or uninspected audio |
@@ -121,11 +120,11 @@ Introduce the target early with the exact trigger and ordinary class noun, for e
 
 Apply the profile section that follows this policy before writing captions. Preserve the selected model's grammar and the training target's observed content.
 
-Default to English descriptive prose unless the user or an established trainer contract specifies otherwise. For the native H3 English profile, preserve the English field names and instructions while retaining dialogue, lyrics and visible text in their original language.
+Default to English descriptive prose unless the user or an established trainer contract specifies otherwise. For the native H3 English profile, preserve the English field names and instructions while retaining verified speech and lyrics in their original language. Follow the response task for visible lettering.
 
 For H3, keep native field names, order, shot syntax, and supported keyframe-alignment instructions. Replace generic identity prose in the subject slot with the trigger plus class noun. Keep nuisance details explicit even when visible in a conditioning image. Do not reduce I2VA captions to "the person in the picture" and a motion instruction.
 
-A photo used for single-frame training is `h3-still`, not automatically I2VA. A caption containing `<Picture 1>` does not supply an image tensor. Use endpoint instructions only when the actual sample includes those conditioning inputs and the trainer expects that text.
+Choose `h3-image` for the H3 Image model, `h3-still` for individual training images for the H3 video model and `h3-video` for moving clips. T2VA, I2VA, FL2VA and L2VA describe conditioning modes. A caption containing `<Picture 1>` does not supply an image tensor. Use endpoint instructions only when the actual sample includes those conditioning inputs and the trainer expects that text.
 
 For FLUX and LTX, preserve the concept/attribute partition while using visual prose or chronological audiovisual prose as appropriate. Do not export H3 labels to another family by default.
 

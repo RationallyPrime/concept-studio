@@ -166,7 +166,7 @@ Choose **Set up your first take…** on Welcome or **Finish setup** under **Gene
 
 ### Set up a serverless take
 
-1. **RunPod · Render and build RefPacks**. Serverless means RunPod provides a computer for the job and handles shutdown. Enter your **API key**, the private code that connects Studio to your RunPod account.
+1. **RunPod · Render and build RefPacks**. Serverless means RunPod provides a computer for the job and handles shutdown. New to RunPod? Choose **Sign up for RunPod** and sign up with Google. RunPod adds bonus credit once you load $10. Then enter your **API key**, the private code that connects Studio to your RunPod account.
 2. **Hugging Face · Give the worker read access**. The worker is the computer that renders the shot. Create a *read-only token* on Hugging Face so it can download files without changing them. Enter the token and choose **Check and save**.
 3. **Hugging Face · Unlock the render model**. Open its page from setup. Sign in with the same Hugging Face account and check that you can download the files.
 4. Return to Studio and choose **Check again**. Expand any outstanding row. When all three show **Connected**, choose **Done**.
@@ -197,7 +197,7 @@ Studio saves credentials in macOS Keychain. Collaborators connect their own acco
 
 1. In *The wait*, open **Setup**. Read the shot aloud once. Does the passenger look down only after the headlights pass?
 2. If Studio flags a problem, choose **Review shot issues** or **Fix 1 issue** to return to the relevant control. Check the duration and frame shape before continuing.
-3. Choose **Render on RunPod Serverless**. Check the rate and the shot details. Choose **Cancel** to leave the review without starting a job.
+3. Choose **Render…** at the bottom of the window. Check the rate and the shot details. Choose **Cancel** to leave the review without starting a job.
 4. To confirm the charge and start the job, choose **Render one take**. Follow progress in **Compute**. When the movie arrives, open **Takes**.
 
 While the worker starts, the job waits in a queue. Wait for the movie to finish downloading before closing the project. If the connection drops, use **Check job** before trying another render.
@@ -220,6 +220,8 @@ Sign in to Hugging Face in **Settings**. For a supported H3 shot with reference 
 - Choose **This shot** for one movie. Studio saves the prepared prompt and pictures so it can use them again.
 - For a sequence, start on the first shot and choose **Through** followed by the last shot’s name. Check the names in order and the total price before you confirm. The list stops at the first shot that needs a different setup. Studio prepares the next shot while the current one renders. Each movie appears in its own **Takes** list.
 - Choose **Reroll last take with a new seed** to keep the last take’s exact directions and references and try a new performance. You keep the original movie. Changing the words, pictures or render settings can require fresh preparation.
+
+Before your first sequence or reroll, follow **Allow access to the sequence and reroll model** in the render review. Accept the model terms with the Hugging Face account that owns your read token. If the token is restricted to selected models, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8) and [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4).
 
 Studio keeps this preparation in your private Hugging Face dataset **conceptstudio-h3-cache**. Give your worker’s read token access to it. The saved data can contain details of your pictures and prompt. You can delete the dataset on Hugging Face after rendering. Studio will prepare the next shot again when needed.
 
@@ -436,7 +438,7 @@ Do you need the same roof in the rain? Choose **A picture** and pick a photograp
 
 For this portrait, leave **Follow the blocking** off. To try a guided move, use **Open Blockout** to place Nora, return to **Staging** and turn on **Follow the blocking**. Preview **Pose** to check the gesture or **Layout boxes** to check position and scale.
 
-To continue with the practice project, go straight to **Takes**. To make a new clip in your own project, return to **Setup**, choose **Render on RunPod Serverless** and check the cost and any proposed uploads before choosing **Render one take**.
+To continue with the practice project, go straight to **Takes**. To make a new clip in your own project, return to **Setup**, choose **Render…** and check the cost and any proposed uploads before choosing **Render one take**.
 
 [Contents](#contents)
 
@@ -627,11 +629,13 @@ Choose **Play film** beside the scenes on the production page. Every scene's cut
 
 ### Pay for one job or rent a machine?
 
-**Serverless** suits an occasional take. Submit through the shot’s serverless review. RunPod starts workers when needed and scales them down after idle time. RunPod handles shutdown for you. A request to stop one job still needs confirmation.
+**Serverless** is how Studio renders a take. Choose **Render…** and submit from the review. RunPod starts workers when needed and scales them down after idle time. RunPod handles shutdown for you. A request to stop one job still needs confirmation.
 
 Studio keeps your Mac awake while a serverless take renders. Closing the lid can still put it to sleep. If you quit and leave the take rendering, open Studio again soon. It saves the finished take by itself. RunPod keeps a result for only 30 minutes after it finishes. If a take isn’t saved, open the job in **Compute** and choose **Check job** or **Collect**.
 
-A **pod** is a rented cloud computer. Use it for a series of takes or a tool that requires a running machine. In **Compute**, open the render GPU controls, choose a profile and refresh the offers. Check the hourly price, spending limit and idle interval before selecting **Rent GPU**. Startup and downloads use rental time.
+You can render while an adapter trains on its own rented GPU. Studio follows one take at a time.
+
+A **pod** is a rented cloud computer. Adapters train on one. A few tools also need one, such as **Render with Ingredients**, **Pixel 2×** and a guide timed to a frame. While a render pod is rented, **Render** queues takes on it. In **Compute**, open the render GPU controls, choose a profile and refresh the offers. Check the hourly price, spending limit and idle interval before selecting **Rent GPU**. Startup and downloads use rental time.
 
 **LTX-2.5 only** loads the five standard LTX files. It requires access to the approved template and the model files. The normal download is roughly 40 GB. **H3 + LTX-2.5** prepares both families. Allow extra startup time and room for the files.
 
@@ -711,7 +715,7 @@ In **Cast & References**, select **Assemble reference sheet**. Add pictures of N
 
 ### Choose the render route
 
-For a standard clip guided by text or key pictures, choose **Render on RunPod Serverless**. For a shot guided by the approved sheet, turn on **Advanced** and open **Setup → Render with Ingredients**.
+For a standard clip guided by text or key pictures, choose **Render…**. For a shot guided by the approved sheet, turn on **Advanced** and open **Setup → Render with Ingredients**.
 
 1. Under **What the sheet shows**, describe each panel by position. In **What happens in the shot**, describe the performance. For example, *Nora crosses to the railing and looks down at the street.*
 2. Connect a managed LTX pod in **Compute**. Match **Model files** to its BF16 or INT8 files. Ingredients also needs its own adapter and LTX video nodes. Check the list on the pod, then click **Check again**.
@@ -825,7 +829,7 @@ An identity adapter can carry Nora’s appearance across scenes. A useful test i
 1. In **Cast & World**, choose **Import from Hugging Face**. Paste the repository or file link and select **Find files**.
 2. Set **Import as** to **Adapter**. Pick the file, select **Inspect file** and choose *NORA7* under **Asset**.
 3. Check **Trained for** against the training record. Use an LTX-2.5 identity adapter for this test. Enter its **Trigger phrase (optional)** and choose **Import**.
-4. Make a fresh shot and turn on **Advanced**. In **Setup**, set **Render model** to **LTX-2.5**. Under **Cast & References**, add Nora, set **Method** to **Adapter** and select the imported model. Use the trigger in the shot text. For the standard serverless test, use one identity adapter and choose **Render on RunPod Serverless**.
+4. Make a fresh shot and turn on **Advanced**. In **Setup**, set **Render model** to **LTX-2.5**. Under **Cast & References**, add Nora, set **Method** to **Adapter** and select the imported model. Use the trigger in the shot text. For the standard serverless test, use one identity adapter and choose **Render…**.
 
 ### Compare identity clips without seeing their labels
 
@@ -960,7 +964,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **Frame**  One picture in a movie. At 24 frames per second, moving the playhead by 12 frames changes the time by half a second.
 
-**Frame grid**  The frame counts a particular model accepts. Studio fits a requested duration to one of those counts.
+**Frame grid**  The frame counts a particular model accepts on Studio’s 24 fps clock. MiniMax H3 uses 17k + 5 frames and LTX-2.5 uses 8k + 1 frames (up to 993). Studio fits a requested duration to the selected model’s grid.
 
 **Frame interpolation**  Making new pictures between existing frames to smooth movement. In Edit, this is the basis of Smooth motion to 48 fps.
 
@@ -998,7 +1002,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **LoRA**  A kind of adapter. Its strength controls how much the learned subject or behaviour influences the shot.
 
-**LTX-2.5**  The video model used in the Ingredients exercise. You can start from words alone or supply a first picture.
+**LTX-2.5**  A video-and-audio model in Studio suited to text, first/last frame clips, Draft previews and Ingredients reference sheets.
 
 **LUFS**  A measure of perceived loudness. Use it to compare the level of your finished film with another mix.
 
@@ -1030,13 +1034,15 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **Provider**  The service that runs a model or supplies computing time through your account.
 
-**Ref2VA**  The H3 mode that uses reference images to guide a video and its sound. Use it to keep a character or outfit recognisable across shots.
+**Ref2VA**  The H3 mode that uses reference images or clips to guide a video and its sound. Use it to keep a character or outfit recognisable across shots.
 
 **Reference sheet**  One picture assembled from several views of characters, outfits and places. Approve it for a shot before using Ingredients.
 
 **RefPack**  A prepared set of pictures or clips and a description that H3 can use as a reference for a person, outfit, object or location.
 
 **Rendering**  Turning a shot plan into a playable take. Each new render creates a separate result.
+
+**Resizing**  Changing a picture’s pixel dimensions by calculating pixels on a new grid, without reconstructing new detail.
 
 **Resolution**  The actual dimensions of a picture in pixels. Two frames can have the same shape and different resolutions.
 
@@ -1070,7 +1076,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **Trim**  A change to where a placement starts or ends. The original take stays intact.
 
-**Upscaling**  Increasing the width and height of a picture. A 2× upscale doubles each dimension.
+**Upscaling**  Upscaling uses a model to reconstruct detail at a larger size. A 2× pass doubles the width and height. Resizing changes the pixel dimensions. Interpolation adds frames.
 
 **Validation**  Checking results against examples kept out of training to see how well the model handles new material.
 

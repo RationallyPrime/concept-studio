@@ -10,11 +10,13 @@ extension GPUJourneyView {
                 subtitle: workspace.computerSubtitle
             ) {
                 Form {
-                    Picker("Use this GPU for", selection: $workspace.rentsCaptionServer) {
-                        Text("Captioning").tag(true)
-                        Text("Training").tag(false)
+                    if session.showsCaptioningPod {
+                        Picker("Use this GPU for", selection: $workspace.rentsCaptionServer) {
+                            Text("Captioning").tag(true)
+                            Text("Training").tag(false)
+                        }
+                        .disabled(workspace.hasRunningPod || workspace.isBusy)
                     }
-                    .disabled(workspace.hasRunningPod || workspace.isBusy)
                     if workspace.rentsCaptionServer {
                         TextField("Caption model", text: $workspace.captionModel)
                         TextField("Minimum model memory (GB)", value: $workspace.captionMemoryGB, format: .number)
