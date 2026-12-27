@@ -15,8 +15,7 @@ extension StudioSession {
         for id in compute.jobs.records.filter(\.awaitsAutomaticCollection).map(\.id) {
             guard canCollectAutomatically, let row = uncollectedRender(id), let job = row.remoteID ?? savedJobID(row),
                   let provider = gpu.provider as? RunPodProvider,
-                  let endpoint = ServerlessRenderRoute.allCases.compactMap({ gpu.renderEndpoint($0) })
-                      .first(where: { $0.queueURL == row.externalEndpoint }) else { continue }
+                  let endpoint = gpu.receiptEndpoint(row.externalEndpoint) else { continue }
             // Ask without taking over the app. A render can still have many minutes left.
             let client = RunPodServerless(key: provider.key, transport: provider.transport)
             guard let status = try? await client.status(of: job, on: endpoint, expiry: row.serverlessExpiry),
