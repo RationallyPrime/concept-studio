@@ -5,6 +5,8 @@ import SwiftUI
 struct NewSceneSheet: View {
     @Bindable var session: StudioSession
     var resolveRecent: (Data) throws -> URL
+    /// A folder already picked for a new production, selected when the sheet opens.
+    private let newProject: URL?
 
     @State private var name = ""
     @State private var choices: [Destination] = []
@@ -13,12 +15,16 @@ struct NewSceneSheet: View {
     @State private var start = SceneStart()
     @FocusState private var editingName: Bool
 
-    init(session: StudioSession, name: String = "", resolveRecent: @escaping (Data) throws -> URL = {
-        try ProjectBookmark.resolve($0).url
-    }) {
+    init(
+        session: StudioSession, name: String = "", newProject: URL? = nil, start: SceneStart = SceneStart(),
+        resolveRecent: @escaping (Data) throws -> URL = { try ProjectBookmark.resolve($0).url }
+    ) {
         self.session = session
+        self.newProject = newProject
         self.resolveRecent = resolveRecent
         _name = State(initialValue: name)
+        _directory = State(initialValue: newProject?.standardizedFileURL)
+        _start = State(initialValue: start)
     }
 
     private struct Destination: Identifiable {
@@ -200,6 +206,7 @@ struct NewSceneSheet: View {
                   let choice = try? readProduction(url, lastOpened: entry.lastOpened) else { continue }
             choices.append(choice)
         }
+        if let newProject { add(.init(url: newProject, project: nil)) }
         if directory == nil { directory = choices.first?.id }
         editingName = true
     }

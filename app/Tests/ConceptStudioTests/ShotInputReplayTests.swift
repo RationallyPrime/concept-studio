@@ -17,7 +17,8 @@ func writeTestRefPackBuild(
     imageCount: Int = 1,
     includeAudio: Bool = false,
     seedByte: UInt8 = 1,
-    latentEdge: Int = 2
+    latentEdge: Int = 2,
+    tokensPerImage: Int = 256
 ) throws -> ReferenceAssetRecord {
     let buildDir = ReferenceAssetCatalog.folder(inProject: projectDirectory)
         .appendingPathComponent(slug, isDirectory: true)
@@ -28,7 +29,8 @@ func writeTestRefPackBuild(
     var artifacts: [ShotsMedia.ReferenceAssetArtifact] = []
     if imageCount > 0 {
         try artifacts.append(writeTestVisualRefPack(
-            in: refpackDir, slug: slug, imageCount: imageCount, seedByte: seedByte, latentEdge: latentEdge
+            in: refpackDir, slug: slug, imageCount: imageCount, seedByte: seedByte, latentEdge: latentEdge,
+            tokensPerImage: tokensPerImage
         ))
     }
     if includeAudio {
@@ -39,7 +41,7 @@ func writeTestRefPackBuild(
         name: name,
         role: role,
         description: description,
-        visualTokensRefPack: imageCount * 256,
+        visualTokensRefPack: imageCount * tokensPerImage,
         audioTokens: includeAudio ? 8 : 0,
         artifacts: artifacts,
         createdAt: "2026-12-10T12:00:00Z"
@@ -49,7 +51,7 @@ func writeTestRefPackBuild(
 }
 
 private func writeTestVisualRefPack(
-    in refpackDir: URL, slug: String, imageCount: Int, seedByte: UInt8, latentEdge: Int
+    in refpackDir: URL, slug: String, imageCount: Int, seedByte: UInt8, latentEdge: Int, tokensPerImage: Int
 ) throws -> ShotsMedia.ReferenceAssetArtifact {
     var tensors: [String: SafetensorsTensor] = [:]
     var entries: [JSONValue] = []
@@ -85,7 +87,7 @@ private func writeTestVisualRefPack(
         path: "refpack/\(slug).safetensors",
         entryCount: imageCount,
         entryKinds: Array(repeating: .image, count: imageCount),
-        tokens: imageCount * 256,
+        tokens: imageCount * tokensPerImage,
         sizeBytes: sizeBytes,
         sha256: digest
     )
