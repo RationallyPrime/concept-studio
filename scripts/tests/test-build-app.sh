@@ -72,8 +72,18 @@ export CONCEPTSTUDIO_UPDATE_PUBLIC_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 for asset in index.html window.jpg rooftop.jpg studio.jpg "City Lights.zip"; do
     test -s "$bundle/Contents/Resources/Manual/$asset"
 done
-expected_figures="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import manual; print(len(manual.figures((manual.MANUAL / "Manual.md").read_text())))' "$tmp/scripts")"
-test "$(find "$bundle/Contents/Resources/Manual/Images" -name '*.png' | wc -l)" -eq "$expected_figures"
+python3 - "$tmp/scripts" "$bundle/Contents/Resources/Manual" <<'CHECK_HELP'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import manual
+
+target = Path(sys.argv[2])
+manual.check_built_html(
+    (target / "index.html").read_text(), target, (manual.MANUAL / "Manual.md").read_text()
+)
+CHECK_HELP
 test -s "$tmp/app/dist/manual-comparison.html"
 framework="$bundle/Contents/Frameworks/Sparkle.framework"
 [ -L "$framework/Sparkle" ] && [ -L "$framework/Versions/Current" ] || exit 1

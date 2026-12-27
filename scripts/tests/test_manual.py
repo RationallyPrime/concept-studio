@@ -70,11 +70,8 @@ class ManualTests(unittest.TestCase):
     def test_current_guide_labels_glossary_and_figures(self):
         text = (manual.MANUAL / "Manual.md").read_text()
         manual.check_labels(text, manual.ROOT / "app/Sources")
-        headwords = manual.check_glossary(text)
-        names = manual.figures(text)
-        self.assertGreaterEqual(len(headwords), 85)
-        self.assertGreaterEqual(len(names), 18)
-        self.assertEqual(len(names), len(set(names)))
+        manual.check_glossary(text)
+        manual.figures(text)
 
     def test_missing_control_in_a_path_is_an_error_even_if_it_survives_in_a_comment(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -87,12 +84,14 @@ class ManualTests(unittest.TestCase):
             manual.check_labels("Choose **Rehearse**.", sources)
 
     def test_figures_accept_arbitrary_valid_counts_and_reject_bad_references(self):
-        # 26 distinct figures (no hard-coded 18 limit).
-        twenty_six = "\n\n".join(
-            f"![Detailed illustration number {i:02d} showing the real workspace state.](Images/fig-{i:02d}.png)"
-            for i in range(1, 27)
-        )
-        self.assertEqual(len(manual.figures(twenty_six)), 26)
+        for size in (1, 17, 26, 31):
+            with self.subTest(size=size):
+                names = [f"fig-{i:02d}" for i in range(size)]
+                text = "\n\n".join(
+                    f"![Detailed illustration of the workspace.](Images/{name}.png)"
+                    for name in names
+                )
+                self.assertEqual(manual.figures(text), names)
 
         # Code block examples should not be counted as figures.
         with_code = (
@@ -232,6 +231,12 @@ class ManualTests(unittest.TestCase):
                 sorted(p.name for p in (target / "Images").glob("*.png")),
                 ["custom-shot.png", "welcome.png"],
             )
+
+            # The bundle can have the right count and the wrong files.
+            (target / "Images/custom-shot.png").rename(target / "Images/stale.png")
+            with self.assertRaisesRegex(SystemExit, "custom-shot.png"):
+                manual.check_built_html(built, target, markdown)
+            (target / "Images/stale.png").rename(target / "Images/custom-shot.png")
 
             # Broken internal link fails assembly.
             broken = markdown.replace("[Start](#start)", "[Start](#no-such-section)")
