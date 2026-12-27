@@ -401,7 +401,8 @@
       "section_id": "captioning",
       "aliases": [
         "training data",
-        "training set"
+        "training set",
+        "Dataset"
       ],
       "plain_language": "The collection of examples used for a project. Training data is the part the model actually learns from.",
       "good_stuff": "A structured collection of examples and associated conditioning or metadata. The training split contributes to parameter updates; validation and test splits have different roles. A media folder alone may not capture the full dataset without its captions, crops, clip selections, and concept assignments.",
@@ -1954,7 +1955,9 @@
       "id": "distillation",
       "term": "Distillation",
       "section_id": "adaptation",
-      "aliases": [],
+      "aliases": [
+        "Distilled model"
+      ],
       "plain_language": "Training one model to reproduce useful behavior from another, often to make generation faster or easier to run.",
       "good_stuff": "Transfer of behavior from a teacher model or sampling procedure into a student objective. Diffusion distillation can reduce the required sampling steps without reducing parameter count. Distilled models may require particular schedules or guidance conventions; more steps are not automatically beneficial.",
       "related_terms": [
@@ -2487,7 +2490,9 @@
       "id": "sampling",
       "term": "Sampling",
       "section_id": "generation-controls",
-      "aliases": [],
+      "aliases": [
+        "Denoising"
+      ],
       "plain_language": "The process that turns a trained model’s predictions and random starting point into a new image or video.",
       "good_stuff": "Drawing an approximate sample from a learned generative distribution. In diffusion and flow pipelines, this usually involves a sequence of model evaluations and numerical updates under a specified schedule and conditioning. It changes the generated representation, not the learned model parameters.",
       "related_terms": [
@@ -2804,7 +2809,8 @@
       "section_id": "generation-controls",
       "aliases": [
         "T2V",
-        "txt2vid"
+        "txt2vid",
+        "Text to video"
       ],
       "plain_language": "Creating a video from a text description of the scene, action, and desired appearance.",
       "good_stuff": "Video generation with text as the primary content condition, without requiring source frames. The model must generate temporal evolution as well as frame appearance. Motion, duration, frame rate, and optional audio support depend on the model and pipeline.",
@@ -2825,7 +2831,8 @@
       "section_id": "generation-controls",
       "aliases": [
         "I2V",
-        "img2vid"
+        "img2vid",
+        "Image to video"
       ],
       "plain_language": "Creating a video using an image to establish the subject or scene, often as the starting frame.",
       "good_stuff": "Image-conditioned video generation. The input may serve as a first-frame constraint, a latent condition, or another visual reference, depending on the architecture. It does not necessarily lock every frame’s identity or guarantee exact reproduction of the input pixels.",
@@ -2926,10 +2933,11 @@
       "aliases": [
         "super-resolution"
       ],
-      "plain_language": "Making an image or video larger. Some methods only resize it; others invent additional plausible detail.",
+      "plain_language": "Upscaling uses a model to reconstruct detail at a larger size. A 2× pass doubles the width and height. Resizing changes the pixel dimensions. Interpolation adds frames.",
       "good_stuff": "Increasing spatial resolution using interpolation, a learned super-resolution model, or a generative refinement process. Generative detail is an estimate, not new evidence about the original scene. Distinguish the output pixel count from recovery of true source information.",
       "related_terms": [
         "image-resampling",
+        "frame-interpolation",
         "resolution",
         "re-denoising"
       ],
@@ -2963,7 +2971,8 @@
       "section_id": "generation-controls",
       "aliases": [
         "spatial resampling",
-        "resize interpolation"
+        "resize interpolation",
+        "Resizing"
       ],
       "plain_language": "Calculating pixels on a new grid—for example, when resizing or rotating an image.",
       "good_stuff": "Evaluation of a reconstructed spatial signal at new pixel locations, using an interpolation or reconstruction filter such as bilinear, bicubic, or Lanczos. Downsampling also requires attention to aliasing. This is not a second diffusion sampling pass or a learned super-resolution method.",
@@ -3208,7 +3217,9 @@
       "id": "frame-interpolation",
       "term": "Frame interpolation",
       "section_id": "video",
-      "aliases": [],
+      "aliases": [
+        "Interpolation"
+      ],
       "plain_language": "Creating estimated frames between existing ones to make motion appear smoother or produce slow motion.",
       "good_stuff": "Synthesis of images at intermediate temporal positions from surrounding frames, potentially using estimated motion or learned correspondence. The inserted frames are predictions, not recovered observations. Interpolation can introduce artifacts around occlusions or fast motion and does not guarantee preservation of identity.",
       "related_terms": [
@@ -3353,7 +3364,9 @@
       "id": "quantization",
       "term": "Quantization",
       "section_id": "compute",
-      "aliases": [],
+      "aliases": [
+        "INT8"
+      ],
       "plain_language": "Representing model values with fewer available levels to reduce storage or memory use, sometimes with a trade-off in accuracy or speed.",
       "good_stuff": "Approximation of tensors using a lower-resolution numerical representation, commonly with scales and sometimes zero points or other metadata. Weight-only and activation quantization are different choices. Hardware and kernels determine speed benefits; a smaller representation does not guarantee faster execution.",
       "related_terms": [
