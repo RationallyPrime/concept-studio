@@ -7,15 +7,14 @@ public enum AtomicFile {
     /// Write to a temp file in the same directory, then rename over the target (creates parents).
     ///
     /// The temp file is `.<name>.<uuid>.tmp` beside the target, created exclusively, and removed
-    /// again if anything fails before the rename. The target is created with mode 0644 (less the
-    /// umask); Python's `mkstemp` leaves its sidecars at 0600, which is an accident of the tool,
-    /// not part of the contract.
-    public static func write(_ data: Data, to url: URL) throws {
+    /// again if anything fails before the rename. The caller selects the creation mode
+    /// so private data is protected even while the temporary file is being written.
+    public static func write(_ data: Data, to url: URL, mode: mode_t = 0o644) throws {
         let target = url.standardizedFileURL
         let directory = target.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temp = directory.appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString).tmp")
-        let descriptor = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
+        let descriptor = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode)
         guard descriptor >= 0 else { throw posixError("could not create \(temp.path)") }
         defer {
             if FileManager.default.fileExists(atPath: temp.path) {

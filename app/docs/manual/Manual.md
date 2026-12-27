@@ -493,6 +493,10 @@ Read the shot description and change any words or references that call for the o
 
 Press `Space` to play or pause. Step through the shared timeline with the arrow keys. At 24 fps, 12 frames last half a second. With your own moving footage, use **Cues** to compare the timing of the take with a rehearsal and **Listen** to choose the soundtrack.
 
+### Compare two takes blind
+
+When a shot has at least two saved movies, choose **Blind A/B…** in **Take review** to compare them as *Clip A* and *Clip B* in randomized order without seeing take numbers, recipes, seeds, timings or costs. Play either clip with **Listen** (never both soundtracks at once), switch views with **Flip** or **Flip A/B** at the same instant, and use **Replay** to restart from the beginning or the marked span. Record which clip is usable and preferred (including tie or neither), judge picture, motion, identity and sound separately, and choose **Save verdict**. Studio saves the assignment and verdict privately beside the shot so reopening keeps them intact, without changing your chosen take or original movies. Choose **Reveal settings & costs** after saving to lock the verdict and inspect each clip’s settings (**As made**), recorded timings and costs.
+
 ### Save part of a take
 
 To keep the close-up, select Take 3 in **Take review**. Choose **Save a part…**, select the current frame, name it *Rooftop close-up* and save. Find the picture in **Cast & World** in the practice project.
