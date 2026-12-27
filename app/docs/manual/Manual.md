@@ -221,6 +221,8 @@ Sign in to Hugging Face in **Settings**. For a supported H3 shot with reference 
 - For a sequence, start on the first shot and choose **Through** followed by the last shot’s name. Check the names in order and the total price before you confirm. The list stops at the first shot that needs a different setup. Studio prepares the next shot while the current one renders. Each movie appears in its own **Takes** list.
 - Choose **Reroll last take with a new seed** to keep the last take’s exact directions and references and try a new performance. You keep the original movie. Changing the words, pictures or render settings can require fresh preparation.
 
+Before your first sequence or reroll, follow **Allow access to the sequence and reroll model** in the render review. Accept the model terms with the Hugging Face account that owns your read token. If the token is restricted to selected models, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8) and [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4).
+
 Studio keeps this preparation in your private Hugging Face dataset **conceptstudio-h3-cache**. Give your worker’s read token access to it. The saved data can contain details of your pictures and prompt. You can delete the dataset on Hugging Face after rendering. Studio will prepare the next shot again when needed.
 
 If a sequence stops, check **Compute** for any unfinished jobs. Review the remaining shots before starting them. Preparation can incur a charge even when you stop before the movie starts.

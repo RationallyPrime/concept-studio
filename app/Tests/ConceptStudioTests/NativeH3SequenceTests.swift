@@ -118,7 +118,12 @@ struct NativeH3SequenceTests {
         #expect(encoder.pool == "ADA_24" && encoder.timeout == 330 && encoder.maximumRate == 1.34)
         #expect(renderer.pool == "ADA_32_PRO" && renderer.timeout == 1150)
         #expect(try encoder.image() == renderer.image())
-        #expect(renderer.revision == encoder.revision)
+        let combined = ServerlessRenderRoute.nativeH3
+        #expect(try encoder.image() != combined.image())
+        #expect(Set([combined, encoder, renderer].map(\.repo)).count == 3)
+        #expect(Set([combined, encoder, renderer].map(\.revision)).count == 3)
+        #expect(encoder.repo.hasSuffix("-qwen-encoder-nvfp4"))
+        #expect(renderer.repo.hasSuffix("-renderer-int8"))
         #expect(Set(ServerlessRenderRoute.allCases.map(\.name)).count == ServerlessRenderRoute.allCases.count)
     }
 

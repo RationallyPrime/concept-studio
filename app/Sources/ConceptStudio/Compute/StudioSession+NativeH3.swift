@@ -22,7 +22,15 @@ struct NativeH3Queue {
         let route = ServerlessRenderRoute.nativeH3
         take.execution.renderEndpoint = endpoint
         take.execution.server = endpoint.queueURL
-        take.execution.modelRevisions = [route.repo: route.revision]
+        var revisions = [route.repo: route.revision]
+        if let worker = client.render {
+            revisions[worker.repo] = worker.revision
+        }
+        if take.execution.encoderJob != nil {
+            let encoder = ServerlessRenderRoute.h3Encoder
+            revisions[encoder.repo] = encoder.revision
+        }
+        take.execution.modelRevisions = revisions
         take.execution.imageDigest = endpoint.image.components(separatedBy: "@").last
         take.cost.approvedHourlyRate = rate
     }
@@ -35,7 +43,8 @@ extension StudioSession {
     ) async throws {
         let provider = try requireServerlessComputeReady()
         try requireServerlessAccount(access.account)
-        guard access.route == .nativeH3, try await refPackPublisher() == owner else {
+        guard access.route == (takes.count > 1 ? .h3Renderer : .nativeH3),
+              try await refPackPublisher() == owner else {
             throw StudioError.message("Review the current Hugging Face account and shot settings.")
         }
         let hub = RenderHub(token: token, transport: URLSessionTransport(timeout: 30))
@@ -56,7 +65,14 @@ extension StudioSession {
         }
         try requireServerlessAccount(access.account)
         try await storeRenderToken(token, provider: provider)
-        try await renderNative(inputs, project: project, sceneID: sceneID, cache: cache, account: access.account)
+        try await renderNative(
+            inputs,
+            project: project,
+            sceneID: sceneID,
+            cache: cache,
+            account: access.account,
+            hub: hub
+        )
     }
 
     private func nativeQueue(_ route: ServerlessRenderRoute, account: String) async throws -> NativeH3Queue {
@@ -73,7 +89,8 @@ extension StudioSession {
     }
 
     func renderNative(
-        _ inputs: [NativeH3Input], project: ProductionProject, sceneID: String, cache: NativeH3Cache, account: String
+        _ inputs: [NativeH3Input], project: ProductionProject, sceneID: String, cache: NativeH3Cache, account: String,
+        hub: RenderHub
     ) async throws {
         guard var first = inputs.first else { return }
         defer { compute.jobs.nativeStops.subtract(inputs.map(\.take.id)) }
@@ -97,6 +114,8 @@ extension StudioSession {
                 return
             }
         }
+        // Only a cache hit changes a standalone take’s route after preflight.
+        if inputs.count == 1 { try await hub.checkModel(.h3Renderer) }
         let renderer = try await nativeQueue(.h3Renderer, account: account)
         let encoder = inputs.count > 1 ? try await nativeQueue(.h3Encoder, account: account) : nil
         func prepare(_ input: NativeH3Input, previous: UUID?) async throws -> NativeH3Input {

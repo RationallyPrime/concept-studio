@@ -262,7 +262,7 @@ extension StudioSession {
             let pins = try await hub.pin(&take, in: project, repositories: repos) {
                 try await publishRefPacks($0, approved: access.publication)
             }
-            if access.route != .nativeH3 {
+            if !access.route.isNative {
                 take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition")
                     .nodes
             }

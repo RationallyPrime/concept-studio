@@ -79,11 +79,11 @@ For the optional direct handoff, the encoder image `ghcr.io/rationallyprime/conc
 
 ### Studio sequence worker
 
-The public image for all three roles is pinned in [ServerlessRenderRoute.swift](../../app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift). Its source overlay updates the cache binding and lets an ordinary render return a private preparation receipt alongside the movie. Use the same image for all three roles. The private template sets the role. Keep the short upload ticket in the request alone. Run the offline round trip and combined upload failure tests with `python -m pytest -q pod/render/tests/test_h3_split.py`.
+The public image for each role is pinned in [ServerlessRenderRoute.swift](../../app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift). Its source overlay updates the cache binding and lets an ordinary render return a private preparation receipt alongside the movie. Keep the standalone image stable because its digest is part of the private preparation key. The private template sets the role. Keep the short upload ticket in the request alone. Run the offline round trip and combined upload failure tests with `python -m pytest -q pod/render/tests/test_h3_split.py`.
 
 ### Separate model caches
 
-The new source uses one public snapshot per role. The current Studio image still expects the full snapshot for all three. Pair a rebuilt image with its matching cache before testing. Switching only the mount on an existing worker will fail its inventory check.
+The two new queues have a `-v2` suffix. Both use the split image in Studio and the cache for their own role. Earlier queues use the complete snapshot. Preserve their templates for clients running the previous version. The private templates set `H3_ROLE` to `encoder` or `renderer`. An inventory mismatch fails before sampling. Check the account’s maximum worker quota before enabling new routes. A stopped queue with a maximum of zero can be woken by an older Studio client.
 
 | Worker role | Pinned snapshot | Weight files | Bytes |
 | --- | --- | --- | ---: |

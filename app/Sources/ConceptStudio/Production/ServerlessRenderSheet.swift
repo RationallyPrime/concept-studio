@@ -101,6 +101,10 @@ struct ServerlessRenderSheet: View {
                     + "\(Int(encoder.timeout)) seconds per shot. All shots together up to "
                     + StudioMoney.format(total) + " for execution.")
             }
+            Link(
+                "Allow access to the sequence and reroll model",
+                destination: ServerlessRenderRoute.h3Renderer.modelPageURL
+            )
             Text("Save prepared prompts and pictures in \(cacheOwner)/\(NativeH3Cache.name) "
                 + "on Hugging Face for faster rerolls. This dataset is private and needs read access.")
                 .font(.callout)
