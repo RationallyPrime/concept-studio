@@ -8,11 +8,13 @@ struct TakeReviewTransport: View {
     let title: (UUID?) -> String
     let comparesRehearsal: Bool
     var sent: TakeRecord?
+    var showsReplay = false
+    var showsCuesAndMarks = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             controls
-            if let cue, let reach = sent?.reach(of: cue) {
+            if showsCuesAndMarks, let cue, let reach = sent?.reach(of: cue) {
                 Text("\(cue.label): \(reach)").font(.caption).foregroundStyle(InstantPrint.frameMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -31,6 +33,11 @@ struct TakeReviewTransport: View {
             Button { clock.toggle() } label: {
                 Image(systemName: clock.playing ? "pause.fill" : "play.fill")
             }.keyboardShortcut(.space, modifiers: []).accessibilityLabel(clock.playing ? "Pause" : "Play takes")
+            if showsReplay {
+                Button("Replay") { clock.replay() }
+                    .controlSize(.small)
+                    .help("Replay from the start or the marked in-point")
+            }
             Button { clock.step(-1) } label: { Image(systemName: "backward.frame") }
                 .keyboardShortcut(.leftArrow, modifiers: []).accessibilityLabel("Previous frame")
             Button { clock.step(1) } label: { Image(systemName: "forward.frame") }
@@ -49,20 +56,22 @@ struct TakeReviewTransport: View {
             Spacer()
             Text("space plays · ← → one frame · I and O mark a span").font(.caption)
                 .foregroundStyle(InstantPrint.frameMuted)
-            Menu("Cues") {
-                ForEach(cues, id: \.self) { cue in
-                    Button("\(Self.timecode(cue.frame))  \(cue.label)") { clock.check(cue) }
-                }
-                if clock.cue != nil {
-                    Divider()
-                    Button("Stop counting from this cue") { clock.check(nil) }
-                }
-            }.fixedSize().controlSize(.small).disabled(cues.isEmpty && clock.cue == nil)
-                .help("Go to a moment marked in Blockout and count frames from it")
-            Menu("Marks") {
-                Button("Mark in") { clock.markIn(at: clock.frame) }.keyboardShortcut("i", modifiers: [])
-                Button("Mark out") { clock.markOut(at: clock.frame) }.keyboardShortcut("o", modifiers: [])
-            }.fixedSize().controlSize(.small)
+            if showsCuesAndMarks {
+                Menu("Cues") {
+                    ForEach(cues, id: \.self) { cue in
+                        Button("\(Self.timecode(cue.frame))  \(cue.label)") { clock.check(cue) }
+                    }
+                    if clock.cue != nil {
+                        Divider()
+                        Button("Stop counting from this cue") { clock.check(nil) }
+                    }
+                }.fixedSize().controlSize(.small).disabled(cues.isEmpty && clock.cue == nil)
+                    .help("Go to a moment marked in Blockout and count frames from it")
+                Menu("Marks") {
+                    Button("Mark in") { clock.markIn(at: clock.frame) }.keyboardShortcut("i", modifiers: [])
+                    Button("Mark out") { clock.markOut(at: clock.frame) }.keyboardShortcut("o", modifiers: [])
+                }.fixedSize().controlSize(.small)
+            }
             Picker("Listen", selection: Binding(get: { clock.audible }, set: { clock.listen(to: $0) })) {
                 Text("Mute").tag(nil as TakeReviewClock.AudioTrack?)
                 ForEach(clock.reels, id: \.id) { reel in

@@ -291,6 +291,14 @@ final class TakeReviewClock {
         playing = false
     }
 
+    /// Restart playback from the marked span's start when marked, or from frame 0.
+    func replay() {
+        guard !reels.isEmpty else { return }
+        let start = marked.count > 1 ? marked.lowerBound : 0
+        scrub(to: start)
+        toggle()
+    }
+
     func toggle() {
         guard !playing else { scrub(to: frame); return }
         guard !reels.isEmpty else { return }

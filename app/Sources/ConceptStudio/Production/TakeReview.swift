@@ -27,10 +27,44 @@ struct TakeReview: View {
     @State private var rehearsing: Task<Void, Never>?
     @State private var rehearsalFolder: URL?
     @State private var operation = TakeRepair.Operation.span
+    @State private var blindPair: BlindPair?
     @FocusState private var focused: Bool
     @FocusState private var repairFocused: Bool
 
+    fileprivate struct BlindPair: Equatable {
+        let first: UUID
+        let second: UUID
+    }
+
     var body: some View {
+        Group {
+            if let blindPair {
+                BlindTakeReviewView(
+                    session: session,
+                    project: project,
+                    scene: scene,
+                    shot: shot,
+                    takes: refreshedTakes ?? takes,
+                    initialPair: (blindPair.first, blindPair.second),
+                    readOnly: readOnly,
+                    onClose: {
+                        self.blindPair = nil
+                        rebuildPair()
+                    }
+                )
+            } else {
+                reviewBody
+            }
+        }
+        .onAppear { openOnAppear() }
+        .onDisappear {
+            clock.pause()
+            rehearsing?.cancel()
+            if let rehearsalFolder { try? FileManager.default.removeItem(at: rehearsalFolder) }
+        }
+    }
+
+    private var reviewBody: some View {
         @Bindable var clock = clock
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -61,6 +95,13 @@ struct TakeReview: View {
                             Text("A").tag(aID)
                             Text("B").tag(bID)
                         }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                    if let pair = blindCandidatePair {
+                        Button("Blind A/B…") {
+                            clock.configure([], plannedFrames: shot.frameCount)
+                            blindPair = pair
+                        }
+                        .help("Compare two saved takes blind before revealing settings, timings and costs")
                     }
                 }
                 HStack(spacing: 18) {
@@ -134,20 +175,6 @@ struct TakeReview: View {
             }
             return .handled
         }
-        .onAppear {
-            open(); focused = true
-            if openingRepair, !readOnly, current?.request.renderModel != .ltx25 {
-                guard let current, current.id == (retry?.parentTakeID ?? selectedTakeID) else {
-                    onClose()
-                    session.errorMessage = "This take must finish collecting and have a readable movie before repair."
-                    return
-                }
-                if !repairing, let media = current.completedMovie?.media {
-                    clock.markOut(at: media.frameCount - 1)
-                    repairFocused = true
-                }
-            }
-        }
         .onChange(of: session.compute.jobs.records) { _, _ in refresh() }
         .sheet(isPresented: $repairing) {
             if let current {
@@ -162,12 +189,7 @@ struct TakeReview: View {
             }
         }
         .onChange(of: [aID, bID]) {
-            if clock.reels.map(\.id) != [aID, bID].compactMap(\.self) { rebuildPair() }
-        }
-        .onDisappear {
-            clock.pause()
-            rehearsing?.cancel()
-            if let rehearsalFolder { try? FileManager.default.removeItem(at: rehearsalFolder) }
+            if blindPair == nil, clock.reels.map(\.id) != [aID, bID].compactMap(\.self) { rebuildPair() }
         }
         .modifier(TakeChoiceModifier(
             session: session,
@@ -399,8 +421,10 @@ struct TakeReview: View {
             return try project.reviewReel(for: take, sceneID: scene.id)
         } catch { session.errorMessage = StudioSession.describe(error); return nil }
     }
+}
 
-    private func rebuildPair() {
+private extension TakeReview {
+    func rebuildPair() {
         clock.check(nil)
         rehearsing?.cancel()
         rehearsing = nil
@@ -410,7 +434,7 @@ struct TakeReview: View {
         clock.configure([aID, bID].compactMap { reel($0) }, plannedFrames: shot.frameCount)
     }
 
-    private func openRehearsal() {
+    func openRehearsal() {
         rehearsal = nil
         rehearsedID = nil
         guard let source, let take = aID else { return }
@@ -429,6 +453,34 @@ struct TakeReview: View {
                 rehearsing = nil
                 session.errorMessage = StudioSession.describe(error)
                 bID = playable.first { $0.id != aID }?.id
+            }
+        }
+    }
+
+    var blindCandidatePair: BlindPair? {
+        let ids = playable.map(\.takeID)
+        guard ids.count >= 2 else { return nil }
+        if let aID, let bID, aID != bID, ids.contains(aID), ids.contains(bID) {
+            return BlindPair(first: aID, second: bID)
+        }
+        if let aID, ids.contains(aID), let other = ids.first(where: { $0 != aID }) {
+            return BlindPair(first: aID, second: other)
+        }
+        return BlindPair(first: ids[0], second: ids[1])
+    }
+
+    func openOnAppear() {
+        open()
+        focused = true
+        if openingRepair, !readOnly, current?.request.renderModel != .ltx25 {
+            guard let current, current.id == (retry?.parentTakeID ?? selectedTakeID) else {
+                onClose()
+                session.errorMessage = "This take must finish collecting and have a readable movie before repair."
+                return
+            }
+            if !repairing, let media = current.completedMovie?.media {
+                clock.markOut(at: media.frameCount - 1)
+                repairFocused = true
             }
         }
     }
