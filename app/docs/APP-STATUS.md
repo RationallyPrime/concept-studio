@@ -1,9 +1,10 @@
 # ConceptStudio app status
 
-**16 December 2026** · At [the Shot Setup integration](https://github.com/RationallyPrime/concept-studio/pull/304) the [source version](../Sources/ConceptStudio/Resources/Version.txt)
-is **0.9**. The [published installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v0.7.0)
-is **0.7.0**. The December checks below used source builds, app components or cloud workers.
-A clean installation of 0.9 still needs verification.
+**27 December 2026** · The [source version](../Sources/ConceptStudio/Resources/Version.txt) is **1.1**.
+The [published installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.0.0) is **1.0**.
+It is notarised, and it was built without the updater and without beta reporting. The December
+checks below used source builds, app components or cloud workers. A clean installation still
+needs verification.
 
 The installed private build checked on 16 December was **0.9 (202612151318)**. Its bundled
 third-party notices matched the repository file byte for byte. Help links to the document,

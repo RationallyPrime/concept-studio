@@ -867,6 +867,8 @@ Check **Compute**, then the RunPod dashboard. Match the machine by its ID. A sto
 
 Note the screen, the action you took and the result. Include the model, the route, the approximate time and the job identifier. Crop unrelated projects and account details from any screenshot.
 
+Choose **Help → Report a problem on GitHub…** to write it up where others can read and answer it. You need a GitHub account. If it involves private pictures or people, choose **Report a problem by email…** instead. Both start a draft with your app and macOS versions filled in. Nothing is sent until you send it.
+
 [Contents](#contents)
 
 ---
