@@ -81,8 +81,11 @@ import Testing
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let session = makeTestSession(preferences: preferences)
-        session.useDemo()
-        try #require(await eventually { session.demoMode && !session.busy })
+        let gpu = makeWorkspace(UnreachableAgentTransport(), preferences)
+        try gpu.configure(runpodKey: "fixture", hubToken: "fixture", imageName: "fixture")
+        await gpu.refreshOffers()
+        session.gpu = gpu
+        session.gpuKeysLoadedFor = gpu
         let controls = ShotControls(content: GPUJourneyView(session: session, step: .pods))
         defer { controls.close() }
         try await controls.requireText("Number of GPUs")
