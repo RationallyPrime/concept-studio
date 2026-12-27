@@ -1,6 +1,6 @@
 ---
 name: h3-image-prompt-writing
-description: Write prompts for MiniMax-H3-Image text-to-image generation and image editing, and optionally render them through the MiniMax API. Use when the user wants an image such as a poster, infographic, chart, product shot, UI screen, character, scene, storyboard or grid, wants to improve an image prompt, or wants to edit, combine or restyle reference images with MiniMax-H3-Image.
+description: Write prompts for MiniMax-H3-Image text-to-image generation and image editing. Use when the user wants an image such as a poster, infographic, chart, product shot, UI screen, character, scene, storyboard or grid, wants to improve an image prompt, or wants to edit, combine or restyle reference images with MiniMax-H3-Image.
 ---
 
 # MiniMax-H3-Image Prompt Writing
@@ -8,7 +8,7 @@ description: Write prompts for MiniMax-H3-Image text-to-image generation and ima
 MiniMax-H3-Image renders best from a complete description of the finished image: what the image is
 for, what is in it and where, how it looks, and every word that appears on it. This skill turns a
 short request into that description, for text-to-image and for editing with up to 16 reference
-images, and can send the result to the MiniMax API.
+images. This guide covers image generation. For training captions use the selected captioning profile.
 
 ## Workflow
 
@@ -25,9 +25,8 @@ images, and can send the result to the MiniMax API.
    such as a chart of the user's own figures with none given.
 3. **Write the prompt** with the rules below and the guide.
 4. **Check it** against the request with the [final check](#final-check).
-5. **Deliver** it in the [output format](#output-format). When the user asks for the image itself,
-   [render it](#rendering-the-prompt). If `MINIMAX_API_KEY` is not set, deliver the prompt and say
-   that setting the key lets the skill render it.
+5. **Deliver** the prompt in the [output format](#output-format). Studio handles rendering.
+   Keep the aspect ratio separate from the prompt text.
 
 ## Writing rules
 
@@ -95,41 +94,7 @@ Aspect ratio: 3:4
 - When the user asks for options, give up to three prompts with clearly different takes, each with
   its own aspect ratio.
 
-## Rendering the prompt
-
-### MiniMax API
-
-[scripts/generate.py](scripts/generate.py) sends a prompt to the MiniMax API and saves the images.
-It uses only the Python standard library. The user sets the key in `MINIMAX_API_KEY`, and
-`MINIMAX_API_BASE=https://api.minimax.cn` for the China platform; the script defaults to
-`https://api.minimax.io`. Do not change either variable.
-
-Save only the prompt text, without the "Aspect ratio" line, to a file and pass the ratio
-separately:
-
-```bash
-# Text-to-image
-python3 scripts/generate.py --prompt-file prompt.txt --aspect-ratio 3:4 --out poster
-
-# Editing: images in <Picture N> order, as local files or URLs
-python3 scripts/generate.py --prompt-file edit.txt --image room.jpg --image sofa.png \
-  --aspect-ratio 4:3 --out room_edit
-```
-
-- For text-to-image the script sets `disable_prompt_enhanced: true`, so the API renders the
-  prompt as written at the given aspect ratio. Pass `--enhance` to let the API expand a short
-  prompt instead; it then also chooses the ratio when none is given.
-- The API always expands editing prompts. Pass the aspect ratio for edits too; without it the API
-  chooses one. It accepts up to 16 images in JPG, PNG, WebP, HEIC or HEIF, each at most 64 MiB with
-  sides of 128 to 8192 pixels.
-- The output area defaults to `4K`, which gives the best results. `--area 2K` or `--area 1K` is
-  faster.
-- `--n` asks for up to 10 images per request. Dense text, charts and diagrams vary from run to
-  run, so render two to four of them and keep the best.
-- Each image is saved as `<out>_<i>.png`. When the API expanded the prompt, the expanded text is
-  saved next to it as `<out>_<i>.revised.txt`.
-
-### Your own deployment
+## Your own deployment
 
 On a local SGLang server, send the prompt as `prompt` and a `size` (`WIDTHxHEIGHT`) for the
 aspect ratio from the [Sizes table](https://github.com/MiniMax-AI/MiniMax-H3-Image#sizes); the

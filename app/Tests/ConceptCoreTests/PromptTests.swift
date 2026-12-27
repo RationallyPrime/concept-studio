@@ -59,6 +59,28 @@ struct PromptTests {
         #expect(configuration < task)
     }
 
+    @Test func h3ShopSignUsesTheSameLetteringRuleForWritingAndReview() throws {
+        let skill = try Skills.load()
+        var job = try Fixtures.job()
+        job.profile = "h3-image"
+        let profile = try skill.profile(job.profile)
+        let inputs = Inputs(skill: skill, profile: profile, job: job)
+        let mapping: Job.Mapping = ["NORA7": "The woman beneath the green shop sign."]
+        let prompts = try [
+            Self.captioner(inputs, mapping: mapping),
+            Self.critic(inputs, mapping: mapping),
+            Prompt.regularizationInstructions(
+                skill: skill, profile: job.profile, profileText: profile, classNouns: ["woman"]
+            ),
+        ]
+        for text in prompts {
+            #expect(text.contains("white block lettering on a green sign above the door"))
+            #expect(text.components(separatedBy: "Describe visible lettering generically.").count == 2)
+            #expect(!text.contains("Quote every legible word"))
+            #expect(!text.contains("visible text in their original language"))
+        }
+    }
+
     @Test("the job view names only the mapped concepts")
     func jobViewMappedOnly() throws {
         let inputs = try Self.inputs()

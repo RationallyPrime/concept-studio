@@ -94,3 +94,22 @@ The two new queues have a `-v2` suffix. Both use the split image in Studio and t
 The renderer keeps the H3 licence gate. The encoder repository distributes only the Apache-licensed Qwen file. Both worker roles still need the private read secret for user files. The tokenizer lives in the image. Keep the common logical model revision in the conditioning binding so a renderer accepts the matching encoder output. The separate `stats.native.cache_revision` identifies the physical snapshot.
 
 For a live comparison, record request time, host assignment, model availability, first worker log, handler start, model loading, sampling and playable delivery. Leave unobserved intervals unassigned. Compare a new host, immediate repeat and after-idle repeat on matched inputs, including a changed-seed reroll. For sequences, count both workers. A smaller inventory alone cannot establish a faster first render.
+
+### 27 December · live split queues
+
+[Studio and worker changes](https://github.com/RationallyPrime/concept-studio/pull/414) were verified against the same 640 × 1120, 124-frame, six-picture workload as the earlier split test. Both used 30 steps. Each took one encoder job and a private handoff before the first movie. The earlier observations are historical and the worker assignments varied.
+
+| Phase | Original full cache | Per-role caches |
+| --- | ---: | ---: |
+| First encoder queue delay | 357.90 s | 406.45 s |
+| First encoder execution | 37.23 s | 30.63 s |
+| Preparation through verification plus handoff | 422.27 s | 472.85 s |
+| First renderer dispatch to playable | 183.86 s | 181.22 s |
+| Immediate renderer repeat | 157.04 s | 156.76 s |
+| Renderer after idle | unmeasured | 187.93 s |
+
+The prior reported end-to-end time also included client work around these phases. The new first preparation had an earlier HTTP 409 during allocation, outside the accepted request’s clock. Check for a job ID before retrying. Both physical model mounts were ready while the runtime was still unpacking its 3.76 GB Python layer. A queue delay alone cannot distinguish host assignment, deployment and model loading.
+
+The two new encoder results were byte-identical. The repeat spent 2.30 s in queue and 5.54 s executing. The renderer reused the transformer on the immediate repeat and reloaded it in 9.59 s after idle. Peak usage was 19.02 GiB for preparation and up to 24.55 GiB for rendering. Compared with the previous first render, mean absolute RGB difference averaged 1.00 at 160 × 280 over all frames and audio correlation was 0.9955. Earlier repeat values were 1.02 and 0.9957. These are repeatability checks. Human preference remains unscored.
+
+Separately, Studio’s native dispatch code prepared two 124-frame shots, collected both and rerolled the first from its saved conditioning digest. The second preparation finished 133.51 s before the first movie arrived. All three movie hashes matched the take receipts. Each fully decoded with stereo sound. The live test used isolated preferences and a temporary private dataset, entering at `StudioSession.renderNative`. It exercised no interactive controls.

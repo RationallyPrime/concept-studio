@@ -10,6 +10,9 @@ import Foundation
 public enum Prompt {
     public static let userTurn = "Inspect this exact training target and return the configured JSON object."
 
+    private static let letteringRule =
+        "Describe visible lettering generically. Do not quote signs, labels or logos verbatim."
+
     public static let captionerTask = """
     RESPONSE
     Return one JSON object. `caption` is the training text only, in the profile's format, with
@@ -21,8 +24,8 @@ public enum Prompt {
     movement concept. Describe unrelated people and objects ordinarily. If the mapped concept is
     absent, obscured or cannot be identified from the supplied evidence, set `usable` false, leave
     `caption` empty and explain in `note`. Do not guess. For single_subject_only person jobs any
-    second identity makes the sample unusable. Do not quote readable text (labels, logos, signs)
-    verbatim; describe it generically.
+    second identity makes the sample unusable.
+    \(letteringRule)
     """
 
     public static let criticTask = """
@@ -32,8 +35,9 @@ public enum Prompt {
     correct person, object, character, style or motion, and no defining trait reserved for that
     concept is described, including through synonyms. A whole-image style does not require a
     visible person. Do not infer age, biography, sound or motion from a still. For a video, assess
-    only observed changes and inspected audio; never infer sound from thumbnails. No readable text
-    may be quoted verbatim. Otherwise reject with short, specific notes the captioner can act on.
+    only observed changes and inspected audio; never infer sound from thumbnails.
+    \(letteringRule)
+    Reject any violation with short, specific notes the captioner can act on.
     """
 
     /// The task text for regularization images: the same response, with no trigger to apply.
@@ -43,8 +47,7 @@ public enum Prompt {
     line breaks as JSON escapes. Keep uncertainty out of it. This job has no trigger: name each
     subject by its class noun as the regularization instructions say, and describe the rest of the
     picture ordinarily. If the picture is blank, damaged or cannot be described, set `usable`
-    false, leave `caption` empty and explain in `note`. Do not guess. Do not quote readable text
-    (labels, logos, signs) verbatim; describe it generically.
+    false, leave `caption` empty and explain in `note`. Do not guess. \(letteringRule)
     """
 
     /// The heading that introduces the job view; the runner's tests parse the line after it.
