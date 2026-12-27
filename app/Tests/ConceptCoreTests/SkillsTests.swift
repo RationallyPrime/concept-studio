@@ -58,6 +58,11 @@ struct SkillsTests {
             "plain",
             "short-caption",
         ])
+        let row = try #require(instructions.split(separator: "\n").first { $0.hasPrefix("| Profile |") })
+        let listed = row.split(separator: "`").enumerated().compactMap { index, part in
+            index.isMultiple(of: 2) ? nil : String(part)
+        }
+        #expect(listed.sorted() == skill.profiles().sorted())
         for profile in skill.profiles() {
             #expect(try !skill.profile(profile).isEmpty)
         }

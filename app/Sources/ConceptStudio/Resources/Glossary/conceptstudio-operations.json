@@ -174,9 +174,10 @@
     "aliases": [
       "Pod",
       "Rented GPU",
-      "Cloud GPUs"
+      "Cloud GPUs",
+      "Managed pod"
     ],
-    "plain_language": "A graphics processor in a data centre that you rent by the hour to train your model. ConceptStudio rents it from RunPod, starts it for you, and tries to stop it when it sits idle or reaches your spending limit. RunPod calls it a pod.",
+    "plain_language": "A graphics processor in a data centre that you rent by the hour—primarily to train adapters, or for pod-only render options. ConceptStudio rents it from RunPod, monitors it and tries to stop it when idle or at your spending limit. RunPod calls it a pod.",
     "good_stuff": "A RunPod pod running ConceptStudio's container image on one or more GPUs. RunPod bills it to your RunPod account while it runs. Its graphics memory, separate from your Mac's RAM, decides which models it can train. Stopping it deletes its temporary storage. Saved storage stays, and is billed, until you delete it in RunPod.",
     "related_terms": [
       "gpu",
@@ -568,8 +569,8 @@
     "term": "Frame grid",
     "section_id": "using-conceptstudio",
     "aliases": [],
-    "plain_language": "The model’s allowed spacing for the number of frames in a shot.",
-    "good_stuff": "Frame counts follow 17k + 5: 5, 22, 39 and so on. Shots snaps frame-count edits to this grid. The trained range is 124–362 frames; the frame rate is 24 frames per second.",
+    "plain_language": "The frame counts a video model accepts on ConceptStudio’s 24 fps clock. MiniMax H3 uses 17k + 5 frames and LTX-2.5 uses 8k + 1 frames (up to 993). Studio snaps a requested duration to the selected model’s grid.",
+    "good_stuff": "ConceptStudio renders on one 24 fps editorial clock, while each model enforces its own valid frame grid. MiniMax H3 follows 17k + 5 (5, 22, 39, …, with a 124–362 frame single-clip trained range and multi-window long takes up to 60 seconds). LTX-2.5 follows 8k + 1 (starting at 9 frames up to 993 frames, bounded by the pinned audio node’s 1,000-frame limit). From 5 seconds onward through 993 frames, the shared grid points valid on both models are 209, 345, 481, 617, 753 and 889 frames. Grid compatibility alone does not establish a route’s clip, window or adapter limits.",
     "related_terms": [
       "shots-shot",
       "shots-guide-frame"
@@ -996,5 +997,485 @@
     "source_ids": [],
     "definition_scope": "concept_studio",
     "display_order": 233
+  },
+  {
+    "id": "access-token",
+    "term": "Access token",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "read token",
+      "write token",
+      "Hugging Face token"
+    ],
+    "plain_language": "A private code that gives Studio or a worker permission to use files on a service. A read-only token permits downloads.",
+    "good_stuff": "ConceptStudio keeps two Hugging Face credentials separate: your Mac-only OAuth or publishing credential for private dataset/adapter writes, and a strictly read-only token validated via whoami-v2 that is stored as a RunPod secret so serverless workers can download gated weights and pinned private assets without holding write access.",
+    "related_terms": [
+      "api-key",
+      "keychain",
+      "hub",
+      "gated-model",
+      "serverless"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 234
+  },
+  {
+    "id": "appearance",
+    "term": "Appearance",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "look"
+    ],
+    "plain_language": "One look of a character, location or artifact, with its own pictures, description and RefPack. Long hair and short hair can be two appearances of the same person.",
+    "good_stuff": "Each World entry owns one or more ProductionAsset appearances. While an entry has a single appearance, Cast & World offers New appearance…; once a second appearance exists, the Appearance picker and Name… control appear so scenes and shots can choose between looks while recording the exact appearance version digest used by each take.",
+    "related_terms": [
+      "world",
+      "refpack",
+      "artifact",
+      "shots-scene"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 235
+  },
+  {
+    "id": "artifact",
+    "term": "Artifact",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "prop",
+      "outfit"
+    ],
+    "plain_language": "A prop or outfit you keep in Cast & World, such as a lantern or a jacket. An outfit gets its wearer in the scene.",
+    "good_stuff": "Artifacts are non-character World entries covering props, items and outfits. Outfits bind to a character wearer at scene level via Scene cast… (Worn by on the outfit) or for an individual shot under Cast & References (Wears on the character), so the prompt compiler binds wardrobe cleanly to its wearer.",
+    "related_terms": [
+      "world",
+      "appearance",
+      "refpack",
+      "shots-scene"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 236
+  },
+  {
+    "id": "blockout",
+    "term": "Blockout",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "rehearsal space"
+    ],
+    "plain_language": "The rehearsal space where you place actors and props, set the camera and plan movement before rendering.",
+    "good_stuff": "ConceptStudio’s native 3D staging workspace (derived from Blockout) edits shared scene blocking, camera marks, dialogue cues and timing on a 24 fps grid. From it you can export clean rehearsal plates, pose and layout guides, actor mattes, or a one-way Blender scene folder without renting a GPU.",
+    "related_terms": [
+      "shots-blocking",
+      "shots-mark",
+      "shots-look-through",
+      "shots-guide-frame"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 237
+  },
+  {
+    "id": "clip",
+    "term": "Clip",
+    "section_id": "using-conceptstudio",
+    "aliases": [],
+    "plain_language": "One continuous stretch of picture or sound. In H3, Clip is the standard recipe for rendering a take.",
+    "good_stuff": "In MiniMax H3 shot planning, Clip renders a single continuous generation window (up to 15 seconds on the 17k + 5 frame grid) as opposed to a multi-window Long take that stitches overlapping beats with per-window reference selection.",
+    "related_terms": [
+      "minimax-h3",
+      "take",
+      "shots-frame-grid",
+      "clip-length"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 238
+  },
+  {
+    "id": "ltx-draft",
+    "term": "Draft",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "LTX Draft",
+      "single-stage draft"
+    ],
+    "plain_language": "A version you can revise. In LTX Setup, Draft makes a first pass you can review before enlarging a chosen take.",
+    "good_stuff": "Turning on Draft (under Advanced on an LTX-2.5 shot) runs only the first distilled pass without the second refinement stage, using the standard LTX files for text or first-frame clips. A chosen draft can later be enlarged with Pixel 2× on a managed LTX pod while preserving the draft take intact.",
+    "related_terms": [
+      "ltx-25",
+      "distillation",
+      "upscaling",
+      "take"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 239
+  },
+  {
+    "id": "minimax-h3",
+    "term": "H3",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "MiniMax H3"
+    ],
+    "plain_language": "The default video model in a new production. It can use separate references for a person, clothing and a place.",
+    "good_stuff": "MiniMax H3 generates joint 24 fps video and 32 kHz stereo audio on a 17k + 5 frame grid. ConceptStudio routes text and endpoint shots through FL2VA and RefPack shots through Ref2VA—using the native RTX 5090 Singularity V2 INT8 worker when eligible under Automatic quality, or the RTX PRO 6000 BF16 route for Maximum quality, retained latents or heavier workloads.",
+    "related_terms": [
+      "ref2va",
+      "refpack",
+      "shots-frame-grid",
+      "ltx-25",
+      "serverless"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 240
+  },
+  {
+    "id": "hub",
+    "term": "Hub",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Hugging Face Hub",
+      "Hugging Face"
+    ],
+    "plain_language": "Hugging Face’s online library of models and datasets. Studio can download assets from a repository or publish files to one.",
+    "good_stuff": "ConceptStudio uses Hugging Face repositories for gated base weights, imported LoRAs, and three separate private user datasets: conceptstudio-refpacks (published local RefPacks), conceptstudio-h3-cache (prepared split-H3 conditioning for rerolls and sequences), and published Worlds or trained adapters. All Studio Hub writes verify repository privacy before committing.",
+    "related_terms": [
+      "access-token",
+      "gated-model",
+      "dataset",
+      "refpack",
+      "world"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 241
+  },
+  {
+    "id": "ltx-ingredients",
+    "term": "Ingredients",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Render with Ingredients"
+    ],
+    "plain_language": "An LTX render that uses an approved reference sheet to bring several subjects and objects into one frame.",
+    "good_stuff": "Available under Advanced on an LTX-2.5 shot, Render with Ingredients pairs an approved Cast & World reference sheet (sized to the shot’s render canvas) with a sheet description and performance prompt on a managed LTX pod carrying the Ingredients adapter and node pack, recording whether BF16 or INT8 weights were selected.",
+    "related_terms": [
+      "ltx-25",
+      "reference-sheet",
+      "cloud-gpu"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 242
+  },
+  {
+    "id": "ltx-25",
+    "term": "LTX-2.5",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "LTX"
+    ],
+    "plain_language": "A video-and-audio model in Studio suited to text, first/last frame clips, Draft previews and Ingredients reference sheets.",
+    "good_stuff": "Lightricks LTX-2.5 renders 24 fps video with synchronized sound on an 8k + 1 frame grid up to 993 frames (bounded by the pinned audio node’s 1,000-frame limit). Standard distilled text and keyframe clips run on RunPod Serverless, while Ingredients and Pixel 2× promotion run on a managed pod.",
+    "related_terms": [
+      "minimax-h3",
+      "shots-frame-grid",
+      "ltx-draft",
+      "ltx-ingredients",
+      "distillation"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 243
+  },
+  {
+    "id": "lufs",
+    "term": "LUFS",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "loudness",
+      "integrated loudness"
+    ],
+    "plain_language": "A measure of perceived loudness. Use it to compare the level of your finished film with another mix.",
+    "good_stuff": "Loudness Units relative to Full Scale (ITU-R BS.1770 / EBU R128 integrated loudness). In Edit, Studio measures the cut’s audio and can apply a uniform local gain adjustment on export—such as −16 LUFS for a review copy—after converting source streams (including 32 kHz H3 tracks) cleanly to the 48 kHz export rate.",
+    "related_terms": [
+      "production",
+      "placement"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 244
+  },
+  {
+    "id": "megapixel",
+    "term": "Megapixel",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "MP",
+      "megapixels"
+    ],
+    "plain_language": "One million pixels. Studio uses the megapixel setting and aspect ratio together to choose a render size.",
+    "good_stuff": "A target pixel budget (width × height ÷ 1,000,000) combined with the shot’s Shape (aspect ratio) to pick valid model dimensions rounded to multiples of 32 pixels. Higher megapixel targets increase sampler VRAM use and render time separately from display framing.",
+    "related_terms": [
+      "resolution",
+      "shots-canvas",
+      "aspect-ratio",
+      "gpu-memory"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 245
+  },
+  {
+    "id": "placement",
+    "term": "Placement",
+    "section_id": "using-conceptstudio",
+    "aliases": [],
+    "plain_language": "One use of a shot in the edit. Repeating a shot creates another placement with its own trim.",
+    "good_stuff": "Stored in scene.json with a stable placementID, shotID, optional half-open source trim (inFrame..<outFrameExclusive), optional framing crop and optional finishing override. Splitting or repeating a shot adds placements without copying media or changing the shot’s chosen take.",
+    "related_terms": [
+      "shots-shot",
+      "take",
+      "trim",
+      "shots-scene"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 246
+  },
+  {
+    "id": "production",
+    "term": "Production",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "production project"
+    ],
+    "plain_language": "The project folder for one film. It holds scenes, shots, takes and edits, plus the cast and locations the scenes share.",
+    "good_stuff": "A self-contained folder identified by production.json containing scenes/<sceneID>/shots.json (planning), scene.json (saved edit), per-shot plans and takes, and local Cast & World assets pinned to one World version. Both the macOS app and the ConceptStudio production CLI operate on the same folder.",
+    "related_terms": [
+      "shots-scene",
+      "shots-shot",
+      "take",
+      "world"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 247
+  },
+  {
+    "id": "ref2va",
+    "term": "Ref2VA",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "reference to video and audio"
+    ],
+    "plain_language": "The H3 mode that uses reference images or clips to guide a video and its sound. Use it to keep a character or outfit recognisable across shots.",
+    "good_stuff": "MiniMax H3 Reference-to-Video-and-Audio conditions generation on numbered visual and audio references supplied via compiled RefPacks (or an explicit reference checkpoint), alongside structured prompt sections and optional endpoint frames. Shots without RefPacks or a reference checkpoint use FL2VA instead.",
+    "related_terms": [
+      "minimax-h3",
+      "refpack",
+      "reference-conditioning",
+      "appearance"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 248
+  },
+  {
+    "id": "reference-sheet",
+    "term": "Reference sheet",
+    "section_id": "using-conceptstudio",
+    "aliases": [],
+    "plain_language": "One picture assembled from several views of characters, outfits and places. Approve it for a shot before using Ingredients.",
+    "good_stuff": "A shot-scoped multi-panel image composed from approved Cast & World pictures, sized to the shot’s LTX render canvas and persisted in reference-sheet.json. Changing the panels invalidates earlier descriptions so the director reviews the exact sheet sent to Render with Ingredients.",
+    "related_terms": [
+      "ltx-ingredients",
+      "ltx-25",
+      "appearance",
+      "artifact"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 249
+  },
+  {
+    "id": "refpack",
+    "term": "RefPack",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "reference pack",
+      "RefPacks"
+    ],
+    "plain_language": "A prepared set of pictures or clips and a description that H3 can use as a reference for a person, outfit, object or location.",
+    "good_stuff": "A compiled reference asset storing pre-encoded VAE latents, resized vision pixels, token counts and one canonical description per appearance. Building a RefPack prepares reusable picture data once; on each H3 Ref2VA render the worker still reads the selected pack’s vision tokens alongside the shot text. Published local packs live in your private conceptstudio-refpacks Hub dataset.",
+    "related_terms": [
+      "ref2va",
+      "minimax-h3",
+      "appearance",
+      "hub",
+      "token"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 250
+  },
+  {
+    "id": "rendering",
+    "term": "Rendering",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "render"
+    ],
+    "plain_language": "Turning a shot plan into a playable take. Each new render creates a separate result.",
+    "good_stuff": "ConceptStudio freezes the shot’s prompt, camera/guides, reference versions, model recipe and seed into an immutable TakeRecord before dispatching to a RunPod Serverless worker (the default) or an active managed render pod. Delivered movies, receipts and optional latents are saved beside earlier takes without changing the saved cut until chosen.",
+    "related_terms": [
+      "take",
+      "serverless",
+      "worker",
+      "cloud-gpu",
+      "sampling"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 251
+  },
+  {
+    "id": "sdr",
+    "term": "SDR",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "standard dynamic range"
+    ],
+    "plain_language": "Standard dynamic range. This is the picture format used for the local New set operation.",
+    "good_stuff": "Standard Dynamic Range video (such as 8-bit Rec. 709) as opposed to HDR or wide-colour transfer functions. ConceptStudio’s local macOS compositing (New set…) composites foreground performances in linear light over replacement plates and explicitly refuses HDR or wide-colour sources to avoid colour-space distortion.",
+    "related_terms": [
+      "mask",
+      "take",
+      "shots-canvas"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 252
+  },
+  {
+    "id": "serverless",
+    "term": "Serverless",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "RunPod Serverless",
+      "serverless endpoint"
+    ],
+    "plain_language": "A way to submit a job without managing a rental. The provider starts workers as needed and handles shutdown.",
+    "good_stuff": "ConceptStudio’s default render route sends frozen takes and RefPack builds to RunPod Serverless endpoints on your RunPod account, scaling workers from 0 to 1 on demand (and waking endpoints RunPod scaled to max 0 after 14 idle days) and letting renders run beside a training pod. RunPod bills worker startup, execution, brief idle time before scale-down and container storage separately from hourly pods.",
+    "related_terms": [
+      "worker",
+      "cloud-gpu",
+      "rendering",
+      "refpack"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 253
+  },
+  {
+    "id": "take",
+    "term": "Take",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "takes"
+    ],
+    "plain_language": "One version of a shot. Choose a take to use it in the edit, or keep several for comparison.",
+    "good_stuff": "A saved attempt in takes/<takeID>/ carrying its frozen request, input digests, appearance versions, execution timings, cost estimate and delivered movie. Choosing a take updates every placement of that shot in scene.json while preserving time-equivalent trims across frame-rate changes; unchosen takes remain intact for review, repair or later selection.",
+    "related_terms": [
+      "shots-shot",
+      "placement",
+      "verdict",
+      "rendering"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 254
+  },
+  {
+    "id": "trim",
+    "term": "Trim",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "in point",
+      "out point"
+    ],
+    "plain_language": "A change to where a placement starts or ends. The original take stays intact.",
+    "good_stuff": "Each Edit placement stores optional zero-based, half-open source frame bounds (inFrame inclusive, outFrameExclusive exclusive). Trimming changes only what plays in the cut and export without re-encoding or modifying the underlying take movie, and switches takes by preserving matching moments in time.",
+    "related_terms": [
+      "placement",
+      "take",
+      "shots-scene"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 255
+  },
+  {
+    "id": "verdict",
+    "term": "Verdict",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "take verdict"
+    ],
+    "plain_language": "Your decision about a take, with the reason. Earlier verdicts stay in the take’s history.",
+    "good_stuff": "Stored append-only in verdicts.json beside take.json. Approving or rejecting a take (a rejection always requires a reason) records editorial judgment and is printed by production inspect without changing which take is chosen in the cut. Taking back a verdict appends an undecided entry while preserving earlier history.",
+    "related_terms": [
+      "take",
+      "placement",
+      "production"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 256
+  },
+  {
+    "id": "worker",
+    "term": "Worker",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "serverless worker"
+    ],
+    "plain_language": "The computer that picks up a job and runs it. For a serverless take, the worker loads the model and prepares the movie.",
+    "good_stuff": "A container instance launched by a RunPod Serverless endpoint with pinned immutable image and model revisions. In split native H3 sequences, an encoder worker prepares conditioning and uploads it directly to your private Hub cache while a 5090 renderer worker loads the transformer and streams the finished movie back to Studio.",
+    "related_terms": [
+      "serverless",
+      "rendering",
+      "minimax-h3",
+      "hub"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 257
+  },
+  {
+    "id": "world",
+    "term": "World",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Cast & World",
+      "published World"
+    ],
+    "plain_language": "The characters, locations and artifacts a film draws from. Every film has one, and several films can use the same one. Each film uses one exact version of it.",
+    "good_stuff": "A versioned library of shared entries (Characters, Locations and Artifacts, including their appearances and chosen voice identity—while voice auditions and approved readings remain film-local). A production pins one World version in production.json so sequels can share a cast without silently altering an earlier film.",
+    "related_terms": [
+      "production",
+      "appearance",
+      "artifact",
+      "hub"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 258
   }
 ]

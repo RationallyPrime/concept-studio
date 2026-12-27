@@ -1171,7 +1171,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **Frame**  One picture in a movie. At 24 frames per second, moving the playhead by 12 frames changes the time by half a second.
 
-**Frame grid**  The frame counts a particular model accepts. Studio fits a requested duration to one of those counts.
+**Frame grid**  The frame counts a particular model accepts on Studio’s 24 fps clock. MiniMax H3 uses 17k + 5 frames and LTX-2.5 uses 8k + 1 frames (up to 993). Studio fits a requested duration to the selected model’s grid.
 
 **Frame interpolation**  Making new pictures between existing frames to smooth movement. In Edit, this is the basis of Smooth motion to 48 fps.
 
@@ -1209,7 +1209,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **LoRA**  A kind of adapter. Its strength controls how much the learned subject or behaviour influences the shot.
 
-**LTX-2.5**  The video model used in the Ingredients exercise. You can start from words alone or supply a first picture.
+**LTX-2.5**  A video-and-audio model in Studio suited to text, first/last frame clips, Draft previews and Ingredients reference sheets.
 
 **LUFS**  A measure of perceived loudness. Use it to compare the level of your finished film with another mix.
 
@@ -1241,13 +1241,15 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **Provider**  The service that runs a model or supplies computing time through your account.
 
-**Ref2VA**  The H3 mode that uses reference images to guide a video and its sound. Use it to keep a character or outfit recognisable across shots.
+**Ref2VA**  The H3 mode that uses reference images or clips to guide a video and its sound. Use it to keep a character or outfit recognisable across shots.
 
 **Reference sheet**  One picture assembled from several views of characters, outfits and places. Approve it for a shot before using Ingredients.
 
 **RefPack**  A prepared set of pictures or clips and a description that H3 can use as a reference for a person, outfit, object or location.
 
 **Rendering**  Turning a shot plan into a playable take. Each new render creates a separate result.
+
+**Resizing**  Changing a picture’s pixel dimensions by calculating pixels on a new grid, without reconstructing new detail.
 
 **Resolution**  The actual dimensions of a picture in pixels. Two frames can have the same shape and different resolutions.
 
@@ -1281,7 +1283,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 **Trim**  A change to where a placement starts or ends. The original take stays intact.
 
-**Upscaling**  Increasing the width and height of a picture. A 2× upscale doubles each dimension.
+**Upscaling**  Upscaling uses a model to reconstruct detail at a larger size. A 2× pass doubles the width and height. Resizing changes the pixel dimensions. Interpolation adds frames.
 
 **Validation**  Checking results against examples kept out of training to see how well the model handles new material.
 
