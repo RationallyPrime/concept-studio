@@ -427,6 +427,8 @@ one per endpoint, with a five-second idle timeout. Shutdown can take longer. Che
 for the actual worker state.
 [RunPod bills for worker startup, execution and the idle wait](https://docs.runpod.io/serverless/pricing).
 GPU charges end when the worker stops. Container storage costs extra.
+RunPod sets an endpoint's maximum to zero after 14 days without a request. ConceptStudio sets it
+back to one before it sends the next job.
 
 RefPack builds have a ten-minute execution timeout. A rebuild that reuses every encoded
 input locally sends no job. A render, repair or finishing pass has a 15-minute execution
