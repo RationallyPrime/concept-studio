@@ -1,0 +1,14 @@
+{
+  "1": {
+    "inputs": {
+      "source": "take.mp4",
+      "audio": "line.wav",
+      "first_frame": 0,
+      "end_frame": 48
+    },
+    "class_type": "StudioRepairDialogue",
+    "_meta": {
+      "title": "Replace a line of dialogue"
+    }
+  }
+}

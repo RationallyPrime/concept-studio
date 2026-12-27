@@ -1,0 +1,13 @@
+{
+  "1": {
+    "inputs": {
+      "source": "placement.mp4",
+      "model_name": "rife_v4.26_heavy.safetensors",
+      "multiplier": 2
+    },
+    "class_type": "StudioInterpolatePlacement",
+    "_meta": {
+      "title": "RIFE / FILM interpolation of a clip"
+    }
+  }
+}
