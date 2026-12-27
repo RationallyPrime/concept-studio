@@ -290,6 +290,11 @@ final class GPUWorkspace {
     @ObservationIgnored var checkpointDeliveryTask: Task<Void, any Error>?
     @ObservationIgnored var lastCheckpointCheck = Date.distantPast
     @ObservationIgnored var checkpointCheckInterval: TimeInterval = 30
+    @ObservationIgnored var checkpointFreeBytes: (URL) -> Int64? = { volume in
+        try? volume.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+    }
+
     /// Checksums of the checkpoints verified on this Mac since launch, by local path.
     @ObservationIgnored var deliveredCheckpoints: [String: String] = [:]
     /// Checksums seen on the Hub since launch, by model repository.

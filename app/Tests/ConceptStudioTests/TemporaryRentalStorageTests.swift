@@ -42,6 +42,7 @@ struct TemporaryRentalStorageTests {
         try workspace.configure(runpodKey: "fixture", hubToken: hub ? "hub-write" : "", imageName: "")
         workspace.chooseTrainingModel(ungatedModel)
         workspace.checkpointCheckInterval = 0
+        workspace.checkpointFreeBytes = { _ in 2_000_000_000 }
         await workspace.refreshOffers()
         await workspace.rent()
         workspace.monitorTask?.cancel()
@@ -126,6 +127,29 @@ struct TemporaryRentalStorageTests {
             )
         ).contains("120 GB"))
         #expect(kept.keptDiskGB == 120)
+    }
+
+    @Test func savingACheckpointPreservesOneGigabyteOfFreeSpace() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let rental = try await train(preferences)
+        defer { try? FileManager.default.removeItem(at: rental.project) }
+        let name = "lora_000000300.safetensors"
+        let bytes = Self.checkpoint(300)
+        let minimum = Int64(bytes.count) + 1_000_000_000
+        await rental.transport.files([Self.listed(name, bytes, minute: 1)])
+        await rental.downloader.serve([name: bytes])
+        let requests = await rental.downloader.requests.count
+        rental.workspace.checkpointFreeBytes = { _ in minimum - 1 }
+        await #expect(throws: StudioError.self) { try await rental.workspace.deliverCheckpoints() }
+        #expect(await rental.downloader.requests.count == requests)
+        #expect(rental.saved(name) == nil)
+        #expect(rental.workspace.undeliveredCheckpoint?.path == name)
+
+        rental.workspace.checkpointFreeBytes = { _ in minimum }
+        try await rental.workspace.deliverCheckpoints()
+        #expect(rental.saved(name) == bytes)
+        #expect(rental.workspace.undeliveredCheckpoint == nil)
     }
 
     @Test func aSpendingStopKeepsEveryFinishedCheckpointAlreadyOnTheMac() async throws {
