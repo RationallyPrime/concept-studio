@@ -125,6 +125,8 @@ struct ConceptStudioApp: App {
             CommandGroup(replacing: .help) {
                 Button("ConceptStudio Help") { openWindow(id: "help") }
                     .keyboardShortcut("?", modifiers: .command)
+                Divider()
+                ProblemReportCommands()
             }
         }
         Settings { StudioSettingsView(session: session).disclosureGroupStyle(StudioDisclosureStyle()) }

@@ -247,9 +247,9 @@ For another version, return to **Setup** on *The wait*. Change one line and leav
 
 In Help → **ConceptStudio Help → User manual**, choose [Download City Lights](City%20Lights.zip) at the top. If you’re reading on Google Drive, download *City Lights.zip* beside the PDF instead. Double-click the ZIP in Finder to unpack it. In Studio, choose File → **Open project…**, select the *City Lights* folder and click **Open project**.
 
-![Production lists Night market with a single shot and Rooftop scene with Skyline, Arrival and Railing. Two alternatives for Arrival are waiting for review.](Images/production.png)
+![Production lists Rooftop scene with three chosen takes and Night market with a single shot. Shape and Style are under the film’s name, and Play film is beside New scene.](Images/production.png)
 
-*Review takes opens the alternatives for Arrival. Review pictures takes you to Nora’s reference photographs.*
+*Shape and Style are what new shots start with. Play film runs every scene’s cut in story order.*
 
 Open *Rooftop scene*. The edit already contains *Skyline*, *Arrival* and *Railing*. The three takes of *Arrival* show different framings of one photograph. You can compare and cut them without an account or a paid job.
 
@@ -866,6 +866,8 @@ Check **Compute**, then the RunPod dashboard. Match the machine by its ID. A sto
 ### Get help with a specific job
 
 Note the screen, the action you took and the result. Include the model, the route, the approximate time and the job identifier. Crop unrelated projects and account details from any screenshot.
+
+Choose **Help → Report a problem on GitHub…** to write it up where others can read and answer it. You need a GitHub account. If it involves private pictures or people, choose **Report a problem by email…** instead. Both start a draft with your app and macOS versions filled in. Nothing is sent until you send it.
 
 [Contents](#contents)
 
