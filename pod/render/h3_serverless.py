@@ -20,19 +20,39 @@ from .h3_int8 import Worker, hardware, read_job
 from .h3_quant import check_mount
 from .h3_workloads import node
 
+# All roles use the same logical model version for conditioning, even on separate mounts.
 REPO = "RationallyPrime/h3-native-ref2va-v2-int8"
 REVISION = "7d5c0838587ae55d44e61c91244103015f81550e"
 INVENTORY = "254bd975aead057003f5ce3bdfd19520e3d955e078d4f449042de594d2384770"
 
 
-def mounted_files(cache):
-    root = cache / ("models--" + REPO.replace("/", "--")) / "snapshots" / REVISION
+def snapshot(role):
+    if role == "combined":
+        return REPO, REVISION, INVENTORY
+    if role == "encoder":
+        return (
+            "RationallyPrime/h3-native-qwen-encoder-nvfp4",
+            "af6abeda1bd54b2711925ac7585406d89c3965f1",
+            "e34c04a4a6224695036488f0db3278f76ddc2d5b0537c39852803a9a5fd74f28",
+        )
+    if role == "renderer":
+        return (
+            "RationallyPrime/h3-native-ref2va-v2-renderer-int8",
+            "d877fbd39f3897c3f05aa0f573a7913358cc2ce6",
+            "3ae95ce9d9f28cf3570fb208b43e4c5771cd07b753f3d8d55176e450b63d1f97",
+        )
+    raise ValueError("Unknown native H3 worker role")
+
+
+def mounted_files(cache, role="combined"):
+    repo, revision, expected = snapshot(role)
+    root = cache / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
     inventory = root / "inventory.json"
     if not inventory.is_file():
         raise ValueError("The pinned native H3 snapshot is not mounted")
-    if hashlib.sha256(inventory.read_bytes()).hexdigest() != INVENTORY:
+    if hashlib.sha256(inventory.read_bytes()).hexdigest() != expected:
         raise ValueError("Unexpected native H3 inventory")
-    return check_mount(root, REVISION, check_headers=False)
+    return check_mount(root, revision, worker=role, check_headers=False)
 
 
 def stage(graph, assets, root):
@@ -222,6 +242,7 @@ def handler(job, worker, card):
                     card=card,
                     role=role,
                     revision=REVISION,
+                    cache_revision=snapshot(role)[1],
                     device_peak_bytes=peaks,
                     **{k: clip[k] for k in fields if k in clip},
                 ),
@@ -236,7 +257,7 @@ def main():
     card = hardware(encoder=role == "encoder")
     if role != "encoder" and "5090" not in card["card"]:
         raise RuntimeError("The 5090 endpoint received another GPU")
-    files = mounted_files(transport.CACHE)
+    files = mounted_files(transport.CACHE, role)
     if role != "encoder":
         from .h3_speed import download_pika
 

@@ -54,7 +54,7 @@ def check_receipt(role, record):
     return Header(header)
 
 
-def check_mount(root, revision, *, check_headers=True):
+def check_mount(root, revision, *, worker="combined", check_headers=True):
     """Check the pinned inventory, sizes and blob addresses. Offline probes also read headers."""
     if (
         len(revision) != 40
@@ -63,11 +63,19 @@ def check_mount(root, revision, *, check_headers=True):
     ):
         raise ValueError("Expected a snapshot directory named by the exact commit")
     inventory = json.loads((root / "inventory.json").read_bytes())
-    if len(inventory) != len(WEIGHTS):
-        raise ValueError("Expected only the four pinned files in inventory.json")
+    if worker == "combined":
+        required = WEIGHTS
+    elif worker == "encoder":
+        required = {"clip_name": WEIGHTS["clip_name"]}
+    elif worker == "renderer":
+        required = {name: pin for name, pin in WEIGHTS.items() if name != "clip_name"}
+    else:
+        raise ValueError("Unknown native H3 worker role")
+    if len(inventory) != len(required):
+        raise ValueError(f"Expected only the pinned {worker} files in inventory.json")
     entries = {item["path"]: item for item in inventory}
     files = {}
-    for role, pin in WEIGHTS.items():
+    for role, pin in required.items():
         path = root / pin["path"]
         row = entries.get(pin["path"], {})
         blob = path.resolve()

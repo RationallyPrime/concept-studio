@@ -53,6 +53,37 @@ def test_pinned_snapshot_without_weight_reads(tmp_path, monkeypatch):
         server.mounted_files(tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("role", "keys"),
+    [
+        ("encoder", {"clip_name"}),
+        ("renderer", {"unet_name", "video_vae", "audio_vae"}),
+    ],
+)
+def test_distinct_role_mounts(tmp_path, monkeypatch, role, keys):
+    repo, revision, _ = server.snapshot(role)
+    assert revision != server.REVISION
+    assert revision != server.snapshot("renderer" if role == "encoder" else "encoder")[1]
+    root = tmp_path / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
+    root.mkdir(parents=True)
+    pins = {name: dict(path=name, bytes=1, sha256="b" * 64) for name in h3_quant.WEIGHTS}
+    monkeypatch.setattr(h3_quant, "WEIGHTS", pins)
+    inventory = root / "inventory.json"
+    for name in keys:
+        (root / name).write_bytes(b"x")
+    inventory.write_text(json.dumps([pins[k] for k in sorted(keys)]))
+    checksum = hashlib.sha256(inventory.read_bytes()).hexdigest()
+    monkeypatch.setattr(server, "snapshot", lambda _: (repo, revision, checksum))
+    assert set(server.mounted_files(tmp_path, role)) == keys
+    with pytest.raises(ValueError, match="inventory"):
+        h3_quant.check_mount(root, revision, check_headers=False)
+    inventory.write_text(json.dumps(list(pins.values())))
+    with pytest.raises(ValueError, match="inventory"):
+        server.mounted_files(tmp_path, role)
+    with pytest.raises(ValueError, match="inventory"):
+        h3_quant.check_mount(root, revision, worker=role, check_headers=False)
+
+
 @pytest.fixture
 def payload(job, tmp_path):
     # Use the same synthetic picture + stereo pack as the standalone take tests.
