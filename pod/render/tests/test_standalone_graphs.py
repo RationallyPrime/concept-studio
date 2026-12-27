@@ -42,6 +42,14 @@ def test_graph_matches_the_node_schemas_of_a_pod(name):
     assert not errors
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_a_guided_span_is_asked_of_a_one_shot_take(name):
+    """Generate refuses an anchor when the take has more than one shot."""
+    nodes = load(name, "api").values()
+    if any("anchor_images" in n["inputs"] for n in nodes):
+        assert [n["inputs"]["shot_count"] for n in nodes if "shot_count" in n["inputs"]] == [1]
+
+
 def load(name: str, kind: str) -> dict:
     return json.loads((GRAPHS / f"{name}.{kind}.json").read_text())
 

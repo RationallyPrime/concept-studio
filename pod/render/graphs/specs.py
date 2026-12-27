@@ -751,8 +751,8 @@ def enhance_saved_takes():
         "96 GB card's; pick yours.\n"
         "4. `selection` is `all` or shots and ranges such as `1,3-5`. `if_exists` skip leaves takes that already "
         "have this enhancement; use a new `suffix` to compare settings.\n\n"
-        "Settings are the cockpit's own (`fixed-graph.json`). NAG needs per-shot negatives, which the cockpit's shot "
-        "prompts carry, so on this graph only Sol and FETA act."
+        "Settings are the cockpit's own (`fixed-graph.json`). NAG uses the negatives saved with each take, so it "
+        "acts only on takes that were generated with one."
     )
     return {
         "name": "h3_enhance_saved_takes",
@@ -870,6 +870,7 @@ def generate(kind):
     n = {}
     cockpit_models(n)
     cockpit_run(n, "Run (name of the folder the takes go to)")
+    n["15"]["inputs"]["next_free"] = True
     node(
         n,
         "18",
@@ -1004,9 +1005,12 @@ def generate(kind):
                 "anchor_frames": 22,
             }
         )
+        # Generate refuses an anchor in a take of more than one window, and every shot adds one.
+        n["27"]["inputs"]["shot_count"] = 1
         what = (
             "Inside the shot: a still, a movement or a sound is placed at a frame of one H3 window (here 22 frames "
-            "starting at frame 96) and the model generates around it."
+            "starting at frame 96) and the model generates around it. It works in a one-shot take only, so `shot_count` "
+            "is 1 and the second prompt box is not used."
         )
     node(n, "71", "MMH3GenerateTakes", "Generate", gen, "Output")
     title = {
@@ -1019,8 +1023,8 @@ def generate(kind):
         "This is the cockpit's generate path on its own, with the writer, enhance and assemble stations left out, so it "
         "folds back by station. The shot prompts carry the negatives, which is how NAG gets its text; Sol and FETA act "
         "as in the cockpit.\n\n"
-        "1. **Run**: `run_name` and `run_number` name the folder under `output/MMH3_sequences`. `next_free` is off, so a "
-        "run that already has takes is read, not duplicated; `if_exists` skip keeps takes that still match.\n"
+        "1. **Run**: `run_name` and `run_number` name the folder under `output/MMH3_sequences`. `next_free` is on, "
+        "so each queue goes to a new numbered folder. Give the enhance and assemble graphs that number.\n"
         "2. **Shot settings**, **Continuity**: aspect, megapixels and seconds for the shot; one take in overlapping windows, or a relay.\n"
         "3. **References**: choose RefPacks (they appear once built or pulled); name each by its alias in the prompts.\n"
         "4. **Shot prompts**: one box per shot in `shots_json` (text, seconds, seed_offset), plus `negative`.\n"

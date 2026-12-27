@@ -13,7 +13,7 @@ save nodes, so the only custom packs they need are the ones named below.
 | `h3_generate_takes` | The cockpit's generate path from a text prompt: shot boxes in, finished takes out, with Sol, FETA and NAG on. | `ComfyUI-MMH3-ClipLoops`, `ComfyUI-H3Forge` |
 | `h3_generate_from_frame` | The same, opening on a first frame you load. | same |
 | `h3_generate_guided_span` | The same, with an anchor picture and anchor audio steering a span inside the take. | same |
-| `h3_enhance_saved_takes` | Latent upscale, refine, RTX upscale and RIFE on takes already saved by a run. | `ComfyUI-MMH3-ClipLoops` |
+| `h3_enhance_saved_takes` | Latent upscale, refine, RTX upscale and RIFE on takes already saved by a run. | `ComfyUI-MMH3-ClipLoops`, `ComfyUI-H3Forge` |
 | `h3_assemble_takes` | Joins a run's saved takes into one scene file. | `ComfyUI-MMH3-ClipLoops` |
 | `h3_dialogue_replace` | Replaces a line of dialogue in a saved take. | `ComfyUI-MMH3-ClipLoops` |
 | `h3_upscale_placement` | RTX upscale of a placed clip, 2x. | `ComfyUI-MMH3-ClipLoops` |

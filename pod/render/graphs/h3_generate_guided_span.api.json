@@ -3,7 +3,7 @@
     "inputs": {
       "run_name": "cockpit",
       "run_number": 1,
-      "next_free": false,
+      "next_free": true,
       "draft": false,
       "seed_from_run": false,
       "validate_only": false,
@@ -42,7 +42,7 @@
       "continuity.refine_window_seconds": 15.5,
       "continuity.stagger": true,
       "continuity.freenoise": true,
-      "shot_count": 2,
+      "shot_count": 1,
       "frozen_steps": 0,
       "window_per_beat": false,
       "options": [

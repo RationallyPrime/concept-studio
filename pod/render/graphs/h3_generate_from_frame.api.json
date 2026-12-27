@@ -3,7 +3,7 @@
     "inputs": {
       "run_name": "cockpit",
       "run_number": 1,
-      "next_free": false,
+      "next_free": true,
       "draft": false,
       "seed_from_run": false,
       "validate_only": false,

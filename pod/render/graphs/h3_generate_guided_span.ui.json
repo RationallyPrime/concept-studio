@@ -43,7 +43,7 @@
         "cockpit",
         1,
         "fixed",
-        false,
+        true,
         false,
         false,
         false,
@@ -189,7 +189,7 @@
         15.5,
         true,
         true,
-        2,
+        1,
         0,
         false
       ],
@@ -1013,7 +1013,7 @@
       "outputs": [],
       "title": "About this graph",
       "widgets_values": [
-        "## H3 generate around a guided span\nInside the shot: a still, a movement or a sound is placed at a frame of one H3 window (here 22 frames starting at frame 96) and the model generates around it.\n\nThis is the cockpit's generate path on its own, with the writer, enhance and assemble stations left out, so it folds back by station. The shot prompts carry the negatives, which is how NAG gets its text; Sol and FETA act as in the cockpit.\n\n1. **Run**: `run_name` and `run_number` name the folder under `output/MMH3_sequences`. `next_free` is off, so a run that already has takes is read, not duplicated; `if_exists` skip keeps takes that still match.\n2. **Shot settings**, **Continuity**: aspect, megapixels and seconds for the shot; one take in overlapping windows, or a relay.\n3. **References**: choose RefPacks (they appear once built or pulled); name each by its alias in the prompts.\n4. **Shot prompts**: one box per shot in `shots_json` (text, seconds, seed_offset), plus `negative`.\n5. **Speed preset** is Full 30-step; the cockpit's other presets (Turbo, Pika Flex) are on that node.\n\nFinish the takes with the enhance and assemble graphs."
+        "## H3 generate around a guided span\nInside the shot: a still, a movement or a sound is placed at a frame of one H3 window (here 22 frames starting at frame 96) and the model generates around it. It works in a one-shot take only, so `shot_count` is 1 and the second prompt box is not used.\n\nThis is the cockpit's generate path on its own, with the writer, enhance and assemble stations left out, so it folds back by station. The shot prompts carry the negatives, which is how NAG gets its text; Sol and FETA act as in the cockpit.\n\n1. **Run**: `run_name` and `run_number` name the folder under `output/MMH3_sequences`. `next_free` is on, so each queue goes to a new numbered folder. Give the enhance and assemble graphs that number.\n2. **Shot settings**, **Continuity**: aspect, megapixels and seconds for the shot; one take in overlapping windows, or a relay.\n3. **References**: choose RefPacks (they appear once built or pulled); name each by its alias in the prompts.\n4. **Shot prompts**: one box per shot in `shots_json` (text, seconds, seed_offset), plus `negative`.\n5. **Speed preset** is Full 30-step; the cockpit's other presets (Turbo, Pika Flex) are on that node.\n\nFinish the takes with the enhance and assemble graphs."
       ],
       "widgets_values_named": {
         "text": "## H3 generate around a guided span\nInside the shot: a still, a movement or a sound is placed at a frame of one H3 window (here 22 frames starting at frame 96) and the model generates around it.\n\nThis is the cockpit's generate path on its own, with the writer, enhance and assemble stations left out, so it folds back by station. The shot prompts carry the negatives, which is how NAG gets its text; Sol and FETA act as in the cockpit.\n\n1. **Run**: `run_name` and `run_number` name the folder under `output/MMH3_sequences`. `next_free` is off, so a run that already has takes is read, not duplicated; `if_exists` skip keeps takes that still match.\n2. **Shot settings**, **Continuity**: aspect, megapixels and seconds for the shot; one take in overlapping windows, or a relay.\n3. **References**: choose RefPacks (they appear once built or pulled); name each by its alias in the prompts.\n4. **Shot prompts**: one box per shot in `shots_json` (text, seconds, seed_offset), plus `negative`.\n5. **Speed preset** is Full 30-step; the cockpit's other presets (Turbo, Pika Flex) are on that node.\n\nFinish the takes with the enhance and assemble graphs."
