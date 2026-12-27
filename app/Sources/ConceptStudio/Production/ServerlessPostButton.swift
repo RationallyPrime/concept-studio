@@ -168,7 +168,7 @@ struct ServerlessPostSheet: View {
         guard !submitted, review?.take.id == take.id, approval.price.account == session.gpu.runpodKeyFingerprint
         else { return }
         let token = readToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        let started = session.perform("Preparing the serverless operation…") {
+        let started = session.perform("Preparing the serverless operation…", usesPod: false) {
             do {
                 try session.requireServerlessAccount(approval.price.account)
                 try await session.submitHubRender(

@@ -161,14 +161,16 @@ struct StudioSidebar: View {
                 guard session.flushShots(), session.adapterShots != nil else { return }
                 session.workspace = .shots
             }
-            row("Cockpit", "movieclapper", selected: session.workspace == .cockpit) {
-                guard session.flushShots(), let project = session.project else { return }
-                if session.cockpit == nil {
-                    session.cockpit = H3CockpitRun(
-                        project: project.directory, preferences: session.preferences, demo: session.demoMode
-                    )
+            if session.showsCockpit {
+                row("Cockpit", "movieclapper", selected: session.workspace == .cockpit) {
+                    guard session.flushShots(), let project = session.project else { return }
+                    if session.cockpit == nil {
+                        session.cockpit = H3CockpitRun(
+                            project: project.directory, preferences: session.preferences, demo: session.demoMode
+                        )
+                    }
+                    session.workspace = .cockpit
                 }
-                session.workspace = .cockpit
             }
         }
     }

@@ -42,7 +42,9 @@ struct StudioPrompt: Identifiable {
         case .checkRefPackStop: "Have you checked the RefPack job in RunPod?"
         case .discardCaptionDrafts: "Discard unsaved caption edits?"
         case let .stopWork(work):
-            work.serverlessNotice != nil ? "Stop serverless work before \(work.purpose.verb)?" : work.hasRunningPod
+            work.serverlessNotice != nil
+                ? "Stop \(work.hasRunningPod ? "the cloud GPU and " : "")serverless work before \(work.purpose.verb)?"
+                : work.hasRunningPod
                 ? "Stop the cloud GPU before \(work.purpose.verb)?"
                 : "Cancel the current work before \(work.purpose.verb)?"
         case let .stopCockpitPod(purpose, _, _): "Stop H3 Lab before \(purpose.verb)?"
@@ -108,7 +110,8 @@ struct StudioPrompt: Identifiable {
     var alternateTitle: String? {
         switch kind {
         case let .stopWork(work) where work.offerKeepRunning:
-            work.serverlessNotice == nil ? "Keep the cloud GPU running" : "Leave and check RunPod"
+            work.serverlessNotice == nil ? "Keep the cloud GPU running"
+                : work.hasRunningPod ? "Leave both running" : "Leave and check RunPod"
         case .stopCockpitPod: "Keep H3 Lab running"
         case let .stopWithPendingResult(losing): losing.isEmpty ? "Stop anyway" : "Stop and delete"
         default: nil
@@ -217,7 +220,8 @@ extension StudioSession {
         if gpu.hasRunningPod, gpu.usesTemporaryStorage { work.temporaryStorage = gpu.temporaryStorageExplanation }
         if !demoMode, compute.hasServerlessWork {
             let saved = compute.savedRendersForClose
-            work.offerKeepRunning = saved?.isEmpty == false && purpose != .closeProject && !work.hasRunningPod
+            let podCanStay = !work.hasRunningPod || (work.offerKeepRunning && !compute.hasRecoveryWork)
+            work.offerKeepRunning = saved?.isEmpty == false && purpose != .closeProject && podCanStay
             if compute.buildingServerless {
                 work.serverlessNotice = "A RefPack is building. Closing will request a stop. "
                     + "This build cannot be collected after closing. RunPod may charge for processing."
@@ -326,7 +330,11 @@ extension StudioSession {
             }
             if !demoMode, compute.hasServerlessWork {
                 await stopServerlessWork()
-                if compute.hasServerlessWork { return false }
+                if compute.hasServerlessWork {
+                    // The project stays open to check the take. A training GPU still gets its stop request.
+                    if gpu.hasRunningPod { await stopTrainingWork(discardingPendingResult: discardingPendingResult) }
+                    return false
+                }
             }
             await compute.stopRecoveryPods()
             guard !compute.hasRecoveryWork else {

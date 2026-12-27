@@ -108,13 +108,6 @@ struct ShotPage: View {
                         } else if shot.model == .h3, session.shotStep != .setup, let draft {
                             ShotAccountSummary(session: session, project: project, shot: shot, plan: draft)
                         }
-                        Button("Render on RunPod Serverless…", action: reviewServerless)
-                            .disabled(serverlessIssue != nil || !canRender || session.busy)
-                            .help(
-                                serverlessIssue ?? renderBlockedReason
-                                    ?? "Paid RunPod Serverless render. Reviews cost, Hugging Face permissions, "
-                                    + "and any RefPack upload before submitting."
-                            )
                     }
                 }.padding(8)
             }
@@ -288,7 +281,7 @@ struct ShotPage: View {
                         } else if let failed, failed.repair != nil {
                             Button("Retry repair…") { reviewTake(failed.id) }.disabled(store.isReadOnly)
                         } else {
-                            Button("Retry", action: enqueue).disabled(!canRender)
+                            Button(rendersOnPod ? "Retry" : "Retry…", action: render).disabled(renderDisabled)
                         }
                     }
                 }
@@ -301,6 +294,18 @@ struct ShotPage: View {
     }
 
     private var footer: ShotPrimaryAction.Action {
+        guard rendersOnPod else {
+            return .init(
+                title: "Render…",
+                context: shot.name,
+                detail: session.shotStep.title,
+                disabled: renderDisabled,
+                disabledReason: renderBlockedReason ?? "Wait for the current action to finish.",
+                help: "Paid RunPod Serverless render. Reviews cost, Hugging Face permissions, "
+                    + "and any RefPack upload before submitting.",
+                run: render
+            )
+        }
         var title = "Render"
         if let draft, let estimate = ShotRenderEstimate.current(
             takes: takes, plan: draft, shot: shot, scene: scene, project: project, rental: session.compute.rental
@@ -311,10 +316,10 @@ struct ShotPage: View {
             title: title,
             context: shot.name,
             detail: session.shotStep.title,
-            disabled: !canRender,
+            disabled: renderDisabled,
             disabledReason: renderBlockedReason,
             help: "Queues this take for a paid RunPod GPU.",
-            run: enqueue
+            run: render
         )
     }
 }
@@ -427,11 +432,15 @@ extension ShotPage {
         enqueue(serverlessToken: nil)
     }
 
+    private func render() {
+        if rendersOnPod { enqueue() } else { reviewServerless() }
+    }
+
     private func submitNative(_ review: NativeH3Review, token: String) {
         showingServerless = false
         guard canRender, session.flushShots() else { return }
         let account = session.gpu.runpodKeyFingerprint
-        session.perform("Preparing the reviewed shots…", gate: .run) {
+        session.perform("Preparing the reviewed shots…", gate: .run, usesPod: false) {
             try await session.renderReviewedSequence(
                 review, project: project, scene: scene, store: store, token: token,
                 repositories: renderRepos, account: account
@@ -471,7 +480,10 @@ extension ShotPage {
     ) {
         guard canRender, let draft, session.flushShots() else { return }
         let account = session.gpu.runpodKeyFingerprint
-        session.perform("Preparing \(shot.name) for Compute…", gate: serverlessToken == nil ? .edit : .run) {
+        session.perform(
+            "Preparing \(shot.name) for Compute…", gate: serverlessToken == nil ? .edit : .run,
+            usesPod: serverlessToken == nil
+        ) {
             do {
                 let access: StudioSession.HubRenderAccess?
                 if let serverlessToken {
@@ -549,8 +561,18 @@ private extension ShotPage {
         return ServerlessRenderRoute.ltxImage == nil ? ServerlessRenderRoute.unavailable : nil
     }
 
+    /// Serverless is the way to render. A pod is used only when one is already rented, or when the shot has
+    /// something the serverless workers can't do yet.
+    var rendersOnPod: Bool {
+        session.demoMode || session.compute.rental.mayBeBilling || serverlessIssue != nil
+    }
+
     var canRender: Bool {
         renderBlockedReason == nil
+    }
+
+    var renderDisabled: Bool {
+        !canRender || (!rendersOnPod && session.busy)
     }
 
     /// Why Render is unavailable, shown on the disabled buttons.

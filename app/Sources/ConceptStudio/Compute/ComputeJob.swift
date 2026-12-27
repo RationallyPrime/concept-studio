@@ -61,6 +61,11 @@ struct ComputeJob: Identifiable, Codable, Equatable {
         kind == .render && request?.productionScene != nil && externalEndpoint?.host == "api.runpod.ai"
     }
 
+    /// Training, RefPack builds and upscales keep to their own pod, so a serverless take can run beside them.
+    var runsBesideServerless: Bool {
+        kind != .render && podID != nil && externalEndpoint == nil
+    }
+
     var canRequestHubStop: Bool {
         isServerlessRender && state.occupiesGPU && remoteID?.isEmpty == false && stopRequested != true
     }
@@ -321,10 +326,11 @@ final class ComputeJobList {
                   prior.stopRequested != true, prior.isServerlessRender, prior.remoteID != nil,
                   prior.state.occupiesGPU || prior.state == .done else { throw CancellationError() }
         }
-        let active = records.filter(\.state.occupiesGPU)
+        let serverless = external?.host == "api.runpod.ai"
+        let active = records.filter { $0.state.occupiesGPU && !(serverless && $0.runsBesideServerless) }
         let overlap = active.count == 1 && active.first?.id == previous &&
             active.first?.isServerlessRender == true && active.first?.remoteID != nil &&
-            active.first?.externalEndpoint != external && external?.host == "api.runpod.ai" &&
+            active.first?.externalEndpoint != external && serverless &&
             active.first?.stopRequested != true && active.first?.originPath == job.originPath
         guard active.isEmpty || overlap,
               records.first(where: { $0.state == .waiting })?.id == id else {
@@ -408,7 +414,7 @@ final class ComputeJobList {
     func advanceToRenderer(_ id: UUID, encoderJob: String, endpoint: URL) throws {
         guard var job = records.first(where: { $0.id == id }), job.isServerlessRender,
               job.remoteID == encoderJob, job.state.occupiesGPU, job.stopRequested != true, !nativeStops.contains(id),
-              !records.contains(where: { $0.id != id && $0.state.occupiesGPU }),
+              !records.contains(where: { $0.id != id && $0.state.occupiesGPU && !$0.runsBesideServerless }),
               permitsDispatch(nil, endpoint) else { throw CancellationError() }
         job.externalEndpoint = endpoint
         job.remoteID = nil

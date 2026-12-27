@@ -301,7 +301,8 @@ or training to filter offers by the relevant model. Rental and caption-server st
 progress and wait for boot. Mapping, captioning and advice requests hold off the idle stop;
 its interval accepts typed minutes.
 
-Hosted captioning needs no GPU rental. For self-hosted captioning, choose **Rent or choose a
+Hosted captioning needs no GPU rental. For self-hosted captioning, turn on **Advanced user** in
+Settings, choose **Rent or choose a
 cloud GPU for captioning**, rent on Cloud GPU, then return and choose **Start caption server
 and use this cloud GPU**. ConceptStudio starts the server and checks its authenticated vLLM
 endpoint. The default caption model,

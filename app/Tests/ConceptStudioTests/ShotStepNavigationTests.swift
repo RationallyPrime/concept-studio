@@ -8,21 +8,13 @@ import Testing
 @Suite("Shot step navigation", .serialized)
 struct ShotStepNavigationTests {
     @Test(arguments: ShotStep.allCases)
-    func sidebarOpensTheStepAndRenderQueuesItsShot(_ step: ShotStep) async throws {
+    func sidebarOpensTheStepAndRenderQueuesItsShotOnARentedPod(_ step: ShotStep) async throws {
         let directory = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let chatGPT = ChatGPTAccounts(
-            preferences: preferences.defaults, transport: RunNameTestTransport(),
-            loadCredentials: { nil }, saveCredentials: { _ in }
-        )
-        let session = StudioSession(
-            preferences: preferences.defaults, chatGPT: chatGPT, secrets: MemorySecretStore(),
-            computeURL: directory.appendingPathComponent("compute.json")
-        )
-        session.compute.jobs.makeBookmark = { Data($0.path.utf8) }
         var project = try ProductionProject.create(at: directory)
+        let session = try await sessionWithRentedPod(in: directory, preferences: preferences.defaults)
         var scene = try project.createScene(named: "Doorway")
         scene.shots[0].name = "Wide"
         try ShotsDocumentFile.save(
@@ -89,6 +81,20 @@ struct ShotStepNavigationTests {
                 shotID: shot.id
             )
         }
+    }
+
+    private func sessionWithRentedPod(in directory: URL, preferences: UserDefaults) async throws -> StudioSession {
+        let chatGPT = ChatGPTAccounts(
+            preferences: preferences, transport: RunNameTestTransport(),
+            loadCredentials: { nil }, saveCredentials: { _ in }
+        )
+        let session = StudioSession(
+            preferences: preferences, chatGPT: chatGPT, secrets: MemorySecretStore(),
+            computeURL: directory.appendingPathComponent("compute.json")
+        )
+        session.compute.jobs.makeBookmark = { Data($0.path.utf8) }
+        session.cockpitPodRental = try await CockpitRentalLifetimeTests.rent(preferences, wire: CockpitRentalWire())
+        return session
     }
 
     @Test func openingComputeWithoutRunPodKeyDoesNotRaceOrReportError() async throws {
@@ -160,7 +166,7 @@ struct ShotStepNavigationTests {
             ],
             .cast: ["In this shot", "RefPack preview", "Use"],
             .staging: ["Source", "Blocking", "No blocking", "Open Blockout"],
-            .takes: ["No takes yet", "Render queues a take for this shot.", "Finishing"],
+            .takes: ["No takes yet", "Choose Render to make a take of this shot.", "Finishing"],
         ]
         for heading in try #require(headings[step]) {
             try await controls.requireText(heading)

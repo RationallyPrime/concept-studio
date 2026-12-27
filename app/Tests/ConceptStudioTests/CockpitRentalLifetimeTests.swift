@@ -137,7 +137,7 @@ struct CockpitRentalLifetimeTests {
         #expect((session.errorMessage?.contains("did not confirm the stop") == true) == !acceptsH3Stop)
     }
 
-    private static func rent(_ preferences: UserDefaults, wire: CockpitRentalWire) async throws -> CockpitPodRental {
+    static func rent(_ preferences: UserDefaults, wire: CockpitRentalWire) async throws -> CockpitPodRental {
         let rental = CockpitPodRentalTests.model(preferences, wire: wire)
         await rental.refreshOffers()
         let offer = try #require(rental.inventory?.offers.first)

@@ -1,10 +1,11 @@
 # ConceptStudio app status
 
 **27 December 2026** · The [source version](../Sources/ConceptStudio/Resources/Version.txt) is **1.1**.
-The [published installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.0.0) is **1.0**.
-It is notarised, and it was built without the updater and without beta reporting. The December
-checks below used source builds, app components or cloud workers. A clean installation still
-needs verification.
+The [published installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.1.0) is **1.1**.
+It is notarised and carries the updater and beta reporting. Its feed, signature and download were
+checked from the public address. An update between two notarised builds of ConceptStudio is still
+untested. The December checks below used source builds, app components or cloud workers. A clean
+installation still needs verification.
 
 The installed private build checked on 16 December was **0.9 (202612151318)**. Its bundled
 third-party notices matched the repository file byte for byte. Help links to the document,

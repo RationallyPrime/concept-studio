@@ -122,7 +122,6 @@ struct ShotRequirementsView: View {
                     }
                     Button("Review Compute") { session.workspace = .compute }
                 } else {
-                    if session.advancedUser { Text("Render on a pod or RunPod Serverless.") }
                     ShotAccountSummary(session: session, project: project, shot: shot, plan: plan, details: true)
                 }
             }

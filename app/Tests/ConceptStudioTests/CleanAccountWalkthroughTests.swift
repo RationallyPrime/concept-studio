@@ -133,7 +133,7 @@ struct CleanAccountWalkthroughTests {
         #expect(rental.inventory == nil)
         let problem = try #require(rental.problem)
         #expect(problem.contains("H3 Lab pod template is unavailable"))
-        #expect(problem.contains("Render on RunPod Serverless…"))
+        #expect(problem.contains("use Render… on the shot page"))
         let requests = await transport.requests
         #expect(requests.allSatisfy { $0.method == "GET" })
     }
@@ -434,11 +434,13 @@ struct CleanAccountWalkthroughTests {
         session.openScene(scene.id, shotID: scene.shots[0].id)
         let writable = ShotControls(session: session)
         defer { writable.close() }
-        try await writable.requireText("Render")
-        let renderButton = try #require(writable.find("Render", control: true))
-        #expect(renderButton.accessibilityHelp?()?.contains("paid RunPod GPU") == true)
-        let serverlessButton = try #require(writable.find("Render on RunPod Serverless…", control: true))
-        #expect(serverlessButton.accessibilityHelp?()?.contains("Paid RunPod Serverless") == true)
+        try await writable.requireText("Render…")
+        let renderButton = try #require(writable.find("Render…", control: true))
+        #expect(renderButton.accessibilityHelp?()?.contains("Paid RunPod Serverless") == true)
+        // Nothing is rented, so Render opens the review. It queues no take and no pod.
+        try await writable.press("Render…")
+        #expect(!session.busy && !session.editing && session.workspace != .compute)
+        #expect(session.compute.jobs.records.isEmpty)
 
         // Read-only cleared sample switches shots/cameras and shows saved takes offline with paid actions disabled.
         let sceneFile = project.shotsURL(for: scene.id)
@@ -472,7 +474,7 @@ struct CleanAccountWalkthroughTests {
             ReferenceAssetCatalog.safeRelativeURL(savedMovie.relativePath, base: project.directory)
         )
         #expect(FileManager.default.fileExists(atPath: movieURL.path))
-        let disabledRender = try #require(readOnly.find("Render", control: true))
+        let disabledRender = try #require(readOnly.find("Render…", control: true))
         #expect(disabledRender.isAccessibilityEnabled?() == false)
     }
 
