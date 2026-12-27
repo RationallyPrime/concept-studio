@@ -1,5 +1,5 @@
 #!/bin/bash
-# Render City Lights with the app's SwiftUI views and isolated preview data.
+# Render City Lights and Lanternfall with the app's SwiftUI views and isolated preview data.
 set -euo pipefail
 cd "$(dirname "$0")/../app"
 export CONCEPTSTUDIO_MANUAL_EXECUTABLE="${1:?Pass the staged executable}"
@@ -17,6 +17,11 @@ for spec in skyline:576:324:944:120 rooftop:1536:864:0:0 close:1280:720:36:12 th
         -preset veryfast -crf 15 "$name.mp4"
     ffmpeg -nostdin -loglevel error -i "$name.mp4" -frames:v 1 "$name.frame-0.png"
 done
+
+# The advanced figures show Lanternfall. Its cavern plays as a still, like the City Lights clips.
+cp docs/manual/lanternfall/*.jpg "$work/movies/"
+ffmpeg -nostdin -loglevel error -framerate 24 -loop 1 -i docs/manual/lanternfall/cavern.jpg -frames:v 124 \
+    -vf setsar=1 -pix_fmt yuv420p -c:v libx264 -preset veryfast -crf 15 "$work/movies/cavern.mp4"
 
 swift build --build-tests
 products="$(swift build --show-bin-path)"

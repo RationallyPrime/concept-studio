@@ -6,7 +6,8 @@ import ShotsMedia
 import SwiftUI
 import Testing
 
-/// The figures that need a film further along than the practice project. They work on a copy of it.
+/// The figures that need a film further along than the practice project. Most work on a copy of it.
+/// The token comparison and the whole film use a small Lanternfall production made here.
 extension PreviewRenderTests {
     func featureScreens(sample: URL, movies: URL, output: URL, folder: URL) async throws {
         try await newFilmScreen(output, folder: folder)
@@ -19,9 +20,10 @@ extension PreviewRenderTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let session = makeTestSession(preferences: preferences)
-        try await filmScreens(session, project, output)
+        try await reviewCutScreen(session, project, output)
         try await castScreens(session, &project, output)
-        try await refPackScreens(session, &project, movies: movies, output: output)
+        try await sequenceScreen(&project, output: output)
+        try await lanternfallScreens(session, folder: folder, movies: movies, output: output)
     }
 
     private func newFilmScreen(_ output: URL, folder: URL) async throws {
@@ -34,9 +36,10 @@ extension PreviewRenderTests {
         try await captureWindow(output, "new-film", sheet, width: 720, height: 650)
     }
 
-    private func filmScreens(_ session: StudioSession, _ project: ProductionProject, _ output: URL) async throws {
+    private func reviewCutScreen(
+        _ session: StudioSession, _ project: ProductionProject, _ output: URL
+    ) async throws {
         session.production = project
-        try await captureWindow(output, "film", FilmSheet(session: session, project: project), width: 940, height: 620)
         let scene = try #require(project.scenes.first { $0.name == "Rooftop scene" })
         let edit = try project.edit(for: scene.id)
         let cut = try await project.resolveCut(scene: scene, edit: edit)
@@ -147,21 +150,12 @@ extension PreviewRenderTests {
         ))
     }
 
-    private func refPackScreens(
-        _ session: StudioSession, _ project: inout ProductionProject, movies: URL, output: URL
-    ) async throws {
+    private func sequenceScreen(_ project: inout ProductionProject, output: URL) async throws {
         let nora = project.assets[0]
         let jacket = try #require(project.assets.first { $0.name == "Leather jacket" })
-        // One view of Nora wearing the jacket stands in for the two separate packs.
-        var dressed = try project.addAppearance(named: "In the leather jacket", copying: nora.id)
-        dressed.pictures.removeAll { !$0.name.contains("rooftop") }
-        try #require(dressed.pictures.count == 1)
-        try project.storeAsset(dressed)
-        let size = ReferenceTokenCalculator.estimateStill(width: 1536, height: 1536)
-        for asset in [nora, jacket, dressed] {
+        for asset in [nora, jacket] {
             _ = try writeTestRefPackBuild(
-                in: project.directory, slug: asset.slug, name: asset.title, role: asset.role,
-                latentEdge: size.refPackWidth / 16, tokensPerImage: size.refPackTokens
+                in: project.directory, slug: asset.slug, name: asset.title, role: asset.role
             )
         }
         var scene = try #require(project.scenes.first { $0.name == "Rooftop scene" })
@@ -169,51 +163,142 @@ extension PreviewRenderTests {
             scene.shots[index].frameCount = 124
             scene.shots[index].referenceAssetSlugs = index == 1 ? [jacket.slug, nora.slug] : [nora.slug]
         }
-        let action = "pauses by the railing and looks back at the camera."
-        func prompt(_ text: String) -> ShotPrompt {
-            ShotPrompt(text: text, sceneRevision: scene.revision, writtenBy: "manual")
-        }
-        scene.shots[1].prompt = prompt("<Subject 1> wears the leather jacket from <Picture 1>. She " + action)
+        scene.shots[1].prompt = ShotPrompt(
+            text: "<Subject 1> wears the leather jacket from <Picture 1>. "
+                + "She pauses by the railing and looks back at the camera.",
+            sceneRevision: scene.revision, writtenBy: "manual"
+        )
+        scene = try saveShots(of: scene, in: &project)
+        let arrival = scene.shots[1]
+        let plan = try fiveSecondPlan(arrival, [
+            .init(slug: jacket.slug, buildID: "build-1", wornBy: nora.slug), .init(slug: nora.slug, buildID: "build-1"),
+        ], scene: scene, project: project)
+        _ = try fiveSecondPlan(
+            scene.shots[2], [.init(slug: nora.slug, buildID: "build-1")], scene: scene, project: project
+        )
+        try await reviewScreen(project, scene: scene, shot: arrival, plan: plan, output: output)
+    }
+
+    private func saveShots(of scene: PrevisScene, in project: inout ProductionProject) throws -> PrevisScene {
         try ShotsDocumentFile.save(
             .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
         )
         try project.reloadScenes()
-        scene = try #require(project.scenes.first { $0.id == scene.id })
-        func plan(_ shot: Shot, _ routes: [ShotRoute]) throws -> ShotPlan {
-            var plan = ShotPlan(routes: routes, requestedSeconds: 5)
-            plan.namedAspect = .landscape
-            plan.controls[ShotPlan.megapixels.fieldID] = .double(0.6)
-            try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
-            return try project.plan(sceneID: scene.id, shot: shot, scene: scene)
+        return try #require(project.scenes.first { $0.id == scene.id })
+    }
+
+    private func fiveSecondPlan(
+        _ shot: Shot, _ routes: [ShotRoute], scene: PrevisScene, project: ProductionProject
+    ) throws -> ShotPlan {
+        var plan = ShotPlan(routes: routes, requestedSeconds: 5)
+        plan.namedAspect = .landscape
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(0.6)
+        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        return try project.plan(sceneID: scene.id, shot: shot, scene: scene)
+    }
+
+    private func lanternfallScreens(
+        _ session: StudioSession, folder: URL, movies: URL, output: URL
+    ) async throws {
+        var project = try ProductionProject.create(
+            at: folder.appendingPathComponent("Lanternfall"),
+            name: "Lanternfall"
+        )
+        for (name, shots) in [("The cavern", 2), ("The landing", 0), ("The balcony", 3), ("Out at sea", 2)] {
+            var scene = try project.createScene(named: name)
+            guard shots > 0 else { continue }
+            let template = scene.shots[0]
+            scene.shots = (1 ... shots).map { number in
+                var shot = template
+                shot.id = UUID().uuidString
+                shot.name = number == 1 ? "Wide" : "Closer \(number - 1)"
+                shot.canvas = ShotCanvas(width: 1024, height: 576)
+                return shot
+            }
+            scene = try saveShots(of: scene, in: &project)
+            for shot in scene.shots {
+                try project.addToScene(shotID: shot.id, sceneID: scene.id)
+                let take = try await Self.previewTake(
+                    in: project, scene: scene, shot: shot,
+                    image: movies.appendingPathComponent("cavern.png"), number: 1
+                )
+                try await project.commitChoice(project.prepareChoice(
+                    sceneID: scene.id, shotID: shot.id, takeID: take.id
+                ))
+            }
         }
-        let arrival = scene.shots[1]
-        var dressedArrival = arrival
-        dressedArrival.referenceAssetSlugs = [dressed.slug]
-        dressedArrival.prompt = prompt("<Subject 1> " + action)
-        let together = try plan(dressedArrival, [.init(slug: dressed.slug, buildID: "build-1")])
-        let separate = try plan(arrival, [
-            .init(slug: jacket.slug, buildID: "build-1", wornBy: nora.slug), .init(slug: nora.slug, buildID: "build-1"),
-        ])
-        _ = try plan(scene.shots[2], [.init(slug: nora.slug, buildID: "build-1")])
         session.production = project
-        session.openScene(scene.id, shotID: arrival.id)
+        try await captureWindow(output, "film", FilmSheet(session: session, project: project), width: 940, height: 620)
+        try await tokenScreen(session, &project, movies: movies, output: output)
+    }
+
+    private func tokenScreen(
+        _ session: StudioSession, _ project: inout ProductionProject, movies: URL, output: URL
+    ) async throws {
+        func add(_ name: String, _ role: ReferenceAssetRole, _ description: String, _ picture: String) throws
+            -> ProductionAsset {
+            var asset = project.newAsset(name: name, role: role)
+            asset.description = description
+            try project.storeAsset(asset)
+            try project.addPictures([movies.appendingPathComponent(picture)], cuts: [:], to: asset.id)
+            return try #require(project.assets.first { $0.id == asset.id })
+        }
+        let amara = try add("Amara", .character, "A girl of ten with a high puff of dark curls", "amara.jpg")
+        let cloak = try add("Blue cloak", .outfit, "Blue wool with a silver clasp", "blue-cloak.jpg")
+        // One view of Amara wearing the cloak stands in for the two separate packs.
+        let look = try project.addAppearance(named: "Travelling cloak", copying: amara.id)
+        try project.storeAsset({ var empty = look; empty.pictures = []; return empty }())
+        try project.addPictures([movies.appendingPathComponent("amara-cloak.jpg")], cuts: [:], to: look.id)
+        let dressed = try #require(project.assets.first { $0.id == look.id })
+        try #require(dressed.pictures.count == 1)
+        let size = ReferenceTokenCalculator.estimateStill(width: 768, height: 1536)
+        let columns = size.refPackWidth / 32, rows = size.refPackTokens / columns
+        for asset in [amara, cloak, dressed] {
+            _ = try writeTestRefPackBuild(
+                in: project.directory, slug: asset.slug, name: asset.title, role: asset.role,
+                latentEdge: columns * 2, latentHeight: rows * 2, tokensPerImage: size.refPackTokens
+            )
+        }
+        var scene = try #require(project.scenes.first { $0.name == "The landing" })
+        let action = "kneels on the bottom step and dips a finger in the glowing water."
+        func shot(_ slugs: [String], _ text: String) -> Shot {
+            var shot = scene.shots[0]
+            shot.frameCount = 124
+            shot.referenceAssetSlugs = slugs
+            shot.prompt = ShotPrompt(text: text, sceneRevision: scene.revision, writtenBy: "manual")
+            return shot
+        }
+        let apart = shot([cloak.slug, amara.slug], "<Subject 1> wears the blue cloak from <Picture 1>. She " + action)
+        scene.shots[0] = apart
+        scene = try saveShots(of: scene, in: &project)
+        let together = shot([dressed.slug], "<Subject 1> " + action)
+        let one = try fiveSecondPlan(
+            together, [.init(slug: dressed.slug, buildID: "build-1")], scene: scene, project: project
+        )
+        let two = try fiveSecondPlan(apart, [
+            .init(slug: cloak.slug, buildID: "build-1", wornBy: amara.slug), .init(
+                slug: amara.slug,
+                buildID: "build-1"
+            ),
+        ], scene: scene, project: project)
+        session.production = project
+        session.openScene(scene.id, shotID: apart.id)
         let store = try #require(session.sceneShots), film = project
         // The caption says both versions get the same graphics card and time estimate.
-        let fits = try [(arrival, separate), (dressedArrival, together)].map {
+        let fits = try [(apart, two), (together, one)].map {
             try #require(NativeH3Shot(shot: $0.0, plan: $0.1, project: film))
         }
-        try #require(fits.map(\.referenceTokens) == [1352, 676] && fits[0].referenceSeconds == fits[1].referenceSeconds)
+        try #require(fits.map(\.referenceTokens) == [1332, 666] && fits[0].referenceSeconds == fits[1].referenceSeconds)
         try await captureWindow(output, "refpack-tokens", VStack(spacing: 0) {
-            ForEach([separate, together], id: \.routes.count) { plan in
+            ForEach([two, one], id: \.routes.count) { plan in
                 ShotCastStep(
                     session: session, project: film, store: store,
-                    shot: plan == separate ? arrival : dressedArrival, plan: .constant(plan),
+                    shot: plan == two ? apart : together, plan: .constant(plan),
                     remove: { _ in }
                 ).padding(16).frame(height: 520)
                 Divider()
             }
         }, width: 1100, height: 1042)
-        try await reviewScreen(project, scene: scene, shot: arrival, plan: separate, output: output)
     }
 
     private func reviewScreen(

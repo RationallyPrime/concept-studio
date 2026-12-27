@@ -18,6 +18,7 @@ func writeTestRefPackBuild(
     includeAudio: Bool = false,
     seedByte: UInt8 = 1,
     latentEdge: Int = 2,
+    latentHeight: Int? = nil,
     tokensPerImage: Int = 256
 ) throws -> ReferenceAssetRecord {
     let buildDir = ReferenceAssetCatalog.folder(inProject: projectDirectory)
@@ -30,7 +31,7 @@ func writeTestRefPackBuild(
     if imageCount > 0 {
         try artifacts.append(writeTestVisualRefPack(
             in: refpackDir, slug: slug, imageCount: imageCount, seedByte: seedByte, latentEdge: latentEdge,
-            tokensPerImage: tokensPerImage
+            latentHeight: latentHeight ?? latentEdge, tokensPerImage: tokensPerImage
         ))
     }
     if includeAudio {
@@ -51,7 +52,8 @@ func writeTestRefPackBuild(
 }
 
 private func writeTestVisualRefPack(
-    in refpackDir: URL, slug: String, imageCount: Int, seedByte: UInt8, latentEdge: Int, tokensPerImage: Int
+    in refpackDir: URL, slug: String, imageCount: Int, seedByte: UInt8, latentEdge: Int,
+    latentHeight: Int, tokensPerImage: Int
 ) throws -> ShotsMedia.ReferenceAssetArtifact {
     var tensors: [String: SafetensorsTensor] = [:]
     var entries: [JSONValue] = []
@@ -60,8 +62,8 @@ private func writeTestVisualRefPack(
         let visionKey = "references.\(index).vision"
         let byte = seedByte &+ UInt8(index)
         tensors[latentKey] = SafetensorsTensor(
-            dtype: "F32", shape: [1, 24, 1, latentEdge, latentEdge],
-            data: Data(repeating: byte, count: 24 * latentEdge * latentEdge * 4)
+            dtype: "F32", shape: [1, 24, 1, latentHeight, latentEdge],
+            data: Data(repeating: byte, count: 24 * latentHeight * latentEdge * 4)
         )
         tensors[visionKey] = SafetensorsTensor(
             dtype: "F32", shape: [1, 2, 2, 3], data: Data(repeating: byte, count: 12 * 4)

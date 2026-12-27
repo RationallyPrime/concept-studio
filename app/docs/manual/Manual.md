@@ -457,10 +457,6 @@ Change a picture later and the pack stays as it was built. Choose **Build new Re
 
 Select a pack in **Cast & References** to see its count. Tokens measure how much picture information the model takes in.
 
-![Two versions of Arrival. The first has separate RefPacks for NORA7 and the leather jacket, at 676 tokens each. The second has one RefPack of NORA7 wearing the jacket, at 676 tokens.](Images/refpack-tokens.png)
-
-*Above, two pictures come to 1,352 tokens. Below, one picture of Nora in the jacket uses 676. Here both versions fit the same graphics card and get the same time estimate.*
-
 Fewer tokens can help a shot fit the lower-cost graphics card and finish sooner. They don’t guarantee it. Studio also checks the number of pictures, the length and size of the shot, the words and the settings. The render review shows which computer the shot will use, so compare that before and after a change.
 
 ### One cloak, two ways to film it
@@ -469,7 +465,11 @@ In *Lanternfall*, Amara wears a blue cloak. For a scene where she takes it off a
 
 For a close-up of Amara wrapped in the cloak, a single picture of her wearing it can do both jobs. Choose *Amara · Travelling cloak* and leave the separate cloak out of that shot.
 
-At the same picture resolution, *Amara · Front* and *Blue cloak · Front* use 666 tokens each, or 1,332 together. *Amara · Travelling cloak* uses 666. The saving comes from sending one picture instead of two. Putting the same two pictures in one RefPack keeps both in the count.
+![The same Lanternfall shot set up twice. The first has separate RefPacks for Amara and the blue cloak, at 666 tokens each. The second has one RefPack of Amara wearing the cloak, at 666 tokens.](Images/refpack-tokens.png)
+
+*Above, two pictures come to 1,332 tokens. Below, one picture of Amara in the cloak uses 666. Here both versions fit the same graphics card and get the same time estimate.*
+
+The saving comes from sending one picture instead of two. Putting the same two pictures in one RefPack keeps both in the count.
 
 If Amara turns away from the camera, a view of the back of the cloak may be worth the extra tokens.
 
@@ -736,9 +736,9 @@ Click **Choose folder…** and wait for the export to finish. Then add the movie
 
 Choose **Play film** beside the scenes on the production page. Every scene's cut plays in story order. Choose a scene under the player to jump to it. A scene with nothing in its cut stays out, and Studio lists it with any shot that still needs a take.
 
-![Play film for City Lights. Rooftop scene plays, and a notice says Night market is not in the film because nothing is in its cut yet.](Images/film.png)
+![Play film for Lanternfall. The cavern plays first, with The balcony and Out at sea after it. A notice says The landing is not in the film because nothing is in its cut yet.](Images/film.png)
 
-*Night market has nothing in its cut yet, so the film plays without it. Check this list before you export.*
+*The second scene, The landing, has nothing in its cut yet, so the film plays without it. Check this list before you export.*
 
 This differs from [exporting one scene](#write-and-check-the-files). There, Studio writes only the scene you have open. **Export film…** joins every scene that has a cut.
 
