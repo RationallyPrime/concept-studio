@@ -113,4 +113,122 @@ struct StudioTermCatalogTests {
             #expect(StudioTerm.search(query).first == expected)
         }
     }
+
+    @Test func everyManualGlossaryHeadwordResolvesUnambiguouslyInTheLiveCatalog() throws {
+        let manualURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("docs/manual/Manual.md")
+        let markdown = try String(contentsOf: manualURL, encoding: .utf8)
+        var inGlossary = false
+        var headwords: [String] = []
+        for line in markdown.components(separatedBy: .newlines) {
+            if line == "## Glossary" {
+                inGlossary = true
+                continue
+            }
+            guard inGlossary else { continue }
+            if line == "---" || line == "[Contents](#contents)" || line.hasPrefix("## ") { break }
+            guard line.hasPrefix("**"),
+                  let end = line.range(of: "**", range: line.index(line.startIndex, offsetBy: 2) ..< line.endIndex)
+            else { continue }
+            let after = line[end.upperBound...]
+            guard after.first?.isWhitespace == true,
+                  !after.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            headwords.append(String(line[line.index(line.startIndex, offsetBy: 2) ..< end.lowerBound]))
+        }
+        #expect(headwords.count >= 85)
+        let uniqueHeadwords = Set(headwords.map { $0.lowercased() })
+        #expect(uniqueHeadwords.count == headwords.count)
+
+        var ownersByName: [String: [String]] = [:]
+        for entry in StudioGlossaryCatalog.allEntries {
+            for name in [entry.term] + entry.aliases {
+                let key = name.lowercased()
+                var ids = ownersByName[key] ?? []
+                if !ids.contains(entry.id) { ids.append(entry.id) }
+                ownersByName[key] = ids
+            }
+        }
+        let legacyShared: [String: Set<String>] = [
+            "motion": ["motion", "concept-type-motion"],
+            "style": ["style", "concept-type-style"],
+        ]
+        for (name, ids) in ownersByName where ids.count > 1 {
+            #expect(Set(ids) == legacyShared[name], "Unexpected duplicate glossary owner for '\(name)': \(ids)")
+        }
+
+        for headword in headwords {
+            let ids = ownersByName[headword.lowercased()] ?? []
+            #expect(ids.count == 1, "Manual glossary term '\(headword)' expected 1 owner, found \(ids)")
+            let matched = try #require(StudioTerm.matching(headword), "StudioTerm.matching failed for '\(headword)'")
+            #expect(matched.rawValue == ids.first)
+        }
+    }
+
+    @Test func allThirtyTwoAuditTermsAndAliasesResolveDirectly() {
+        let checks: [(String, StudioTerm)] = [
+            ("Access token", .accessToken),
+            ("Appearance", .appearance),
+            ("Artifact", .artifact),
+            ("Blockout", .blockout),
+            ("Clip", .clip),
+            ("Dataset", .dataset),
+            ("Denoising", .sampling),
+            ("Distilled model", .distillation),
+            ("Draft", .ltxDraft),
+            ("H3", .minimaxH3),
+            ("Hub", .hub),
+            ("Image to video", .imageToVideo),
+            ("Ingredients", .ltxIngredients),
+            ("INT8", .quantization),
+            ("LTX-2.5", .ltx25),
+            ("LUFS", .lufs),
+            ("Managed pod", .cloudGPU),
+            ("Megapixel", .megapixel),
+            ("Placement", .placement),
+            ("Production", .production),
+            ("Ref2VA", .ref2va),
+            ("Reference sheet", .referenceSheet),
+            ("RefPack", .refPack),
+            ("Rendering", .rendering),
+            ("SDR", .sdr),
+            ("Serverless", .serverless),
+            ("Take", .take),
+            ("Text to video", .textToVideo),
+            ("Trim", .trim),
+            ("Verdict", .verdict),
+            ("Worker", .worker),
+            ("World", .world),
+            ("Resizing", .resizing),
+            ("Interpolation", .frameInterpolation),
+        ]
+        for (query, expected) in checks {
+            #expect(StudioTerm.matching(query) == expected, "Expected matching('\(query)') == \(expected.rawValue)")
+            #expect(
+                StudioTerm.search(query).first == expected,
+                "Expected search('\(query)').first == \(expected.rawValue)"
+            )
+        }
+    }
+
+    @Test func frameGridAndUpscalingDefinitionsDistinguishModelsAndOperations() {
+        #expect(StudioTerm.frameGrid.definition.contains("MiniMax H3"))
+        #expect(StudioTerm.frameGrid.definition.contains("17k + 5"))
+        #expect(StudioTerm.frameGrid.definition.contains("LTX-2.5"))
+        #expect(StudioTerm.frameGrid.definition.contains("8k + 1"))
+        #expect(StudioTerm.frameGrid.definition.contains("993"))
+        #expect(StudioTerm.frameGrid.technicalDefinition.contains("209, 345, 481, 617, 753 and 889"))
+
+        #expect(StudioTerm.upscaling.definition.contains("reconstruct detail"))
+        #expect(StudioTerm.upscaling.definition.contains("2×"))
+        #expect(StudioTerm.upscaling.definition.contains("Resizing"))
+        #expect(StudioTerm.upscaling.definition.contains("Interpolation"))
+        #expect(StudioTerm.upscaling.technicalDefinition.contains("super-resolution"))
+        #expect(StudioTerm.upscaling.related.contains(.resizing))
+        #expect(StudioTerm.upscaling.related.contains(.frameInterpolation))
+        #expect(StudioTerm.resizing.technicalDefinition.contains("bilinear"))
+        #expect(StudioTerm.frameInterpolation.technicalDefinition.contains("intermediate temporal positions"))
+    }
 }

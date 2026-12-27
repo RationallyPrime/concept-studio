@@ -1,7 +1,7 @@
 # Example job. Every value here is fictional. A real job lives next to your dataset, not in this repo.
 
 # skill: ./my-captioning-skill   # an Agent Skills directory; omit for the bundled default
-profile: h3-still                 # a profile in the skill (h3-image | h3-still | flux-image | ltx-image | plain) or a path to a .md
+profile: h3-still                 # a bundled profile for an H3 video training still, or supply a Markdown path
 
 concepts:
   - trigger: NORA7
@@ -46,7 +46,7 @@ single_subject_only: false
 captioner_thinking: low
 critic_thinking: high
 
-# Endpoints are pydantic-ai models: kind is the provider prefix. Keys come from the environment
+# The native caption CLI uses kind to select a provider. Keys come from the environment
 # (GOOGLE_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, VLLM_API_KEY), never from here.
 endpoints:
   captioner:

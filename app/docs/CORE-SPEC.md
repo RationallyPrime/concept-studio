@@ -739,8 +739,8 @@ motion, bind it to the observed movement and describe the performer and scene ou
 movement concept. Describe unrelated people and objects ordinarily. If the mapped concept is
 absent, obscured or cannot be identified from the supplied evidence, set `usable` false, leave
 `caption` empty and explain in `note`. Do not guess. For single_subject_only person jobs any
-second identity makes the sample unusable. Do not quote readable text (labels, logos, signs)
-verbatim; describe it generically.
+second identity makes the sample unusable.
+Describe visible lettering generically. Do not quote signs, labels or logos verbatim.
 ```
 
 ```
@@ -750,8 +750,9 @@ Approve only if every statement is supported by the target, each trigger is appl
 correct person, object, character, style or motion, and no defining trait reserved for that
 concept is described, including through synonyms. A whole-image style does not require a
 visible person. Do not infer age, biography, sound or motion from a still. For a video, assess
-only observed changes and inspected audio; never infer sound from thumbnails. No readable text
-may be quoted verbatim. Otherwise reject with short, specific notes the captioner can act on.
+only observed changes and inspected audio; never infer sound from thumbnails.
+Describe visible lettering generically. Do not quote signs, labels or logos verbatim.
+Reject any violation with short, specific notes the captioner can act on.
 ```
 
 Python trims with `str.strip()` (all Unicode whitespace). Use
