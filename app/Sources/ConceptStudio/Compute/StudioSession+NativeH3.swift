@@ -155,7 +155,7 @@ extension StudioSession {
     private func checkNativeDispatch(_ account: String, cache: NativeH3Cache) throws {
         try Task.checkCancellation()
         try requireServerlessAccount(account)
-        guard !demoMode, !gpu.hasRunningPod, !compute.rental.mayBeBilling,
+        guard !demoMode, !compute.rental.mayBeBilling,
               !compute.stoppingAll, huggingFace.username == cache.repo.namespace else {
             throw StudioError.message("The account or Compute session changed. Review the sequence again.")
         }

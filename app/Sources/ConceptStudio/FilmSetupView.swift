@@ -162,8 +162,10 @@ struct FilmSetupView: View {
         case .runPod:
             Text("You pay RunPod directly for GPU use. "
                 + "We may earn a referral fee at no extra cost to you.")
+            let offersSignUp = !forTraining || training.states[.runPod] != .met
+            if offersSignUp { Text(RunPodProvider.signUpBonus) }
             HStack {
-                if !forTraining || training.states[.runPod] != .met { RunPodSignUpLink() }
+                if offersSignUp { RunPodSignUpLink() }
                 Link("Create an API key", destination: RunPodProvider.apiKeysURL)
             }
             key("runpod", "RunPod API key")

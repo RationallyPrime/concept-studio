@@ -234,6 +234,10 @@ struct StudioSettingsView: View {
                 SecureField("RunPod API key", text: $runPodKey, prompt: Text("Paste API key"))
                     .help("Saved in this Mac’s Keychain and used only for RunPod account actions.")
             }.formStyle(.columns)
+            if !session.gpu.hasProvider {
+                Text(RunPodProvider.signUpBonus)
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
             HStack(spacing: 16) {
                 RunPodSignUpLink()
                 Link("API key settings", destination: RunPodProvider.apiKeysURL)

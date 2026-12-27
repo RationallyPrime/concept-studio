@@ -88,6 +88,16 @@ final class StudioSession {
         }
     }
 
+    /// Advanced shows these. Work already under way keeps its controls after Advanced is turned off.
+    var showsCockpit: Bool {
+        advancedUser || cockpit != nil
+            || project.flatMap { try? CockpitReceipt.read(in: $0.directory)?.isPending } == true
+    }
+
+    var showsCaptioningPod: Bool {
+        advancedUser || usingPodCaptioner || gpu.rentsCaptionServer
+    }
+
     var advancedUser = false {
         didSet { preferences.set(advancedUser, forKey: "ConceptStudio.advancedUser") }
     }
@@ -415,6 +425,7 @@ final class StudioSession {
         _ title: String,
         gate: WorkGate = .run,
         reporting: TelemetryOperation = .studioWork,
+        usesPod: Bool = true,
         operation: @escaping @MainActor () async throws -> Void
     ) -> Bool {
         switch gate {
@@ -431,11 +442,12 @@ final class StudioSession {
         message = title
         errorMessage = nil
         let originatingStep = step
-        let activityWorkspace = gpu
+        // Following a serverless take must not hold off the idle stop of a training GPU.
+        let activityWorkspace = usesPod ? gpu : nil
         let work = Task {
-            activityWorkspace.beginAppWork()
+            activityWorkspace?.beginAppWork()
             defer {
-                activityWorkspace.endAppWork()
+                activityWorkspace?.endAppWork()
                 switch gate {
                 case .run: busy = false; task = nil
                 case .edit: editing = false; editTask = nil

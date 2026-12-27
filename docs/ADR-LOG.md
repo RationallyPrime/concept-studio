@@ -34,6 +34,7 @@ record repairs without erasing that snapshot or changing the accepted decision t
 | [ADR-0006](#adr-0006--production-platform-projects-scenes-cast--world-and-one-compute) | Production projects, reusable assets and shared Compute | Accepted |
 | [ADR-0007](#adr-0007--sharing-the-app-licences-the-spending-guard-and-telemetry) | H3 licence handled by a second render model and the terms; the spending guard is a convenience; anonymous telemetry to Logfire | Accepted |
 | [ADR-0008](#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery) | Retire the Python captioner and hex-filename reference recovery; default `HubFolderSink` to private | Accepted |
+| [ADR-0009](#adr-0009--pods-for-adapter-training-serverless-for-everything-else) | Rent pods for adapter training; send everything else to serverless | Accepted |
 
 ## ADR-0001 — Project files and custom skills
 
@@ -361,3 +362,28 @@ implementation and contract.
 - Hub caption write-back: `HubFolderSink` remains in `ConceptCore` (now defaulting omitted
   `private:` to `true` and verifying privacy before upload), but has no app screen or CLI caller
   yet.
+
+## ADR-0009 — Pods for adapter training, serverless for everything else
+
+**Status: Accepted. Decision date: 2026-12-27.**
+
+### Decision (verbatim)
+
+The owner wrote: "btw, I think I want pod rental to only happen for adapter training, all rendering
+should go through serverless endpoints". On H3 Lab, the Cockpit screen: "So shouldn't we just hide
+H3 lab behind the advanced interface? And the same for captioning with your own model on a rented
+GPU, and make everything else use serverless. Everything besides adapters, that is." The
+owner then approved the part that needs no new workers with "Build it".
+
+### Implementation snapshot
+
+- A shot's **Render…** opens the serverless review. It queues on a pod only when a render pod is
+  already rented, or when the shot has a timed guide or an LTX setting the workers don't support.
+  An adapter that is only on this Mac needs a render pod rented first; the refusal says so.
+- A serverless take can run beside a training pod.
+- The Cockpit and captioning on a rented GPU show with Advanced on, or while already in use.
+- Render rentals stay until each feature that depends on one has a serverless route. No feature
+  was removed.
+
+**Open:** whether to retire the Cockpit screen altogether. The 2026-12-14 decision not to lose
+capabilities still applies, so any control worth keeping moves to a shot's Advanced settings first.

@@ -125,7 +125,7 @@ struct ShotSetupStep: View {
                     ).disabled(store.isReadOnly)
                 }
             }
-            if session.advancedUser || session.compute.rental.mayBeBilling {
+            if session.compute.rental.mayBeBilling {
                 Text(priceBasis).font(.callout).foregroundStyle(.secondary)
             } else if !session.demoMode {
                 Text("Review the price before you send the shot. You can rehearse in Blockout without renting a GPU.")

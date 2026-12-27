@@ -226,8 +226,10 @@ struct CaptioningView: View {
                             }.disabled(session.busy)
                         }
                     }
-                    Divider()
-                    VStack { podCaptioning }
+                    if session.showsCaptioningPod {
+                        Divider()
+                        VStack { podCaptioning }
+                    }
                 }.padding(.bottom, 4)
             }
             .frame(width: 370)
