@@ -8,10 +8,10 @@ FROM ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit@sha256:83bcf390b319
 FROM split AS trimmed
 WORKDIR /
 RUN set -eu; \
-    rm -rf /opt/ComfyUI /opt/comfyui-baked /opt/render /opt/render-venv /usr/local/share/jupyter; \
+    rm -rf /opt/ComfyUI /opt/comfyui-baked /opt/render /opt/render-venv /usr/local/share/jupyter /tmp/h3-int8-backend-wheel-cache; \
     cd /usr/local/lib/python3.12/dist-packages; \
     rm -rf comfy* OpenGL* PyOpenGL* av av.libs av-*.dist-info \
-        jupyter* notebook* ipykernel* IPython ipython* \
+        jupyter* notebook* ipykernel* IPython ipython* cv2 opencv_python* \
         transformers transformers-*.dist-info tokenizers tokenizers-*.dist-info \
         huggingface_hub huggingface_hub-*.dist-info safetensors safetensors-*.dist-info; \
     find . -type d -name __pycache__ -prune -exec rm -rf '{}' +

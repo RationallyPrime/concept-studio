@@ -8,7 +8,6 @@ from pathlib import Path
 import comfy_kitchen
 import runpod
 import torch
-from hf_xet import XetSession
 
 from pod.render import h3_serverless as server
 
@@ -18,9 +17,12 @@ assert version("comfy-kitchen") == "0.2.41"
 assert Path(comfy_kitchen.__file__).is_relative_to("/opt/native/deps")
 assert callable(runpod.serverless.start)
 assert server.load_tokenizer(Path("/opt/native/tokenizer")).encode("A short take")
-assert not Path("/opt/render-venv").exists()
+for unused in ("/opt/render-venv", "/opt/ComfyUI", "/tmp/h3-int8-backend-wheel-cache"):
+    assert not Path(unused).exists(), unused
 assert not Path("/usr/local/lib/python3.12/dist-packages/comfy_kitchen").exists()
 if role != "renderer":
+    from hf_xet import XetSession
+
     assert callable(XetSession)
 assert (Path("deps/nvidia_cutlass_dsl").is_dir()) == (role != "encoder")
 for name in ("attn.o", "prep.o", "deco7/prep.o", "deco_aot.py", "deco7/deco_aot.py"):
