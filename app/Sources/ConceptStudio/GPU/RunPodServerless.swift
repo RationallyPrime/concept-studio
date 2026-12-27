@@ -79,6 +79,13 @@ struct RunPodServerless {
     /// The saved endpoint when it still exists, with its template on `image`; otherwise a new one.
     func ensureEndpoint(_ saved: Endpoint?, image: String) async throws -> Endpoint {
         if var saved, let config = try await configuration(of: saved.endpointID) {
+            if let render, render == .h3Encoder || render == .h3Renderer {
+                guard let existing = try await existingNativeQueue(render, image: image),
+                      existing.endpointID == saved.endpointID else {
+                    throw StudioError.message("Check the saved RunPod queue and model before rendering.")
+                }
+                return existing
+            }
             try await wake(saved.endpointID, config)
             if saved.image != image {
                 _ = try await call(

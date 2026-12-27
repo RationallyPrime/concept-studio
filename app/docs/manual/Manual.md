@@ -191,7 +191,7 @@ Hugging Face has two separate jobs in Studio, so it has two separate connections
 | Connection | What it can do | What it needs |
 |---|---|---|
 | **RunPod API key** | Starts and stops the computers you pay for. | A key from your own RunPod account. |
-| **Hugging Face read token** | Lets the worker download the render model and your private reference files. | Read access only. If you limit the token to certain repositories, include the render model, **conceptstudio-refpacks** and **conceptstudio-h3-cache**. |
+| **Hugging Face read token** | Lets the worker download the render model and your private reference files. | Read access only. If you limit the token to certain repositories, include the render model, **conceptstudio-refpacks** and **conceptstudio-h3-cache**. [Sequences and rerolls](#render-several-shots-or-reroll-one) need two more models. |
 | **Hugging Face · Publish local assets** | Uploads files from your Mac and creates the private datasets. | Your own sign-in, with permission to write. |
 
 Studio saves credentials in macOS Keychain. The worker needs the read token too, so when you render, Studio also stores that one as a secret on your RunPod account. If you replace or delete the token on Hugging Face, enter the new one in Studio before the next render.
@@ -507,7 +507,9 @@ Sign in to Hugging Face in **Settings**. In a supported H3 shot with RefPacks, s
 
 *A sequence on the left, a reroll on the right. The time estimate comes from similar shots. Worker startup, idle time and storage cost extra.*
 
-Studio keeps the prepared words and pictures in your private Hugging Face dataset **conceptstudio-h3-cache**, so a reroll can skip that step. [Where your work goes](#where-your-work-goes) explains what it holds.
+Before your first sequence or reroll, follow **Allow access to the sequence and reroll model** in the render review. Accept the model terms with the Hugging Face account that owns your read token. If the token is restricted to selected repositories, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8), the [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4) and your private **conceptstudio-h3-cache** dataset.
+
+Studio keeps the prepared words and pictures in that dataset, so a reroll can skip that step. [Where your work goes](#where-your-work-goes) explains what it holds.
 
 If a sequence stops, check **Compute** for any unfinished jobs. Review the remaining shots before starting them. Preparation can incur a charge even when you stop before the movie starts.
 
@@ -948,13 +950,33 @@ Choose File → **Try the demo**. Open **Captioning**, read **How captions are w
 
 Open your training project from **Recent**. In **Captioning**, select the provider and model. Check the instructions for the description, then choose **Start captioning**. An optional reviewer can make a second provider request for each sample.
 
-Describe what changes from picture to picture. If the trigger means Nora, a caption could read *NORA7 in a burgundy turtleneck, standing by a window with bookshelves behind her*. That tells the model that the clothes and room can change.
+Check **Caption format** too. The choices follow the model you plan to train, because each one learns from a different style of caption.
+
+Describe what changes from picture to picture. If the trigger means Nora, the clothes, the room and the light belong in the caption. That tells the model that they can change. Leave out the features that make her Nora, such as the shape of her face. Her name stands for those.
+
+### Read a caption for a picture
+
+This is how the portrait by the window could be captioned with *H3 Image · image captions*, the format for training the image model.
+
+> A portrait photograph of NORA7, a woman, framed from the chest up at eye level, standing just left of center beside a tall white window. Her body is turned to the left while her face turns back to the camera. She smiles with closed lips and looks into the lens. She wears a chunky burgundy turtleneck and a small dark stud earring. Behind her, wooden shelves hold books and potted plants, all softly out of focus. Daylight comes through the window from the left, lighting one side of her face and leaving the room behind her dim. The image contains no text, letters or numbers.
+
+It names the trigger once, then covers the framing, the pose, the clothes, the room and the light. If a picture shows a shop sign, describe how it looks, such as *white block lettering on a green sign*, and leave out what it says. To train H3 video on pictures, choose *H3 · still-image captions* instead.
 
 ### Caption a clip from a contact sheet
 
 With a ChatGPT plan, Studio sends a *contact sheet* in place of the clip. It’s a grid of still frames taken at intervals. The model can see who is in the frame, how the pose and camera change from one picture to the next, and roughly when. It can miss a quick gesture between two frames.
 
 It can’t hear anything. The sheet doesn’t show whether anybody spoke, what they said or whether the clip was silent. If your clip has sound, play it and add the words and sounds yourself in **Review**. Correct any caption that calls it silent. A connected model that takes video can work from the clip itself.
+
+Here is a caption in *H3 · video captions* for an imagined five-second clip, checked against nine frames. The file has no audio track, so *N/A* is right for both kinds of sound.
+
+> integrated_multimodal_description: [Shot 1] A medium-wide shot of NORA7, a woman in a black leather jacket, on a flat rooftop with a steel railing and a city skyline behind her. She starts at the left of the frame and walks toward the railing as the camera holds still. She stops beside it, puts one hand on the top rail and turns her face toward the skyline. Low sunlight comes from the right.
+>
+> overall_soundscape: N/A
+>
+> non_diegetic_music: N/A
+
+The nine frames support the walk, the stop and the turn, because each shows a new position. They don’t show how many steps she took or the exact moment she turned, so the caption doesn’t say. If the file had sound, *N/A* would be a guess.
 
 ### Review captions beside their pictures
 

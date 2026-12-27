@@ -102,6 +102,10 @@ struct ServerlessRenderSheet: View {
                     + "\(Int(encoder.timeout)) seconds per shot. All shots together up to "
                     + StudioMoney.format(total) + " for execution.")
             }
+            Link(
+                "Allow access to the sequence and reroll model",
+                destination: ServerlessRenderRoute.h3Renderer.modelPageURL
+            )
             Text("Save prepared prompts and pictures in \(cacheOwner)/\(NativeH3Cache.name) "
                 + "on Hugging Face for faster rerolls. This dataset is private and needs read access.")
                 .font(.callout)
@@ -113,6 +117,11 @@ struct ServerlessRenderSheet: View {
     private var variant: ServerlessRenderRoute {
         if nativeShot != nil, !retainLatent { return .nativeH3 }
         return ServerlessRenderRoute(model: model, plan: draft)
+    }
+
+    private var accessRoute: ServerlessRenderRoute {
+        if cacheOwner != nil, selection != 1 { return .h3Renderer }
+        return variant
     }
 
     @Binding var renderRepos: String
@@ -134,11 +143,11 @@ struct ServerlessRenderSheet: View {
             long: longTake
         )
         let missingKeys = variant == .ltx25 && (draft?.ltxKeyframeMode ?? .none) != .none && keys == nil
-        let remaining = session.filmSetup(for: variant).outstanding(for: operation)
+        let remaining = session.filmSetup(for: accessRoute).outstanding(for: operation)
         VStack(alignment: .leading, spacing: 14) {
             Text(selected.count > 1 ? "Render a sequence on RunPod" : "Render one take on RunPod").font(.title2)
             nativeOptions
-            if let previous = Self.lastTiming(priorTakes, endpoint: session.gpu.renderEndpoint(variant)) {
+            if let previous = Self.lastTiming(priorTakes, endpoint: session.gpu.renderEndpoint(accessRoute)) {
                 Text(previous).font(.callout).foregroundStyle(.secondary)
             }
             if missingKeys { Text("The shot changed. Cancel and review its frames again.") }
@@ -192,7 +201,7 @@ struct ServerlessRenderSheet: View {
                     Label(item.title, systemImage: "circle.dotted")
                 }
             }
-            FilmSetupButton(session: session, operation: operation, route: variant, transport: transport)
+            FilmSetupButton(session: session, operation: operation, route: accessRoute, transport: transport)
             if !pending.isEmpty {
                 localRefPackNotice(pending, owner: publication?.owner)
             }
@@ -228,9 +237,9 @@ struct ServerlessRenderSheet: View {
                 Button("Cancel", action: onCancel)
                 Button(action) {
                     guard remaining.isEmpty, !missingKeys else { return }
-                    guard let token = session.checkedRenderToken(for: variant) else {
+                    guard let token = session.checkedRenderToken(for: accessRoute) else {
                         credentialsChanged = true
-                        Task { await session.filmAccounts.refresh(session, route: variant, transport: transport) }
+                        Task { await session.filmAccounts.refresh(session, route: accessRoute, transport: transport) }
                         return
                     }
                     credentialsChanged = false
@@ -249,8 +258,9 @@ struct ServerlessRenderSheet: View {
         }
         .padding(24)
         .frame(width: 540)
-        .task(id: variant.rawValue + session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
-            await session.filmAccounts.refresh(session, route: variant, transport: transport)
+        .task(id: accessRoute.rawValue + session.gpu
+            .runpodKeyFingerprint + String(session.providerCredentialRevision)) {
+                await session.filmAccounts.refresh(session, route: accessRoute, transport: transport)
         }
         .task(id: operation) {
             await session.loadFilmConnections(operation)

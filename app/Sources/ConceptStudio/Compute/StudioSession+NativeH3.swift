@@ -22,7 +22,15 @@ struct NativeH3Queue {
         let route = ServerlessRenderRoute.nativeH3
         take.execution.renderEndpoint = endpoint
         take.execution.server = endpoint.queueURL
-        take.execution.modelRevisions = [route.repo: route.revision]
+        var revisions = [route.repo: route.revision]
+        if let worker = client.render {
+            revisions[worker.repo] = worker.revision
+        }
+        if take.execution.encoderJob != nil {
+            let encoder = ServerlessRenderRoute.h3Encoder
+            revisions[encoder.repo] = encoder.revision
+        }
+        take.execution.modelRevisions = revisions
         take.execution.imageDigest = endpoint.image.components(separatedBy: "@").last
         take.cost.approvedHourlyRate = rate
     }
@@ -35,7 +43,8 @@ extension StudioSession {
     ) async throws {
         let provider = try requireServerlessComputeReady()
         try requireServerlessAccount(access.account)
-        guard access.route == .nativeH3, try await refPackPublisher() == owner else {
+        guard access.route == .h3Renderer || (takes.count == 1 && access.route == .nativeH3),
+              try await refPackPublisher() == owner else {
             throw StudioError.message("Review the current Hugging Face account and shot settings.")
         }
         let hub = RenderHub(token: token, transport: URLSessionTransport(timeout: 30))
@@ -56,7 +65,14 @@ extension StudioSession {
         }
         try requireServerlessAccount(access.account)
         try await storeRenderToken(token, provider: provider)
-        try await renderNative(inputs, project: project, sceneID: sceneID, cache: cache, account: access.account)
+        try await renderNative(
+            inputs,
+            project: project,
+            sceneID: sceneID,
+            cache: cache,
+            account: access.account,
+            hub: hub, checkedRoute: access.route
+        )
     }
 
     private func nativeQueue(_ route: ServerlessRenderRoute, account: String) async throws -> NativeH3Queue {
@@ -73,7 +89,8 @@ extension StudioSession {
     }
 
     func renderNative(
-        _ inputs: [NativeH3Input], project: ProductionProject, sceneID: String, cache: NativeH3Cache, account: String
+        _ inputs: [NativeH3Input], project: ProductionProject, sceneID: String, cache: NativeH3Cache, account: String,
+        hub: RenderHub, checkedRoute: ServerlessRenderRoute
     ) async throws {
         guard var first = inputs.first else { return }
         defer { compute.jobs.nativeStops.subtract(inputs.map(\.take.id)) }
@@ -81,6 +98,7 @@ extension StudioSession {
         if inputs.count == 1 {
             first.take.execution.conditioning = try await cache.lookup(first.path)
             if first.take.execution.conditioning == nil {
+                if checkedRoute != .nativeH3 { try await hub.checkModel(.nativeH3) }
                 let combined = try await nativeQueue(.nativeH3, account: account)
                 let ticket = try await cache.writer.workerUploadTicket(repo: cache.repo)
                 first.payload["conditioning_upload"] = .object(ticket)
@@ -97,6 +115,7 @@ extension StudioSession {
                 return
             }
         }
+        if checkedRoute != .h3Renderer { try await hub.checkModel(.h3Renderer) }
         let renderer = try await nativeQueue(.h3Renderer, account: account)
         let encoder = inputs.count > 1 ? try await nativeQueue(.h3Encoder, account: account) : nil
         func prepare(_ input: NativeH3Input, previous: UUID?) async throws -> NativeH3Input {
@@ -207,7 +226,7 @@ extension StudioSession {
         if let row = compute.jobs.records.first(where: { $0.id == take.id }),
            row.state == .preparing, row.remoteID == nil, let job = take.execution.promptID,
            let encoder = take.execution.renderEndpoint,
-           row.externalEndpoint == gpu.renderEndpoint(.h3Renderer)?.queueURL {
+           gpu.receiptEndpoint(row.externalEndpoint, route: .h3Renderer) != nil {
             try await reconcileNativePreparation(take, project: project, sceneID: sceneID, endpoint: encoder, job: job)
             return
         }
@@ -220,7 +239,8 @@ extension StudioSession {
         _ original: TakeRecord, project: ProductionProject, sceneID: String,
         endpoint: RunPodServerless.Endpoint, job: String
     ) async throws {
-        guard let provider = gpu.provider as? RunPodProvider, gpu.renderEndpoint(.h3Encoder) == endpoint else {
+        guard let provider = gpu.provider as? RunPodProvider,
+              gpu.receiptEndpoint(endpoint.queueURL, route: .h3Encoder) == endpoint else {
             throw StudioError.message("Check the preparation on its original account.")
         }
         let client = RunPodServerless(key: provider.key, transport: provider.transport, render: .h3Encoder)
