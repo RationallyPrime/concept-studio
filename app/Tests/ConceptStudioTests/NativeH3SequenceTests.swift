@@ -127,6 +127,38 @@ struct NativeH3SequenceTests {
         #expect(Set(ServerlessRenderRoute.allCases.map(\.name)).count == ServerlessRenderRoute.allCases.count)
     }
 
+    @Test func sequenceChecksBothPhysicalCachesBeforeDispatch() async throws {
+        func path(_ route: ServerlessRenderRoute) -> String {
+            "huggingface.co/\(route.repo)/resolve/\(route.revision)/inventory.json"
+        }
+        let identity = "huggingface.co/api/whoami-v2"
+        let wire = RunPodWire([
+            "GET \(identity)": (200, #"{"auth":{"accessToken":{"role":"read"}}}"#),
+            "HEAD \(path(.h3Renderer))": (200, ""),
+            "HEAD \(path(.h3Encoder))": (200, ""),
+        ])
+        let hub = RenderHub(token: "fixture", transport: wire)
+        try await hub.checkAccess(.h3Renderer)
+        #expect(await wire.requests.map(\.path) == [identity, path(.h3Renderer), path(.h3Encoder)])
+    }
+
+    @Test func refusesFullCacheOnSplitEndpoint() async throws {
+        let route = ServerlessRenderRoute.h3Renderer
+        let image = try route.image()
+        let template: JSONObject = ["id": .string("tpl"), "isPublic": .bool(false), "imageName": .string(image)]
+        let queue: JSONObject = [
+            "id": .string("existing"), "name": .string(route.name), "template": .object(template),
+            "templateId": .string("tpl"),
+            "modelReferences": .array([.string(ServerlessRenderRoute.nativeH3.reference)]),
+        ]
+        let response: JSONValue =
+            .object(["data": .object(["myself": .object(["endpoints": .array([.object(queue)])])])])
+        let wire = RunPodWire(["POST api.runpod.io/graphql": (200, response.pythonDumps())])
+        let client = RunPodServerless(key: "fixture", transport: wire, render: route)
+        await #expect(throws: StudioError.self) { try await client.ensureEndpoint(nil, image: image) }
+        #expect(await wire.requests.count == 1)
+    }
+
     @Test func restoredTakeRerollReusesPreparedInput() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
