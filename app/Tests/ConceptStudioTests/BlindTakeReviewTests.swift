@@ -264,7 +264,6 @@ struct BlindTakeReviewTests {
         clock.listen(to: .init(reel: reels[0].id, index: 0))
         #expect(!reels[0].player.isMuted && reels[1].player.isMuted)
 
-        // Mute silences both.
         clock.listen(to: nil)
         #expect(reels[0].player.isMuted && reels[1].player.isMuted)
 
@@ -291,20 +290,56 @@ struct BlindTakeReviewTests {
         clock.replay()
         #expect(clock.frame == 2 && clock.playing)
         clock.pause()
+    }
 
-        // Silent clip never leaves the other clip audible.
-        let mixed = try await makeSeededShot(firstDialogue: true, secondDialogue: false)
-        defer { try? FileManager.default.removeItem(at: mixed.root) }
-        let mixedTakes = try mixed.project.takes(sceneID: mixed.scene.id, shotID: mixed.shot.id)
-        let mixedReview = try BlindTakeReview.create(
-            sceneID: mixed.scene.id, shotID: mixed.shot.id, first: mixed.first, second: mixed.second, swapped: false
+    @Test func newRoundUsesTheDisplayedPairAndAudioFollowsSilentFlips() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let seeded = try await makeSeededShot(secondDialogue: false)
+        let prefs = IsolatedDefaults()
+        defer {
+            try? FileManager.default.removeItem(at: seeded.root)
+            prefs.remove()
+        }
+        let third = try await ProductionMovieFixture.deliver(
+            in: seeded.project, sceneID: seeded.scene.id, shotID: seeded.shot.id, frames: 9, dialogue: true
         )
-        let mixedReels = try mixed.project.blindReviewReels(for: mixedReview, takes: mixedTakes)
-        #expect(mixedReels[0].audioTracks > 0 && mixedReels[1].audioTracks == 0)
-        clock.configure(mixedReels, plannedFrames: mixed.shot.frameCount)
-        #expect(!mixedReels[0].player.isMuted && mixedReels[1].player.isMuted)
-        clock.listen(to: .init(reel: mixedReels[1].id, index: 0))
-        #expect(mixedReels[0].player.isMuted && mixedReels[1].player.isMuted)
+        let takes = try seeded.project.takes(sceneID: seeded.scene.id, shotID: seeded.shot.id)
+        var saved = try BlindTakeReview.create(
+            sceneID: seeded.scene.id, shotID: seeded.shot.id, first: third, second: seeded.second, swapped: false
+        )
+        try saved.recordVerdict(.init(usability: .both, preference: .tie, criteria: fullCriteria()))
+        _ = try saved.reveal(takes: takes, chosenTakeID: seeded.first.takeID)
+        try seeded.project.saveBlindReview(saved)
+        let clock = TakeReviewClock()
+        clock.mode = .flip
+        let controls = ShotControls(
+            content: BlindTakeReviewView(
+                session: makeTestSession(preferences: prefs.defaults), project: seeded.project,
+                scene: seeded.scene, shot: seeded.shot, takes: takes,
+                initialPair: (seeded.first.takeID, seeded.second.takeID), initialReviewID: saved.id,
+                clock: clock, onClose: {}
+            ),
+            size: CGSize(width: 980, height: 680)
+        )
+        defer { controls.close(); clock.pause() }
+        try await controls.requireText("Revealed settings, timings & costs")
+        try await controls.press("Flip A/B")
+        #expect(clock.reels.allSatisfy { $0.player.isMuted })
+        try await controls.press("Flip A/B")
+        #expect(clock.audible?.reel == saved.slotAReelID)
+        #expect(clock.reels.filter { !$0.player.isMuted }.map(\.id) == [saved.slotAReelID])
+        clock.listen(to: nil)
+        try await controls.press("Flip A/B")
+        try await controls.press("Flip A/B")
+        #expect(clock.audible == nil && clock.reels.allSatisfy { $0.player.isMuted })
+        try await controls.press("New blind round")
+        let reviews = try seeded.project.blindReviews(sceneID: seeded.scene.id, shotID: seeded.shot.id)
+        let fresh = try #require(reviews.first { $0.id != saved.id })
+        #expect(fresh.matchesPair(seeded.second.takeID, third.takeID))
+        #expect(fresh.verdict == nil && !fresh.isRevealed)
+        let file = try seeded.project.blindReviewsURL(sceneID: seeded.scene.id, shotID: seeded.shot.id)
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
     }
 
     @Test func offscreenUIConcealsUntilVerdictRevealsAfterDecisionAndReopensPreserved() async throws {

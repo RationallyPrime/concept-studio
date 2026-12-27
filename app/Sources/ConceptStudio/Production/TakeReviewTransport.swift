@@ -75,6 +75,9 @@ struct TakeReviewTransport: View {
             Picker("Listen", selection: Binding(get: { clock.audible }, set: { clock.listen(to: $0) })) {
                 Text("Mute").tag(nil as TakeReviewClock.AudioTrack?)
                 ForEach(clock.reels, id: \.id) { reel in
+                    if reel.audioTracks == 0, clock.audible?.reel == reel.id {
+                        Text("\(title(reel.id)) · No sound").tag(clock.audible)
+                    }
                     ForEach(0 ..< reel.audioTracks, id: \.self) { index in
                         Text(reel.audioTracks > 1 ? "\(title(reel.id)) · track \(index + 1)" : title(reel.id))
                             .tag(Optional(TakeReviewClock.AudioTrack(reel: reel.id, index: index)))

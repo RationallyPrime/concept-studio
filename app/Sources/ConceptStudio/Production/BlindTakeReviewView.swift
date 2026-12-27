@@ -485,7 +485,9 @@ private extension BlindTakeReviewView {
     }
 
     func listen(to reel: TakeReviewClock.Reel) {
-        clock.listen(to: reel.audioTracks > 0 ? .init(reel: reel.id, index: 0) : nil)
+        // Only an explicit Mute clears the selection. A silent reel keeps
+        // the listening intent while the clock mutes both players.
+        clock.listen(to: .init(reel: reel.id, index: 0))
     }
 
     func loadOrCreate() {
@@ -562,7 +564,8 @@ private extension BlindTakeReviewView {
     func startFreshRound() {
         errorMessage = nil; statusMessage = nil
         do {
-            let created = try makeReview(pair: initialPair, swapped: nil)
+            guard let review = activeReview else { return }
+            let created = try makeReview(pair: (review.slotATakeID, review.slotBTakeID), swapped: nil)
             try project.saveBlindReview(created)
             reviews.append(created); activeReviewID = created.id
             selectActiveReview()

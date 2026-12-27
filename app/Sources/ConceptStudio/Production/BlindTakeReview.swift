@@ -478,8 +478,7 @@ extension ProductionProject {
         encoder.dateEncodingStrategy = .secondsSince1970
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let payload = try encoder.encode(BlindTakeReviewStore(reviews: existing))
-        try AtomicFile.write(payload, to: url)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try AtomicFile.write(payload, to: url, mode: 0o600)
     }
 
     /// Loads the two blind-assigned takes onto opaque reel IDs for `TakeReviewClock`.
