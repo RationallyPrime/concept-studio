@@ -78,7 +78,7 @@ extension StudioSession {
               review.reroll == nil || review.plans.count == 1 else { throw CancellationError() }
         let pending = review.plans.contains { !project.refPacksPendingPublication(for: $0.plan.routes).isEmpty }
         let access = try await preflightHubRender(
-            for: review.plans.count > 1 ? .h3Renderer : .nativeH3,
+            for: review.plans.count > 1 || review.reroll != nil ? .h3Renderer : .nativeH3,
             hasPendingRefPacks: pending, publication: review.publication,
             repositories: repositories, token: token
         )

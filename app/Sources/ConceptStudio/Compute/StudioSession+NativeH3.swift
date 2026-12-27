@@ -43,7 +43,7 @@ extension StudioSession {
     ) async throws {
         let provider = try requireServerlessComputeReady()
         try requireServerlessAccount(access.account)
-        guard access.route == (takes.count > 1 ? .h3Renderer : .nativeH3),
+        guard access.route == .h3Renderer || (takes.count == 1 && access.route == .nativeH3),
               try await refPackPublisher() == owner else {
             throw StudioError.message("Review the current Hugging Face account and shot settings.")
         }
@@ -71,7 +71,7 @@ extension StudioSession {
             sceneID: sceneID,
             cache: cache,
             account: access.account,
-            hub: hub
+            hub: hub, checkedRoute: access.route
         )
     }
 
@@ -90,7 +90,7 @@ extension StudioSession {
 
     func renderNative(
         _ inputs: [NativeH3Input], project: ProductionProject, sceneID: String, cache: NativeH3Cache, account: String,
-        hub: RenderHub
+        hub: RenderHub, checkedRoute: ServerlessRenderRoute
     ) async throws {
         guard var first = inputs.first else { return }
         defer { compute.jobs.nativeStops.subtract(inputs.map(\.take.id)) }
@@ -98,6 +98,7 @@ extension StudioSession {
         if inputs.count == 1 {
             first.take.execution.conditioning = try await cache.lookup(first.path)
             if first.take.execution.conditioning == nil {
+                if checkedRoute != .nativeH3 { try await hub.checkModel(.nativeH3) }
                 let combined = try await nativeQueue(.nativeH3, account: account)
                 let ticket = try await cache.writer.workerUploadTicket(repo: cache.repo)
                 first.payload["conditioning_upload"] = .object(ticket)
@@ -114,8 +115,7 @@ extension StudioSession {
                 return
             }
         }
-        // Only a cache hit changes a standalone take’s route after preflight.
-        if inputs.count == 1 { try await hub.checkModel(.h3Renderer) }
+        if checkedRoute != .h3Renderer { try await hub.checkModel(.h3Renderer) }
         let renderer = try await nativeQueue(.h3Renderer, account: account)
         let encoder = inputs.count > 1 ? try await nativeQueue(.h3Encoder, account: account) : nil
         func prepare(_ input: NativeH3Input, previous: UUID?) async throws -> NativeH3Input {
@@ -226,7 +226,7 @@ extension StudioSession {
         if let row = compute.jobs.records.first(where: { $0.id == take.id }),
            row.state == .preparing, row.remoteID == nil, let job = take.execution.promptID,
            let encoder = take.execution.renderEndpoint,
-           row.externalEndpoint == gpu.renderEndpoint(.h3Renderer)?.queueURL {
+           gpu.receiptEndpoint(row.externalEndpoint, route: .h3Renderer) != nil {
             try await reconcileNativePreparation(take, project: project, sceneID: sceneID, endpoint: encoder, job: job)
             return
         }
@@ -239,7 +239,8 @@ extension StudioSession {
         _ original: TakeRecord, project: ProductionProject, sceneID: String,
         endpoint: RunPodServerless.Endpoint, job: String
     ) async throws {
-        guard let provider = gpu.provider as? RunPodProvider, gpu.renderEndpoint(.h3Encoder) == endpoint else {
+        guard let provider = gpu.provider as? RunPodProvider,
+              gpu.receiptEndpoint(endpoint.queueURL, route: .h3Encoder) == endpoint else {
             throw StudioError.message("Check the preparation on its original account.")
         }
         let client = RunPodServerless(key: provider.key, transport: provider.transport, render: .h3Encoder)
