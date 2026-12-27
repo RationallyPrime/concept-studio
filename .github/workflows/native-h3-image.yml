@@ -1,0 +1,28 @@
+name: Native H3 runtime
+on:
+  pull_request:
+    paths:
+      - 'pod/images/native-h3/**'
+      - '.github/workflows/native-h3-image.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the three roles and measure compressed layers on Linux
+        working-directory: pod/images/native-h3
+        run: |
+          docker buildx create --driver docker-container --use
+          for role in encoder renderer combined; do
+            output="$RUNNER_TEMP/$role"
+            docker buildx build --platform linux/amd64 --target "$role" --provenance=false \
+              --output "type=oci,tar=false,dest=$output" --progress plain .
+            manifest=$(jq -r '.manifests[0].digest | split(":")[1]' "$output/index.json")
+            jq --arg role "$role" '{role: $role, layers: [.layers[].size], bytes: ([.layers[].size] | add)}' \
+              "$output/blobs/sha256/$manifest"
+            rm -rf "$output"
+          done
