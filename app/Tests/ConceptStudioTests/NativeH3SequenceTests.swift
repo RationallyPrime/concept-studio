@@ -189,6 +189,6 @@ struct NativeH3SequenceTests {
         let client = RunPodServerless(key: "fixture", transport: wire, render: route)
         let endpoint = try await client.ensureEndpoint(nil, image: image)
         #expect(endpoint.endpointID == "existing")
-        #expect(await wire.requests.count == 2)
+        #expect(await wire.requests.allSatisfy { $0.method == "GET" || $0.path.hasSuffix("/graphql") })
     }
 }

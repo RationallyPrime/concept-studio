@@ -78,7 +78,8 @@ struct RunPodServerless {
 
     /// The saved endpoint when it still exists, with its template on `image`; otherwise a new one.
     func ensureEndpoint(_ saved: Endpoint?, image: String) async throws -> Endpoint {
-        if var saved, try await exists("serverless/\(saved.endpointID)") {
+        if var saved, let config = try await configuration(of: saved.endpointID) {
+            try await wake(saved.endpointID, config)
             if saved.image != image {
                 _ = try await call(
                     control.appendingPathComponent("templates/\(saved.templateID)"),
@@ -128,6 +129,7 @@ struct RunPodServerless {
             throw StudioError.message("Check the existing \(route.title) queue and cached model on RunPod.")
         }
         let endpoint = Endpoint(endpointID: id, templateID: templateID, image: image)
+        if let config = try await configuration(of: id) { try await wake(id, config) }
         try await verifyRenderEndpoint(endpoint, route: route)
         return endpoint
     }
@@ -213,8 +215,20 @@ struct RunPodServerless {
         return id
     }
 
-    private func exists(_ path: String) async throws -> Bool {
-        try await call(control.appendingPathComponent(path), accepting: [404]).status != 404
+    /// Nil when the endpoint was deleted.
+    private func configuration(of endpointID: String) async throws -> JSONObject? {
+        let reply = try await call(control.appendingPathComponent("serverless/\(endpointID)"), accepting: [404])
+        return reply.status == 404 ? nil : try JSONValue(parsing: reply.body).objectValue ?? [:]
+    }
+
+    /// RunPod sets an endpoint's maximum workers to 0 after 14 days without a request. A job sent to it would
+    /// wait in the queue until it expired.
+    private func wake(_ endpointID: String, _ config: JSONObject) async throws {
+        guard config["workers"]?.objectValue?["max"]?.intValue == 0 else { return }
+        _ = try await call(
+            control.appendingPathComponent("serverless/\(endpointID)"), method: "PATCH",
+            body: ["workers": .object(["max": .int(1)])]
+        )
     }
 
     func verifyRenderEndpoint(
