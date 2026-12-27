@@ -64,7 +64,7 @@ struct ShotTakesStep: View {
                         + "Review the cast and style references before you render.")
                 }
             } else {
-                Text("Render queues a take for this shot.").foregroundStyle(.secondary)
+                Text("Choose Render to make a take of this shot.").foregroundStyle(.secondary)
             }
         } right: {
             let choice = takes.first { $0.id.uuidString == chosen }

@@ -3,7 +3,7 @@
 Generation and H3 latent refinement return MP4 takes. Repairs and pixel or frame-rate finishes return MOV files.
 Each job runs one frozen graph. Cut assembly stays in the project.
 
-In a shot choose **Render on RunPod Serverless…**. The app checks the current
+In a shot choose **Render…**. A shot queues on a pod only when a render pod is already rented, or when it needs a guide or model option the workers don’t support. The app checks the current
 rate, the configured RunPod account and read access before submitting a paid
 job. Supply a Hugging Face read token with access to the gated model and your
 selected files. The app stores it in Keychain and as a separate RunPod account

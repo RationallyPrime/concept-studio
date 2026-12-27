@@ -337,7 +337,8 @@ struct RenderHub {
         }
         if !allowMissing, let missing = digests.subtracting(found.keys).sorted().first {
             throw StudioError
-                .message("No matching Hub file for \(missing.prefix(12)). Check the selected builds and repositories.")
+                .message("No matching Hub file for \(missing.prefix(12)). Check the selected builds and repositories, "
+                    + "or rent a render GPU in Compute to use files that are only on this Mac.")
         }
         return found
     }

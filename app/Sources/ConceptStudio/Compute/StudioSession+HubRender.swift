@@ -48,10 +48,10 @@ extension StudioSession {
         guard let provider = gpu.provider as? RunPodProvider else {
             throw StudioError.message("Add your RunPod API key in Settings to render on RunPod Serverless.")
         }
-        guard !gpu.hasRunningPod, !compute.rental.mayBeBilling,
-              !compute.jobs.records.contains(where: { $0.state == .waiting || $0.state.occupiesGPU })
-        else {
-            throw StudioError.message("Finish the current Compute queue and stop any rental before using serverless.")
+        guard !compute.rental.mayBeBilling, !compute.jobs.records.contains(where: {
+            $0.state == .waiting || ($0.state.occupiesGPU && !$0.runsBesideServerless)
+        }) else {
+            throw StudioError.message("Finish the waiting jobs in Compute and stop the render pod first.")
         }
         return provider
     }
@@ -168,7 +168,7 @@ extension StudioSession {
         take.execution.imageDigest = endpoint.image.components(separatedBy: "@").last
         take.cost.approvedHourlyRate = rate
         take.cost.basis = "Serverless execution rate. Startup and idle time are charged separately."
-        guard gpu.runpodKeyFingerprint == account, !gpu.hasRunningPod, !compute.rental.mayBeBilling,
+        guard gpu.runpodKeyFingerprint == account, !compute.rental.mayBeBilling,
               jobs.permitsDispatch(nil, endpoint.queueURL) else {
             throw StudioError.message("The Compute account, rental or queue changed during preparation.")
         }

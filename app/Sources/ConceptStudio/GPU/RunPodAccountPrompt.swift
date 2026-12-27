@@ -4,6 +4,8 @@ extension RunPodProvider {
     static let signUpURL = URL(string: "https://runpod.io?ref=iuv49dxk")!
     static let apiKeysURL = URL(string: "https://console.runpod.io/user/settings")!
     static let signUpHelp = "Opens RunPod in your browser to create an account using ConceptStudio’s referral link."
+    static let signUpBonus = "New to RunPod? Sign up with Google through this link. "
+        + "RunPod adds bonus credit once you load $10."
 }
 
 struct RunPodSignUpLink: View {

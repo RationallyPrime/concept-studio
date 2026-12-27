@@ -32,7 +32,7 @@ In *City Lights*, Nora steps onto a rooftop. Do you want the audience to see the
 
 ### Rendering and costs
 
-Plan and edit locally. For a new render, connect your own accounts and check the cost in **Compute**. [RunPod Serverless](app/docs/SERVERLESS-RENDER.md) handles individual H3 jobs, LTX-2.5 drafts and RefPack builds. For a longer session you can rent a GPU by the hour. A rental costs money while it sits idle. Check that your takes have reached the Mac before stopping it. [Accounts, storage and spending limits](app/docs/RUNNING.md)
+Plan and edit locally. For a new render, connect your own accounts and check the cost in **Compute**. [RunPod Serverless](app/docs/SERVERLESS-RENDER.md) handles individual H3 jobs, LTX-2.5 drafts and RefPack builds. Adapters train on a GPU you rent by the hour, and a few advanced render tools still need one. A rental costs money while it sits idle. Check that your takes have reached the Mac before stopping it. [Accounts, storage and spending limits](app/docs/RUNNING.md)
 
 ### Train an adapter
 
