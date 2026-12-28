@@ -197,7 +197,9 @@ struct ScreenplayReader: View {
         guard let old = desk.selection else { return .ignored }
         let next = step > 0 ? old.upperBound + 1 : old.lowerBound - 1
         guard screenplay.script.passages.indices.contains(next) else { return .ignored }
-        desk.select(next ... next)
+        // Onto a speech from either side, all of it, as a click on the name does.
+        let start = screenplay.script.cue(of: next)
+        desk.select(screenplay.script.speech(at: start))
         return .handled
     }
 }

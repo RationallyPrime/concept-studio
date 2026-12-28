@@ -33,6 +33,14 @@ struct ScreenplayTests {
         }
     }
 
+    @Test func aSpeechIsFoundFromAnyOfItsLines() {
+        let script = Screenplay(
+            text: "INT. STAIRS - NIGHT\n\nDust.\n\nBRYNJA\n(low)\nOne.\n\nBRYNJA\nTwo.\n\nDark.", revision: "test"
+        )
+        #expect((0 ..< script.passages.count).map(script.cue) == [0, 1, 2, 2, 2, 5, 5, 7])
+        #expect(script.speech(at: script.cue(of: 4)) == 2 ... 4)
+    }
+
     @Test func theSameSoundInThreePlacesIsThreePassages() throws {
         let script = try Screenplay(data: Data(contentsOf: Self.fixture))
         let knocks = script.search("knock")

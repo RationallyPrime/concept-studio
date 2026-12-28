@@ -80,6 +80,16 @@ struct Screenplay: Equatable, Sendable {
         passages.indices.filter { passages[$0].heading == heading }
     }
 
+    /// The name above a spoken passage, or the passage itself when nobody says it.
+    func cue(of index: Int) -> Int {
+        var first = index
+        while first > 0, passages[first].kind.isSpeech, passages[first].kind != .character,
+              passages[first - 1].kind.isSpeech {
+            first -= 1
+        }
+        return first
+    }
+
     /// Everything one character says before the page moves on, from the name above it.
     func speech(at index: Int) -> ClosedRange<Int> {
         guard passages[index].kind == .character else { return index ... index }
