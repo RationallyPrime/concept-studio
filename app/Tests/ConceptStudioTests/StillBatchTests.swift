@@ -214,7 +214,7 @@ struct StillBatchTests {
         try await controls.press("Review inputs and price…")
         await session.editTask?.value
         try await controls.requireText("Review serverless H3 Image")
-        try #require(await eventually { session.checkedRenderToken(for: .h3Image) != nil })
+        try #require(await eventually { controls.isEnabled("Make four pictures") })
         #expect(submissions.isEmpty)
         try await controls.press("Make four pictures")
         await session.task?.value
@@ -227,6 +227,7 @@ struct StillBatchTests {
         try #require(session.stillDraft.prompt == "Move the chair.")
         try await controls.press("Review inputs and price…")
         await session.editTask?.value
+        try #require(await eventually { controls.isEnabled("Make one picture") })
         try await controls.press("Make one picture")
         await session.task?.value
         let second = try #require(submissions.last)

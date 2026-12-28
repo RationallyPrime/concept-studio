@@ -427,6 +427,53 @@ struct H3StillServerlessTests {
         #expect(await wire.runBodies.count == 2)
     }
 
+    @Test(arguments: [false, true])
+    func retainedPicturesProtectTheQueueUntilCollectAfterExpiry(_ complete: Bool) async throws {
+        let wire = H3StillServerlessWire()
+        let f = try await makeFixture(wire: wire)
+        defer { f.cleanup() }
+        let project = f.project
+        let draft = StillDraft(prompt: "Dawn.", width: 64, height: 64, count: 1)
+        let batch = try draft.freeze(in: project, quote: nil, serverless: true)
+        await wire.setFailNextStream(true)
+        await #expect(throws: URLError.self) {
+            try await f.session.submitServerlessStills(
+                batch, in: project, token: "hf_read_test", hubTransport: wire
+            )
+        }
+        let jobs = f.session.compute.jobs
+        let endpoint = try #require(f.session.gpu.renderEndpoint(.h3Image))
+        var retained = try #require(jobs.records.first { $0.id == batch.id })
+        #expect(retained.state == .retained)
+        #expect(!jobs.canRemoveRenderEndpoint(endpoint))
+        let folder = try project.stillFolder(batch.id)
+        var pages = try ServerlessMovie(output: folder)
+        let stream = try makeStillStream(batchID: batch.id, pngs: [makePNG(red: 36)])
+        try pages.save(stream[0].items + stream[1].items.prefix(1))
+
+        // An older build let the queue disappear before the manifest arrived.
+        f.session.gpu.preferences.removeObject(forKey: f.session.gpu.renderEndpointKey(.h3Image))
+        await #expect(throws: StudioError.self) {
+            try await f.session.recoverStills(retained, in: project)
+        }
+        #expect(jobs.hasUncollectedRetainedStills(in: project.directory))
+
+        if complete { try pages.save(Array(stream[1].items.dropFirst())) }
+        retained.finishedAt = .distantPast
+        retained.serverlessExpiry = .distantPast
+        jobs.restore([retained])
+        try jobs.update(batch.id, state: .retained)
+        #expect(!jobs.canRemoveRenderEndpoint(endpoint))
+        try await f.session.recoverStills(retained, in: project)
+        let saved = try project.stillBatch(batch.id)
+        #expect(saved.state == (complete ? .done : .failed))
+        #expect(saved.pictures.count == (complete ? 1 : 0))
+        if !complete { #expect(saved.failure?.contains("expired") == true) }
+        #expect(!jobs.hasUncollectedRetainedStills(in: project.directory))
+        #expect(jobs.canRemoveRenderEndpoint(endpoint))
+        #expect(await wire.runBodies.count == 1)
+    }
+
     @Test func stillSheetServerlessUserFlowWorksOffscreenWithoutRenderPod() async throws {
         prohibitActivation()
         let wire = H3StillServerlessWire()
@@ -463,7 +510,7 @@ struct H3StillServerlessTests {
         try await controls.press("Review inputs and price…")
         await f.session.editTask?.value
         try await controls.requireText("Review serverless H3 Image")
-        try #require(await eventually { f.session.checkedRenderToken(for: .h3Image) != nil })
+        try #require(await eventually { controls.isEnabled("Make four pictures") })
         try await controls.press("Make four pictures")
         await f.session.task?.value
         #expect(submittedBatches.count == 1)

@@ -100,6 +100,14 @@ struct RefPackServerlessEndpointSection: View {
     }
 }
 
+extension ComputeJobList {
+    func canRemoveRenderEndpoint(_ endpoint: RunPodServerless.Endpoint) -> Bool {
+        !records.contains {
+            $0.externalEndpoint == endpoint.queueURL && ($0.state.occupiesGPU || $0.state == .retained)
+        }
+    }
+}
+
 private struct RenderEndpointControl: View {
     let session: StudioSession
     let route: ServerlessRenderRoute
@@ -108,18 +116,21 @@ private struct RenderEndpointControl: View {
     @State private var removed = false
     @State private var removing = false
 
+    private func canRemove(_ endpoint: RunPodServerless.Endpoint) -> Bool {
+        !removing && !session.busy && session.compute.jobs.canRemoveRenderEndpoint(endpoint)
+    }
+
     var body: some View {
         if !session.demoMode, !removed, let endpoint = session.gpu.renderEndpoint(route) {
             LabeledContent(route.rawValue.uppercased() + " render queue") {
                 Text(endpoint.endpointID).textSelection(.enabled)
                 Button("Remove…", role: .destructive) { confirming = true }
-                    .disabled(removing || session.busy || session.compute.jobs.records.contains {
-                        $0.externalEndpoint == endpoint.queueURL && $0.state.occupiesGPU
-                    })
+                    .disabled(!canRemove(endpoint))
             }
             .confirmationDialog("Remove this render endpoint and its template?", isPresented: $confirming) {
                 Button("Remove render endpoint", role: .destructive) {
-                    guard let provider = session.gpu.provider as? RunPodProvider else { return }
+                    guard canRemove(endpoint), session.gpu.renderEndpoint(route) == endpoint,
+                          let provider = session.gpu.provider as? RunPodProvider else { return }
                     let key = session.gpu.renderEndpointKey(route)
                     removing = true
                     Task {

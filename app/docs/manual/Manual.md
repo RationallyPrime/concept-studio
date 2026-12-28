@@ -539,7 +539,7 @@ Choose **Review inputs and price…**. Check the RunPod Serverless charge and an
 
 Select a result and choose **Edit this one** to send a copy with new directions. The original stays in the project. Choose a scene and shot, then **Set first frame**. This replaces the opening guide. Rendering the video is a separate decision.
 
-If you lose the connection, reopen the same project with the same RunPod account and check **Compute**. Collect any finished pictures before sending another batch.
+If you lose the connection, reopen the same project with the same RunPod account and check **Compute**. Choose **Collect** before sending another batch. Studio keeps the queue while pictures are waiting. After the 30-minute collection window, **Collect** still saves a complete local copy. If part of the batch never arrived, Studio marks it failed. Review a new batch separately to try again.
 
 ### Carry movement into the take
 

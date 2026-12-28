@@ -403,7 +403,12 @@ final class ComputeJobList {
         job.detail = detail
         if let spend, let baseline = job.baseline { job.cost = max(0, spend - baseline) }
         if let executionCost { job.cost = executionCost }
-        if [.done, .failed, .retained].contains(state) { job.finishedAt = Date() }
+        // Failed collection attempts do not extend the worker’s retention window.
+        if state == .retained {
+            job.finishedAt = job.finishedAt ?? Date()
+        } else if state == .done || state == .failed {
+            job.finishedAt = Date()
+        }
         if [.done, .failed].contains(state),
            let next = records.firstIndex(where: { $0.upstreamFinishID == id && $0.state == .planned }),
            let index = records.firstIndex(where: { $0.id == id }) {

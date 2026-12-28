@@ -189,6 +189,18 @@ extension StudioSession {
         let folder = try project.stillFolder(batch.id)
         var pages = try ServerlessMovie(output: folder)
         try await pages.recoverStillManifest(prefix: "still-\(batch.id.uuidString)", count: batch.seeds.count)
+        // Collect complete local pages even after RunPod expires the stream or its queue disappears.
+        if !pages.drained, let row = compute.jobs.records.first(where: { $0.id == batch.id }),
+           row.state == .retained, row.finishedAt != nil, !row.awaitsAutomaticCollection {
+            let detail = "The RunPod collection window expired without a complete picture batch. "
+                + "Review a new batch in Cast & World if needed. The first run may have been billed."
+            batch.state = .failed
+            batch.failure = detail
+            try project.saveStills(batch)
+            try compute.jobs.update(batch.id, state: .failed, detail: detail, executionCost: batch.gpuCost)
+            message = detail
+            return
+        }
         let client: RunPodServerless? = if pages.drained {
             nil
         } else {

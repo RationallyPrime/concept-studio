@@ -102,7 +102,9 @@ def link_models(cache: Path, models: Path, store: Path | None = None) -> None:
         encoder = f"text_encoders/{ENCODER}"
         if encoder not in entries or store is None:
             raise ValueError("Missing H3 Image encoder snapshot or model storage.")
-        worker.link_weight(cache / encoder, models / encoder, entries[encoder]["sha256"], entries[encoder]["bytes"])
+        worker.link_weight(
+            cache / encoder, models / encoder, entries[encoder]["sha256"], entries[encoder]["bytes"]
+        )
         # stage_inputs evicts unused job inputs. Keep immutable models outside its eviction set.
         store = store / "weights"
         store.mkdir(exist_ok=True)
@@ -123,11 +125,7 @@ def link_models(cache: Path, models: Path, store: Path | None = None) -> None:
         return
 
     vae_source = (
-        f"vae/{DECODER}"
-        if f"vae/{DECODER}" in entries
-        else DECODER
-        if DECODER in entries
-        else None
+        f"vae/{DECODER}" if f"vae/{DECODER}" in entries else DECODER if DECODER in entries else None
     )
     required = [
         (f"diffusion_models/{CHECKPOINT}", models / "diffusion_models" / CHECKPOINT),
