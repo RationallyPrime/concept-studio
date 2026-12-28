@@ -17,6 +17,7 @@ let package = Package(
         .package(url: "https://github.com/tryAGI/onnxruntime-swift-package-manager.git",
                  revision: "39ec45a96a53b3cacbef38a6fbf0fb27fa6d5369"),
         .package(path: "PrevisCore"),
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),
     ],
     targets: [
         .target(
@@ -44,6 +45,7 @@ let package = Package(
                 "ConceptCore", .product(name: "Yams", package: "Yams"),
                 .product(name: "onnxruntime", package: "onnxruntime-swift-package-manager"),
                 .product(name: "PrevisCore", package: "PrevisCore"), "ShotsMedia",
+                .product(name: "MCP", package: "swift-sdk"),
             ],
             resources: [
                 .copy("Resources/Demo"), .process("Resources/PictureGuides"), .process("Resources/OpenAI"), .copy("Resources/Training"),
@@ -64,7 +66,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ConceptStudioTests",
-            dependencies: ["ConceptStudio"],
+            dependencies: ["ConceptStudio", .product(name: "MCP", package: "swift-sdk")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(

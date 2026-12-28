@@ -1,0 +1,8 @@
+#!/bin/sh
+# Claude keeps its own copy of this file, so it finds the installed app each time it starts.
+for folder in /Applications "$HOME/Applications"; do
+    studio="$folder/ConceptStudio.app/Contents/MacOS/ConceptStudio"
+    [ -x "$studio" ] && exec "$studio" mcp
+done
+echo "ConceptStudio is not in your Applications folder. Move it there and try again." >&2
+exit 1

@@ -69,6 +69,7 @@ struct ProductionHome: View {
             .onChange(of: project.scenes) { refreshID += 1 }
             .onChange(of: project.assets) { refreshID += 1 }
             .onChange(of: session.compute.jobs.records) { refreshID += 1 }
+            .onChange(of: session.outsideEdits) { refreshID += 1 }
             .preference(key: ShotPrimaryAction.self, value: primary(project))
         }
     }

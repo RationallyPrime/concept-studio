@@ -162,6 +162,7 @@ struct ShotPage: View {
         }
         .onDisappear { live.stop() }
         .onChange(of: jobs + finishJobs, initial: true) { _, _ in refreshTakes() }
+        .onChange(of: session.outsideEdits) { refreshTakes() }
         .onChange(of: shot.model) { _, _ in renderError = nil }
         .onChange(of: store.historyRestores) { _, _ in followHistory() }
     }

@@ -36,6 +36,9 @@ under its own terms, in your account.
     no pictures or markup.
   - *Concept drafting* sends the description you type.
   - *Reference mapping* sends the picture, your reference pictures and your concepts.
+- **An AI app you connect to Studio** (for example Claude or ChatGPT, from **Accounts & settings
+  → Connect an AI app**) receives what it asks for from the films you have opened: names of films,
+  scenes and shots, details of takes and the cut, cost estimates and still frames from takes.
 - **RunPod** receives requests made with your RunPod key to rent, check and stop computers.
   **The computer you rent** receives the pictures, clips and captions of the job you start on
   it, and the sign-ins that job needs, such as your Hugging Face token to download a model.

@@ -62,6 +62,17 @@ EXTERNAL LICENSES IN SPARKLE:
 
 ---
 
+## Model Context Protocol Swift SDK
+
+Version `1.0.0` (<https://github.com/modelcontextprotocol/swift-sdk>). New code is under the
+**Apache License, Version 2.0**, and earlier contributions under the **MIT License**. It brings in
+[swift-log](https://github.com/apple/swift-log), [swift-system](https://github.com/apple/swift-system),
+[swift-crypto](https://github.com/apple/swift-crypto) and [swift-asn1](https://github.com/apple/swift-asn1),
+all Apache License 2.0, copyright Apple Inc. and their project authors. The Apache-2.0 text is
+bundled in `PrevisCore` and displayed in **Help → ConceptStudio Help → Credits**.
+
+---
+
 ## Yams (including CYaml / libyaml)
 
 <https://github.com/jpsim/Yams>

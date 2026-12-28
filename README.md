@@ -48,7 +48,7 @@ The [native commands](app/docs/manual/Manual.md#optional-appendix-for-terminal-u
 
 ## Build from source
 
-Requires **macOS 15 or later** and Xcode with Swift 6.1 or later.
+Requires **macOS 15 or later** and Xcode 26.2 or later (Swift 6.2.3).
 
 ```sh
 git clone https://github.com/RationallyPrime/concept-studio.git

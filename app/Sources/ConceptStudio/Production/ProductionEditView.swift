@@ -130,6 +130,7 @@ private struct SceneEditView: View {
             return false
         }) { refresh() }
         .onChange(of: history.steps) { refresh() }
+        .onChange(of: session.outsideEdits) { if !showingNote, !showingReview, history.follow(edit) { refresh() } }
         .onDisappear { player.pause() }
         .sheet(isPresented: $showingNote, onDismiss: refresh) {
             if let edit, let cut, let selection {

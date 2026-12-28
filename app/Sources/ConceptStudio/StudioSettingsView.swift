@@ -85,6 +85,8 @@ struct StudioSettingsView: View {
                     Divider()
                     publishingAndTrainingAccounts
                     Divider()
+                    ConnectorSettings()
+                    Divider()
                     if !session.advancedUser, !session.advancedAccountOverrides.isEmpty {
                         StudioNotice("Advanced settings still in force: "
                             + session.advancedAccountOverrides.joined(separator: "; ")

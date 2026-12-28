@@ -26,6 +26,15 @@ enum ConceptStudioLaunch {
                 exit(1)
             }
         }
+        if arguments.first == "mcp" {
+            do {
+                try await StudioConnector(recents: RecentProjects(preferences: .standard)).serve()
+                return
+            } catch {
+                FileHandle.standardError.write(Data((StudioSession.describe(error) + "\n").utf8))
+                exit(1)
+            }
+        }
         if arguments.first == "--shots-commands" {
             exit(ShotsCommandFile.run(Array(arguments.dropFirst())))
         }

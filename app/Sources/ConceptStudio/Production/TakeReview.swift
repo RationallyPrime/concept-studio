@@ -176,6 +176,7 @@ struct TakeReview: View {
             return .handled
         }
         .onChange(of: session.compute.jobs.records) { _, _ in refresh() }
+        .onChange(of: session.outsideEdits) { readChoice() }
         .sheet(isPresented: $repairing) {
             if let current {
                 TakeRepairSheet(
@@ -340,10 +341,14 @@ struct TakeReview: View {
         .accessibilityAction { clock.selected = reel.id }
     }
 
-    private func open() {
+    private func readChoice() {
         do {
             chosen = try project.edit(for: scene.id).chosenTakeByShot[shot.id].flatMap(UUID.init(uuidString:))
         } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
+    private func open() {
+        readChoice()
         if let selected = playable.first(where: { $0.id == selectedTakeID }),
            selected.isRefinement || selected.recomposition != nil,
            let parent = playable.first(where: { $0.id == selected.parentTakeID }) {
