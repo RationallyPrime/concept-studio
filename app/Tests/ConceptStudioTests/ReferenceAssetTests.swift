@@ -481,6 +481,7 @@ extension ReferenceAssetTests {
         let session = makeTestSession(preferences: preferences)
         let transport = try await connectComputePod(to: session)
         let workspace = session.gpu
+        workspace.serverlessWorkerImage = nil
         let guardAgent = try #require(workspace.agent)
         session.project = try await makeDemoProject()
         let project = try #require(session.project)
@@ -562,6 +563,7 @@ extension ReferenceAssetTests {
         // response may still have started our run; stop it only while it is still ours.
         // These independent service-level failures intentionally have no rental owner.
         let isolated = makeWorkspace(transport, preferences)
+        isolated.serverlessWorkerImage = nil
         isolated.pod = workspace.pod
         let replaced = FakeReferenceAssetAgent(outputs: [:], logText: "", reportedRun: "different-run")
         isolated.agent = replaced

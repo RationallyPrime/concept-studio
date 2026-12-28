@@ -261,6 +261,10 @@ final class GPUWorkspace {
         provider != nil
     }
 
+    /// A workspace without a published RefPack image uses its existing agent.
+    @ObservationIgnored var serverlessWorkerImage: String? =
+        ProcessInfo.processInfo.environment["CONCEPT_STUDIO_REFPACK_WORKER_IMAGE"]
+            ?? RunPodServerless.releasedWorkerImage
     @ObservationIgnored var agent: (any PodAgent)?
     /// Observed: whether training reads a published dataset or uploads directly depends on it.
     var hubToken = ""

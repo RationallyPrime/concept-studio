@@ -53,12 +53,6 @@ extension GPUWorkspace {
         return (files, manifest)
     }
 
-    /// The image a serverless build runs; nil keeps serverless builds off.
-    var serverlessWorkerImage: String? {
-        ProcessInfo.processInfo.environment["CONCEPT_STUDIO_REFPACK_WORKER_IMAGE"]
-            ?? RunPodServerless.releasedWorkerImage
-    }
-
     /// On RunPod a RefPack builds on a serverless endpoint on the user's Runpod account.
     var canBuildReferenceServerless: Bool {
         !demoMode && hasProvider && provider is RunPodProvider && serverlessWorkerImage != nil

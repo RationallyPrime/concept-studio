@@ -53,6 +53,8 @@ import Testing
         let session = makeTestSession(preferences: preferences)
         _ = try await connectComputePod(to: session)
         let workspace = session.gpu
+        // Exercise the existing agent without a published RefPack image.
+        workspace.serverlessWorkerImage = nil
         let guardAgent = try #require(workspace.agent)
         session.project = try await makeDemoProject()
         let project = try #require(session.project)
