@@ -15,6 +15,7 @@ struct CastPicturePrint: View {
     let onMoveEarlier: () -> Void
     let onMoveLater: () -> Void
     let onRemove: () -> Void
+    var inspectFace: @Sendable (URL) -> FaceInspection = ReferenceFaceAudit.inspect(for:)
 
     @State private var estimate: ReferenceVisualEstimate?
     @State private var face: FaceInspection?
@@ -72,8 +73,9 @@ struct CastPicturePrint: View {
                 let size = try await MediaViewerFileInfo.read(activeURL)
                 estimate = ReferenceTokenCalculator.estimateStill(width: size.width, height: size.height)
                 if role == .character {
+                    let inspect = inspectFace
                     let inspected = await Task.detached(priority: .utility) {
-                        ReferenceFaceAudit.inspect(for: activeURL)
+                        inspect(activeURL)
                     }.value
                     guard !Task.isCancelled else { return }
                     face = inspected
@@ -90,11 +92,9 @@ struct CastPicturePrint: View {
     }
 
     private var statusChipLabel: String {
+        if multipleViews { return needsCut ? "Multiple views · Review" : "Multiple views" }
         if needsCut { return "Review picture" }
-        if role == .character, let face {
-            if multipleViews { return "Multiple views" }
-            if face.angle != .unknown { return face.angle.title }
-        }
+        if role == .character, let face, face.angle != .unknown { return face.angle.title }
         if picture.originalApproved == true { return "Original approved" }
         return "Ready"
     }
@@ -105,6 +105,10 @@ struct CastPicturePrint: View {
             let originalLabel = picture.originalApproved == true ? "Original approved" : "Original picture"
             Text(hasCut ? "Approved on white" : originalLabel)
                 .font(.callout).foregroundStyle(.secondary)
+            if multipleViews {
+                Text("Multiple views · angles are counted from individual portraits")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let estimate {
                 Text("Estimated RefPack \(estimate.refPackTokens) tokens")
                     .font(.caption).monospacedDigit()

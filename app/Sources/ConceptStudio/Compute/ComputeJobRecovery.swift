@@ -3,7 +3,7 @@ import Foundation
 
 extension StudioSession {
     func checkComputeJob(_ job: ComputeJob) {
-        guard job.state.occupiesGPU || job.state == .retained, !gpu.isBusy else { return }
+        guard job.state.occupiesGPU || job.state == .retained, job.isServerlessRender || !gpu.isBusy else { return }
         perform(
             "Checking " + job.title, reporting: job.telemetryOperation, usesPod: !job.isServerlessRender
         ) {

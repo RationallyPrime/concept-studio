@@ -20,6 +20,13 @@ extension ComputeJobRequest {
         }
     }
 
+    var productionShot: String? {
+        switch self {
+        case let .productionTake(_, shotID), let .productionFinish(_, shotID): shotID
+        default: nil
+        }
+    }
+
     func productionAttempt(_ id: UUID, in project: ProductionProject) throws -> TakeRecord {
         switch self {
         case let .productionTake(sceneID, shotID): return try project.take(sceneID: sceneID, shotID: shotID, id: id)

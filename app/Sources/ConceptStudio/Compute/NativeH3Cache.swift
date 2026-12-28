@@ -4,6 +4,14 @@ import Foundation
 
 /// A private per-account dataset. A path identifies the computation, the pinned file identifies its result.
 struct NativeH3Cache: Sendable {
+    /// A stream read consumes the upload receipt. Keep its file facts with the original cache
+    /// destination until the verified pin replaces them. The upload ticket never leaves memory.
+    struct Pending: Codable {
+        let owner: String
+        let path: String
+        var receipt: JSONObject?
+    }
+
     static let name = "conceptstudio-h3-cache"
     /// Existing preparations were keyed with this literal. Repackaging the same encoder
     /// must preserve that namespace. Bump it when the conditioning computation changes.

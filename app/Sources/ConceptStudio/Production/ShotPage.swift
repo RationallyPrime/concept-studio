@@ -465,7 +465,7 @@ extension ShotPage {
             return
         }
         guard canRender, session.flushShots() else { return }
-        session.perform("Preparing the LTX keys for review…") {
+        session.perform("Preparing the LTX keys for review…", usesPod: false) {
             let take = try await project.freezeTake(
                 scene: scene, shot: shot, plan: draft, catalog: store.catalog,
                 adapterFolder: session.adapterLibrary.resolve
@@ -582,6 +582,11 @@ private extension ShotPage {
         if session.editing { return "Wait for the current action to finish." }
         if draft?.hasShotText(for: shot) != true {
             return ShotPlan.emptyShotMessage + " Write the shot on Setup first."
+        }
+        if !rendersOnPod, session.compute.jobs.hasUncollectedRetainedTake(
+            in: project.directory, sceneID: scene.id, shotID: shot.id
+        ) {
+            return "Collect this shot’s finished take in Compute before rendering another."
         }
         if let issue = issues.first {
             return issues.count == 1 ? issue : "\(issues.count) shot issues to fix first. " + issue
