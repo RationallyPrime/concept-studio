@@ -672,6 +672,24 @@ Press Command-Z or choose **Undo**. **Redo** restores the change. The undo histo
 
 For a finished movie, choose a delivered take for every placement.
 
+### Follow the script through the cut
+
+Studio reads screenplays in *Fountain*, a plain-text format most screenwriting apps can export. On **Production**, choose **Add screenplay…** and pick the file. The film gets an exact copy and Studio never writes to it.
+
+1. Open **Screenplay**. Select a scene heading, choose **Link to the film…** and tick **The whole scene**. Everything under that heading now knows its scene.
+2. Select a line and choose **Link to the film…** again. Tick each shot that covers it. A click on a character’s name selects what they say, and Shift-click selects several passages.
+3. Choose **Play what’s in the cut** to watch only those shots, trimmed as they are in the edit. The times under a shot open **Edit** at that placement.
+
+![City Lights in Screenplay. The second CLICK is selected and the column beside it shows Railing, its chosen take and its time in the cut. The first CLICK has no mark.](Images/screenplay.png)
+
+*The same word can be in several places. A link belongs to the one you selected.*
+
+A filled mark beside a passage means that a linked shot plays in the cut. A half-filled one is linked but has nothing to play there yet. No mark means nobody has linked it, which is how you find what still has to be filmed. From a shot or a selected placement in **Edit**, choose **Show in script** at the top of the window to go back to its words.
+
+**Find in the script** steps through every match. Studio never links anything by itself, and a link changes nothing in the scene, the takes or the cut.
+
+If you rewrite the script, export it over the copy in the film’s *Screenplay* folder. For now, any change to the file puts every link in a list that needs review. Studio keeps them and says what they pointed to, but doesn’t guess where they belong. Link the new passage and choose **Remove** beside the old one.
+
 ### Edit with an AI app
 
 Ask Claude or ChatGPT to look through your takes, choose one, trim the cut or export the scene. It works on films you have opened in Studio. It can’t start a render or spend money.
@@ -682,7 +700,7 @@ Ask Claude or ChatGPT to look through your takes, choose one, trim the cut or ex
 
 Try “In *City Lights*, look at the takes of *Arrival* and tell me which one you’d use.” Then ask for a trim. With **Edit** open, the cut changes while you watch, and **Undo** takes it back. Undo is offered only while **Edit** is showing that scene, so ask for a dry run first when it isn’t.
 
-The AI app sees still frames without sound. Watch a take yourself before trusting its opinion of a movement or a line. The names and frames it reads are sent to the company behind that app.
+The AI app sees still frames without sound. Watch a take yourself before trusting its opinion of a movement or a line. It can also find a line in the screenplay and tell you which shots cover it, but only you can link them. The names, frames and lines it reads are sent to the company behind that app.
 
 [Contents](#contents)
 
@@ -1112,7 +1130,7 @@ Choose **Help → Report a problem on GitHub…** to write it up where others ca
 ### Keyboard reference
 
 - `Command-N` opens New scene. `Command-O` opens a project folder. `Command-S` saves the project or the caption you are editing.
-- `Command-Option-1` opens Production. `Command-Option-2` opens Cast & World. With a scene selected, `Command-Option-3` opens Scene Shots and `Command-Option-4` opens Scene Edit.
+- `Command-Option-1` opens Production. `Command-Option-2` opens Cast & World. With a scene selected, `Command-Option-3` opens Scene Shots and `Command-Option-4` opens Scene Edit. `Command-Option-5` opens Screenplay when the film has one.
 - `Command-[` goes back. `Command-]` goes forward. `Command-?` opens ConceptStudio Help.
 - In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, and `I` and `O` to mark the range.
 - In **Edit**, `J` plays backwards, `K` pauses and `L` plays forwards. Repeat `J` or `L` to increase speed up to 4×. If the clip cannot play in reverse, `J` steps back one frame. `Command-B` splits and `Command-Z` undoes the edit.

@@ -150,6 +150,9 @@ struct ProductionHome: View {
                 if summary.scenes.values.contains(where: { !$0.movies.isEmpty }) {
                     link("Play film") { playingFilm = true }.padding(.trailing, 12)
                 }
+                if !session.screenplay.isPresent, project.isWritable {
+                    link("Add screenplay…") { session.chooseScreenplay() }.padding(.trailing, 12)
+                }
                 link("New scene…") { session.showingNewScene = true }
             }
             .sheet(isPresented: $playingFilm) { FilmSheet(session: session, project: project) }

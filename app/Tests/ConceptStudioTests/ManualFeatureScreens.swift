@@ -21,6 +21,7 @@ extension PreviewRenderTests {
         defer { preferences.removePersistentDomain(forName: suite) }
         let session = makeTestSession(preferences: preferences)
         try await reviewCutScreen(session, project, output)
+        try await screenplayFigure(session, project, output)
         try await castScreens(session, &project, output)
         try await sequenceScreen(&project, output: output)
         try await lanternfallScreens(session, folder: folder, movies: movies, output: output)

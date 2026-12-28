@@ -35,6 +35,11 @@ struct StudioSidebar: View {
                             detail: "\(project.assets.count)",
                             selected: session.workspace == .castWorld(project.id)
                         ) { session.selectCast() }
+                        if session.screenplay.isPresent {
+                            row(
+                                "Screenplay", "doc.plaintext", selected: session.workspace == .screenplay(project.id)
+                            ) { session.selectScreenplay() }
+                        }
                         if journey {
                             row("Scenes", "film", detail: "\(project.scenes.count)") { session.selectProduction() }
                         } else {
@@ -114,6 +119,10 @@ struct StudioSidebar: View {
                 }
             }
             Button("New scene…") { session.showingNewScene = true }
+            if session.production != nil {
+                Button("Add screenplay…") { session.chooseScreenplay() }
+                    .disabled(session.production?.isWritable != true)
+            }
             if session.hasOpenFolder {
                 Divider()
                 Button(session.demoMode ? "Leave the demo" : "Close project") { session.requestClose() }
