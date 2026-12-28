@@ -84,11 +84,11 @@ both filenames. User adapters and RefPacks stay outside this cache.
 For a new serverless take Studio resolves the quality setting before quoting.
 The frozen checkpoint at node 41 determines the queue. [The route](../Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift)
 owns the image, model snapshot, GPU pool, rate limit and timeouts. The two
-96 GB routes share a Comfy image. The 32 GB route uses a different image and
+96 GB routes share a Comfy image. The 32 GB routes use role-specific images and
 [the native worker](../../pod/render/NATIVE-H3-INT8.md#native-serverless-queue).
 Grant the worker read access to the model used by the shot.
 
-The pinned native worker image can be pulled anonymously. Studio creates a
+The pinned native images can be pulled anonymously. Studio creates a
 private RunPod template on the filmmaker’s account without open ports, SSH
 or a notebook. Access to the gated model and private media uses a separate
 read-only Hub secret. No registry account is needed.
@@ -97,7 +97,7 @@ read-only Hub secret. No registry account is needed.
 | --- | --- | ---: |
 | FL2VA | [runpod-render-fl2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/41cacf3a1e5d340a1d5a5667f1e5e72c1fbff0b9) | 70,595,511,559 |
 | Ref2VA | [runpod-render-ref2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/3c8cbd87412df3c81a6b46fd942b52e6279395d9) | 70,595,511,831 |
-| Native Ref2VA · RTX 5090 | [Singularity V2 INT8](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/tree/7d5c0838587ae55d44e61c91244103015f81550e) | 40,427,703,523 |
+| Standalone native Ref2VA · RTX 5090 | [Singularity V2 INT8](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/tree/7d5c0838587ae55d44e61c91244103015f81550e) | 40,427,703,523 |
 
 The Comfy worker reads the inventory pin from `RENDER_INVENTORY_SHA256`.
 The native worker embeds its inventory pin alongside the snapshot revision. It checks the small inventory against that pin, then file
@@ -112,7 +112,7 @@ take in flight for cost comparisons.
 
 [The render sheet](../Sources/ConceptStudio/Production/ServerlessRenderSheet.swift) offers a contiguous range starting at the current scene shot. It stops at the first incompatible or unready plan. Studio prices all render and preparation stages, checks the saved plans, freezes every approved shot, and resolves all required RefPacks before submitting. Maximum quality, keeping the latent for refinement and unsupported shots retain their existing routes.
 
-[StudioSession](../Sources/ConceptStudio/Compute/StudioSession+NativeH3.swift) uses three roles with the same pinned native image and model revision. A first standalone take uses the combined 5090. A sequence uses the 4090 for missing inputs and a dedicated 5090 for the movie. The next preparation starts only after the previous renderer returns a ticket. A cache hit needs just the renderer. The encoder has a 330-second execution limit and a $1.34 hourly rate ceiling. Each role scales from zero to one. Startup and idle charges are additional. A fresh Studio installation checks the account for a matching private template and cached model before provisioning.
+[StudioSession](../Sources/ConceptStudio/Compute/StudioSession+NativeH3.swift) uses three native roles. Each pins a [separate container image](../../pod/images/native-h3/README.md#runpod-serverless-screening) and [model snapshot](../../pod/render/NATIVE-H3-IMAGE.md#separate-model-caches). All three share a preparation key so a repackaged worker can reuse a saved result. A first standalone take uses the combined 5090. A sequence uses the 4090 for missing inputs and a dedicated 5090 for the movie. The next preparation starts only after the previous renderer returns a ticket. A cache hit needs just the renderer. The encoder has a 330-second execution limit and a $1.34 hourly rate ceiling. Each role scales from zero to one. Startup and idle charges are additional. A fresh Studio installation checks the account for a matching private template and cached model before provisioning.
 
 [NativeH3Cache](../Sources/ConceptStudio/Compute/NativeH3Cache.swift) uses the signed-in owner's private dataset. The worker receives a short-lived Xet upload ticket and returns a checksum and size. Studio commits the pointer and checks it with the reader before using the pinned revision. A seed-only change and the output folder can differ. The worker independently checks the original graph, model and reference digests. A failed cache write on a standalone render leaves the movie available. A split preparation must be verified before rendering. An interrupted handoff needs a new review to start the next paid stage.
 

@@ -12,8 +12,8 @@ extension GPUWorkspace {
         "\(H3VideoVariant.secret).\(runpodKeyFingerprint)"
     }
 
-    func renderEndpointKey(_ route: ServerlessRenderRoute) -> String {
-        "ConceptStudio.render.\(runpodKeyFingerprint).\(route.rawValue).\(route.revision)"
+    func renderEndpointKey(_ route: ServerlessRenderRoute, name: String? = nil) -> String {
+        "ConceptStudio.render.\(runpodKeyFingerprint).\(name ?? route.rawValue).\(route.revision)"
     }
 
     func renderEndpoint(_ route: ServerlessRenderRoute) -> RunPodServerless.Endpoint? {
@@ -24,14 +24,17 @@ extension GPUWorkspace {
         preferences.data(forKey: key).flatMap { try? JSONDecoder().decode(RunPodServerless.Endpoint.self, from: $0) }
     }
 
-    /// Only a job already saved on this account can refer to a queue from before the cache split.
+    /// Earlier queues remain available only to recover a job saved on this account.
     func receiptEndpoint(_ url: URL?, route: ServerlessRenderRoute? = nil) -> RunPodServerless.Endpoint? {
         guard let url else { return nil }
         for candidate in route.map({ [$0] }) ?? ServerlessRenderRoute.allCases {
             if let current = renderEndpoint(candidate), current.queueURL == url { return current }
+            guard let previous = candidate.previousNativeQueue else { continue }
+            let previousKey = renderEndpointKey(candidate, name: previous)
+            if let saved = savedRenderEndpoint(previousKey), saved.queueURL == url { return saved }
             guard candidate == .h3Encoder || candidate == .h3Renderer else { continue }
             let prior = candidate == .h3Encoder ? "native-h3-encoder-4090" : "native-h3-renderer-5090"
-            let key = "ConceptStudio.render.\(runpodKeyFingerprint).\(prior).\(ServerlessRenderRoute.nativeH3.revision)"
+            let key = renderEndpointKey(.nativeH3, name: prior)
             if let saved = savedRenderEndpoint(key), saved.queueURL == url { return saved }
         }
         return nil

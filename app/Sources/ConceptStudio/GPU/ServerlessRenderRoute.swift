@@ -21,17 +21,24 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     private static let ltx = ModelTable.shared.row(id: ShotRenderModel.ltx25.rawValue)
 
     var isNative: Bool {
-        self == .nativeH3 || self == .h3Encoder || self == .h3Renderer
+        previousNativeQueue != nil
     }
 
-    var rawValue: String {
+    /// Original queue IDs still identify submitted jobs. A new image gets
+    /// a separate endpoint so clients on the preceding release keep working.
+    var previousNativeQueue: String? {
         switch self {
         case .h3Encoder: "native-h3-encoder-4090-v2"
         case .h3Renderer: "native-h3-renderer-5090-v2"
         case .nativeH3: "native-h3-ref2va-v2-5090"
-        case let .h3(variant): variant.rawValue
-        case .ltx25: ShotRenderModel.ltx25.rawValue
+        case .h3, .ltx25: nil
         }
+    }
+
+    var rawValue: String {
+        if let previousNativeQueue { return previousNativeQueue + "-lean" }
+        if case let .h3(variant) = self { return variant.rawValue }
+        return ShotRenderModel.ltx25.rawValue
     }
 
     var title: String {
@@ -112,13 +119,17 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     func image(ltxImage: String? = Self.ltxImage) throws -> String {
-        if self == .h3Encoder || self == .h3Renderer {
-            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-ref2va-b6ad7eac2316"
-                + "@sha256:907a6bbe783d320e5cb45c04c6badb3a6980db33eda6198d4a71f1abcaca3d99"
+        if self == .h3Encoder {
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-encoder-d4114b03a640"
+                + "@sha256:d4114b03a6401b9ae1c3e3844ac0da289dd66b2d64b8f88716d39d72d3cb39d3"
+        }
+        if self == .h3Renderer {
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-renderer-870f0db88b7c"
+                + "@sha256:870f0db88b7c27b9b05be1d2fec65b32b51b2d545bcf03f8cd8bb925006e7b85"
         }
         if self == .nativeH3 {
-            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-ref2va-cf5bd98ab169"
-                + "@sha256:83bcf390b319dd7888fb1fc5dd05c42b99f52d572b8940804d6676c50feddddf"
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-combined-7146b7b29507"
+                + "@sha256:7146b7b29507bc37c9ee825802a5ef7a154077f7d0fcec9de0ca136c18860fc2"
         }
         guard self == .ltx25 else { return H3VideoVariant.renderImage }
         guard let ltxImage, ltxImage.wholeMatch(of: /[^@]+@sha256:[a-f0-9]{64}/) != nil,

@@ -6,6 +6,16 @@ import Testing
 
 @MainActor
 struct NativeH3SequenceTests {
+    @Test func repackagedWorkersFindPreviousPreparations() throws {
+        let inputs: JSONObject = ["shots_json": .string(#"[{"text":"Water","seed_offset":1}]"#)]
+        let path = try NativeH3Cache.path([
+            "graph": .object(["35": .object(["inputs": .object(inputs)])]),
+            "assets": .object(["boat": .object(["sha256": .string("one")])]),
+        ])
+        // The same input on the original standalone worker.
+        #expect(path == "encoded/ad26896563c28bf00487f08842a3826f6bcae0f6561a0f12b3f1d37c53ad4e88.safetensors")
+    }
+
     @Test func reuseOnlyChangesOutputIdentityAndRandomStreams() throws {
         let graph = try H3CockpitGraph.bundled()
         let nodes = try graph.prompt(
@@ -117,9 +127,10 @@ struct NativeH3SequenceTests {
         #expect(renderer.environment["H3_ROLE"] == .string("renderer"))
         #expect(encoder.pool == "ADA_24" && encoder.timeout == 330 && encoder.maximumRate == 1.34)
         #expect(renderer.pool == "ADA_32_PRO" && renderer.timeout == 1150)
-        #expect(try encoder.image() == renderer.image())
         let combined = ServerlessRenderRoute.nativeH3
-        #expect(try encoder.image() != combined.image())
+        let images = try [combined, encoder, renderer].map { try $0.image() }
+        #expect(Set(images).count == 3)
+        #expect(images.allSatisfy { $0.contains("@sha256:") })
         #expect(Set([combined, encoder, renderer].map(\.repo)).count == 3)
         #expect(Set([combined, encoder, renderer].map(\.revision)).count == 3)
         #expect(encoder.repo.hasSuffix("-qwen-encoder-nvfp4"))
@@ -163,6 +174,34 @@ struct NativeH3SequenceTests {
         await #expect(throws: StudioError.self) { try await client.ensureEndpoint(saved ? prior : nil, image: image) }
         #expect(await wire.requests.last?.path == "api.runpod.io/graphql")
         #expect(await wire.requests.count == (saved ? 2 : 1))
+    }
+
+    @Test func previousImagesOnlyRecoverTheMatchingRole() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = StudioSession(
+            preferences: preferences.defaults, secrets: MemorySecretStore(),
+            computeURL: root.appendingPathComponent("compute.json")
+        )
+        let gpu = session.gpu
+        gpu.provider = RunPodProvider(key: "rpa_first", transport: RunPodWire([:]))
+        let previous: [(ServerlessRenderRoute, String)] = [
+            (.h3Encoder, "native-h3-encoder-4090-v2"),
+            (.h3Renderer, "native-h3-renderer-5090-v2"),
+            (.nativeH3, "native-h3-ref2va-v2-5090"),
+        ]
+        for (route, name) in previous {
+            let key = "ConceptStudio.render.\(gpu.runpodKeyFingerprint).\(name).\(route.revision)"
+            let old = RunPodServerless.Endpoint(endpointID: name, templateID: "tpl", image: "old")
+            try gpu.preferences.set(JSONEncoder().encode(old), forKey: key)
+            #expect(gpu.renderEndpoint(route) == nil)
+            #expect(gpu.receiptEndpoint(old.queueURL, route: route) == old)
+            for (other, _) in previous where other != route {
+                #expect(gpu.receiptEndpoint(old.queueURL, route: other) == nil)
+            }
+        }
     }
 
     @Test func oldQueueIsOnlyForRecoveryOnTheOriginalAccount() throws {
