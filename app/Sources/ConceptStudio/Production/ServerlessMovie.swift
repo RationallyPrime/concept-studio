@@ -48,7 +48,7 @@ struct ServerlessMovie {
     }
 
     static let latentName = "source.h3latent"
-    private typealias Parts = [Int: (page: String, offset: Int)]
+    typealias Parts = [Int: (page: String, offset: Int)]
     /// H3 and LTX workers send these wall durations after the manifest. They are not billed intervals.
     struct Timing: Codable, Equatable {
         let stage: Double
@@ -148,7 +148,7 @@ struct ServerlessMovie {
         return contents
     }
 
-    private func write(_ file: RunFile, parts: [String: Parts], to temporary: URL) throws {
+    func write(_ file: RunFile, parts: [String: Parts], to temporary: URL) throws {
         try Data().write(to: temporary, options: .withoutOverwriting)
         let handle = try FileHandle(forWritingTo: temporary)
         defer { try? handle.close() }
@@ -231,5 +231,114 @@ struct ServerlessMovie {
             try FileManager.default.moveItem(at: source, to: url)
         }
         return (outputs, files.warning, files.timing)
+    }
+
+    /// Durable multi-PNG collection for H3 Image stills. Every PNG is assembled, SHA-256 checked,
+    /// and dimension-verified before any file enters the project gallery.
+    func recoverStillManifest(prefix: String, count: Int) async throws {
+        guard nextPage > 0, !drained else { return }
+        let found = await Task.detached(priority: .userInitiated) {
+            (try? stillIndex(prefix: prefix, count: count)) != nil
+        }.value
+        if found { try finish() }
+    }
+
+    private func stillIndex(
+        prefix: String, count: Int
+    ) throws -> (files: [RunFile], parts: [String: Parts], timing: Timing?)? {
+        let pages = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            .filter { $0.hasSuffix(".json") }.sorted()
+        var parts: [String: Parts] = [:]
+        var counts: [String: Int] = [:]
+        var files: [RunFile]?
+        var timing: Timing?
+        for page in pages {
+            try Task.checkCancellation()
+            for (offset, item) in try read(page).enumerated() {
+                guard let object = item.objectValue else { continue }
+                timing = timing ?? object["stats"]?.objectValue.flatMap(Timing.init)
+                if let manifest = object["files"] {
+                    guard files == nil, let listed = manifest.arrayValue, listed.count == count else {
+                        throw StudioError.message("The worker did not return the requested H3 Image batch.")
+                    }
+                    let parsed = try listed.map { entry -> RunFile in
+                        guard let row = entry.objectValue, let path = row["path"]?.stringValue,
+                              !path.contains("/"), !path.contains("\\"),
+                              path.hasPrefix(prefix + "_"), path.hasSuffix(".png"),
+                              let size = row["size"]?.intValue, size > 0,
+                              let digest = row["sha256"]?.stringValue, digest.wholeMatch(of: /[0-9a-fA-F]{64}/) != nil,
+                              row["encoding"] == nil else {
+                            throw StudioError.message("The worker returned an invalid H3 Image file manifest.")
+                        }
+                        return RunFile(path: path, size: size, sha256: digest.lowercased())
+                    }
+                    guard Set(parsed.map(\.path)).count == count else {
+                        throw StudioError.message("The worker returned duplicate H3 Image filenames.")
+                    }
+                    files = parsed
+                }
+                guard object["chunk"] != nil || object["path"] != nil || object["chunks"] != nil
+                    || object["data"] != nil else { continue }
+                guard files == nil, let path = object["path"]?.stringValue,
+                      path.hasPrefix(prefix + "_"), path.hasSuffix(".png"),
+                      let total = object["chunks"]?.intValue, total > 0, counts[path] ?? total == total,
+                      let chunk = object["chunk"]?.intValue, (0 ..< total).contains(chunk),
+                      object["encoding"] == nil, parts[path]?[chunk] == nil else {
+                    throw StudioError.message("The worker returned inconsistent H3 Image parts.")
+                }
+                counts[path] = total
+                parts[path, default: [:]][chunk] = (page, offset)
+            }
+        }
+        guard let files, parts.count == files.count,
+              files.allSatisfy({ counts[$0.path] != nil && counts[$0.path] == parts[$0.path]?.count }) else {
+            return nil
+        }
+        return (files, parts, timing)
+    }
+
+    func collectStills(
+        _ batch: StillBatch, in project: ProductionProject
+    ) async throws -> (pictures: [StillBatch.Picture], timing: Timing?) {
+        let prefix = "still-\(batch.id.uuidString)"
+        let folder = try project.stillFolder(batch.id)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stage = folder.appendingPathComponent("." + UUID().uuidString)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: stage) }
+        let assembled = try await Task.detached(priority: .userInitiated) {
+            guard let contents = try stillIndex(prefix: prefix, count: batch.seeds.count) else {
+                throw StudioError.message("The completed H3 Image batch is missing data. No second job was submitted.")
+            }
+            var staged: [(index: Int, file: RunFile, temp: URL)] = []
+            for (index, file) in contents.files.enumerated() {
+                let temp = stage.appendingPathComponent("\(index).png")
+                try write(file, parts: contents.parts, to: temp)
+                let image = try MediaEditor.orientedImage(Data(contentsOf: temp))
+                guard image.width == batch.width, image.height == batch.height else {
+                    throw StudioError.message("A returned picture does not match the requested size.")
+                }
+                staged.append((index, file, temp))
+            }
+            return (staged, contents.timing)
+        }.value
+
+        var pending: [(URL, URL)] = []
+        var pictures: [StillBatch.Picture] = []
+        for (index, file, temp) in assembled.0 {
+            let destination = folder.appendingPathComponent("\(index).png")
+            if FileManager.default.fileExists(atPath: destination.path) {
+                guard try RunArtifacts.sha256(of: destination) == file.sha256 else {
+                    throw StudioError.message("The saved picture changed. Restore it before collecting the batch.")
+                }
+            } else {
+                pending.append((temp, destination))
+            }
+            pictures.append(StillBatch.Picture(batch: batch.id, index: index, sha256: file.sha256))
+        }
+        for (source, destination) in pending {
+            try FileManager.default.moveItem(at: source, to: destination)
+        }
+        return (pictures, assembled.1)
     }
 }

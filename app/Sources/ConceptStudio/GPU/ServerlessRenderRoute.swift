@@ -7,11 +7,12 @@ import PrevisCore
 enum ServerlessRenderRoute: Hashable, CaseIterable {
     case h3(H3VideoVariant)
     case nativeH3, h3Encoder, h3Renderer
+    case h3Image
     case ltx25
 
     static let fl2va = Self.h3(.fl2va)
     static let ref2va = Self.h3(.ref2va)
-    static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.nativeH3, .h3Encoder, .h3Renderer, .ltx25]
+    static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.nativeH3, .h3Encoder, .h3Renderer, .h3Image, .ltx25]
     static let ltxImage: String? =
         "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:ltx-serverless-20261216-18ed170419"
             + "@sha256:7f84c4b529c48f1c64075ed0b0b2032f580c6af960dfbcac0a5b05d47d612834"
@@ -31,13 +32,14 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         case .h3Encoder: "native-h3-encoder-4090-v2"
         case .h3Renderer: "native-h3-renderer-5090-v2"
         case .nativeH3: "native-h3-ref2va-v2-5090"
-        case .h3, .ltx25: nil
+        case .h3, .h3Image, .ltx25: nil
         }
     }
 
     var rawValue: String {
         if let previousNativeQueue { return previousNativeQueue + "-lean" }
         if case let .h3(variant) = self { return variant.rawValue }
+        if self == .h3Image { return "h3-image" }
         return ShotRenderModel.ltx25.rawValue
     }
 
@@ -46,6 +48,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         case .h3Encoder: "Prepare Ref2VA · RTX 4090"
         case .h3Renderer: "Render Ref2VA · RTX 5090"
         case .nativeH3: "Native Ref2VA · RTX 5090"
+        case .h3Image: "H3 Image"
         case let .h3(variant): variant.title
         case .ltx25: ShotRenderModel.ltx25.title
         }
@@ -54,7 +57,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     var repo: String {
         switch self {
         case .nativeH3: "RationallyPrime/h3-native-ref2va-v2-int8"
-        case .h3Encoder: "RationallyPrime/h3-native-qwen-encoder-nvfp4"
+        case .h3Encoder, .h3Image: "RationallyPrime/h3-native-qwen-encoder-nvfp4"
         case .h3Renderer: "RationallyPrime/h3-native-ref2va-v2-renderer-int8"
         case .ltx25: Self.ltx?.modelRef ?? ""
         case .h3: H3VideoVariant.repo
@@ -68,7 +71,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     var revision: String {
         switch self {
         case .nativeH3: "7d5c0838587ae55d44e61c91244103015f81550e"
-        case .h3Encoder: "af6abeda1bd54b2711925ac7585406d89c3965f1"
+        case .h3Encoder, .h3Image: "af6abeda1bd54b2711925ac7585406d89c3965f1"
         case .h3Renderer: "d877fbd39f3897c3f05aa0f573a7913358cc2ce6"
         case let .h3(variant): variant.revision
         case .ltx25: Self.ltx?.source.revision ?? ""
@@ -88,7 +91,8 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     var timeout: TimeInterval {
-        self == .h3Encoder ? 330 : isNative ? 1150 : H3VideoVariant.timeout
+        if self == .h3Image { return 600 }
+        return self == .h3Encoder ? 330 : isNative ? 1150 : H3VideoVariant.timeout
     }
 
     var maximumRate: Double {
@@ -104,6 +108,15 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
             if self == .h3Encoder { env["H3_ROLE"] = .string("encoder") }
             if self == .h3Renderer { env["H3_ROLE"] = .string("renderer") }
             return env
+        }
+        if self == .h3Image {
+            return [
+                "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
+                "STILL_MODEL_REPO": .string(repo),
+                "RENDER_REVISION": .string(revision),
+                "RENDER_INVENTORY_SHA256": .string("e34c04a4a6224695036488f0db3278f76ddc2d5b0537c39852803a9a5fd74f28"),
+                "RENDER_TIMEOUT_SECONDS": .string(String(Int(timeout) - 80)),
+            ]
         }
         var values: JSONObject = [
             "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
@@ -130,6 +143,10 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         if self == .nativeH3 {
             return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-combined-7146b7b29507"
                 + "@sha256:7146b7b29507bc37c9ee825802a5ef7a154077f7d0fcec9de0ca136c18860fc2"
+        }
+        if self == .h3Image {
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-still-40b8a3b7348a"
+                + "@sha256:40b8a3b7348a92f27a979be7ca7850ad514d6fa8c7467cedde560635242546a9"
         }
         guard self == .ltx25 else { return H3VideoVariant.renderImage }
         guard let ltxImage, ltxImage.wholeMatch(of: /[^@]+@sha256:[a-f0-9]{64}/) != nil,

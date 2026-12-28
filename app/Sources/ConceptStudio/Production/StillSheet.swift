@@ -6,8 +6,8 @@ import SwiftUI
 struct StillSheet: View {
     @Bindable var session: StudioSession
     let project: ProductionProject
-    let quote: () -> ProductionOperationQuote?
-    let submit: @MainActor (StillBatch) async throws -> Void
+    let submitServerless: @MainActor (StillBatch, String, RefPackPublishing.Review?) async throws -> Void
+    var hubTransport: any HTTPTransport = URLSessionTransport(timeout: 15)
     @Environment(\.dismiss) private var dismiss
     private var draft: StillDraft {
         get { session.stillDraft }
@@ -127,7 +127,7 @@ struct StillSheet: View {
             Text("One").tag(1)
             Text("Four variations").tag(4)
         }.pickerStyle(.segmented)
-        Text("Uses the current H3 rental. Animation is a separate render with its own price.")
+        Text("Runs on RunPod Serverless and leaves any training pod alone. Video is a separate render.")
             .font(.caption).foregroundStyle(.secondary)
         Button("Review inputs and price…") { prepare() }
             .disabled(draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -180,30 +180,74 @@ struct StillSheet: View {
         draft.routes = plan.routes
     }
 
-    private func review(_ batch: StillBatch) -> some View {
+    @ViewBuilder private func review(_ batch: StillBatch) -> some View {
+        let pending = batch.parent == nil
+            ? project.refPacksPendingPublication(for: batch.routes, matching: batch.requiredRefPackDigests) : []
+        let publication = !pending.isEmpty && session.huggingFace.isConnected ? session.huggingFace.username.map {
+            RefPackPublishing.Review(owner: $0, files: pending.flatMap(\.files))
+        } : nil
+        let operation = FilmSetup.Operation.take(publish: !pending.isEmpty, long: false)
+        let remaining = session.filmSetup(for: .h3Image).outstanding(for: operation)
+        let retainedBlocked = session.compute.jobs.hasUncollectedRetainedStills(in: project.directory)
+
         VStack(alignment: .leading, spacing: 12) {
-            Text("Review before sending").font(.headline)
+            Text("Review serverless H3 Image").font(.headline)
             Text("\(batch.seeds.count) × \(batch.width) × \(batch.height)  ·  \(batch.steps) steps")
             if let input = batch.input {
                 let size = (try? batch.sourceURLSize(in: project)) ?? "Unknown size"
                 Text(input.role == "refpack"
-                    ? "\(size) of references go to this RunPod pod, including recognisable pictures. No audio."
-                    : "Your original picture (\(size)) goes to your current RunPod pod.")
+                    ? "\(size) of visual references go to RunPod Serverless, "
+                    + "including recognisable pictures. No audio."
+                    : "Your original picture (\(size)) travels inline in this RunPod Serverless request.")
                 Text(batch.routes.compactMap { route in
                     project.assets.first { $0.slug == route.slug }?.name
                 }.joined(separator: " · ")).font(.callout.bold())
             }
+            if let publication {
+                Text(
+                    "\(publication.files.count) local RefPack file(s) will upload to your private dataset "
+                        + "\(publication.owner)/\(RefPackPublishing.repoName) before rendering."
+                )
+                .font(.caption).foregroundStyle(.secondary)
+            }
             Text(batch.prompt).textSelection(.enabled).font(.callout)
             Text(batch.checkpoint).font(.caption.monospaced()).textSelection(.enabled)
             Divider()
-            Text(batch.quote.description).font(.callout)
+            let route = ServerlessRenderRoute.h3Image
+            let ceiling = StudioMoney.format(route.maximumRate * route.timeout / 3600)
+            Text(
+                "RunPod Serverless · execution up to \(ceiling) at \(StudioMoney.perHour(route.maximumRate)) "
+                    + "for up to \(Int(route.timeout)) seconds. " + ComputePresentation.serverlessExtras
+            )
+            .font(.callout)
+            if session.compute.rental.mayBeBilling {
+                Text("Stop the render pod in Compute before sending pictures to Serverless. Training can continue.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if retainedBlocked {
+                Text("Collect the finished H3 Image batch in Compute before rendering another.")
+                    .font(.caption).foregroundStyle(.red)
+            }
+            if !remaining.isEmpty {
+                FilmSetupView(
+                    session: session, operation: operation, route: .h3Image, transport: hubTransport
+                )
+            }
             Text("Only these stills will run. Video needs a separate approval.").font(.caption)
             HStack {
                 Button("Back") { prepared = nil; error = nil }
                 Button(batch.seeds.count == 4 ? "Make four pictures" : "Make one picture") {
-                    render(batch)
-                }.buttonStyle(.borderedProminent)
+                    render(batch, publication: publication)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!remaining.isEmpty || retainedBlocked || session.compute.rental.mayBeBilling)
             }
+        }
+        .task(id: session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
+            await session.loadFilmConnections(operation)
+            await session.filmAccounts.refresh(
+                session, route: .h3Image, transport: hubTransport
+            )
         }
     }
 
@@ -287,8 +331,10 @@ struct StillSheet: View {
             Text("Create a scene to use this picture as a first frame.").foregroundStyle(.secondary)
         }
     }
+}
 
-    private func readAssignments() {
+private extension StillSheet {
+    func readAssignments() {
         shotHasAssignments = false
         shotHasVisualRefPacks = false
         guard let scene, let shot = scene.shots.first(where: { $0.id == shotID }) else { return }
@@ -304,7 +350,7 @@ struct StillSheet: View {
         } catch { self.error = StudioSession.describe(error) }
     }
 
-    private func refresh(_ batch: UUID? = nil) {
+    func refresh(_ batch: UUID? = nil) {
         do {
             gallery = try project.stillGallery()
             if let batch { selected = gallery.first { $0.id == batch }?.pictures.first }
@@ -312,15 +358,14 @@ struct StillSheet: View {
         } catch { self.error = StudioSession.describe(error) }
     }
 
-    private func prepare() {
+    func prepare() {
         error = nil
         let request = draft
-        session.perform("Checking the visual inputs…", gate: .edit) {
+        session.perform("Checking the visual inputs…", gate: .edit, usesPod: false) {
             do {
-                let quote = quote()
                 let project = project
                 let batch = try await Task.detached(priority: .userInitiated) {
-                    try request.freeze(in: project, quote: quote)
+                    try request.freeze(in: project, quote: nil, serverless: true)
                 }.value
                 try Task.checkCancellation()
                 prepared = batch
@@ -329,11 +374,14 @@ struct StillSheet: View {
         }
     }
 
-    private func render(_ batch: StillBatch) {
+    func render(_ batch: StillBatch, publication: RefPackPublishing.Review?) {
         error = nil
-        session.perform("Making H3 pictures…") {
+        session.perform("Making H3 pictures…", usesPod: false) {
             do {
-                try await submit(batch)
+                guard let token = session.checkedRenderToken(for: .h3Image) else {
+                    throw StudioError.message("Check RunPod and Hugging Face access above before sending.")
+                }
+                try await submitServerless(batch, token, publication)
                 refresh(batch.id)
                 reuseCast = false
                 prepared = nil
@@ -345,7 +393,7 @@ struct StillSheet: View {
         }
     }
 
-    private func approve(_ picture: StillBatch.Picture, scene: PrevisScene) {
+    func approve(_ picture: StillBatch.Picture, scene: PrevisScene) {
         guard let shot = scene.shots.first(where: { $0.id == shotID }) else { return }
         do {
             try project.setFirstFrame(picture, scene: scene, shot: shot, reuseCast: reuseCast && shot.model == .h3)

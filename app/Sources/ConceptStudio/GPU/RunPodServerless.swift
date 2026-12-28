@@ -309,7 +309,9 @@ struct RunPodServerless {
 
     func submission(_ input: JSONObject) throws -> JSONObject {
         var body: JSONObject = ["input": .object(input)]
-        if let render, render != .ltx25, let graph = input["graph"]?.objectValue {
+        if render == .h3Image {
+            try H3ImageGraph.validateSubmission(input)
+        } else if let render, render != .ltx25, let graph = input["graph"]?.objectValue {
             let native = H3CockpitGraph.Draft(graph).input("41", "unet_name") == .string(NativeH3Shot.checkpoint)
             guard native == render.isNative else {
                 throw SubmissionRejected(detail: "The shot and render worker need the same model.")

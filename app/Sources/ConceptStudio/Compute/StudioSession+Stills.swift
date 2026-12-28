@@ -2,26 +2,6 @@ import ConceptCore
 import Foundation
 
 extension StudioSession {
-    func makeStills(_ batch: StillBatch, in project: ProductionProject) async throws {
-        let jobs = compute.jobs
-        guard !demoMode, compute.store.failure == nil, production?.id == project.id,
-              !jobs.records.contains(where: { $0.state.occupiesGPU || $0.state == .waiting }),
-              batch.quote == ProductionOperationQuote(rental: compute.rental) else {
-            throw StudioError
-                .message("Check the current project, render pod and queue in Compute, then review the price again.")
-        }
-        guard !jobs.records.contains(where: { $0.id == batch.id }) else {
-            throw StudioError.message("Check this batch in Compute before sending another request.")
-        }
-        try project.checkPendingCockpitTake()
-        try project.saveStills(batch)
-        var job = ComputeJob(id: batch.id, kind: .render, origin: project.directory)
-        job.request = .stills
-        job.budget = batch.quote.budget
-        let queued = try jobs.enqueue(job, in: project.directory)
-        try await runStills(queued, in: project)
-    }
-
     private func stillRun(in project: ProductionProject) -> H3CockpitRun {
         let run = H3CockpitRun(project: project.directory, preferences: preferences)
         run.managedRental = compute.rental
@@ -39,11 +19,12 @@ extension StudioSession {
         let client: CockpitComfyClient
         let graph: JSONObject
         guard !demoMode, let lease = rental.renderLease,
-              batch.quote == ProductionOperationQuote(rental: rental), job.budget == batch.quote.budget else {
+              let quote = batch.quote, quote == ProductionOperationQuote(rental: rental), job.budget == quote.budget
+        else {
             try compute.jobs.cancelWaiting(job.id)
             throw StudioError.message("The approved render pod or price changed. Review a new picture request.")
         }
-        try run.admitRender(job.id, at: lease.endpoint, totalCeiling: batch.quote.budget)
+        try run.admitRender(job.id, at: lease.endpoint, totalCeiling: quote.budget)
         do {
             try await run.prepareRender(job.id, at: lease.endpoint)
             client = try CockpitComfyClient(baseURL: lease.endpoint)
@@ -104,6 +85,10 @@ extension StudioSession {
             )
             return
         }
+        if batch.isServerless || job.isServerlessRender {
+            try await followServerlessStills(batch, in: project)
+            return
+        }
         // .unknown is durably committed before POST. Even a crash after saving submittedAt
         // is safe to retry while the queue is still in its original preparing state.
         if try compute.jobs.recoverPreparation(job, ifUnsubmitted: {
@@ -113,8 +98,8 @@ extension StudioSession {
             return true
         }) { return }
         guard let lease = compute.rental.renderLease, job.podID == lease.id,
-              batch.quote.podID == lease.id, batch.quote.lease == lease.controlNonce,
-              batch.quote
+              let quote = batch.quote, quote.podID == lease.id, quote.lease == lease.controlNonce,
+              quote
                   .combinedStart == (lease.controlNonce == nil ? lease.start.timeIntervalSinceReferenceDate : nil)
         else {
             throw StudioError.message("Restore the original H3 pod to collect these pictures.")

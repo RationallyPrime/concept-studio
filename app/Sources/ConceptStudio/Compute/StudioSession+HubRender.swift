@@ -369,6 +369,10 @@ extension StudioSession {
     }
 
     private func stopSavedServerlessRender(_ row: ComputeJob) async throws {
+        if case .stills = row.request {
+            try await stopSavedServerlessStills(row)
+            return
+        }
         guard let bookmark = row.bookmark, let request = row.request, let sceneID = request.productionScene
         else { throw StudioError.message("Open the original project to check the serverless job.") }
         let origin = try compute.jobs.resolveBookmark(bookmark)

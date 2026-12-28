@@ -32,7 +32,10 @@ extension StudioSession {
                 guard let id = compute.rental.renderLease?.id else { return }
                 grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
             }
-        case .productionTake, .productionFinish, .stills, .fittingExamPair:
+        case .stills:
+            // An existing rental must never pick up a waiting picture batch automatically.
+            return
+        case .productionTake, .productionFinish, .fittingExamPair:
             guard let id = compute.rental.renderLease?.id else { return }
             grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
         case .training, .upscale, .reference:
