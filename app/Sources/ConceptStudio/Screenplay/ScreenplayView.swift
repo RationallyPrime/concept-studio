@@ -136,6 +136,7 @@ struct ScreenplayReader: View {
     let screenplay: ProductionScreenplay
     let coverage: ScreenplayCoverage
     let matches: [Int]
+    @FocusState private var focused: Bool
 
     var body: some View {
         let found = Set(matches)
@@ -159,7 +160,7 @@ struct ScreenplayReader: View {
                 .shadow(color: .black.opacity(0.10), radius: 3, y: 1.5)
                 .padding(20).frame(maxWidth: .infinity)
             }
-            .focusable().focusEffectDisabled()
+            .focusable().focusEffectDisabled().focused($focused)
             .onKeyPress(.downArrow) { move(1) }
             .onKeyPress(.upArrow) { move(-1) }
             .onChange(of: desk.reveals, initial: true) {
@@ -182,6 +183,8 @@ struct ScreenplayReader: View {
     }
 
     private func select(_ index: Int) {
+        // A click on a passage doesn't bring the arrow keys here by itself.
+        focused = true
         let range = screenplay.script.speech(at: index)
         if NSEvent.modifierFlags.contains(.shift), let old = desk.selection {
             desk.select(
