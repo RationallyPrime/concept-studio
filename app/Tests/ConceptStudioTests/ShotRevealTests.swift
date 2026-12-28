@@ -75,6 +75,20 @@ private struct KitchenRehearsal {
 
 @MainActor
 struct ShotRevealTests {
+    @Test func revealUsesPoseEvenAfterFullScene() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root)
+        var plan = f.plan
+        plan.fullScene = true
+        let rehearsed = try await ShotReveal.rehearse(
+            scene: f.scene, shot: f.shot, actorID: "man", catalog: f.catalog, edit: f.edit, plan: plan
+        )
+        #expect(!rehearsed.renderPlan.usesSolar)
+        #expect(rehearsed.renderPlan.blockingGuide == .pose)
+        #expect(rehearsed.renderPlan.branches.contains(.controlVideo))
+    }
+
     @Test func onlyH3CanRehearseAPoseGuidedReveal() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

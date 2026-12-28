@@ -1,0 +1,12 @@
+# Build with production.hcl. Both queues read only their own pinned model snapshot.
+FROM render-serverless
+ARG SOLAR=https://raw.githubusercontent.com/Enderfga/SolarRenderer/fa8e6f18695552c9d9a999996b7d44db2cf11d69
+ADD --checksum=sha256:3dad328943691ba411e36e903141e5f5eaa57d80f42e66f754738967deb6b0a8 ${SOLAR}/comfyui/__init__.py /opt/ComfyUI/custom_nodes/solar/__init__.py
+ADD --checksum=sha256:3981e44ac1a26470bfe06d73396c0be3b83a86fed81322e6eb7419202ce06ac7 ${SOLAR}/comfyui/nodes.py /opt/ComfyUI/custom_nodes/solar/nodes.py
+ADD --checksum=sha256:04c86a37c01dd0dfd1448863df6513a2d6d94c859077d55ddf42db89b2011326 ${SOLAR}/comfyui/causal.py /opt/ComfyUI/custom_nodes/solar/causal.py
+ADD --checksum=sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 ${SOLAR}/LICENSE /opt/ComfyUI/custom_nodes/solar/LICENSE
+ADD --checksum=sha256:daed0b6415182b00e24e097606bd900b186cb64fa4f2fcbdfcc3e804ac7b127e ${SOLAR}/skills/solarrenderer-caption/conditions.py /opt/ComfyUI/custom_nodes/skills/solarrenderer-caption/conditions.py
+COPY pod/scripts/solar_serverless.py /opt/render/
+COPY pod/render/custom_nodes/StudioSolarOutput/__init__.py /opt/ComfyUI/custom_nodes/StudioSolarOutput/
+RUN /opt/worker/bin/python /opt/render/solar_serverless.py --check
+ENTRYPOINT ["/opt/worker/bin/python", "/opt/render/solar_serverless.py"]

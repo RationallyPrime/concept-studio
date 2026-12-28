@@ -5,6 +5,7 @@ import PrevisCore
 /// The two H3 queues keep their existing names, model pins and saved endpoint keys.
 /// LTX uses a separate worker. Each queue pins its tested worker by digest.
 enum ServerlessRenderRoute: Hashable, CaseIterable {
+    case solar(SolarMode)
     case h3(H3VideoVariant)
     case cockpit(H3VideoVariant)
     case nativeH3, h3Encoder, h3Renderer
@@ -14,7 +15,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     static let fl2va = Self.h3(.fl2va)
     static let ref2va = Self.h3(.ref2va)
     static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.nativeH3, .h3Encoder, .h3Renderer, .h3Image, .ltx25]
-        + H3VideoVariant.allCases.map(Self.cockpit)
+        + H3VideoVariant.allCases.map(Self.cockpit) + SolarMode.allCases.map(Self.solar)
     static let cockpitImage =
         "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-cockpit-b860eae18604"
             + "@sha256:b860eae1860495d7cb0fc5e58c9aa9a416996e4aa569d7f62836d6e2fd5632bc"
@@ -36,11 +37,12 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         case .h3Encoder: "native-h3-encoder-4090-v2"
         case .h3Renderer: "native-h3-renderer-5090-v2"
         case .nativeH3: "native-h3-ref2va-v2-5090"
-        case .h3, .cockpit, .h3Image, .ltx25: nil
+        case .h3, .cockpit, .h3Image, .ltx25, .solar: nil
         }
     }
 
     var rawValue: String {
+        if let solarMode { return "solar-" + solarMode.rawValue + "-v1" }
         if let previousNativeQueue { return previousNativeQueue + "-lean" }
         if case let .h3(variant) = self { return variant.rawValue }
         if case let .cockpit(variant) = self { return "cockpit-" + variant.rawValue }
@@ -50,6 +52,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     var title: String {
         switch self {
+        case let .solar(mode): mode.title
         case .h3Encoder: "Prepare Ref2VA · RTX 4090"
         case .h3Renderer: "Render Ref2VA · RTX 5090"
         case .nativeH3: "Native Ref2VA · RTX 5090"
@@ -62,6 +65,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     var repo: String {
         switch self {
+        case .solar: "RationallyPrime/h3-solar-short-int8"
         case .nativeH3: "RationallyPrime/h3-native-ref2va-v2-int8"
         case .h3Encoder, .h3Image: "RationallyPrime/h3-native-qwen-encoder-nvfp4"
         case .h3Renderer: "RationallyPrime/h3-native-ref2va-v2-renderer-int8"
@@ -76,6 +80,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     var revision: String {
         switch self {
+        case .solar: "6f7b3a178cfd1d45e64401ea6fbda2e44af88335"
         case .nativeH3: "7d5c0838587ae55d44e61c91244103015f81550e"
         case .h3Encoder, .h3Image: "af6abeda1bd54b2711925ac7585406d89c3965f1"
         case .h3Renderer: "d877fbd39f3897c3f05aa0f573a7913358cc2ce6"
@@ -93,19 +98,27 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     var pool: String {
-        self == .h3Encoder ? "ADA_24" : isNative ? "ADA_32_PRO" : H3VideoVariant.pool
+        self == .h3Encoder ? "ADA_24" : (isNative || solarMode == .economy) ? "ADA_32_PRO" : H3VideoVariant.pool
     }
 
     var timeout: TimeInterval {
+        if solarMode != nil { return 1080 }
         if self == .h3Image { return 600 }
         return self == .h3Encoder ? 330 : isNative ? 1150 : H3VideoVariant.timeout
     }
 
     var maximumRate: Double {
-        self == .h3Encoder ? 1.34 : isNative ? 2 : H3VideoVariant.maximumRate
+        self == .h3Encoder ? 1.34 : (isNative || solarMode == .economy) ? 2 : H3VideoVariant.maximumRate
     }
 
     var environment: JSONObject {
+        if solarMode != nil {
+            return [
+                "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
+                "RENDER_TIMEOUT_SECONDS": .string(String(Int(timeout) - 80)),
+                "SOLAR_MODE": .string("short"),
+            ]
+        }
         if case let .cockpit(variant) = self { return Self.h3(variant).environment }
         if isNative {
             var env: JSONObject = [
@@ -150,6 +163,10 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         if self == .nativeH3 {
             return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-combined-7146b7b29507"
                 + "@sha256:7146b7b29507bc37c9ee825802a5ef7a154077f7d0fcec9de0ca136c18860fc2"
+        }
+        if solarMode != nil {
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-solar-10e0b06559a9"
+                + "@sha256:10e0b06559a97525065b11f8c4fe69d20e746bf5161349a2f457f97fc63f2751"
         }
         if case .cockpit = self { return Self.cockpitImage }
         if self == .h3Image {
