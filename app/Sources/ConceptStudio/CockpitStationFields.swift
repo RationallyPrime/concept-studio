@@ -37,7 +37,13 @@ struct CockpitStationFields: View {
                         control(brief)
                     }
                     if !run.branches.contains(.manualPrompts) {
-                        Text(run.writerSummary).font(.caption).foregroundStyle(.secondary)
+                        if run.usesCockpitQueue {
+                            Text("Prepare editable prompts with Studio’s Prompt model before rendering. "
+                                + "The ComfyUI writer settings below apply only to your own server.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text(run.writerSummary).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Divider()
                     HStack(alignment: .top, spacing: 12) {
@@ -161,18 +167,27 @@ private struct CockpitFieldEditor: View {
                 ForEach(H3CockpitGraph.Stage.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden()
         case .choice, .modelFile:
-            menu
+            if run.usesCockpitQueue, field.address?.node == "192", field.address?.input.hasPrefix("item_") == true {
+                HStack {
+                    menu
+                    Button("Choose RefPack…", systemImage: "folder") { upload() }.disabled(run.demo)
+                }
+            } else { menu }
         case .text:
             TextField(field.label, text: text).textFieldStyle(.roundedBorder)
         case .image, .video, .audio:
             HStack {
                 menu
-                Button("Upload…", systemImage: "arrow.up.doc") { upload() }
-                    .help("Choose a file on this Mac and upload it to the configured render pod.")
-                    .disabled(run.demo || run.server.isEmpty)
+                Button(run.usesCockpitQueue ? "Choose file…" : "Upload…", systemImage: "folder") { upload() }
+                    .help(run.usesCockpitQueue ? "Keep a copy in this project until you send the job."
+                        : "Upload a file from this Mac to your ComfyUI server.")
+                    .disabled(run.demo)
             }
         case .loras, .shotPrompts:
             CockpitRowEditor(run: run, field: field)
+            if run.usesCockpitQueue, field.kind == .loras {
+                Button("Choose LoRA…", systemImage: "folder") { upload() }.disabled(run.demo)
+            }
         }
     }
 
@@ -184,7 +199,7 @@ private struct CockpitFieldEditor: View {
                 title: field.label,
                 options: options,
                 selection: text,
-                connected: run.connectedServer == run.server,
+                connected: run.connectedServer == run.server, local: run.usesCockpitQueue,
                 label: field.optionTitle
             )
         } else {
@@ -197,11 +212,21 @@ private struct CockpitFieldEditor: View {
 
     private func upload() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = field.kind == .image ? [.image] : field.kind == .video ? [.movie] : [.audio]
+        if field.address?.node == "192" || field.kind == .loras {
+            panel.allowedContentTypes = [UTType(filenameExtension: "safetensors") ?? .data]
+        } else {
+            panel.allowedContentTypes = field.kind == .image ? [.image] : field.kind == .video ? [.movie] : [.audio]
+        }
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "Upload to Pod"
-        if panel.runModal() == .OK, let url = panel.url { Task { await run.upload(url, for: field) } }
+        panel.prompt = run.usesCockpitQueue ? "Use in project" : "Upload to ComfyUI"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if run.usesCockpitQueue {
+            do {
+                run.problem = ""
+                try run.retainCockpitInput(url, field: field)
+            } catch { run.problem = error.localizedDescription }
+        } else { Task { await run.upload(url, for: field) } }
     }
 }
 
@@ -210,6 +235,7 @@ struct CockpitFileMenu: View {
     let options: [String]
     @Binding var selection: String
     let connected: Bool
+    var local = false
     let label: (String) -> String
     @State private var showing = false
     @State private var search = ""
@@ -243,11 +269,11 @@ struct CockpitFileMenu: View {
                     }
                 }.padding(12).frame(width: 340, height: 300)
             }
-            if options.isEmpty {
-                Text(connected ? "The pod lists no choices." : "Connect a render pod to see available choices.")
+            if options.isEmpty && !local {
+                Text(connected ? "The server lists no choices." : "Connect to ComfyUI to see available choices.")
                     .font(.caption).foregroundStyle(.secondary)
-            } else if connected, !selection.isEmpty, !options.contains(selection) {
-                Text("The current selection is unavailable on this pod.")
+            } else if connected || local, !selection.isEmpty, !options.contains(selection) {
+                Text(local ? "Choose a file in this project." : "This selection is unavailable on your server.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

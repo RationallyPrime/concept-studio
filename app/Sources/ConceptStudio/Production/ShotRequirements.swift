@@ -102,27 +102,18 @@ struct ShotRequirementsView: View {
             if !session.demoMode {
                 Divider()
                 if shot.model == .ltx25 {
-                    let rental = session.compute.rental
-                    let usesPod = rental.mayBeBilling || !plan.supportsLTXQueue || ServerlessRenderRoute.ltxImage == nil
                     if ServerlessRenderRoute.ltxImage == nil {
                         Text(ServerlessRenderRoute.unavailable)
                     } else {
                         ShotAccountSummary(session: session, project: project, shot: shot, plan: plan, details: true)
                     }
-                    if usesPod {
-                        if session.advancedUser, !(session.gpu.provider is RunPodProvider) {
-                            SettingsLink { Text("Set up RunPod") }
-                        }
-                        if let policy = rental.receipt?.protection, rental.mayBeBilling {
-                            if !policy.resolvedProfile.includesLTX {
-                                Text("The current rental was started without LTX weights.")
-                            } else if rental.readyURL == nil {
-                                Text("Waiting for the rental to confirm readiness.")
-                            }
-                        } else if session.advancedUser {
-                            Text("Template access to LTX weights is unverified. Check the read secret before renting.")
-                        }
-                        Button("Review Compute") { session.workspace = .compute }
+                    if session.advancedUser, !(session.gpu.provider is RunPodProvider) {
+                        SettingsLink { Text("Set up RunPod") }
+                    }
+                    if plan.routes.contains(where: { $0.method == .adapter && $0.importedAdapterID == nil }) {
+                        Text(
+                            "Review each checkpoint. Local files need a private Hugging Face dataset."
+                        )
                     }
                 } else {
                     ShotAccountSummary(session: session, project: project, shot: shot, plan: plan, details: true)

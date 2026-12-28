@@ -5,7 +5,7 @@ import PrevisCore
 import SwiftUI
 import Testing
 
-/// Draft on an ordinary LTX pod, choose it, enlarge it once on a pod that has the Pixel adapter, reopen both.
+/// Previously queued drafts and promotions can still be delivered. New requests go through serverless review.
 @MainActor
 extension CockpitComfyClientTests {
     private final class PlanBox {
@@ -102,7 +102,7 @@ extension CockpitComfyClientTests {
         return draft
     }
 
-    @Test func pixelSheetEnlargesTheChosenDraftOnceAndReopensBoth() async throws {
+    @Test func existingManagedPixelJobReopensBothAndNewEnlargementsOfferServerless() async throws {
         let r = try await rented()
         defer { try? FileManager.default.removeItem(at: r.root) }
         let draft = try await deliverDraft(r)
@@ -117,31 +117,28 @@ extension CockpitComfyClientTests {
         // An ordinary LTX pod can draft but not enlarge.
         var lacking = try Self.installed(for: graph, files: Self.ordinary)
         lacking["LTXAddVideoICLoRAGuide"] = nil
-        var wire = CockpitComfyTestProtocol.session(replies: [.init(JSONValue.object(lacking).pythonDumps())])
-        let refused = ShotControls(content: LTXPixelSheet(
-            session: r.studio, project: r.project, sceneID: r.scene.id, draft: draft, transport: wire
+        #expect(LTXPixelUpscale.missing(in: lacking).contains("LTXAddVideoICLoRAGuide"))
+        let sheet = ShotControls(content: LTXPixelSheet(
+            session: r.studio, project: r.project, sceneID: r.scene.id, draft: draft
         ))
-        try await refused.requireText("• LTXAddVideoICLoRAGuide")
-        #expect(refused.containsText("• " + LTXPixelPromotion.adapterFile))
-        #expect(!refused.isEnabled("Enlarge 1 take"))
-        refused.close()
-        wire.invalidateAndCancel()
-
+        defer { sheet.close() }
+        try await sheet.requireText("512 × 960 → 1024 × 1920")
+        #expect(sheet.find("Review Pixel 2× on RunPod…", control: true) != nil)
+        #expect(sheet.find("Enlarge 1 take", control: true) == nil)
         let nodes = try JSONValue.object(
             Self.installed(for: graph, files: Self.ordinary + [LTXPixelPromotion.adapterFile])
         ).pythonDumps()
-        wire = try CockpitComfyTestProtocol.session(
-            replies: [.init(nodes), .init(nodes), .init(nodes)] + delivery("clip-121-2x")
+        let wire = try CockpitComfyTestProtocol.session(
+            replies: [.init(nodes), .init(nodes)] + delivery("clip-121-2x")
         )
         defer { wire.invalidateAndCancel() }
-        let sheet = ShotControls(content: LTXPixelSheet(
-            session: r.studio, project: r.project, sceneID: r.scene.id, draft: draft, transport: wire
-        ))
-        defer { sheet.close() }
         let quote = try #require(ProductionOperationQuote(rental: r.studio.compute.rental))
-        try await sheet.requireText("This pod has every node and model file for Pixel 2×.")
-        #expect(sheet.containsText("512 × 960 → 1024 × 1920") && sheet.containsText(quote.description))
-        try await sheet.press("Enlarge 1 take")
+        let queued = try await r.project.freezeLTXPixelPromotion(
+            sceneID: r.scene.id, shotID: draft.shotID, takeID: draft.id, quote: quote
+        )
+        try await r.studio.queueProductionOperation(
+            queued, sceneID: r.scene.id, in: r.project, quote: quote, transport: wire
+        )
         let jobs = r.studio.compute.jobs
         try #require(await eventually(within: 10) { jobs.records.count == 2 })
         let job = try #require(jobs.records.first { $0.id != draft.id })

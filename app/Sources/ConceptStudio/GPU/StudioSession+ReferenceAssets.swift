@@ -178,7 +178,7 @@ extension StudioSession {
             : nil
         let started = perform(
             "Building reference asset for \(request.name)…",
-            usesPod: !gpu.refPackBuildUsesServerless
+            usesPod: !gpu.canBuildReferenceServerless
         ) {
             var settled = false
             defer { if !settled { onCancelled() } }

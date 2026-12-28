@@ -171,6 +171,100 @@ def test_mixed_take_fetches_hub_pack_signed_adapter_and_inline_keyframe(graph, m
     )
 
 
+@pytest.fixture
+def guided(graph):
+    graph["27"]["inputs"]["shot_count"] = 1
+    graph["35"]["inputs"]["shots_json"] = json.dumps([dict(text="A bell rings.", seconds=209 / 24)])
+    graph["71"]["inputs"].update(
+        anchor_frame=96,
+        anchor_frames=22,
+        anchor_images=["anchor-frames", 0],
+        anchor_audio=["anchor-sound", 0],
+    )
+    graph["anchor-motion"] = {
+        "class_type": "LoadVideo",
+        "inputs": {"file": digest(b"clip") + ".mp4"},
+    }
+    graph["anchor-frames"] = {
+        "class_type": "GetVideoComponents",
+        "inputs": {"video": ["anchor-motion", 0]},
+    }
+    graph["anchor-sound"] = {
+        "class_type": "LoadAudio",
+        "inputs": {"audio": digest(b"bell") + ".wav"},
+    }
+    return graph
+
+
+@pytest.mark.parametrize("reference", [True, False])
+def test_timed_guide_keeps_the_pinned_motion_and_inline_sound_at_the_same_frame(
+    guided, monkeypatch, reference
+):
+    if reference:
+        guided["41"]["inputs"]["unet_name"] = REF
+    cache(monkeypatch, guided["41"]["inputs"]["unet_name"])
+    clip = digest(b"clip") + ".mp4"
+    audio = digest(b"bell") + ".wav"
+    url = f"https://huggingface.co/datasets/owner/takes/resolve/{'a' * 40}/{clip}"
+    assets = {
+        clip: dict(sha256=digest(b"clip"), url=url, bytes=4),
+        audio: dict(sha256=digest(b"bell"), data=base64.b64encode(b"bell").decode()),
+    }
+    approved = deepcopy(guided)
+
+    def read(request, timeout):
+        assert request.full_url == url and request.get_header("Authorization") == "Bearer fixture"
+        return io.BytesIO(b"clip")
+
+    def render(prompt, root, *, deadline):
+        assert prompt == approved
+        assert (root / "input" / clip).read_bytes() == b"clip"
+        assert (root / "input" / audio).read_bytes() == b"bell"
+        movie = root / "take.mp4"
+        movie.write_bytes(b"movie")
+        return movie
+
+    monkeypatch.setenv("HF_TOKEN", "fixture")
+    monkeypatch.setattr(worker, "urlopen", read)
+    monkeypatch.setattr(worker, "render", render)
+    result = list(worker.handler({"input": dict(graph=guided, assets=assets)}))
+    assert result[-2]["files"][0]["sha256"] == digest(b"movie")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda g: g["anchor-motion"].update(class_type="LoadImage"),
+        lambda g: g.pop("anchor-frames"),
+        lambda g: g["anchor-frames"]["inputs"].update(video=["anchor-sound", 0]),
+        lambda g: g["71"]["inputs"].update(anchor_images=["anchor-frames", 1]),
+        lambda g: g["71"]["inputs"].pop("anchor_audio"),
+        lambda g: g["71"]["inputs"].update(anchor_frame=0),
+        lambda g: g["71"]["inputs"].update(anchor_frame=188),
+        lambda g: g["71"]["inputs"].update(anchor_frames=23),
+        lambda g: g["27"]["inputs"].update(shot_count=2),
+    ],
+)
+def test_timed_guide_rejects_rewiring_overflow_and_multiple_windows(guided, change):
+    change(guided)
+    with pytest.raises(ValueError, match=r"timed guide|Unexpected render node"):
+        worker.check_graph(guided, json.loads(GRAPH.read_text()))
+
+
+def test_timed_guide_respects_the_last_key_and_requires_digest_named_media(guided):
+    template = json.loads(GRAPH.read_text())
+    guided["71"]["inputs"]["anchor_frame"] = 187
+    worker.check_graph(guided, template)
+    guided["90"] = template["optional"]["90"]
+    with pytest.raises(ValueError, match="span"):
+        worker.check_graph(guided, template)
+    del guided["anchor-frames"], guided["anchor-motion"], guided["71"]["inputs"]["anchor_images"]
+    worker.check_graph(guided, template)
+    guided["anchor-sound"]["inputs"]["audio"] = "../sound.wav"
+    with pytest.raises(ValueError, match="digest-named"):
+        worker.inputs_for(guided)
+
+
 def test_wrong_or_damaged_snapshot_cannot_render(graph, tmp_path, monkeypatch):
     fl = graph["41"]["inputs"]["unet_name"]
     monkeypatch.setenv("RENDER_REVISION", "a" * 40)

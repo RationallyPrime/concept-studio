@@ -1,23 +1,12 @@
 import SwiftUI
 
 extension GPUWorkspace {
-    /// True when the running cloud GPU can accept a RefPack build locally without interrupting training.
-    var canBuildReferenceOnPod: Bool {
-        hasRunningPod && agent != nil && !isTraining && !isBusy && !isStopping
-            && unavailableServicesReason(referenceAssetServices) == nil
-    }
-
-    /// True when the next RefPack build will route through Runpod serverless instead of a rented pod.
-    var refPackBuildUsesServerless: Bool {
-        canBuildReferenceServerless && !canBuildReferenceOnPod
-    }
-
     var refPackBuildActionTitle: String {
-        refPackBuildUsesServerless ? "Build RefPack" : "Build RefPack on GPU Pod"
+        canBuildReferenceServerless ? "Build RefPack" : "Build RefPack on GPU Pod"
     }
 
     var refPackBuildSummary: String? {
-        if refPackBuildUsesServerless {
+        if canBuildReferenceServerless {
             return ComputePresentation.refPackBilling
         }
         if let rate = referenceAssetHourlyRate {
@@ -71,7 +60,7 @@ struct RefPackServerlessEndpointSection: View {
         } message: {
             Text(
                 "Deletes the serverless endpoint from your Runpod account. "
-                    + "The next RefPack build without a running pod will create a fresh one."
+                    + "The next Serverless RefPack build will create a fresh one."
             )
         }
     }

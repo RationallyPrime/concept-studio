@@ -5,7 +5,7 @@ import PrevisCore
 import SwiftUI
 import Testing
 
-/// The director's route: approved sheet, review, one quoted take on the rented pod, reopen.
+/// Serverless review for new takes. Retained pod jobs still need to finish and reopen.
 @MainActor
 extension CockpitComfyClientTests {
     private struct Setup {
@@ -80,15 +80,14 @@ extension CockpitComfyClientTests {
         ] + (adapter ? [LTXIngredientsRecipe.adapterFile] : [])
     }
 
-    private func controls(_ s: Setup, _ box: PlanBox, _ wire: URLSession) -> ShotControls {
+    private func controls(_ s: Setup, _ box: PlanBox) -> ShotControls {
         ShotControls(content: LTXIngredientsSheet(
             session: s.studio, project: s.f.project, scene: s.f.scene, shot: s.f.shot,
-            plan: Binding(get: { box.plan }, set: { box.plan = $0 }), takes: [], unrentedPrice: "Not rented",
-            transport: wire
+            plan: Binding(get: { box.plan }, set: { box.plan = $0 })
         ))
     }
 
-    @Test func ingredientsSheetQueuesOneQuotedTakeThatRendersAndReopens() async throws {
+    @Test func existingManagedIngredientsJobStillRendersAndReopens() async throws {
         let s = try await setup()
         defer { try? FileManager.default.removeItem(at: s.root) }
         let f = s.f
@@ -96,7 +95,7 @@ extension CockpitComfyClientTests {
         let movie = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Fixtures/Production/clip-121.mp4")
         let wire = try CockpitComfyTestProtocol.session(replies: [
-            .init(nodes), .init(nodes), .init(nodes),
+            .init(nodes), .init(nodes),
             .init(#"{"name":"\#(f.approved.imageDigest).png","subfolder":"","type":"input"}"#),
             .init(#"{"prompt_id":"sheet1"}"#),
             .init("""
@@ -107,12 +106,16 @@ extension CockpitComfyClientTests {
         ])
         defer { wire.invalidateAndCancel() }
         let quote = try #require(ProductionOperationQuote(rental: s.studio.compute.rental))
-        let sheet = controls(s, PlanBox(f.plan), wire)
-        defer { sheet.close() }
-        try await sheet.requireText("This pod has every node and model file for Ingredients with the BF16 files.")
-        #expect(sheet.containsText("1. Traveller · Person · \(f.approved.panels[0].position)"))
-        #expect(sheet.containsText(quote.description))
-        try await sheet.press("Render 1 take")
+        let take = try f.project.freezeLTXIngredientsTake(
+            scene: f.scene, shot: f.shot, plan: f.plan, prompt: f.plan.ingredientsPrompt(
+                for: f.shot,
+                sheet: f.approved
+            ),
+            seed: 77
+        )
+        try await s.studio.queueProductionOperation(
+            take, sceneID: f.scene.id, in: f.project, quote: quote, transport: wire
+        )
         let jobs = s.studio.compute.jobs
         try #require(await eventually(within: 10) { jobs.records.count == 1 })
         let job = try #require(jobs.records.first)
@@ -147,59 +150,43 @@ extension CockpitComfyClientTests {
         #expect(draft.missing.contains { $0.hasPrefix("Reference sheet:") })
     }
 
-    /// An ordinary LTX pod has the INT8 files. It is named as such, and never stands in for BF16 by itself.
-    @Test func ingredientsSheetNamesWhatThePodLacksAndWaitsForTheDirectorToChooseINT8() async throws {
-        let s = try await setup()
+    @Test func ingredientsSheetOffersServerlessWithTheChosenBackbone() async throws {
+        let s = try await setup(rented: false)
         defer { try? FileManager.default.removeItem(at: s.root) }
         let box = PlanBox(s.f.plan)
-        let bare = try JSONValue.object(inventory(s.f, files: files(.int8, adapter: false))).pythonDumps()
-        var wire = CockpitComfyTestProtocol.session(replies: [.init(bare)])
-        let first = controls(s, box, wire)
-        for file in [
-            LTXIngredientsRecipe.Backbone.bf16.transformerFile, LTXIngredientsRecipe.Backbone.bf16.encoderFile,
-            LTXIngredientsRecipe.adapterFile,
-        ] {
-            try await first.requireText("• " + file)
+        for backbone in LTXIngredientsRecipe.Backbone.allCases {
+            box.plan.ingredients?.backbone = backbone
+            let sheet = controls(s, box)
+            defer { sheet.close() }
+            try await sheet.requireText("1. Traveller · Person · \(s.f.approved.panels[0].position)")
+            #expect(sheet.containsText(backbone.note))
+            #expect(sheet.isEnabled("Review Ingredients on RunPod…"))
+            #expect(sheet.find("Open Compute", control: true) == nil)
+            let ready = try inventory(s.f, files: files(backbone))
+            #expect(LTXIngredients.missing(in: ready, for: backbone).isEmpty)
+            let take = try s.f.project.freezeLTXIngredientsTake(
+                scene: s.f.scene, shot: s.f.shot, plan: box.plan,
+                prompt: box.plan.ingredientsPrompt(for: s.f.shot, sheet: s.f.approved), seed: 77,
+                backbone: backbone
+            )
+            #expect(take.ingredients?.backbone == backbone)
+            let other = try inventory(s.f, files: files(backbone == .int8 ? .bf16 : .int8))
+            #expect(throws: StudioError.self) { try ProductionGraphCapabilities.validate(take, info: other) }
         }
-        #expect(!first.isEnabled("Render 1 take"))
-        first.close()
-        wire.invalidateAndCancel()
-
-        let ready = try inventory(s.f, files: files(.int8))
-        #expect(LTXIngredients.missing(in: ready, for: .int8).isEmpty)
-        box.plan.ingredients?.backbone = .int8
-        let nodes = JSONValue.object(ready).pythonDumps()
-        wire = CockpitComfyTestProtocol.session(replies: [.init(nodes), .init(nodes)])
-        defer { wire.invalidateAndCancel() }
-        let second = controls(s, box, wire)
-        defer { second.close() }
-        try await second.requireText("This pod has every node and model file for Ingredients with the INT8 files.")
-        try await second.press("Render 1 take")
-        try #require(await eventually(within: 10) { s.studio.compute.jobs.records.count == 1 })
-        let take = try #require(s.f.project.takes(sceneID: s.f.scene.id, shotID: s.f.shot.id).first)
-        #expect(take.ingredients?.backbone == .int8 && take.displayRecipe == "LTX Ingredients · INT8")
-        #expect(H3CockpitGraph.Draft(take.request.graph).input("encoder", "clip_name")
-            == .string(LTXIngredientsRecipe.Backbone.int8.encoderFile))
-        // The same take is refused by a pod that has only the other files.
-        let other = try inventory(s.f, files: files(.bf16))
-        #expect(throws: StudioError.self) { try ProductionGraphCapabilities.validate(take, info: other) }
     }
 
-    @Test func ingredientsSheetRefusesADescriptionOfAnotherSheetAndNeedsARentedPod() async throws {
+    @Test func ingredientsSheetRefusesADescriptionOfAnotherSheetBeforeServerlessReview() async throws {
         let s = try await setup(rented: false)
         defer { try? FileManager.default.removeItem(at: s.root) }
         let box = PlanBox(s.f.plan)
         box.plan.ingredients?.sheetDigest = "an earlier sheet"
-        let wire = CockpitComfyTestProtocol.session(replies: [])
-        defer { wire.invalidateAndCancel() }
-        let sheet = controls(s, box, wire)
+        let sheet = controls(s, box)
         defer { sheet.close() }
         try await sheet.requireText("The sheet has changed since you described it. Check the description.")
-        #expect(sheet.find("Open Compute", control: true) != nil)
-        #expect(sheet.find("Render 1 take", control: true) == nil)
+        #expect(!sheet.isEnabled("Review Ingredients on RunPod…"))
         try await sheet.press("Description still fits")
         #expect(box.plan.ingredients?.sheetDigest == s.f.approved.imageDigest)
-        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.isEmpty })
+        #expect(s.studio.compute.jobs.records.isEmpty)
     }
 }
 

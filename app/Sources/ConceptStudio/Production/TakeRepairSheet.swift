@@ -12,7 +12,6 @@ struct TakeRepairSheet: View {
     @Binding var operation: TakeRepair.Operation
     let attempts: [TakeRecord]
     let queued: (UUID) -> Void
-    let openCompute: () -> Void
     /// Confirms the source is still the one the caller proposed this repair for.
     var checkSource: () throws -> Void = {}
     /// A pause from the same note, kept with the repair until it is delivered.
@@ -23,11 +22,9 @@ struct TakeRepairSheet: View {
     @State private var approved: RepairMask.Approval?
     @State private var followMask = false
     @State private var recording: URL?
-    @State private var submitting = false
     @State private var failure: String?
 
     var body: some View {
-        let quote = ProductionOperationQuote(rental: session.compute.rental)
         VStack(alignment: .leading, spacing: 14) {
             Text(retry == nil ? "Repair this take" : "Retry repair").font(.title2.bold())
             Text("Shot frames \(frames.lowerBound)–\(frames.upperBound - 1) · seed \(parent.request.seed)")
@@ -84,38 +81,22 @@ struct TakeRepairSheet: View {
             if let media = parent.playableOutput?.media {
                 RevisionScopeView(scope: .repair(repairing, frames: frames, media: media, moving: moving != nil))
             }
-            if quote == nil, moving != nil {
-                Text("Moving repairs need a managed render pod with mask verification.").font(.callout)
-            } else {
-                Text(TakeRepair.priceBasis(
-                    attempts: attempts, parent: parent, operation: repairing, frames: frames, quote: quote
-                )).font(.callout)
-            }
+            Text(TakeRepair.priceBasis)
+                .font(.callout)
             if let failure {
                 Text(failure).foregroundStyle(InstantPrint.attentionText).textSelection(.enabled)
             }
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if let quote {
-                    Button(submitting ? "Checking repair…" : "Queue repair") { submit(quote) }
-                        .buttonStyle(PrintButtonStyle(kind: .primary))
-                        .disabled(!canQueue)
-                } else {
-                    if moving == nil {
-                        ServerlessPostButton(
-                            session: session, project: project, sceneID: sceneID, freeze: freezeChild,
-                            collected: { queued($0); dismiss() }
-                        ).disabled(!canQueue)
-                    }
-                    Button("Open Compute") { dismiss(); openCompute() }
-                }
+                ServerlessPostButton(
+                    session: session, project: project, sceneID: sceneID, freeze: freezeChild,
+                    collected: { queued($0); dismiss() }, title: "Review repair…"
+                ).disabled(!canQueue)
             }
         }
         .padding(22).frame(width: 550)
         .environment(\.colorScheme, .light)
-        .disabled(submitting)
-        .interactiveDismissDisabled(submitting)
         .task {
             guard retry == nil else { return }
             do {
@@ -130,7 +111,6 @@ struct TakeRepairSheet: View {
     }
 
     private var canQueue: Bool {
-        if submitting { return false }
         if retry != nil { return true }
         return !change.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !frames.isEmpty
             && (operation != .region || (followMask ? moving != nil : region != nil)) &&
@@ -181,19 +161,5 @@ struct TakeRepairSheet: View {
             region: operation == .region && !followMask ? region : nil, recording: recording,
             next: next, movingMask: moving
         )
-    }
-
-    private func submit(_ quote: ProductionOperationQuote) {
-        guard canQueue else { return }
-        submitting = true
-        Task { @MainActor in
-            defer { submitting = false }
-            do {
-                let child = try await freezeChild()
-                try await session.queueProductionOperation(child, sceneID: sceneID, in: project, quote: quote)
-                queued(child.id)
-                dismiss()
-            } catch { failure = StudioSession.describe(error) }
-        }
     }
 }

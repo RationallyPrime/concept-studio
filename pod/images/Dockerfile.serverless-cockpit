@@ -1,0 +1,5 @@
+# Build from the repository root using production.hcl. Model files come from the queue's cache.
+FROM render-serverless
+COPY pod/scripts/cockpit_serverless.py /opt/render/
+RUN /opt/worker/bin/python /opt/render/cockpit_serverless.py --check
+ENTRYPOINT ["/opt/worker/bin/python", "/opt/render/cockpit_serverless.py"]

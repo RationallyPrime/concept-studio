@@ -42,6 +42,8 @@ extension StudioSession {
             )
         }
         if row.state == .preparing, row.remoteID == nil {
+            if row.isServerlessCockpit { return true }
+            if case .fittingExamPair = row.request { return true }
             guard let saved = savedTake(row) else { return false }
             if saved.execution.preparingNativeInput == true,
                let encoderJob = saved.execution.promptID, !encoderJob.isEmpty,
@@ -53,7 +55,7 @@ extension StudioSession {
             // Interrupted before beginServerlessSubmission armed the POST. Safe to settle without resubmitting.
             return saved.execution.promptID == nil
         }
-        let job: String? = row.remoteID ?? savedTake(row)?.execution.promptID
+        let job: String? = row.remoteID ?? savedJobID(row)
         guard let job, !job.isEmpty else {
             // An ambiguous POST without a saved job ID is never repeated; settle only once expired.
             return row.state == .unknown && row.serverlessExpiry.map { $0 <= Date() } == true
@@ -86,6 +88,23 @@ extension StudioSession {
     }
 
     /// Studio can quit after the take has saved its job ID and before Compute has. Checking the job then restores it.
+    private func savedJobID(_ row: ComputeJob) -> String? {
+        if case .productionTake = row.request { return savedTake(row)?.execution.promptID }
+        if case .productionFinish = row.request { return savedTake(row)?.execution.promptID }
+        guard let bookmark = row.bookmark, let origin = try? compute.jobs.resolveBookmark(bookmark) else { return nil }
+        let scoped = origin.startAccessingSecurityScopedResource()
+        defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
+        if row.isServerlessCockpit {
+            guard let receipt = try? CockpitReceipt.read(in: origin), receipt.takeID == row.id,
+                  receipt.queue?.queueURL == row.externalEndpoint else { return nil }
+            return receipt.promptID
+        }
+        if case let .fittingExamPair(approval) = row.request {
+            return try? approval.pendingFittingTake(for: row, in: origin)?.promptID
+        }
+        return nil
+    }
+
     private func savedTake(_ row: ComputeJob) -> TakeRecord? {
         guard let bookmark = row.bookmark, let origin = try? compute.jobs.resolveBookmark(bookmark) else { return nil }
         let scoped = origin.startAccessingSecurityScopedResource()

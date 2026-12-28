@@ -50,3 +50,9 @@ target "ltx-serverless" {
   contexts = { render-runtime = "target:render-runtime" }
   tags = ["concept-studio-ltx-serverless:dev"]
 }
+
+target "cockpit-serverless" {
+  dockerfile = "pod/images/Dockerfile.serverless-cockpit"
+  contexts = { render-serverless = "target:render-serverless" }
+  tags = ["concept-studio-cockpit-serverless:dev"]
+}

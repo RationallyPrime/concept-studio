@@ -20,7 +20,8 @@ struct ShotRevealSheet: View {
     @State private var rehearsal: ShotReveal?
     @State private var selected = Set<Int>()
     @State private var frame = 0
-    @State private var history: [TakeRecord] = []
+    @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
+    @State private var review: ShotReveal.Review?
     @State private var busy: String?
     @State private var problem: String?
 
@@ -81,7 +82,6 @@ struct ShotRevealSheet: View {
                 let people = StagingAnalysis.characters(in: evaluator.frame(0)).filter(\.isPerson).map(\.entityID)
                 actors = scene.entities.filter { people.contains($0.id) }
                 actorID = actors.first?.id ?? ""
-                history = try project.takes(sceneID: scene.id, shotID: shot.id)
             } catch { problem = StudioSession.describe(error) }
         }
     }
@@ -124,29 +124,83 @@ struct ShotRevealSheet: View {
             Text("Read-only rehearsal")
         } else if !plan.hasShotText(for: shot) {
             Text("Write the shot on Setup before approving new takes.")
-        } else if let quote = ProductionOperationQuote(rental: session.compute.rental) {
-            let estimate = ShotRenderEstimate.current(
-                takes: history, plan: proposal.renderPlan, shot: shot, scene: scene, project: project,
-                rental: session.compute.rental
-            )
-            Text(quote.description(estimate: estimate, forTakes: true)).font(.callout)
-            if session.shotPromptWriter(for: plan.recipe(for: shot)) != nil {
-                Text("The prompt model will write once for both takes. Provider charges may apply.").font(.caption)
-            }
+        } else if let review, review.selected == selected,
+                  review.price.account == session.gpu.runpodKeyFingerprint {
+            priceReview(proposal, review: review)
+        } else {
             HStack {
                 Text("\(selected.count) of 2 chosen")
                 Spacer()
-                Button("Approve and queue two takes") { approve(proposal, quote: quote, estimate: estimate) }
+                FilmSetupButton(session: session, route: .h3(proposal.renderPlan.h3Variant))
+                Button("Review two takes on Serverless…") { prepare(proposal) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(selected.count != 2 || session.editing)
+                    .disabled(selected.count != 2 || session.editing || session.busy)
             }
-        } else {
-            Text("Review a render pod and its price in Compute before approving two takes.")
+        }
+    }
+
+    private func priceReview(_ proposal: ShotReveal, review: ShotReveal.Review) -> some View {
+        let pending = project.refPacksPendingPublication(for: proposal.renderPlan.routes)
+        let files = pending.flatMap(\.files)
+        let publication = files.isEmpty ? nil : session.huggingFace.username.map {
+            RefPackPublishing.Review(owner: $0, files: files)
+        }
+        let operation = FilmSetup.Operation.take(
+            publish: FilmSetup.needsPublisher(localPacks: !pending.isEmpty, repositories: renderRepos),
+            long: proposal.plan.recipe(for: shot) == .longTake
+        )
+        let missing = session.filmSetup(for: review.route).outstanding(for: operation)
+        let price = review.price
+        let frames = selected.sorted().map(String.init).joined(separator: " and ")
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("RunPod Serverless · \(review.route.title) · First visible at frames \(frames)")
+                .font(.headline)
+            Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) seconds per take. "
+                + "Maximum execution charge \(StudioMoney.format(2 * price.maximumExecutionCost)) for both. "
+                + ComputePresentation.serverlessExtras)
+            Text("Both takes use the same words and seed. The second starts after the first movie is verified. "
+                + "RunPod stores your Hugging Face read token as a secret.")
+            if session.shotPromptWriter(for: proposal.plan.recipe(for: shot)) != nil {
+                Text("The prompt model will write once for both takes. Provider charges may apply.")
+            }
+            if let publication {
+                let names = pending.map(\.record.name).joined(separator: ", ")
+                Text("Missing RefPacks (\(names)) upload to your private Hugging Face dataset "
+                    + "\(publication.owner)/\(RefPackPublishing.repoName). " + RefPackPublishing.mediaNotice(files))
+            }
+            HStack {
+                FilmSetupButton(session: session, operation: operation, route: review.route)
+                TextField("Hub model repos, separated by commas", text: $renderRepos)
+                Button("Approve and render both takes") {
+                    approve(proposal, review: review, publication: publication)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!missing.isEmpty || session.busy || session.editing)
+            }
+            if let first = missing.first { Text(first.title) }
+        }
+        .font(.callout)
+        .task(id: operation) { await session.loadFilmConnections(operation) }
+    }
+
+    private func prepare(_ proposal: ShotReveal) {
+        guard busy == nil, !store.isReadOnly, session.flushShots() else { return }
+        problem = nil
+        busy = "Checking the Serverless price…"
+        Task { @MainActor in
+            defer { busy = nil }
+            do {
+                if session.gpu.provider == nil { session.configureGPU() }
+                let quote = try await proposal.review(selected: selected, session: session, project: project)
+                await session.filmAccounts.refresh(session, route: quote.route)
+                review = quote
+            } catch { problem = StudioSession.describe(error) }
         }
     }
 
     private func reset() {
         selected.removeAll()
+        review = nil
         reply = nil
         rehearsal = nil
         problem = nil
@@ -154,6 +208,7 @@ struct ShotRevealSheet: View {
 
     private func choice(_ candidate: Int) -> Binding<Bool> {
         Binding(get: { selected.contains(candidate) }, set: { include in
+            review = nil
             if !include { selected.remove(candidate) } else if selected.count < 2 { selected.insert(candidate) }
         })
     }
@@ -188,20 +243,24 @@ struct ShotRevealSheet: View {
         }
     }
 
-    private func approve(_ proposal: ShotReveal, quote: ProductionOperationQuote, estimate: ShotRenderEstimate?) {
-        guard busy == nil, !session.editing, !store.isReadOnly, session.flushShots() else { return }
-        problem = nil
-        busy = "Preparing two takes…"
-        Task { @MainActor in
-            defer { busy = nil }
-            do {
-                try await proposal.queue(
-                    selected: selected, session: session, project: project, catalog: store.catalog,
-                    quote: quote, estimate: estimate
-                )
-                session.shotStep = .takes
-                dismiss()
-            } catch { problem = StudioSession.describe(error) }
+    private func approve(
+        _ proposal: ShotReveal, review: ShotReveal.Review, publication: RefPackPublishing.Review?
+    ) {
+        guard review.selected == selected, !session.editing, !store.isReadOnly, session.flushShots() else { return }
+        guard let token = session.checkedRenderToken(for: review.route) else {
+            problem = "Check your saved Hugging Face read token in filmmaking setup."
+            return
+        }
+        let repositories = renderRepos
+        let catalog = store.catalog
+        if session.perform("Preparing two reveals…", usesPod: false, operation: {
+            try await proposal.queue(
+                review, session: session, project: project, catalog: catalog,
+                token: token, repositories: repositories, publication: publication
+            )
+        }) {
+            session.shotStep = .takes
+            dismiss()
         }
     }
 }

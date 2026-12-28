@@ -108,7 +108,8 @@ extension CockpitComfyClientTests {
             graphURL: folder.appending(path: "absent")
         )
         let diffusion = try #require(run.field("41.unet_name"))
-        #expect(run.choices(for: diffusion).isEmpty)
+        let cached = try run.choices(for: diffusion).map { try H3VideoVariant(checkpoint: $0) }
+        #expect(cached == [.fl2va, .ref2va])
         run.server = "https://render.invalid"
         await run.connect()
         #expect(run.choices(for: diffusion) == ["pod-only.safetensors"])

@@ -48,6 +48,39 @@ extension TakeRepairTests {
         try verifyMaskWorker(child)
         let input = try #require(child.inputs.first { $0.role == "mask" })
         let url = root.appendingPathComponent(input.retainedPath)
+        try verifyMaskFrames(at: url, mask: mask, frames: frames)
+        child.execution.state = .failed
+        try project.saveTake(child, sceneID: scene.id)
+        let reopened = try ProductionProject.open(at: root)
+        let saved = try reopened.take(sceneID: scene.id, shotID: shot, id: child.id)
+        #expect(saved.repair?.movingMask == approval)
+        #expect(try saved.serverlessVariant == .fl2va)
+        let plan = try await ServerlessPost(take: saved, project: reopened) { nil }
+        var prepared = saved
+        let payload = try prepared.prepareHubPost(plan, pins: [:])
+        let assets = try #require(payload["assets"]?.objectValue)
+        let packed = try #require(assets[input.digest + ".png"]?.objectValue?["data"]?.stringValue)
+        #expect(try Data(base64Encoded: packed) == Data(contentsOf: url))
+        let frozen = H3CockpitGraph.Draft(prepared.request.graph)
+        #expect(frozen.input("20", "mask_sha256") == .string(approval.digest))
+        #expect(frozen.input("11", "image") == .string(input.digest + ".png"))
+        if let path = ProcessInfo.processInfo.environment["CONCEPTSTUDIO_MASK_OUTPUT"] {
+            try JSONValue.object(payload).pythonDumpsData().write(to: URL(fileURLWithPath: path))
+        }
+        mask.change.draw(nil, at: 100)
+        try reopened.saveRepairMask(mask, for: parent, sceneID: scene.id)
+        await #expect(throws: StudioError.self) { try await freeze(frames) }
+        let retry = try await reopened.retryRepair(saved, sceneID: scene.id)
+        #expect(retry.inputs == saved.inputs)
+        #expect(retry.request.graph == child.request.graph)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        #expect(try encoder.encode(retry.request.graph) == encoder.encode(saved.request.graph))
+        try Data([0]).write(to: url)
+        await #expect(throws: (any Error).self) { try await reopened.retryRepair(saved, sceneID: scene.id) }
+    }
+
+    private func verifyMaskFrames(at url: URL, mask: RepairMask, frames: Range<Int>) throws {
         let image = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
         try #require(CGImageSourceGetCount(image) == 12)
         for (i, frame) in frames.enumerated() {
@@ -61,29 +94,6 @@ extension TakeRepairTests {
             #expect(red.contains { $0 > 0 && $0 < 255 })
             #expect(red[6 * 32 + 9] == 0)
         }
-        child.execution.state = .failed
-        try project.saveTake(child, sceneID: scene.id)
-        let reopened = try ProductionProject.open(at: root)
-        let saved = try reopened.take(sceneID: scene.id, shotID: shot, id: child.id)
-        #expect(saved.repair?.movingMask == approval)
-        #expect(throws: StudioError.self) { try saved.serverlessVariant }
-        await #expect(throws: StudioError.self) {
-            try await ServerlessPost(take: saved, project: reopened) {
-                Issue.record("Asked for upload credentials for a managed-only repair")
-                return nil
-            }
-        }
-        mask.change.draw(nil, at: 100)
-        try reopened.saveRepairMask(mask, for: parent, sceneID: scene.id)
-        await #expect(throws: StudioError.self) { try await freeze(frames) }
-        let retry = try await reopened.retryRepair(saved, sceneID: scene.id)
-        #expect(retry.inputs == saved.inputs)
-        #expect(retry.request.graph == child.request.graph)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        #expect(try encoder.encode(retry.request.graph) == encoder.encode(saved.request.graph))
-        try Data([0]).write(to: url)
-        await #expect(throws: (any Error).self) { try await reopened.retryRepair(saved, sceneID: scene.id) }
     }
 
     private func verifyMaskWorker(_ child: TakeRecord) throws {

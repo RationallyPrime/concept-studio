@@ -100,17 +100,16 @@ enum LTXPixelUpscale {
                 "Pixel 2× promotion requires a draft canvas whose width and height are positive multiples of 32."
             )
         }
-        let target = ShotCanvas(
-            width: sourceSize.width * LTXPixelPromotion.scale,
-            height: sourceSize.height * LTXPixelPromotion.scale
-        )
-        guard target.width <= LTXPixelPromotion.maxTargetSide,
-              target.height <= LTXPixelPromotion.maxTargetSide else {
+        let maximum = LTXPixelPromotion.maxTargetSide / LTXPixelPromotion.scale
+        guard sourceSize.width <= maximum, sourceSize.height <= maximum else {
             throw StudioError.message(
                 "Doubling \(sourceSize.width) × \(sourceSize.height) exceeds the supported LTX-2.5 canvas limit."
             )
         }
-        return target
+        return ShotCanvas(
+            width: sourceSize.width * LTXPixelPromotion.scale,
+            height: sourceSize.height * LTXPixelPromotion.scale
+        )
     }
 
     static func graph(
@@ -170,6 +169,10 @@ enum LTXPixelUpscale {
 }
 
 extension TakeRecord {
+    var pixelPromotionPrompt: String {
+        request.reviewedPrompt.isEmpty ? (request.beats.first?.text ?? "") : request.reviewedPrompt
+    }
+
     var isLTXPixelPromotion: Bool {
         origin == "pixel_upscale" || pixelPromotion != nil
     }
@@ -260,9 +263,7 @@ extension ProductionProject {
         attempts: [TakeRecord]
     ) throws -> TakeRecord {
         let childID = UUID()
-        let prompt = parent.request.reviewedPrompt.isEmpty
-            ? (parent.request.beats.first?.text ?? "")
-            : parent.request.reviewedPrompt
+        let prompt = parent.pixelPromotionPrompt
         let reusesAudio = media.audioTracks > 0
         let graph = try LTXPixelUpscale.graph(
             id: childID,
@@ -297,6 +298,7 @@ extension ProductionProject {
         child.parentTakeID = parent.id
         child.appearances = parent.appearances
         child.pixelPromotion = promotion
+        child.execution.modelRevisions = child.ltxModelRevisions
         if let quote {
             let estimate = LTXPixelPromotion.estimate(
                 attempts: attempts, quote: quote, targetSize: targetSize, frames: media.frameCount

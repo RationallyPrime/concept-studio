@@ -11,8 +11,8 @@ extension TakeRecord {
 
 /// A retained Cast & World selection on the 24 fps shot clock. End frames stay separate.
 struct ShotAnchor: Codable, Equatable {
-    static let podOnly = "Use a managed H3 pod for a timed guide, or remove it in Staging."
     static let picture = H3CockpitFieldAddress(node: "anchor-still", input: "image")
+    static let pictureExtensions: Set<String> = ["png", "jpeg", "jpg", "webp"]
     static let motion = H3CockpitFieldAddress(node: "anchor-motion", input: "file")
     static let sound = H3CockpitFieldAddress(node: "anchor-sound", input: "audio")
 
@@ -48,9 +48,17 @@ struct ShotAnchor: Codable, Equatable {
         }
     }
 
+    static func checkPicture(_ input: TakeInput) throws {
+        let ext = (input.retainedPath as NSString).pathExtension.lowercased()
+        if input.socket == picture, !pictureExtensions.contains(ext) {
+            throw StudioError.message("Choose the timed picture again in Staging to prepare it for rendering.")
+        }
+    }
+
     func verify(in project: ProductionProject, shot: Shot, plan: ShotPlan) throws {
         try check(in: shot, plan: plan)
         for input in inputs {
+            try Self.checkPicture(input)
             guard let url = ReferenceAssetPaths.confinedURL(relativePath: input.retainedPath, in: project.directory),
                   try RunArtifacts.sha256(of: url) == input.digest else {
                 throw StudioError.message("Choose \(input.slot) again in Staging. Its saved bytes changed.")
@@ -91,6 +99,8 @@ struct ShotAnchor: Codable, Equatable {
 
 extension ProductionProject {
     func timedGuide(shot: Shot, start: Int, visual: UUID?, sound: UUID?) throws -> ShotAnchor {
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temporary) }
         var inputs: [TakeInput] = []
         var length: Int?
         for (id, audio) in [(visual, false), (sound, true)] {
@@ -109,7 +119,13 @@ extension ProductionProject {
                     throw StudioError.message("Restore the approved clip for \(slot).")
                 }
             } else if !audio, let still = assets.lazy.flatMap(\.pictures).first(where: { $0.id == id }) {
-                file = try still.source(in: directory)
+                let source = try still.source(in: directory)
+                if ShotAnchor.pictureExtensions.contains(source.pathExtension.lowercased()) {
+                    file = source
+                } else {
+                    file = temporary.appendingPathComponent("guide.png")
+                    try AtomicFile.write(MediaEditor.orientedPNG(Data(contentsOf: source)), to: file)
+                }
                 slot = still.name
                 socket = ShotAnchor.picture
                 count = 1

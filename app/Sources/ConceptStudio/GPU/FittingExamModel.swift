@@ -5,7 +5,7 @@ import ShotsMedia
 
 /// Drives the end-to-end blind fitting exam sheet from its empty starting state:
 /// loading verified training evidence, planning exams (`FittingExam.plan`), reviewing/quoting
-/// matched off/on Ref2VA requests on the existing H3 pod path, retaining partial progress,
+/// matched off/on Ref2VA requests on RunPod Serverless, retaining partial progress,
 /// recording separate blind criteria (`recordAssessment`), invalidating decisions on replacement,
 /// and revealing/tallying complete distinct pairs.
 @MainActor @Observable
@@ -170,7 +170,6 @@ final class FittingExamModel {
                     referenceAssetID: draft.referenceAssetID
                 )
             }
-            let quote = session.fittingExamQuote()
             let spec = FittingExam.PlanSpec(
                 run: run,
                 checkpointPath: checkpointPath,
@@ -184,8 +183,7 @@ final class FittingExamModel {
                 extraSeenThings: parseCSV(extraSeenThingsText),
                 productionAssets: session.production?.assets ?? [],
                 productionDirectory: session.production?.directory,
-                blindSeed: blindSeed,
-                hourlyRateUSD: quote?.hourlyRate
+                blindSeed: blindSeed
             )
             let planned = try FittingExam.plan(spec)
             try planned.save(in: projectFolder)
@@ -202,44 +200,42 @@ final class FittingExamModel {
         }
     }
 
-    func openPairReview(pair: Int) {
-        guard let exam = selectedExam else { return }
+    func openPairReview(pair: Int) async {
+        guard !mutating, let exam = selectedExam else { return }
+        mutating = true
+        defer { mutating = false }
         errorMessage = nil
+        statusMessage = "Checking the current Serverless rate and input files…"
+        defer { statusMessage = nil }
         do {
-            activeReview = try session.fittingExamPairReview(exam, pair: pair, in: projectFolder)
+            let review = try await session.fittingExamPairReview(exam, pair: pair, in: projectFolder)
+            if selectedExam?.id == exam.id { activeReview = review }
         } catch {
             errorMessage = StudioSession.describe(error)
         }
     }
 
     func queueReviewedPair(
-        _ review: FittingExam.PairRenderReview,
-        urlSession: URLSession = .shared,
-        pollInterval: Duration = .seconds(2)
+        _ review: FittingExam.PairRenderReview, token: String,
+        hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30)
     ) async {
         guard !mutating else { return }
-        guard review.quote != nil else {
-            errorMessage = "Approve an H3 render pod in Compute before queueing matched Ref2VA takes."
-            return
-        }
         mutating = true
         errorMessage = nil
         statusMessage = nil
-        defer { mutating = false }
-        do {
-            _ = try await session.queueFittingExamPair(
-                review: review,
-                in: projectFolder,
-                session: urlSession,
-                pollInterval: pollInterval
-            )
+        defer {
+            mutating = false
             activeReview = nil
             reloadExams()
             selectedID = review.examID
             syncSelection()
+        }
+        do {
+            try await session.queueFittingExamPair(
+                review: review, in: projectFolder, token: token, hubTransport: hubTransport
+            )
             statusMessage = "Rendered and saved matched blind outputs for pair #\(review.pair)."
         } catch {
-            reloadExams()
             errorMessage = StudioSession.describe(error)
         }
     }

@@ -256,16 +256,8 @@ struct EditorialReviewScreeningTests {
         #expect(try Data(contentsOf: f.project.editURL(for: f.scene.id)) == savedBefore)
         #expect(try f.project.takeIDs(sceneID: f.scene.id, shotID: f.shot.id) == takesBefore)
 
-        if case let .proposedRepair(repair) = repairAlt {
-            let costText = TakeRepair.priceBasis(
-                attempts: [f.take1, f.take2],
-                parent: f.take1,
-                operation: repair.operation,
-                frames: repair.sourceRange,
-                quote: nil
-            )
-            #expect(!costText.isEmpty)
-        }
+        #expect(TakeRepair.priceBasis.contains("RunPod Serverless"))
+        #expect(TakeRepair.priceBasis.contains("maximum execution cost"))
     }
 
     @Test func auditionVoiceStartsAtItsCueDuringPlaybackAndStopsAfterItsDuration() async throws {

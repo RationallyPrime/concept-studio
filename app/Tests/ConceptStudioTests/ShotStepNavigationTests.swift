@@ -8,7 +8,7 @@ import Testing
 @Suite("Shot step navigation", .serialized)
 struct ShotStepNavigationTests {
     @Test(arguments: ShotStep.allCases)
-    func sidebarOpensTheStepAndRenderQueuesItsShotOnARentedPod(_ step: ShotStep) async throws {
+    func everyStepOffersServerlessReviewBesideARentalAndOnlyPracticeQueuesLocally(_ step: ShotStep) async throws {
         let directory = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let preferences = IsolatedDefaults()
@@ -42,6 +42,17 @@ struct ShotStepNavigationTests {
             try #require(await eventually { !controls.containsText("The Shot field is empty.") })
         }
         #expect(controls.value(of: "Wide") == "No takes")
+        // Even with a connected rental, the paid action opens the Serverless review.
+        let review = try #require(controls.find("Render…", control: true))
+        #expect(review.isAccessibilityEnabled?() == true)
+        #expect(review.accessibilityHelp?()?.contains("Serverless") == true)
+        session.busy = true
+        try #require(await eventually { controls.find("Render…", control: true)?.isAccessibilityEnabled?() == false })
+        #expect(session.compute.jobs.records.isEmpty)
+        session.busy = false
+
+        // Rehearsal still freezes this step’s edits and exercises the local queue.
+        session.demoMode = true
         try await controls.press("Render")
         await session.editTask?.value
         #expect(session.errorMessage == nil)
@@ -132,7 +143,8 @@ struct ShotStepNavigationTests {
         try await controls.requireText("Queued")
         // No language model is reachable in tests, so naming fails and the take says so.
         try await controls.requireText("A run name could not be generated for this take.")
-        for title in ["Render", "Stop", "Finish chosen take"] {
+        #expect(controls.find("Review finishing…", control: true) == nil)
+        for title in ["Render", "Stop"] {
             let action = try #require(controls.find(title, control: true), "Missing \(title)")
             #expect(action.isAccessibilityEnabled?() == false)
         }

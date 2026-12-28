@@ -41,6 +41,9 @@ under its own terms, in your account.
   scenes and shots, details of takes and the cut, cost estimates, still frames from takes and
   passages of the film's screenplay.
 - **RunPod** receives requests made with your RunPod key to rent, check and stop computers.
+  **Serverless workers** receive the prompts, settings and media needed to render or
+  build a RefPack. A continued Cockpit run can include earlier clips and their prompts.
+  Workers can use read access saved in your RunPod account to fetch models and inputs.
   **The computer you rent** receives the pictures, clips and captions of the job you start on
   it, and the sign-ins that job needs, such as your Hugging Face token to download a model.
   On Secure Cloud, running one of ConceptStudio's own images, it may also receive your RunPod
@@ -49,6 +52,10 @@ under its own terms, in your account.
   rented computer can read them. Those copies stay there after the pod is removed, until you
   delete them in RunPod.
 - **Hugging Face** receives the datasets and adapters you choose to publish, in your account.
+  Studio can also store RefPacks, prepared H3 inputs and files you agree to stage for
+  a render in private datasets on your account. These can include local adapters,
+  pictures, voices, movies and saved runs. They can stay there after the job ends.
+  You can manage them on Hugging Face. Removing files can prevent retries.
   New repositories are private unless you choose otherwise.
 - **Your own Logfire project,** only if you save a Logfire token in Settings: rented computers
   then send their timings and states there. Never pictures, clips or captions.

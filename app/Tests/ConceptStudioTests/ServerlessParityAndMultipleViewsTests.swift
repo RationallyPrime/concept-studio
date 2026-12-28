@@ -25,7 +25,7 @@ struct ServerlessParityAndMultipleViewsTests {
         try MediaEditor.png(image).write(to: url)
     }
 
-    @Test func ltxServerlessSetupHidesPodCopyUntilPodIsRequiredOrRunning() async throws {
+    @Test func ltxSetupReviewsPrivateStagingForLocalAdapters() async throws {
         prohibitActivation()
         let root = temporaryTestDirectory("ltx-setup-parity")
         let prefs = IsolatedDefaults()
@@ -58,17 +58,18 @@ struct ServerlessParityAndMultipleViewsTests {
             .containsText("Template access to LTX weights is unverified. Check the read secret before renting."))
         serverless.close()
 
-        // 2. When the LTX shot needs a pod (local training checkpoint adapter), Review Compute appears.
-        var unsupported = plan
-        unsupported.routes = [ShotRoute(slug: "nora", method: .adapter)]
-        let podOnly = ShotControls(
+        var local = plan
+        local.routes = [ShotRoute(slug: "nora", method: .adapter)]
+        #expect(local.supportsLTXQueue)
+        let review = ShotControls(
             content: ShotRequirementsView(
-                session: session, project: project, shot: shot, plan: unsupported, requirements: ShotRequirements()
+                session: session, project: project, shot: shot, plan: local, requirements: ShotRequirements()
             ),
             size: CGSize(width: 480, height: 360)
         )
-        defer { podOnly.close() }
-        try await podOnly.requireText("Review Compute")
+        defer { review.close() }
+        try await review.requireText("Review each checkpoint. Local files need a private Hugging Face dataset.")
+        #expect(!review.containsText("Review Compute"))
     }
 
     @Test func serverlessPostButtonStaysEnabledBesideTrainingPod() async throws {
@@ -119,28 +120,25 @@ struct ServerlessParityAndMultipleViewsTests {
         // When the pod is actively training, RefPack builds route to serverless instead of blocking.
         gpu.trainingState = "running"
         #expect(gpu.isTraining)
-        #expect(!gpu.canBuildReferenceOnPod)
-        #expect(gpu.refPackBuildUsesServerless)
+        #expect(gpu.canBuildReferenceServerless)
         #expect(gpu.referenceAssetUnavailableReason == nil)
 
         // When the pod is busy or stopping, RefPack builds also route to serverless.
         gpu.trainingState = "idle"
         gpu.isBusy = true
-        #expect(!gpu.canBuildReferenceOnPod)
-        #expect(gpu.refPackBuildUsesServerless)
+        #expect(gpu.canBuildReferenceServerless)
         gpu.isBusy = false
         gpu.isStopping = true
-        #expect(!gpu.canBuildReferenceOnPod)
-        #expect(gpu.refPackBuildUsesServerless)
+        #expect(gpu.canBuildReferenceServerless)
         gpu.isStopping = false
 
-        // When the pod is idle and explicitly advertises build-reference-asset, pod building stays available.
+        // An idle training agent advertising the same service cannot change the reviewed route.
         gpu.updateServiceState([AgentService(
             name: GPUWorkspace.referenceAssetServiceName, state: "idle",
             groupAlive: false, available: true, supportsHFToken: true
         )])
-        #expect(gpu.canBuildReferenceOnPod)
-        #expect(!gpu.refPackBuildUsesServerless)
+        #expect(gpu.canBuildReferenceServerless)
+        #expect(gpu.refPackBuildSummary == ComputePresentation.refPackBilling)
     }
 
     @Test func filmSetupHidesRunPodSignUpBonusOnceConnectedForFilmmaking() async throws {

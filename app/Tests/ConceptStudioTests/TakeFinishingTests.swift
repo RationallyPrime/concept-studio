@@ -220,6 +220,81 @@ extension CockpitComfyClientTests {
         #expect(jobs.records.last?.state == .preparing)
     }
 
+    @Test func serverlessFinishReviewsBothPassesBeforeItStarts() async throws {
+        let f = try await OperationFixture()
+        defer { f.clean() }
+        let original = try await f.chooseSource()
+        let passes = try await f.project.freezeTakeFinishes(
+            sceneID: f.scene, shotID: original.shotID, takeID: original.id, upscale: true, interpolate: false
+        )
+        let first = try #require(passes.first)
+        let single = try await ServerlessPostSheet.followUp(
+            for: first, smoothAfterUpscale: false, project: f.project, sceneID: f.scene
+        ) {
+            Issue.record("A single finish should not request storage for a second movie.")
+            return nil
+        }
+        #expect(single.second == nil && single.owner == nil)
+        let pair = try await ServerlessPostSheet.followUp(
+            for: first, smoothAfterUpscale: true, project: f.project, sceneID: f.scene
+        ) { "artist" }
+        let next = try #require(pair.second)
+        #expect(pair.owner == "artist")
+        #expect(next.finish?.upstreamFinishID == first.id)
+        #expect(next.finish?.settings == .interpolate)
+        #expect(next.inputs.isEmpty)
+        await #expect(throws: StudioError.self) {
+            try await ServerlessPostSheet.followUp(
+                for: first, smoothAfterUpscale: true, project: f.project, sceneID: f.scene
+            ) { nil }
+        }
+        #expect(f.studio.compute.jobs.records.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func serverlessFinishDeliversBothOrStopsWithTheVerifiedUpscale(stopping: Bool) async throws {
+        let f = try await OperationFixture()
+        let preferences = IsolatedDefaults()
+        defer { f.clean(); preferences.remove() }
+        let chosen = try await f.chooseSource()
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Fixtures/Production")
+        let pages = try ["take-2x.mov", "take-2x-48fps.mov"].map { name in
+            try RunPodServerlessTests().movieStream(
+                Data(contentsOf: directory.appendingPathComponent(name)),
+                name: name
+            )
+        }
+        let wire = FittingQueueWire(movies: pages, route: .fl2va)
+        let session = FittingExamTests.openQueue(project: f.project.directory, preferences: preferences, backend: wire)
+        session.production = f.project
+        let jobs = session.compute.jobs
+        let price = ServerlessPost.Price(
+            hourlyRate: 2.5, seconds: H3VideoVariant.timeout, account: session.gpu.runpodKeyFingerprint
+        )
+        let passes = try await f.project.freezeTakeFinishes(
+            sceneID: f.scene, shotID: chosen.shotID, takeID: chosen.id, upscale: true, interpolate: true
+        )
+        let submit: @MainActor () async throws -> Void = {
+            for var take in passes {
+                try f.project.resolveFinishInput(&take, sceneID: f.scene)
+                let plan = try await ServerlessPost(take: take, project: f.project) { nil }
+                try await session.submitHubRender(
+                    take, project: f.project, sceneID: f.scene, repositories: "", token: "read",
+                    hubTransport: wire, post: .init(plan: plan, price: price)
+                )
+            }
+        }
+        if stopping {
+            try await wire.stopDuringDelivery(session, submit: submit)
+        } else { try await submit() }
+        #expect(await wire.submissions.count == (stopping ? 1 : 2))
+        #expect(jobs.records.allSatisfy { $0.state == .done })
+        let reopened = try ProductionProject.open(at: f.project.directory)
+        let results = try reopened.takeFinishes(sceneID: f.scene, shotID: chosen.shotID)
+        #expect(chosen.finishedRecord(in: results)?.id == passes[stopping ? 0 : 1].id)
+    }
+
     @Test func readOnlyChosenTakeSendsNoFinishingRequests() async throws {
         let f = try await OperationFixture()
         defer { f.clean() }

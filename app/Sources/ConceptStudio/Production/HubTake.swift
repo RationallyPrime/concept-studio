@@ -1,78 +1,7 @@
 import ConceptCore
-import CryptoKit
 import Foundation
 
-extension ShotPlan {
-    var supportsLTXQueue: Bool {
-        routes.count(where: { $0.method != .textOnly }) <= 1 && routes.allSatisfy {
-            $0.method == .textOnly || ($0.method == .adapter && $0.importedAdapterID != nil)
-        }
-    }
-}
-
 extension TakeRecord {
-    /// Rebuild from the frozen facts so a different graph cannot incur a charge on the LTX worker.
-    func ltxPayload(in directory: URL) throws -> JSONObject {
-        guard request.renderModel == .ltx25, request.recipeID == .clip, !isServerlessPost,
-              ShotPlan(routes: request.routes).supportsLTXQueue,
-              execution.retainLatent != true, request.batchCount == 1, request.seed >= 0,
-              !request.reviewedPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let canvas = ShotFrame.resolution(for: request) else {
-            throw StudioError.message(ServerlessRenderRoute.unsupportedLTX)
-        }
-        let route = ServerlessRenderRoute.ltx25
-        guard execution.modelRevisions?[route.repo] == route.revision else {
-            throw StudioError.message("The LTX model revision changed. Prepare this shot again.")
-        }
-        let expected = try LTXClip.graph(
-            id: id, prompt: request.reviewedPrompt, seed: request.seed, frames: request.expectedFrameCount,
-            canvas: canvas, inputs: inputs, draft: request.ltxSingleStageDraft == true
-        )
-        guard request.graph == expected else {
-            throw StudioError.message("The frozen LTX recipe changed. Prepare this shot again.")
-        }
-        var graph = H3CockpitGraph.Draft(request.graph)
-        var assets = JSONObject()
-        let endpoints = ShotFrameEndpoint.allCases.filter { request.branches.contains($0.branch) }
-        let keys = inputs.filter { $0.socket != nil && $0.role != "adapter" }
-        let adapters = inputs.filter { $0.role == "adapter" }
-        let routes = request.routes.filter { $0.method == .adapter }
-        guard adapters.count == routes.count else { throw StudioError.message(ServerlessRenderRoute.unsupportedLTX) }
-        if let adapter = adapters.first, let selected = routes.first {
-            try adapter.checkLTXIdentity(selected, in: directory)
-            graph.set("adapter0", "lora_name", .string("conceptstudio/" + adapter.digest + ".safetensors"))
-        }
-        guard endpoints.count == keys.count, request.branches.count == keys.count,
-              inputs.allSatisfy({ $0.socket != nil || $0.role == "plate" }) else {
-            throw StudioError.message(ServerlessRenderRoute.unsupportedLTX)
-        }
-        for (endpoint, key) in zip(endpoints, keys) {
-            let node = endpoint == .first ? "88" : "90"
-            guard key.slot == endpoint.branch.rawValue, key.role == key.slot,
-                  key.socket == .init(node: node, input: "image") else {
-                throw StudioError.message("The LTX frame order changed. Check the keys in Staging.")
-            }
-            let data = try key.ltxPicture(in: directory)
-            graph.set(node, "image", .string(key.digest + ".png"))
-            assets[node] = .object(["sha256": .string(key.digest), "data": .string(data.base64EncodedString())])
-        }
-        return ["graph": .object(graph.nodes), "assets": .object(assets)]
-    }
-
-    /// Bind the exact imported commit, path and digest. A missing file never starts a publication.
-    mutating func pinLTXIdentity(_ payload: JSONObject, hub: RenderHub) async throws -> JSONObject {
-        guard let adapter = inputs.first(where: { $0.role == "adapter" }) else { return payload }
-        guard let origin = adapter.hubSources?.first, origin.commit.wholeMatch(of: /[a-f0-9]{40}/) != nil else {
-            throw StudioError.message(ServerlessRenderRoute.unsupportedLTX)
-        }
-        let pins = try await hub.resolve([adapter.digest], repositories: [], origins: [origin])
-        guard let pin = pins[adapter.digest] else { throw StudioError.message(ServerlessRenderRoute.unsupportedLTX) }
-        execution.hubFiles = pins
-        var result = payload
-        result["adapter"] = pin.value
-        return result
-    }
-
     var requiredRefPackDigests: Set<String> {
         var result = Set<String>()
         for input in inputs where input.socket != nil && input.role == "refpack" {
@@ -86,8 +15,15 @@ extension TakeRecord {
     }
 
     /// Match the staged names in the pod graph. The saved take never contains credentials or inline media.
-    mutating func prepareHubTake(files: [String: RenderHubFile], directory: URL) throws -> JSONObject {
+    mutating func prepareHubTake(
+        files: [String: RenderHubFile], directory: URL, transfers: [String: RenderHubFile] = [:]
+    ) throws -> JSONObject {
         var payload = try stageHubInputs(files: files) { input in
+            try ShotAnchor.checkPicture(input)
+            if let pin = transfers[input.digest] {
+                guard pin.sha256 == input.digest else { throw StudioError.message("The reviewed file changed.") }
+                return (input.digest + "." + (input.retainedPath as NSString).pathExtension.lowercased(), pin.value)
+            }
             guard let file = ReferenceAssetPaths.confinedURL(relativePath: input.retainedPath, in: directory),
                   let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   size <= RunPodServerless.maxRequestBytes * 3 / 4,
@@ -172,36 +108,135 @@ extension TakeRecord {
     }
 }
 
-extension TakeInput {
-    func checkLTXIdentity(_ route: ShotRoute, in directory: URL) throws {
-        guard socket == .init(node: "adapter0", input: "lora_name"), slot == route.slug,
-              strength == route.strength, route.strength.isFinite, route.strength >= 0,
-              let id = route.importedAdapterID, id.uuidString == sourceID, checkpointVerified == true,
-              let sources = hubSources, sources.count == 1, let source = sources.first,
-              source.kind == .model, source.sha256 == digest, source.commit.wholeMatch(of: /[a-f0-9]{40}/) != nil,
-              source.path.lowercased().hasSuffix(".safetensors"),
-              let file = ReferenceAssetPaths.confinedURL(relativePath: retainedPath, in: directory),
-              try RunArtifacts.sha256(of: file) == digest,
-              try HubImportedAdapter.inspectAdapter(
-                  file, metadata: [], sourceRepo: source.repo, sourcePath: source.path
-              ).model == .ltx25 else {
-            throw StudioError.message("Restore the selected LTX-2.5 identity checkpoint from its pinned Hub revision.")
+extension TakeRecord {
+    /// Reserve space for the actual RefPack layout and queue policy before choosing direct transfers.
+    func privateTakeFiles(
+        in directory: URL, pins: [String: RenderHubFile]
+    ) throws -> [RefPackPublishing.File] {
+        let local = inputs.filter {
+            $0.socket != nil && $0.role != "refpack" && ($0.role != "adapter" || pins[$0.digest] == nil)
         }
+        guard !local.isEmpty else { return [] }
+        var reserved = JSONValue.object(request.graph).pythonDumpsData().count
+        for input in inputs {
+            if let layout = input.bundleLayout { reserved += try JSONEncoder().encode(layout).count }
+        }
+        var remaining = ServerlessPost.inlineBudget(reserved: reserved)
+        let files = try local.map { input -> (TakeInput, RefPackPublishing.File) in
+            try ShotAnchor.checkPicture(input)
+            guard let url = ReferenceAssetPaths.confinedURL(relativePath: input.retainedPath, in: directory),
+                  let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
+                throw StudioError.message("Restore \(input.slot) before rendering.")
+            }
+            let ext = url.pathExtension.lowercased()
+            let file = RefPackPublishing.File(
+                url: url, path: input.digest + "." + ext, sha256: input.digest, bytes: size
+            )
+            return (input, file)
+        }
+        var chosen = Set<String>()
+        var uploads = [RefPackPublishing.File]()
+        for (input, file) in files.sorted(by: { $0.1.bytes < $1.1.bytes }) {
+            guard chosen.insert(file.path).inserted else { continue }
+            let encoded = (file.bytes + 2) / 3 * 4
+            if input.role != "adapter", encoded <= remaining {
+                remaining -= encoded
+                continue
+            }
+            let ext = file.url.pathExtension.lowercased()
+            let media = ShotAnchor.pictureExtensions.contains(ext) || ["mp4", "mov", "wav"].contains(ext)
+            guard input.role == "adapter" ? ext == "safetensors" : media,
+                  try RunArtifacts.sha256(of: file.url) == input.digest else {
+                throw StudioError.message("Restore the original \(input.slot) before uploading it.")
+            }
+            uploads.append(file)
+        }
+        return uploads
+    }
+}
+
+extension StudioSession {
+    func serverlessPayload(
+        for take: inout TakeRecord, project: ProductionProject, sceneID: String, hub: RenderHub,
+        repositories: String, post: ServerlessPost.Approval?, access: HubRenderAccess, rate: Double
+    ) async throws -> JSONObject {
+        let payload: JSONObject
+        if let post {
+            try project.requireWritableScene(sceneID)
+            try post.verify(
+                take,
+                owner: huggingFace.username,
+                account: access.account,
+                rate: rate,
+                project: project,
+                sceneID: sceneID
+            )
+            let pins = try await post.plan.pin(hub: hub, client: hubClient)
+            if access.route == .ltx25 {
+                let input = try take.ltxPayload(in: project.directory, pins: pins)
+                payload = try await take.pinLTXIdentity(input, hub: hub, pins: pins)
+            } else {
+                payload = try take.prepareHubPost(post.plan, pins: pins)
+            }
+            take.cost.serverlessQuote = post.price
+        } else if access.route == .ltx25 {
+            let input = try take.ltxPayload(in: project.directory)
+            payload = try await take.pinLTXIdentity(input, hub: hub)
+        } else {
+            if take.reveal != nil {
+                guard let price = take.cost.serverlessQuote, price.account == access.account,
+                      price.hourlyRate == rate, price.seconds == access.route.timeout else {
+                    throw StudioError.message("Review the reveal and the current Serverless price again.")
+                }
+            } else if take.operationTitle != nil {
+                throw StudioError.message("Review this operation before sending it.")
+            }
+            let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
+            var pins = try await hub.pin(&take, in: project, repositories: repos, allowLocalAdapters: true) {
+                try await publishRefPacks($0, approved: access.publication)
+            }
+            if !access.route.isNative {
+                take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition")
+                    .nodes
+            }
+            let transfers = try await stageLocalTakeFiles(
+                take, directory: project.directory, pins: pins, hub: hub, account: access.account
+            )
+            for digest in take.requiredHubDigests where pins[digest] == nil {
+                pins[digest] = transfers[digest]
+            }
+            payload = try take.prepareHubTake(files: pins, directory: project.directory, transfers: transfers)
+        }
+        return payload
     }
 
-    func ltxPicture(in directory: URL) throws -> Data {
-        guard let url = ReferenceAssetPaths.confinedURL(relativePath: retainedPath, in: directory),
-              url.pathExtension.lowercased() == "png",
-              let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
-            throw StudioError.message("Restore the prepared LTX key picture in Staging.")
+    func stageLocalTakeFiles(
+        _ take: TakeRecord, directory: URL, pins: [String: RenderHubFile], hub: RenderHub, account: String
+    ) async throws -> [String: RenderHubFile] {
+        let files = try take.privateTakeFiles(in: directory, pins: pins)
+        guard !files.isEmpty else { return [:] }
+        guard let owner = try await huggingFace.loadPublishingProfile() else {
+            throw StudioError.message("Sign in to Hugging Face to stage adapters and large guides privately.")
         }
-        guard size <= RunPodServerless.maxRequestBytes * 3 / 4 else {
-            throw StudioError.message("This key exceeds the serverless limit. Reduce the picture or use a pod.")
+        let repo = try RepoID(owner + "/conceptstudio-takes")
+        let list = files.map { file in
+            let size = ByteCountFormatter.string(fromByteCount: Int64(file.bytes), countStyle: .file)
+            let label = take.inputs.first { $0.digest == file.sha256 }?.slot ?? file.path
+            return "\(label) (\(size))"
+        }.joined(separator: "\n")
+        let notice = "\(list)\n\nThese files stay in your private Hugging Face dataset \(repo.id). "
+            + "They may contain recognisable people or voices. The worker gets read access. "
+            + "Cancel to leave these files on this Mac without starting a render."
+        guard await ask(.stageRenderFiles(notice)) == .confirm,
+              huggingFace.username == owner else { throw CancellationError() }
+        try requireServerlessAccount(account)
+        let origins = try await RefPackPublishing.publishFiles(
+            files, repo: repo, client: hubClient(), message: "Stage approved shot inputs"
+        )
+        let uploaded = try await hub.resolve(Set(files.map(\.sha256)), repositories: [], origins: origins)
+        guard files.allSatisfy({ uploaded[$0.sha256]?.bytes == $0.bytes }) else {
+            throw StudioError.message("Check the uploaded shot files before rendering.")
         }
-        let data = try Data(contentsOf: url)
-        guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == digest else {
-            throw StudioError.message("The prepared LTX key changed. Choose the frame again in Staging.")
-        }
-        return data
+        return uploaded
     }
 }

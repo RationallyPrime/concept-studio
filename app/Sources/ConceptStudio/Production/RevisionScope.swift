@@ -146,18 +146,7 @@ struct RepairRegionOutline: View {
 }
 
 extension TakeRepair {
-    /// What the price rests on before anything is queued.
-    static func priceBasis(
-        attempts: [TakeRecord], parent: TakeRecord, operation: Operation, frames: Range<Int>,
-        quote: ProductionOperationQuote?
-    ) -> String {
-        guard let quote else { return "Review a single serverless repair or approve a render pod in Compute." }
-        guard let estimate = estimate(
-            attempts: attempts, parent: parent, operation: operation, frames: frames, quote: quote
-        ) else { return quote.description }
-        return estimate.description(for: "this span", sample: estimate.samples == 1 ? "repair" : "repairs")
-            + "\nGPU spending ceiling \(StudioMoney.format(quote.budget)), including spend so far."
-    }
+    static let priceBasis = "Review files and the maximum execution cost before sending a repair to RunPod Serverless."
 
     /// Why this take cannot have a region repair at these marks, checked by the repair itself.
     @MainActor static func regionIssue(_ take: TakeRecord, frames: Range<Int>) -> String? {

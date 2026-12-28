@@ -53,13 +53,29 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var stopRequested: Bool?
     var serverlessExpiry: Date?
 
+    static let reviewRenderAgain = "Remove this unsent job and reopen its project for a new Serverless quote."
+
+    var needsRenderReview: Bool {
+        guard state == .waiting, kind == .render else { return false }
+        if case let .render(_, _, external?, _) = request { return external.host == "api.runpod.ai" }
+        return true
+    }
+
     var isPendingRefPack: Bool {
         kind == .referenceBuild && externalEndpoint?.host == "api.runpod.ai" && state.occupiesGPU
     }
 
+    var isServerlessCockpit: Bool {
+        guard kind == .render, externalEndpoint?.host == "api.runpod.ai",
+              case .render(_, _, nil, _) = request else { return false }
+        return true
+    }
+
     var isServerlessRender: Bool {
-        kind == .render && (request?.productionScene != nil || request?.isStills == true)
-            && externalEndpoint?.host == "api.runpod.ai"
+        if isServerlessCockpit { return true }
+        guard kind == .render, externalEndpoint?.host == "api.runpod.ai" else { return false }
+        if case let .fittingExamPair(approval) = request { return approval.serverless != nil }
+        return request?.productionScene != nil || request?.isStills == true
     }
 
     /// Training, RefPack builds and upscales keep to their own pod, so a serverless take can run beside them.
@@ -225,6 +241,16 @@ final class ComputeJobList {
         try store(job)
         return job
     }
+}
+
+extension ComputeJobList {
+    /// Stop intent is synchronous. A late successful movie is kept but cannot authorize a new charge.
+    func requireDelivered(_ id: UUID) throws {
+        guard !nativeStops.contains(id), let row = records.first(where: { $0.id == id }),
+              row.isServerlessRender, row.state == .done, row.stopRequested != true else {
+            throw CancellationError()
+        }
+    }
 
     func enqueueTakes(_ takes: [TakeRecord], sceneID: String, in project: ProductionProject, budget: Double?) throws {
         guard !takes.isEmpty, Set(takes.map(\.id)).count == takes.count,
@@ -262,7 +288,13 @@ final class ComputeJobList {
                     : .productionFinish(sceneID: sceneID, shotID: take.shotID)
                 job.operationTitle = take.operationTitle
                 job.upstreamFinishID = take.finish?.upstreamFinishID
-                if job.upstreamFinishID != nil { job.state = .planned }
+                if let previous = job.upstreamFinishID {
+                    if take.execution.renderEndpoint != nil {
+                        try requireDelivered(previous)
+                    } else {
+                        job.state = .planned
+                    }
+                }
                 job.ceiling = take.cost.operationQuote?.budget
                 job.budget = budget
                 job.bookmark = grant
@@ -310,7 +342,9 @@ final class ComputeJobList {
         }
         return takes
     }
+}
 
+extension ComputeJobList {
     func dispatch(
         _ id: UUID, podID: String?, external: URL? = nil, ceiling: Double?, spend: Double?,
         preparingAfter previous: UUID? = nil
@@ -428,7 +462,7 @@ final class ComputeJobList {
         if job.finishedAt != nil { ready() }
     }
 
-    /// Swap a completed encoder ticket for a fresh submission on the same take.
+    /// Advance to the next paid stage only after the previous ticket has been collected.
     func advanceToRenderer(_ id: UUID, encoderJob: String, endpoint: URL) throws {
         guard var job = records.first(where: { $0.id == id }), job.isServerlessRender,
               job.remoteID == encoderJob, job.state.occupiesGPU, job.stopRequested != true, !nativeStops.contains(id),
@@ -438,7 +472,7 @@ final class ComputeJobList {
         job.remoteID = nil
         // Keep the encoder expiry until beginServerlessSubmission arms the new ticket.
         job.state = .preparing
-        job.detail = "Prepared. Starting the render."
+        job.detail = "Preparing the next render."
         try store(job)
     }
 

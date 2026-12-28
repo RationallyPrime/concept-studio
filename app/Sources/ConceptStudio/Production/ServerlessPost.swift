@@ -14,16 +14,35 @@ struct ServerlessPost: Equatable {
     let retainedPins: [String: RenderHubFile]
     let media: [Media]
     let destination: RepoID?
+    let ltxGraph: JSONObject?
+
+    static func inlineBudget(reserved: Int) -> Int {
+        RunPodServerless.maxRequestBytes - reserved - 16 * 1024
+    }
+
+    private static func extensions(for input: TakeInput, take: TakeRecord) -> [String] {
+        switch input.role {
+        case "source", "placement": ["mp4", "mov"]
+        case "dialogue": ["wav"]
+        case "mask": ["png"]
+        case "reference_sheet", "startFrame", "endFrame": take.isLTXTransfer ? ["png"] : []
+        case "adapter" where take.isLTXTransfer: ["safetensors"]
+        case "latent" where take.isRefinement: ["h3latent"]
+        default: []
+        }
+    }
 
     init(take: TakeRecord, project: ProductionProject, owner: @MainActor () async throws -> String?) async throws {
-        guard take.isServerlessPost, take.finish?.upstreamFinishID == nil, !take.inputs.isEmpty else {
+        guard take.isServerlessPost || take.isLTXTransfer,
+              !take.inputs.isEmpty else {
             throw StudioError.message("Choose one repair or finishing pass for this request.")
         }
-        try take.requireServerlessRepairSupport()
         try take.checkRefinementWorker()
         inputs = take.inputs
         retainedPins = take.isRefinement ? take.execution.hubFiles ?? [:] : [:]
-        var local = inputs
+        ltxGraph = take.isLTXTransfer ? take.request.graph : nil
+        if take.isLTXTransfer { try take.checkLTXRecipe(in: project.directory) }
+        var local = take.isLTXTransfer ? take.ltxLocalInputs : inputs
         var reserved = JSONValue.object(take.request.graph).pythonDumpsData().count
         if take.isRefinement {
             local = inputs.filter { $0.role != "refpack" && $0.role != "adapter" }
@@ -44,23 +63,18 @@ struct ServerlessPost: Equatable {
                 throw StudioError.message("Restore \(input.slot) before sending it to the worker.")
             }
             let ext = url.pathExtension.lowercased()
-            let allowed: [String] = switch input.role {
-            case "source", "placement": ["mp4", "mov"]
-            case "dialogue": ["wav"]
-            case "mask": ["png"]
-            case "latent" where take.isRefinement: ["h3latent"]
-            default: []
-            }
+            let allowed = Self.extensions(for: input, take: take)
             guard allowed.contains(ext) else { throw StudioError.message("Check the format of \(input.slot).") }
             let file = RefPackPublishing.File(
                 url: url, path: input.digest + "." + ext, sha256: input.digest, bytes: size
             )
-            return Media(input: input, file: file, onHub: false)
+            return Media(input: input, file: file, onHub: input.role == "adapter")
         }
         // Charge base64 against the whole envelope, leaving room for the pinned URLs, digests and queue policy.
-        var remaining = RunPodServerless.maxRequestBytes - reserved - 16 * 1024
+        var remaining = Self.inlineBudget(reserved: reserved)
         guard remaining > 0 else { throw StudioError.message("Reduce the request size to fit the render queue.") }
         for index in rows.indices.sorted(by: { rows[$0].file.bytes < rows[$1].file.bytes }) {
+            if rows[index].onHub { continue }
             let encoded = (rows[index].file.bytes + 2) / 3 * 4
             if encoded > remaining { rows[index].onHub = true } else { remaining -= encoded }
         }
@@ -118,24 +132,12 @@ extension TakeRecord {
         repair != nil || finish != nil || isRefinement
     }
 
-    fileprivate func requireServerlessRepairSupport() throws {
-        guard repair?.movingMask == nil else {
-            throw StudioError.message("Use a managed render pod for a moving repair mask.")
-        }
-    }
-
     var serverlessVariant: ServerlessRenderRoute {
         get throws {
-            try requireServerlessRepairSupport()
-            if hasTimedGuide { throw StudioError.message(ShotAnchor.podOnly) }
             if request.renderModel == .ltx25 {
-                guard !isServerlessPost else { throw StudioError.message("Use a pod to finish an LTX-2.5 take.") }
-                guard ingredients == nil else {
-                    throw StudioError
-                        .message("Use a managed pod for Ingredients takes until the endpoint supports them.")
-                }
-                guard pixelPromotion == nil else {
-                    throw StudioError.message("Use a managed pod for LTX Pixel 2× promotions.")
+                if finish != nil { return .fl2va }
+                guard !isServerlessPost, execution.retainLatent != true else {
+                    throw StudioError.message(ServerlessRenderRoute.unsupportedLTX)
                 }
                 return .ltx25
             }
@@ -205,6 +207,12 @@ extension ServerlessPost {
                   plan.destination == nil || plan.destination?.namespace == owner else {
                 throw StudioError.message("Review the current files, accounts and serverless price again.")
             }
+            if take.isLTXTransfer || plan.ltxGraph != nil {
+                guard take.isLTXTransfer, plan.ltxGraph == take.request.graph else {
+                    throw StudioError.message("The LTX take changed. Review the inputs again.")
+                }
+                try take.verifyLTXSource(in: project, sceneID: sceneID)
+            }
             if take.isRefinement {
                 guard let parentID = take.parentTakeID else {
                     throw StudioError.message("Choose the original take to refine.")
@@ -226,6 +234,14 @@ extension ServerlessPost {
                 }
             }
             if let finish = take.finish {
+                if finish.upstreamFinishID != nil {
+                    var resolved = take
+                    try project.resolveFinishInput(&resolved, sceneID: sceneID)
+                    guard finish.settings == .interpolate, finish.placementID == nil,
+                          resolved.inputs == plan.inputs, resolved.request.graph == take.request.graph else {
+                        throw StudioError.message(SceneFinish.missingUpscale)
+                    }
+                }
                 try project.requireChosenTake(finish.sourceTakeID, shotID: take.shotID, sceneID: sceneID)
                 if let id = finish.placementID {
                     let edit = try project.edit(for: sceneID)

@@ -13,8 +13,8 @@ extension ProductionProject {
         try requireChosenTake(takeID, shotID: shotID, sceneID: sceneID)
         let take = try take(sceneID: sceneID, shotID: shotID, id: takeID)
         guard let output = take.completedMovie, let media = output.media,
-              let first = media.presentationTimes.first,
-              media.matchesClock(count: media.frameCount, fps: FrameGrid.fps, startingAt: first),
+              let initialTime = media.presentationTimes.first,
+              media.matchesClock(count: media.frameCount, fps: FrameGrid.fps, startingAt: initialTime),
               media.width > 0, media.height > 0 else {
             throw StudioError.message("Finishing needs a delivered take at 24 fps.")
         }
@@ -34,25 +34,36 @@ extension ProductionProject {
         guard try RunArtifacts.sha256(of: movie) == output.digest else {
             throw StudioError.message("Restore the delivered movie before finishing this take.")
         }
-        var records: [TakeRecord] = []
-        let settings: [SceneFinish.Settings] = (upscale ? [.upscale] : []) + (interpolate ? [.interpolate] : [])
-        for setting in settings {
-            let upstream = records.last
-            let finish = SceneFinish(
-                placementID: nil, sourceTakeID: take.id, sourceDigest: output.digest,
-                trim: 0 ..< media.frameCount, settings: setting, media: media, after: upstream
-            )
-            var record = TakeRecord(
-                takeID: UUID(), shotID: shotID, sceneRevision: take.sceneRevision,
-                request: finish
-                    .request(source: upstream == nil ? (input.retainedPath as NSString).lastPathComponent : ""),
-                inputs: upstream == nil ? [input] : []
-            )
-            record.origin = setting.rawValue
-            record.finish = finish
-            records.append(record)
+        let finish = SceneFinish(
+            placementID: nil, sourceTakeID: take.id, sourceDigest: output.digest,
+            trim: 0 ..< media.frameCount, settings: upscale ? .upscale : .interpolate, media: media
+        )
+        var first = TakeRecord(
+            takeID: UUID(), shotID: shotID, sceneRevision: take.sceneRevision,
+            request: finish.request(source: (input.retainedPath as NSString).lastPathComponent), inputs: [input]
+        )
+        first.origin = finish.settings.rawValue
+        first.finish = finish
+        return try upscale && interpolate ? [first, interpolation(after: first, sceneID: sceneID)] : [first]
+    }
+
+    func interpolation(after first: TakeRecord, sceneID: String) throws -> TakeRecord {
+        guard let prior = first.finish, prior.settings == .upscale, prior.placementID == nil,
+              let source = try take(sceneID: sceneID, shotID: first.shotID, id: prior.sourceTakeID).completedMovie,
+              source.digest == prior.sourceDigest, let media = source.media else {
+            throw StudioError.message(SceneFinish.missingUpscale)
         }
-        return records
+        let finish = SceneFinish(
+            placementID: nil, sourceTakeID: prior.sourceTakeID, sourceDigest: prior.sourceDigest,
+            trim: prior.trim, settings: .interpolate, media: media, after: first
+        )
+        var second = TakeRecord(
+            takeID: UUID(), shotID: first.shotID, sceneRevision: first.sceneRevision,
+            request: finish.request(source: ""), inputs: []
+        )
+        second.origin = finish.settings.rawValue
+        second.finish = finish
+        return second
     }
 
     func requireChosenTake(_ takeID: UUID, shotID: String, sceneID: String) throws {
@@ -90,7 +101,10 @@ extension TakeRecord {
     /// The delivered finish of this whole take, or the last of two when smooth motion followed the upscale.
     func finishedRecord(in finishes: [TakeRecord]) -> TakeRecord? {
         guard let source = completedMovie else { return nil }
-        let intermediate = Set(finishes.compactMap { $0.finish?.upstreamFinishID })
+        let intermediate = Set(finishes.compactMap { record -> UUID? in
+            guard let media = record.completedMovie?.media, record.finish?.accepts(media) == true else { return nil }
+            return record.finish?.upstreamFinishID
+        })
         return finishes.reversed().first { record in
             guard let finish = record.finish, finish.placementID == nil, finish.sourceTakeID == id,
                   finish.sourceDigest == source.digest, !intermediate.contains(record.id),

@@ -449,6 +449,8 @@ private extension ProjectReferenceLibraryTests {
     ) async throws -> (StudioSession, FakeReferenceAssetAgent) {
         let session = makeTestSession(preferences: preferences)
         _ = try await connectComputePod(to: session)
+        // Exercise the existing agent without a published RefPack image.
+        session.gpu.serverlessWorkerImage = nil
         session.project = project
         let agent = FakeReferenceAssetAgent(outputs: outputs, logText: "[refasset] complete \(slug)")
         try await agent.useGuard(#require(session.gpu.agent))

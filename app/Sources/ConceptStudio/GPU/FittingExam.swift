@@ -123,6 +123,15 @@ struct FittingExam: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    /// Keep the acknowledged ticket and charge after the pending fields are cleared.
+    struct ServerlessReceipt: Codable, Equatable, Sendable {
+        let computeID: UUID
+        let endpoint: RunPodServerless.Endpoint
+        let attempt: UUID
+        var remoteID: String?
+        var executionMS: Int?
+    }
+
     struct PlannedTake: Codable, Equatable, Identifiable, Sendable {
         let id: String
         let transferID: String
@@ -134,6 +143,7 @@ struct FittingExam: Codable, Equatable, Identifiable, Sendable {
         var promptID: String?
         var submittedAt: Date?
         var recordedOutput: RecordedOutput?
+        var serverless: ServerlessReceipt?
 
         var hasPendingSubmission: Bool {
             clientID != nil || submittedAt != nil || promptID != nil
@@ -229,9 +239,8 @@ struct FittingExam: Codable, Equatable, Identifiable, Sendable {
         "Blind preference and listed checks only. Nothing here measures whether a garment "
             + "would fit a person, and stills cannot judge motion."
     static let routeLimitsNotice =
-        "Matched pairs render on an approved H3 ComfyUI pod (local checkpoint + paired reference photos, "
-            + "no Hub upload). Warm training-pod generation does not accept paired Ref2VA control images yet, "
-            + "and RunPod Serverless requires a separately published Hub adapter."
+        "RunPod Serverless renders the matched takes with the same two pictures, prompt and seed. "
+            + "The judging photo stays on this Mac."
 
     var version = FittingExam.currentVersion
     let id: UUID
@@ -262,7 +271,7 @@ struct FittingExam: Codable, Equatable, Identifiable, Sendable {
         let base = "\(billableTakeCount) billable Ref2VA control takes "
             + "(\(transfers.count) transfer(s) × \(seeds.count) seed(s) × 2 arms: off and on)."
         let cost = estimatedTotalUSD.map { " Estimated total: \(StudioMoney.format($0))." } ?? ""
-        return base + cost + " No paid render starts automatically and no checkpoint is published."
+        return base + cost + " Review each pair’s price and private transfers before sending."
     }
 
     func blindSheet() -> BlindSheet {

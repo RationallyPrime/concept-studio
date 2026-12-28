@@ -305,7 +305,7 @@ struct RefPackMediaPrepTests {
             computeURL: root.appendingPathComponent("compute.json")
         )
         session.gpu.provider = RunPodProvider(key: "rp_test_key_for_ui", transport: OfflineTestTransport())
-        #expect(session.gpu.refPackBuildUsesServerless)
+        #expect(session.gpu.canBuildReferenceServerless)
         #expect(session.gpu.refPackBuildActionTitle == "Build RefPack")
         let charges = try #require(session.gpu.refPackBuildSummary)
         #expect(charges.contains("RunPod Serverless") && charges.contains("startup"))

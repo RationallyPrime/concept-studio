@@ -10,8 +10,6 @@ struct LTXIngredientsButton: View {
     let scene: PrevisScene
     let shot: Shot
     @Binding var plan: ShotPlan
-    let takes: [TakeRecord]
-    let unrentedPrice: String
     @State private var presenting = false
 
     var body: some View {
@@ -22,32 +20,24 @@ struct LTXIngredientsButton: View {
         }
         .sheet(isPresented: $presenting) {
             LTXIngredientsSheet(
-                session: session, project: project, scene: scene, shot: shot, plan: $plan, takes: takes,
-                unrentedPrice: unrentedPrice
+                session: session, project: project, scene: scene, shot: shot, plan: $plan
             )
         }
     }
 }
 
-/// Everything an Ingredients take will send, whether the rented pod can run it, and what it costs.
+/// Confirm the approved sheet and the exact backbone before reviewing the transfer and price.
 struct LTXIngredientsSheet: View {
     let session: StudioSession
     let project: ProductionProject
     let scene: PrevisScene
     let shot: Shot
     @Binding var plan: ShotPlan
-    let takes: [TakeRecord]
-    let unrentedPrice: String
-    var transport: URLSession = .shared
     @Environment(\.dismiss) private var dismiss
     @State private var approved: ShotReferenceSheet.Approved?
     @State private var problem: String?
-    @State private var installed: JSONObject?
-    @State private var submitting = false
-    @State private var failure: String?
 
     var body: some View {
-        let quote = ProductionOperationQuote(rental: session.compute.rental)
         VStack(alignment: .leading, spacing: 14) {
             Text("Render with Ingredients").font(.title2.bold())
             ScrollView {
@@ -62,33 +52,26 @@ struct LTXIngredientsSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // Outside the scroll view, so the price is always in sight of the button.
             if let approved {
                 Divider()
-                VStack(alignment: .leading, spacing: 6) {
-                    files(approved)
-                    pod(quote)
-                }
-            }
-            if let failure {
-                Text(failure).foregroundStyle(InstantPrint.attentionText).textSelection(.enabled)
+                files(approved)
+                Link("Review Ingredients adapter access", destination: URL(
+                    string: "https://huggingface.co/" + LTXIngredientsRecipe.adapterRepo
+                )!)
             }
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if let quote {
-                    Button(submitting ? "Checking…" : "Render 1 take") { submit(quote) }
-                        .buttonStyle(PrintButtonStyle(kind: .primary))
-                        .disabled(submitting || approved == nil || wordingIssue != nil || missing?.isEmpty != true)
-                } else {
-                    Button("Open Compute") { dismiss(); session.workspace = .compute }
-                }
+                ServerlessPostButton(
+                    session: session, project: project, sceneID: scene.id, freeze: freeze,
+                    collected: { _ in dismiss() }, title: "Review Ingredients on RunPod…"
+                )
+                .buttonStyle(PrintButtonStyle(kind: .primary))
+                .disabled(approved == nil || wordingIssue != nil)
             }
         }
-        .padding(22).frame(width: 640, height: 700)
+        .padding(22).frame(width: 640, height: 680)
         .environment(\.colorScheme, .light)
-        .disabled(submitting)
-        .interactiveDismissDisabled(submitting)
         .task {
             do { approved = try project.ingredientsSheet(scene: scene, shot: shot, plan: plan) } catch {
                 problem = StudioSession.describe(error)
@@ -157,11 +140,6 @@ struct LTXIngredientsSheet: View {
         plan.ingredients?.backbone ?? .bf16
     }
 
-    /// Nil until the pod has answered.
-    private var missing: [String]? {
-        installed.map { LTXIngredients.missing(in: $0, for: backbone) }
-    }
-
     private func files(_ approved: ShotReferenceSheet.Approved) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Picker("Model files", selection: Binding(get: { backbone }, set: { choice in
@@ -176,52 +154,17 @@ struct LTXIngredientsSheet: View {
         }
     }
 
-    private func pod(_ quote: ProductionOperationQuote?) -> some View {
-        LTXPodCheck(
-            session: session, quote: quote, work: "Ingredients with the \(backbone.title) files", missing: missing,
-            files: [LTXIngredientsRecipe.adapterFile, backbone.transformerFile, backbone.encoderFile],
-            price: quote.map(priceBasis) ?? unrentedPrice, transport: transport, installed: $installed
-        )
-    }
-
-    /// Finished Ingredients takes of this size and length on this same pod, or an honest "unmeasured".
-    private func priceBasis(_ quote: ProductionOperationQuote) -> String {
-        let canvas = try? ShotFrame(shot: shot, plan: plan).resolution()
-        let intervals = takes.compactMap { take -> Double? in
-            guard take.ingredients?.backbone == backbone, take.execution.state == .done,
-                  take.execution.podID == quote.podID,
-                  take.request.expectedFrameCount == shot.frameCount,
-                  canvas != nil, ShotFrame.resolution(for: take.request) == canvas,
-                  let start = take.execution.remoteStartedAt, let finish = take.execution.remoteFinishedAt
-            else { return nil }
-            return finish.timeIntervalSince(start)
+    private func freeze() throws -> TakeRecord {
+        guard let approved, session.flushShots() else {
+            throw StudioError.message("Save the shot and review its approved sheet again.")
         }
-        return quote.description(
-            estimate: .measured(intervals: intervals, rate: quote.hourlyRate), forTakes: true
+        let take = try project.freezeLTXIngredientsTake(
+            scene: scene, shot: shot, plan: plan, prompt: plan.ingredientsPrompt(for: shot, sheet: approved),
+            seed: plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max)), backbone: backbone
         )
-    }
-
-    private func submit(_ quote: ProductionOperationQuote) {
-        guard let approved, session.flushShots() else { return }
-        submitting = true
-        failure = nil
-        Task { @MainActor in
-            defer { submitting = false }
-            do {
-                let take = try project.freezeLTXIngredientsTake(
-                    scene: scene, shot: shot, plan: plan,
-                    prompt: plan.ingredientsPrompt(for: shot, sheet: approved),
-                    seed: plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max)), backbone: backbone
-                )
-                guard take.ingredients?.sheetDigest == approved.imageDigest else {
-                    throw StudioError.message("The approved sheet changed. Close this and review it again.")
-                }
-                try await session.queueProductionOperation(
-                    take, sceneID: scene.id, in: project, quote: quote, transport: transport
-                )
-                session.message = "Queued 1 Ingredients take for \(shot.name)."
-                dismiss()
-            } catch { failure = StudioSession.describe(error) }
+        guard take.ingredients?.sheetID == approved.id, take.ingredients?.sheetDigest == approved.imageDigest else {
+            throw StudioError.message("The approved sheet changed. Close this and review it again.")
         }
+        return take
     }
 }

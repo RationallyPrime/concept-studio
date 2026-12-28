@@ -52,7 +52,7 @@ private extension TakeCost {
     }
 }
 
-private struct StoppedRender: LocalizedError {
+struct StoppedRender: LocalizedError {
     let status: RunPodServerless.JobState
     var errorDescription: String? {
         "Serverless job \(status.rawValue)."
@@ -72,10 +72,10 @@ extension StudioSession {
         }) else {
             throw StudioError.message("Collect the finished take in Compute before starting another render.")
         }
-        guard !compute.rental.mayBeBilling, !compute.jobs.records.contains(where: {
+        guard !compute.jobs.records.contains(where: {
             ($0.state == .waiting && $0.kind == .render) || ($0.state.occupiesGPU && !$0.runsBesideServerless)
         }) else {
-            throw StudioError.message("Finish the waiting jobs in Compute and stop the render pod first.")
+            throw StudioError.message("Finish the waiting jobs in Compute first.")
         }
         return provider
     }
@@ -141,13 +141,13 @@ extension StudioSession {
             throw StudioError.message("The render worker changed. Review the cost again.")
         }
         let image = try route.image(ltxImage: ltxImage)
-        let ltxPayload: JSONObject?
         if route == .ltx25 {
-            guard post == nil else { throw StudioError.message(ServerlessRenderRoute.unsupportedLTX) }
-            ltxPayload = try original.ltxPayload(in: project.directory)
+            guard post != nil || (original.operationTitle == nil && !original.ltxLocalInputs.contains {
+                $0.role == "adapter"
+            }) else { throw StudioError.message("Review the LTX inputs and price before sending this take.") }
+            try original.checkLTXRecipe(in: project.directory)
         } else {
             try H3CockpitGraph.checkStockSampling(in: original.request.graph)
-            ltxPayload = nil
         }
         let jobs = compute.jobs
         let provider = try requireServerlessComputeReady()
@@ -165,15 +165,11 @@ extension StudioSession {
         }
         let rate = try await runpod.renderRate()
         try requireServerlessAccount(account)
-        let payload: JSONObject = if let ltxPayload {
-            try await take.pinLTXIdentity(ltxPayload, hub: hub)
-        } else {
-            try await serverlessPayload(
-                for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
-                post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil),
-                rate: rate
-            )
-        }
+        let payload = try await serverlessPayload(
+            for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
+            post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil),
+            rate: rate
+        )
         _ = try runpod.submission(payload)
         try Task.checkCancellation()
         // Both the saved token and the remembered queue are scoped to the current account.
@@ -188,11 +184,11 @@ extension StudioSession {
         try Task.checkCancellation()
         take.execution.renderEndpoint = endpoint
         take.execution.server = endpoint.queueURL
-        take.execution.modelRevisions = [route.repo: route.revision]
+        take.execution.modelRevisions = route == .ltx25 ? take.ltxModelRevisions : [route.repo: route.revision]
         take.execution.imageDigest = endpoint.image.components(separatedBy: "@").last
         take.cost.approvedHourlyRate = rate
         take.cost.basis = "Serverless execution rate. Startup and idle time are charged separately."
-        guard gpu.runpodKeyFingerprint == account, !compute.rental.mayBeBilling,
+        guard gpu.runpodKeyFingerprint == account,
               jobs.permitsDispatch(nil, endpoint.queueURL) else {
             throw StudioError.message("The Compute account, rental or queue changed during preparation.")
         }
@@ -219,6 +215,10 @@ extension StudioSession {
     ) async throws -> TakeRecord {
         var take = prepared
         let jobs = compute.jobs
+        if take.finish?.upstreamFinishID != nil {
+            try Task.checkCancellation()
+            guard !compute.stoppingAll, !compute.leaveServerlessRendering else { throw CancellationError() }
+        }
         if take.execution.encoderJob == nil {
             try jobs.enqueueTakes([take], sceneID: sceneID, in: project, budget: nil)
         }
@@ -275,40 +275,6 @@ extension StudioSession {
         return take
     }
 
-    func serverlessPayload(
-        for take: inout TakeRecord, project: ProductionProject, sceneID: String, hub: RenderHub,
-        repositories: String, post: ServerlessPost.Approval?, access: HubRenderAccess, rate: Double
-    ) async throws -> JSONObject {
-        let payload: JSONObject
-        if let post {
-            try project.requireWritableScene(sceneID)
-            try post.verify(
-                take,
-                owner: huggingFace.username,
-                account: access.account,
-                rate: rate,
-                project: project,
-                sceneID: sceneID
-            )
-            let pins = try await post.plan.pin(hub: hub, client: hubClient)
-            payload = try take.prepareHubPost(post.plan, pins: pins)
-            take.cost.serverlessQuote = post.price
-        } else {
-            guard take.operationTitle == nil
-            else { throw StudioError.message("Review this operation before sending it.") }
-            let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-            let pins = try await hub.pin(&take, in: project, repositories: repos) {
-                try await publishRefPacks($0, approved: access.publication)
-            }
-            if !access.route.isNative {
-                take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition")
-                    .nodes
-            }
-            payload = try take.prepareHubTake(files: pins, directory: project.directory)
-        }
-        return payload
-    }
-
     /// The persisted account endpoint and remote ID both have to match. A request is not confirmation.
     func requestHubStop(_ id: UUID) async throws {
         guard let row = compute.jobs.records.first(where: { $0.id == id }),
@@ -317,10 +283,8 @@ extension StudioSession {
             throw StudioError.message("Check the original RunPod account and wait for the queued job ID.")
         }
         let client = RunPodServerless(key: provider.key, transport: provider.transport)
+        compute.jobs.nativeStops.insert(id)
         let stoppingRenderer = gpu.receiptEndpoint(endpoint.queueURL, route: .h3Renderer) != nil
-        if stoppingRenderer || gpu.receiptEndpoint(endpoint.queueURL, route: .h3Encoder) != nil {
-            compute.jobs.nativeStops.insert(id)
-        }
         if try await client.cancel(job, on: endpoint),
            let current = compute.jobs.records.first(where: { $0.id == id }),
            current.remoteID == job, current.externalEndpoint == endpoint.queueURL {
@@ -371,6 +335,20 @@ extension StudioSession {
     private func stopSavedServerlessRender(_ row: ComputeJob) async throws {
         if case .stills = row.request {
             try await stopSavedServerlessStills(row)
+            return
+        }
+        if row.isServerlessCockpit, let bookmark = row.bookmark {
+            let origin = try compute.jobs.resolveBookmark(bookmark)
+            let scoped = origin.startAccessingSecurityScopedResource()
+            defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
+            try await recoverCockpit(row, in: origin, stop: true)
+            return
+        }
+        if case .fittingExamPair = row.request, let bookmark = row.bookmark {
+            let origin = try compute.jobs.resolveBookmark(bookmark)
+            let scoped = origin.startAccessingSecurityScopedResource()
+            defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
+            try await recoverFittingExamPair(row, in: origin, stop: true)
             return
         }
         guard let bookmark = row.bookmark, let request = row.request, let sceneID = request.productionScene
@@ -558,7 +536,7 @@ extension StudioSession {
     }
 
     /// Stream reads consume items. Save each page locally so reconnecting never resubmits a paid job.
-    private func collectServerlessMovie(
+    func collectServerlessMovie(
         _ client: RunPodServerless, job: String, endpoint: RunPodServerless.Endpoint, takeID: UUID, output: URL
     ) async throws -> ServerlessMovie {
         var pages = try ServerlessMovie(output: output)

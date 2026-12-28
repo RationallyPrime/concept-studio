@@ -43,11 +43,16 @@ struct ShotPresentation {
             detail = "Collecting outputs into this shot."
         case .preparing, .submitted:
             state = .preparing
-            detail = job?.state == .submitted ? "Submitted. Waiting for the render pod to report activity."
-                : "Preparing inputs on the approved pod. Billing has started."
+            if job?.isServerlessRender == true {
+                detail = job?.state == .submitted ? "Sent to RunPod Serverless." : "Preparing the Serverless request."
+            } else {
+                detail = job?.state == .submitted ? "Submitted. Waiting for the render pod to report activity."
+                    : "Preparing inputs on the approved pod. Billing has started."
+            }
         case .running:
             state = .rendering
-            detail = "The render pod reports this take is running."
+            detail = job?.isServerlessRender == true ? "RunPod Serverless is rendering this take."
+                : "The render pod reports this take is running."
         case .waiting:
             if let startup {
                 state = .preparing

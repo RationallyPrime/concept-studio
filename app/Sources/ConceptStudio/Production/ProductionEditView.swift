@@ -181,7 +181,7 @@ private struct SceneEditView: View {
     private var exportSettings: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Finishing").font(.headline)
-            Text("Choose one GPU finish for the trimmed shots. Queue it from each shot’s placement options.")
+            Text("Choose one finish. Review the Serverless price in each placement’s options.")
                 .font(.caption).foregroundStyle(InstantPrint.frameMuted)
             ForEach(SceneFinish.Settings.allCases, id: \.self) { setting in
                 Divider()
@@ -435,11 +435,7 @@ private extension SceneEditView {
     }
 
     func finishNote(_ setting: SceneFinish.Settings) -> String {
-        let method = setting == .upscale ? "RTX VSR" : "RIFE · never across a cut"
-        guard let lease = ProductionOperationQuote(rental: session.compute.rental) else {
-            return method + " · priced in Compute"
-        }
-        return method + " · " + StudioMoney.perHour(lease.hourlyRate)
+        setting == .upscale ? "RTX VSR" : "RIFE · never across a cut"
     }
 }
 

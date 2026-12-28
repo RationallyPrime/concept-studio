@@ -192,22 +192,107 @@ struct ShotReveal {
 
 @MainActor
 extension ShotReveal {
+    struct Review {
+        let selected: Set<Int>
+        let route: ServerlessRenderRoute
+        let price: ServerlessPost.Price
+    }
+
+    func review(selected: Set<Int>, session: StudioSession, project: ProductionProject) async throws -> Review {
+        try requireCurrent(in: project)
+        guard selected.count == 2, selected.isSubset(of: alternatives.map(\.frame)) else {
+            throw StudioError.message("Choose exactly two rehearsed reveals.")
+        }
+        let provider = try session.requireServerlessComputeReady()
+        let account = session.gpu.runpodKeyFingerprint
+        let route = ServerlessRenderRoute.h3(renderPlan.h3Variant)
+        let client = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
+        let rate = try await client.renderRate()
+        try session.requireServerlessAccount(account)
+        return Review(
+            selected: selected, route: route,
+            price: .init(hourlyRate: rate, seconds: route.timeout, account: account)
+        )
+    }
+
+    /// Validate both pose movies and payloads before purchasing either take. Only a verified
+    /// first delivery can advance the pair. Recovery collects the submitted job alone.
     func queue(
-        selected: Set<Int>, session: StudioSession, project: ProductionProject, catalog: ContentCatalog,
-        quote: ProductionOperationQuote, estimate: ShotRenderEstimate?, transport: URLSession = .shared
+        _ review: Review, session: StudioSession, project: ProductionProject, catalog: ContentCatalog,
+        token: String, repositories: String, publication: RefPackPublishing.Review?,
+        hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30)
     ) async throws {
-        guard !session.demoMode, ProductionOperationQuote(rental: session.compute.rental) == quote else {
-            throw StudioError.message("Review the current GPU, price and ceiling in Compute.")
+        let route = review.route, price = review.price
+        let sceneID = original.scene.id
+        func check() throws {
+            try Task.checkCancellation()
+            guard !session.compute.stoppingAll, !session.compute.leaveServerlessRendering,
+                  !session.demoMode else { throw CancellationError() }
+            try session.requireServerlessAccount(price.account)
+            try requireCurrent(in: project)
         }
-        var takes = try await freeze(selected: selected, project: project, catalog: catalog, session: session)
-        if let estimate {
-            for index in takes.indices {
-                takes[index].cost.quotedJobUSD = estimate.dollars
-                takes[index].cost.quoteBasis = estimate.description
+        try check()
+        let provider = try session.requireServerlessComputeReady()
+        let client = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
+        func checkPrice() async throws {
+            guard route == .h3(renderPlan.h3Variant), price.seconds == route.timeout,
+                  try await client.renderRate() == price.hourlyRate else {
+                throw StudioError.message("The render price or worker changed. Review both takes again.")
             }
+            try check()
         }
-        try await session.queueOperations(
-            takes, sceneID: original.scene.id, in: project, quote: quote, transport: transport
-        ) { try requireCurrent(in: project) }
+        try await checkPrice()
+        let readToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let access = try await session.preflightHubRender(
+            for: route, hasPendingRefPacks: !project.refPacksPendingPublication(for: renderPlan.routes).isEmpty,
+            publication: publication, repositories: repositories, token: readToken, hubTransport: hubTransport
+        )
+        try check()
+        let takes = try await freeze(selected: review.selected, project: project, catalog: catalog, session: session)
+        let hub = RenderHub(token: readToken, transport: hubTransport)
+        var prepared = [(TakeRecord, JSONObject)]()
+        for var take in takes {
+            try check()
+            guard try take.serverlessVariant == route else {
+                throw StudioError.message("The H3 model changed. Review both takes again.")
+            }
+            try H3CockpitGraph.checkStockSampling(in: take.request.graph)
+            take.cost.serverlessQuote = price
+            take.cost.approvedHourlyRate = price.hourlyRate
+            let payload = try await session.serverlessPayload(
+                for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
+                post: nil, access: access, rate: price.hourlyRate
+            )
+            _ = try client.submission(payload)
+            prepared.append((take, payload))
+        }
+        try check()
+        try await session.storeRenderToken(readToken, provider: provider)
+        try check()
+        let gpu = session.gpu
+        let endpoint = try await client.ensureEndpoint(gpu.renderEndpoint(route), image: route.image())
+        try check()
+        try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
+        let jobs = session.compute.jobs
+        defer { jobs.nativeStops.subtract(takes.map(\.id)) }
+        var previous: UUID?
+        for (original, payload) in prepared {
+            try check()
+            try await client.verifyRenderEndpoint(endpoint, route: route)
+            try await checkPrice()
+            _ = try session.requireServerlessComputeReady()
+            if let previous { try jobs.requireDelivered(previous) }
+            var take = original
+            take.execution.renderEndpoint = endpoint
+            take.execution.server = endpoint.queueURL
+            take.execution.modelRevisions = [route.repo: route.revision]
+            take.execution.imageDigest = endpoint.image.components(separatedBy: "@").last
+            let submitted = try await session.startHubJob(
+                take, project: project, sceneID: sceneID, runpod: client, endpoint: endpoint, payload: payload
+            )
+            try await session.followHubRender(submitted, project: project, sceneID: sceneID)
+            try jobs.requireDelivered(take.id)
+            previous = take.id
+        }
     }
 }

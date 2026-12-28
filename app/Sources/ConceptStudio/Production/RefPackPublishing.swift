@@ -135,6 +135,7 @@ extension RenderHub {
     /// whether a RefPack had already left the Mac by then.
     func pin(
         _ take: inout TakeRecord, in project: ProductionProject, repositories: [String],
+        allowLocalAdapters: Bool = false,
         publish: @MainActor ([RefPackPublishing.Upload]) async throws -> [HubArtifactOrigin]
     ) async throws -> [String: RenderHubFile] {
         let digests = take.requiredHubDigests
@@ -156,6 +157,18 @@ extension RenderHub {
                 origins += added
                 for index in take.inputs.indices where take.inputs[index].role == "refpack" {
                     take.inputs[index].hubSources = (take.inputs[index].hubSources ?? []) + added
+                }
+            }
+            let localAdapters = Set(take.inputs.filter {
+                $0.role == "adapter" && $0.publishedRepo == nil && ($0.hubSources ?? []).isEmpty
+            }.map(\.digest))
+            if allowLocalAdapters, !localAdapters.isEmpty {
+                let found = added.isEmpty ? pins : try await resolve(
+                    digests, repositories: known, origins: origins, allowMissing: true
+                )
+                if digests.subtracting(found.keys)
+                    .isSubset(of: localAdapters.subtracting(take.requiredRefPackDigests)) {
+                    return found
                 }
             }
             return try await resolve(digests, repositories: known, origins: origins)

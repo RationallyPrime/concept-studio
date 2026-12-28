@@ -3,7 +3,7 @@
 Generation and H3 latent refinement return MP4 takes. Repairs and pixel or frame-rate finishes return MOV files.
 Each job runs one frozen graph. Cut assembly stays in the project.
 
-In a shot choose **Render…**. A shot queues on a pod only when a render pod is already rented, or when it needs a guide or model option the workers don’t support. The app checks the current
+In a shot choose **Render…**. A new take goes to Serverless. A previously submitted rental job can still be collected. An unsent rental job needs a fresh price review in its project. The app checks the current
 rate, the configured RunPod account and read access before submitting a paid
 job. Supply a Hugging Face read token with access to the gated model and your
 selected files. The app stores it in Keychain and as a separate RunPod account
@@ -29,7 +29,11 @@ project uploads nothing. A pinned source the read token cannot reach stops the r
 with the repo's name before any rental. If a RefPack had already been uploaded by then
 (a fine-grained token without the new repo), the message says which RefPacks went to
 which repo and that they stay there; otherwise it says nothing was uploaded.
-Generation publishes no other files.
+When a local adapter has no matching pin, or an input is too large for a direct
+request, Studio lists the files and asks before staging them in the signed-in
+owner’s private `conceptstudio-takes` dataset. Declining stops the submission.
+The account must still match when staging starts. The worker gets a read-only
+reference to each exact file. Uploaded files stay in that account.
 
 ## Keep a take for H3 refinement
 
@@ -53,11 +57,12 @@ The current choice and edit stay in place until you change them.
 
 ## Repair or finish an existing movie
 
-With the rental stopped, choose **Review serverless…** from a repair, the
+Choose **Review serverless…** from a repair, the
 chosen take’s finishing controls or an individual cut placement. Review the
 marked frames, replacement line or region, input sizes, destination and price.
-**Send and run** submits one job. A repair uses the original timing. Choose
-either a 2× upscale or 48 fps interpolation per finishing job. A placement
+A repair uses the original timing. You can request a 2× upscale and
+48 fps interpolation together. Studio shows the combined ceiling and
+verifies the first result before submitting the next operation. A placement
 is trimmed before finishing, so interpolation cannot cross the next cut.
 
 Small inputs travel directly in the request. Larger files, including any
@@ -70,6 +75,69 @@ Collection saves each consumed stream page locally. After a disconnect, check
 the original job in Compute. Recovery never submits a second job. A complete
 stream with a missing part, wrong checksum or wrong timing fails without
 changing the original. The execution quote excludes startup and idle time.
+
+## Screening the render queues
+
+The 28 December screening used isolated RTX PRO 6000 Serverless endpoints with
+zero minimum workers, one maximum and five seconds of idle time. Swift tests
+exported frozen requests. A separate client submitted them, collected stream
+pages, matched sizes and SHA-256s, tested archives and decoded the media.
+These are single observations of worker execution. They exclude queue time,
+the Mac’s uploads and playback. They do not establish visual quality.
+
+| Request | Execution (s) | Observed result |
+| --- | ---: | --- |
+| H3 timed guide | 208.2 | 209 frames with stereo sound, guide starts at frame 96 |
+| H3 moving repair | 23.7 | On a small lossless fixture, pixels changed in the marked interval and all frames outside it were identical |
+| Ref2VA fitting pair | 112.4 / 111.4 | 124 frames each, same request with and without a private synthetic rank-one adapter. This checks delivery and loading only |
+| H3 Pika with retained state | 45.9 | Movie and readable latent archive |
+| Refinement from that archive | 97.7 / 43.9 | Clean and retained settings both returned movies |
+| LTX clip / draft | 32.0 / 31.4 | Both returned 121 frames |
+| LTX Ingredients INT8 / BF16 | 48.7 / 41.6 | 512 × 960, 121 frames, 48 kHz audio |
+| LTX Pixel 2× from the audible draft | 89.4 | 1024 × 1920, 121 frames, audio correlation 0.995, zero measured lag |
+| Interpolation / video super resolution | 8.2 / 18.6 | Separate deliveries from an LTX source |
+
+The worker images use the public 18ed170419 render and LTX parents. Keep the
+parent digest fixed. Overlay the corresponding scripts in `/opt/render`,
+the bundled graph, weight and runtime lists, startup script and the tracked
+ClipLoops and H3Forge Python sources in their existing custom node folders.
+Use the entry point for the job type. The exact pull references belong in
+[ServerlessRenderRoute](../Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift).
+Keep credentials, models, inputs, run state and rendered output outside the
+image. From the repository root, build current sources on a Linux GPU build host with
+`docker buildx bake -f pod/images/production.hcl render-serverless ltx-serverless cockpit-serverless`.
+This builds the corresponding handlers from source. The screening reused the
+published parent layers, so a fresh build can produce different digests.
+Run the [H3](../../pod/scripts/tests/test_render_serverless.py) and
+[LTX](../../pod/scripts/tests/test_ltx_serverless.py) worker tests before
+repeating the screening. No existing user endpoint was changed for this test.
+
+### Cockpit stage checks
+
+On the same hardware the FL2VA queue validated the two-second fixture in
+9.25 s, generated 56 frames at 608 × 352 with Turbo 4-step in 29.06 s and
+assembled the saved take in 7.15 s. An independent SeedVR2 enhancement
+and assembly took 47.34 s. It produced 1216 × 704 with 56 content frames,
+a 72-frame slate and 48 kHz sound. A Pika reroll returned the replacement
+and the prior clip under the archive’s rejected folder. A Turbo 8-step take on the final worker took 34.56 s. The original full-step worker also demonstrated
+a 1920 × 1080 enhanced assembly with RIFE at 72 fps. These checks used
+the stage receipts and a saved run between independent worker jobs.
+
+With no shared reference notes, a six-picture Ref2VA job originally failed
+when ClipLoops tried to start a private writer on the worker. Studio now
+prepares the notes on the Mac from unique sets and ordinary picture slots.
+It preserves supplied notes. The paid worker rejects missing sections before
+calling Comfy. Repeating the shot with the Mac’s sections took 40.28 s.
+Opening that run on a fresh worker with Skip took 10.28 s and returned
+byte-identical movie, latent and anchor files. An explicit reroll took
+47.12 s. Only verified digest-named RefPacks can rebind a stored path.
+
+The graph worker links the main H3 release locally. When requested,
+SeedVR2 and additional interpolators use only the paths, revisions and
+digests in [weights.txt](../../pod/images/render/weights.txt). An external
+ComfyUI connection is still required for GPT Image plates and ntfy.
+Recovery never buys a follow-up stage. A stop requested during collection
+preserves an already finished movie and prevents the next charge.
 
 ## Which cache?
 
@@ -313,7 +381,7 @@ mono mixes peaked at zero delay across the take and in each of five sections.
 The test used no cast. The Ref2VA graph and reuse of adapter and RefPack pins
 were tested on CPU.
 
-## LTX text worker · offline acceptance
+## LTX clip, Ingredients and Pixel workers
 
 The separate [ltx-serverless build target](../../pod/images/production.hcl)
 runs [ltx_serverless.py](../../pod/scripts/ltx_serverless.py). It shares the
@@ -324,13 +392,13 @@ It uses the app's two-stage 24 fps recipe with sound and no retained latent.
 Studio shows the frozen first frame (node 88) and optional last frame (node 90)
 before submission. The worker verifies the PNGs and their SHA-256 names.
 First-only repeats the key at refinement. Paired keys use the full-size pass.
-The complete request must fit inline. No picture is published to the Hub.
-For one identity adapter, first import the published model into Cast & World.
+Small inputs fit inline. Larger inputs and local training checkpoints use
+the private transfer reviewed on the Mac. For a published identity adapter,
+first import the model into Cast & World.
 The app checks the frozen file, then verifies the same path, revision, digest
 and read access on the Hub before creating a queue. The worker stages the file
 in its private job folder and verifies the digest before starting Comfy.
-Only the model loader is added. There is no implicit upload or conditioning-only
-adapter path. Screen adapter fidelity separately from the text fixture.
+Screen adapter fidelity separately from the text fixture.
 
 The worker reads the five `ltx` entries in the image's
 [weight inventory](../../pod/images/render/weights.txt) from the same pinned
@@ -346,14 +414,15 @@ one for the other) plus the matching pinned adapter (`ltx-ingredients` from
 commit-pinned HTTPS/Hub draft movies for Pixel 2× (verifying optional original
 audio reuse via `ffprobe`), and fetches the pinned `ComfyUI-LTXVideo` runtime
 pack via `start-comfy.sh --ltx-runtime-packs-only` only for IC-LoRA jobs.
-Provision each gated revision on the volume outside the job.
-Verify model bytes when provisioning the pinned snapshots. LTX links nonempty
+Mount the gated LTX base snapshot. The app resolves the IC file at its own
+revision and sends the worker the approved URL, digest and size. The worker
+can reuse that verified file on a warm process. Verify the mounted model
+bytes when provisioning the pinned snapshots. LTX links nonempty
 files from those revisions and compares blob addresses where available. Both
 render workers leave the first read of mounted weights to the model loader.
 This relies on immutable storage. In-place damage to a flat file can escape
 these metadata checks. Job inputs and output receipts still have their own
-checksums. The worker never fetches a
-missing weight. Set `RENDER_TIMEOUT_SECONDS` for the job and, if supplied,
+checksums. A missing backbone fails the job. Set `RENDER_TIMEOUT_SECONDS` for the job and, if supplied,
 `RENDER_REVISION` (plus `RENDER_INGREDIENTS_REVISION` for Ingredients or
 `RENDER_PIXEL_UPSCALE_REVISION` for Pixel 2×) must match the inventory. The image runs `--check` without
 a GPU to verify the recipe and pins. Before streaming, ffprobe checks the

@@ -1,32 +1,5 @@
 import SwiftUI
 
-struct CockpitPodRentalButton: View {
-    let session: StudioSession
-    let run: H3CockpitRun
-    @Binding var showsRental: Bool
-
-    var body: some View {
-        Button(session.cockpitPodRental?.receipt == nil ? "Rent H3 Cloud GPU…" : "H3 Cloud GPU…") {
-            showsRental = true
-        }
-        .disabled(run.demo)
-        .sheet(isPresented: $showsRental) {
-            CockpitPodRentalSheet(rental: session.h3Rental(), run: run) {
-                showsRental = false
-                Task { await session.h3Rental().connect(run) }
-            }
-        }
-        .onChange(of: session.compute.swap?.id) { _, id in if id != nil { showsRental = false } }
-        .onChange(of: session.cockpitPodRental?.removedEndpoint, initial: true) { _, endpoint in
-            if let endpoint { run.disconnectRemovedEndpoint(endpoint) }
-        }
-        .task(id: session.cockpitPodRental?.readyURL) {
-            guard !run.demo else { return }
-            await session.h3Rental().connectWhenReady(run)
-        }
-    }
-}
-
 struct CockpitPodRentalSheet: View {
     @Bindable var rental: CockpitPodRental
     let run: H3CockpitRun?

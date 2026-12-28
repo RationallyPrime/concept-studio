@@ -19,24 +19,39 @@ struct LTXKeyReview {
     let take: TakeRecord
     let plan: ShotPlan
     let images: [NSImage]
+    let needsTransferReview: Bool
     let sceneID: SceneID
 
     init(take: TakeRecord, sceneID: SceneID, plan: ShotPlan, directory: URL) throws {
-        let payload = try take.ltxPayload(in: directory)
-        let keys = try ShotFrameEndpoint.allCases.compactMap { endpoint -> NSImage? in
-            guard let key = take.inputs.first(where: { $0.slot == endpoint.branch.rawValue }),
-                  let node = key.socket?.node else { return nil }
-            guard let encoded = payload["assets"]?.objectValue?[node]?.objectValue?["data"]?.stringValue,
-                  let data = Data(base64Encoded: encoded), let image = NSImage(data: data) else {
-                throw StudioError.message("Choose a readable key in Staging.")
-            }
+        try take.checkLTXRecipe(in: directory)
+        var remaining = ServerlessPost
+            .inlineBudget(reserved: JSONValue.object(take.request.graph).pythonDumpsData().count)
+        images = try ShotFrameEndpoint.allCases.compactMap { endpoint -> NSImage? in
+            guard let key = take.inputs.first(where: { $0.role == endpoint.branch.rawValue }) else { return nil }
+            let data = try key.ltxData(in: directory)
+            guard let image = NSImage(data: data)
+            else { throw StudioError.message("Choose a readable key in Staging.") }
+            remaining -= (data.count + 2) / 3 * 4
             return image
         }
-        guard !keys.isEmpty else { throw StudioError.message("Choose a first frame in Staging.") }
-        images = keys
+        needsTransferReview = remaining < 0 || take.ltxLocalInputs.contains { $0.role == "adapter" }
+        guard !images.isEmpty || take.inputs.contains(where: { $0.role == "adapter" }) else {
+            throw StudioError.message("Choose a first frame in Staging.")
+        }
         self.sceneID = sceneID
         self.take = take
         self.plan = plan
+    }
+
+    @MainActor var preview: some View {
+        HStack {
+            ForEach(images.indices, id: \.self) { index in
+                VStack {
+                    Text(index == 0 ? "First frame" : "Last frame")
+                    Image(nsImage: images[index]).resizable().scaledToFit().frame(height: 112)
+                }
+            }
+        }
     }
 
     func reviewedTake(shot: Shot, scene: PrevisScene, plan: ShotPlan) throws -> TakeRecord {
@@ -174,21 +189,15 @@ struct ServerlessRenderSheet: View {
                 + "\(StudioMoney.format(price.maximumExecutionCost)) "
                 + "at \(StudioMoney.perHour(price.hourlyRate)) for the full \(Int(price.seconds)) seconds. "
                 + ComputePresentation.serverlessExtras)
-            if let keys {
-                HStack {
-                    ForEach(keys.images.indices, id: \.self) { index in
-                        VStack {
-                            Text(index == 0 ? "First frame" : "Last frame")
-                            Image(nsImage: keys.images[index]).resizable().scaledToFit().frame(height: 112)
-                        }
-                    }
-                }
+            if let keys, !keys.images.isEmpty {
+                keys.preview
                 Text("These pictures and the shot text go directly to your LTX worker. No Hub upload.")
             }
             if variant == .ltx25 {
-                if let adapter = draft?.routes.first(where: { $0.method == .adapter }) {
-                    Text("Use \(adapter.slug) at \(adapter.strength.formatted()) from its pinned Hub revision. "
-                        + "The worker downloads the checkpoint. No weights are uploaded.")
+                let adapters = (draft?.routes ?? []).filter { $0.method == .adapter }
+                if !adapters.isEmpty {
+                    Text(adapters.map { "\($0.slug) at \($0.strength.formatted())" }.joined(separator: " · "))
+                    Text("The worker downloads each checkpoint from its pinned Hub revision.")
                 }
                 Text("One LTX-2.5 clip with sound. Rendering stores your Hugging Face read token "
                     + "as a RunPod secret to cache the model.")

@@ -36,7 +36,7 @@ extension LTXClipTests {
         #expect(recipe.encoderFile == "gemma4-12b-with-proj-ltx-2.5-bf16.safetensors")
         #expect(take.displayRecipe == "LTX Ingredients · BF16")
         #expect(take.request.reviewedPrompt == prompt.combinedText)
-        #expect(throws: StudioError.self) { _ = try take.serverlessVariant }
+        #expect(try take.serverlessVariant == .ltx25)
         await MainActor.run {
             let queue = ComputeJobList()
             #expect(throws: StudioError.self) {

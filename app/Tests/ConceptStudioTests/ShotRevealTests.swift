@@ -292,36 +292,64 @@ private actor RevealClient: ModelClient {
     }
 }
 
-@MainActor
-extension CockpitComfyClientTests {
-    @Test(arguments: [false, true])
-    func pairedRevealsQueueTwoPricedTakesWithIndependentPoseMovies(inherited: Bool) async throws {
-        let fixture = try await OperationFixture()
-        defer { fixture.clean() }
-        let session = fixture.studio
-        session.rewriteShortShotPrompts = false
+extension ShotRevealTests {
+    @Test(arguments: ["written", "inherited", "disconnect", "stop"])
+    func pairedRevealsUseTwoReviewedServerlessJobsWithIndependentPoseMovies(scenario: String) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let f = try await KitchenRehearsal(root, inheritedPrompt: inherited)
+        let f = try await KitchenRehearsal(root, inheritedPrompt: scenario == "inherited")
+        let movie = root.appendingPathComponent("fake-result.mp4")
+        try ProductionMovieFixture.copy(frames: f.shot.frameCount, to: movie)
+        let pages = try RunPodServerlessTests().movieStream(Data(contentsOf: movie))
+        let wire = FittingQueueWire(movies: [pages], route: .fl2va)
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = FittingExamTests.openQueue(project: root, preferences: preferences, backend: wire)
         session.production = f.project
+        session.rewriteShortShotPrompts = false
         let reveal = try await f.rehearse()
         let selection = Set([reveal.alternatives[0].frame, reveal.alternatives[3].frame])
-        let quote = try fixture.quote
-        let wire = CockpitComfyTestProtocol.session(replies: [])
-        defer { wire.invalidateAndCancel() }
-        var stale = quote
-        stale.combinedStart = -1
-        await #expect(throws: StudioError.self) {
+        let review = try await reveal.review(selected: selection, session: session, project: f.project)
+        #expect(review.route == .fl2va)
+        #expect(review.price.hourlyRate == 2.5 && review.price.seconds == H3VideoVariant.timeout)
+        func submit() async throws {
             try await reveal.queue(
-                selected: selection, session: session, project: f.project, catalog: f.catalog,
-                quote: stale, estimate: nil, transport: wire
+                review, session: session, project: f.project, catalog: f.catalog, token: "read",
+                repositories: "", publication: nil, hubTransport: wire
             )
         }
+        let original = session.gpu.provider
+        session.gpu.provider = RunPodProvider(key: "other-account", transport: wire)
+        await #expect(throws: StudioError.self) { try await submit() }
+        session.gpu.provider = original
+        await wire.setFault(.rate)
+        await #expect(throws: StudioError.self) { try await submit() }
         #expect(session.compute.jobs.records.isEmpty)
-        try await reveal.queue(
-            selected: selection, session: session, project: f.project, catalog: f.catalog, quote: quote,
-            estimate: .measured(intervals: [8, 10], rate: quote.hourlyRate), transport: wire
-        )
+        #expect(await wire.submissions.isEmpty)
+        if scenario == "stop" {
+            try await wire.stopDuringDelivery(session, submit: submit)
+            #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.shot.id).first?.completedMovie != nil)
+            return
+        }
+        if scenario == "disconnect" {
+            await wire.setFault(.disconnect(0))
+            await #expect(throws: (any Error).self) { try await submit() }
+            #expect(await wire.submissions.count == 1)
+            await wire.setFault(nil)
+            let restored = FittingExamTests.openQueue(project: root, preferences: preferences, backend: wire)
+            let job = try #require(restored.compute.jobs.records.first)
+            #expect(job.remoteID == "ticket-0" && job.state == .retained)
+            restored.checkComputeJob(job)
+            await restored.task?.value
+            #expect(restored.compute.jobs.records.map(\.state) == [.done])
+            #expect(await wire.submissions.count == 1)
+            return
+        }
+        await wire.setFault(nil)
+        try await submit()
+        let bodies = await wire.submissions
+        try #require(bodies.count == 2)
+        let submittedGuides = try submittedGuideDigests(bodies)
         let reopened = try ProductionProject.open(at: root)
         let takes = try reopened.takes(sceneID: f.scene.id, shotID: f.shot.id)
         #expect(takes.count == 2)
@@ -330,35 +358,38 @@ extension CockpitComfyClientTests {
         #expect(Set(takes.compactMap(\.runNumber)) == [1, 2])
         #expect(Set(takes.compactMap { $0.reveal?.selected }) == selection)
         #expect(takes.allSatisfy { $0.reveal?.original == reveal.original.frame && $0.reveal?.alternatives.count == 4 })
-        #expect(takes.allSatisfy { $0.cost.operationQuote == quote && $0.cost.quotedJobUSD != nil })
+        #expect(takes.allSatisfy { $0.cost.serverlessQuote == review.price && $0.cost.operationQuote == nil })
+        #expect(takes.allSatisfy { $0.execution.renderEndpoint?.endpointID == "exam-queue" })
+        #expect(takes.allSatisfy { $0.execution.modelRevisions?[review.route.repo] == review.route.revision })
+        #expect(Set(takes.compactMap(\.execution.promptID)) == ["ticket-0", "ticket-1"])
         #expect(takes.allSatisfy { $0.request.seed == 73 && $0.request.branches.contains(.controlVideo) })
         let guides = takes.flatMap(\.inputs).filter { $0.role == H3CockpitGraph.Branch.controlVideo.rawValue }
         #expect(Set(guides.map(\.digest)).count == 2)
+        #expect(Set(guides.map(\.digest)) == Set(submittedGuides))
         #expect(takes.allSatisfy { $0.request.blockoutMarks == [24, 96] && $0.request.stillGuideFrames.isEmpty })
         #expect(try reopened.edit(for: f.scene.id) == f.edit)
         #expect(reopened.scenes == [f.scene])
-        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.isEmpty })
-        let movie = root.appendingPathComponent("fake-result.mp4")
-        try ProductionMovieFixture.copy(frames: f.shot.frameCount, to: movie)
-        for take in takes {
-            try await deliver(
-                take,
-                scene: f.scene.id,
-                quote: quote,
-                project: reopened,
-                session: session,
-                movie: Data(contentsOf: movie)
-            )
-        }
-        let delivered = try ProductionProject.open(at: root)
-        let results = try delivered.takes(sceneID: f.scene.id, shotID: f.shot.id)
-        #expect(results.compactMap { $0.completedMovie?.media?.frameCount } == [f.shot.frameCount, f.shot.frameCount])
-        #expect(Set(results.compactMap { $0.reveal?.selected }) == selection)
-        #expect(try delivered.edit(for: f.scene.id) == f.edit)
+        #expect(takes.compactMap { $0.completedMovie?.media?.frameCount } == [f.shot.frameCount, f.shot.frameCount])
         #expect(session.compute.jobs.records.map(\.state) == [.done, .done])
+        try await checkPoses(takes, project: reopened, fixture: f, root: root)
+    }
+
+    private func submittedGuideDigests(_ bodies: [Data]) throws -> [String] {
+        try bodies.map { data in
+            let input = try #require(JSONValue(parsing: data).objectValue?["input"]?.objectValue)
+            let guide = try #require(input["graph"]?.objectValue?["100"]?.objectValue?["inputs"]?
+                .objectValue?["video"]?.stringValue)
+            return try #require(input["assets"]?.objectValue?[guide]?.objectValue?["sha256"]?.stringValue)
+        }
+    }
+
+    private func checkPoses(
+        _ results: [TakeRecord], project: ProductionProject, fixture f: KitchenRehearsal, root: URL
+    ) async throws {
         // Each take reviews against its own frozen pose movie and cues, not the scene's one staging.
         for take in results {
-            let rehearsal = try await delivered.rehearsal(
+            let guides = take.inputs.filter { $0.role == H3CockpitGraph.Branch.controlVideo.rawValue }
+            let rehearsal = try await project.rehearsal(
                 for: take, scene: f.scene, shot: f.shot, temporary: root.appendingPathComponent("unused")
             )
             #expect(rehearsal.source == .submitted(.pose) && rehearsal.media.frameCount == f.shot.frameCount)
@@ -367,31 +398,6 @@ extension CockpitComfyClientTests {
             let movements = rehearsal.cues.filter { [.arrival, .departure, .camera].contains($0.source) }
             #expect(!movements.isEmpty && movements.allSatisfy { $0.drawn != nil })
         }
-    }
-
-    private func deliver(
-        _ take: TakeRecord, scene: SceneID, quote: ProductionOperationQuote,
-        project: ProductionProject, session: StudioSession, movie: Data
-    ) async throws {
-        let jobs = session.compute.jobs, rental = session.compute.rental
-        let guide = try #require(take.inputs.first { $0.role == H3CockpitGraph.Branch.controlVideo.rawValue })
-        let file = guide.digest + "." + URL(fileURLWithPath: guide.retainedPath).pathExtension.lowercased()
-        let history = """
-        {"p":{"status":{"completed":true,"status_str":"success"},
-        "outputs":{"71":{"images":[{"filename":"clip.mp4","type":"output","subfolder":"shot"}]}}}}
-        """
-        let wire = CockpitComfyTestProtocol.session(replies: [
-            .init(#"{"name":"\#(file)"}"#), .init(#"{"prompt_id":"p"}"#), .init(history),
-            .init(status: 200, headers: ["Content-Type": "video/mp4"], body: movie),
-        ])
-        defer { wire.invalidateAndCancel() }
-        try jobs.dispatch(take.id, podID: quote.podID, ceiling: quote.budget, spend: 0)
-        let renderer = try TakeRenderer(
-            project: project, sceneID: scene, endpoint: #require(rental.readyURL), jobs: jobs, session: wire
-        )
-        try await renderer.submit(take, rental: rental, approve: {})
-        #expect(CockpitComfyTestProtocol.script
-            .withLock { $0.requests.filter { $0.url?.path == "/prompt" }.count } == 1)
     }
 }
 

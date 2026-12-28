@@ -120,8 +120,12 @@ struct ComputeJobsView: View {
                 }
                 if let reason = job.preparationFailure { Text(reason).textSelection(.enabled) }
                 if job.state == .waiting {
-                    Button("Run job") { session.runWaitingComputeJob(job) }
-                        .disabled(!session.canStartWaitingJob(job) || session.compute.isStarting)
+                    if job.needsRenderReview {
+                        Text(ComputeJob.reviewRenderAgain).font(.caption)
+                    } else {
+                        Button("Run job") { session.runWaitingComputeJob(job) }
+                            .disabled(!session.canStartWaitingJob(job) || session.compute.isStarting)
+                    }
                     Button("Remove from queue") {
                         do { try session.compute.jobs.cancelWaiting(job.id) } catch {
                             session.errorMessage = error.localizedDescription

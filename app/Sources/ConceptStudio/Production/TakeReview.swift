@@ -184,8 +184,7 @@ struct TakeReview: View {
                     project: project, sceneID: scene.id, parent: current,
                     frames: retry?.repair?.frames ?? clock.marked,
                     retry: retry, operation: $operation, attempts: refreshedTakes ?? takes,
-                    queued: { requestedChild = $0; refresh() },
-                    openCompute: { onClose(); session.workspace = .compute }
+                    queued: { requestedChild = $0; refresh() }
                 )
             }
         }
@@ -227,21 +226,7 @@ struct TakeReview: View {
                     clock.scrub(to: clock.marked.lowerBound)
                     repairing = true
                 }.disabled(current == nil).focused($repairFocused)
-                if let quote = ProductionOperationQuote(rental: session.compute.rental), let current {
-                    let estimate = TakeRepair.estimate(
-                        attempts: refreshedTakes ?? takes,
-                        parent: current,
-                        operation: operation,
-                        frames: clock.marked,
-                        quote: quote
-                    )
-                    Text(estimate
-                        .map { $0.description(for: "this span", sample: $0.samples == 1 ? "repair" : "repairs") }
-                        ?? StudioMoney.perHour(quote.hourlyRate) + " · duration unmeasured").font(.caption)
-
-                } else {
-                    Text("Compute quotes the GPU before repair.").font(.caption)
-                }
+                Text(TakeRepair.priceBasis).font(.caption)
             }
         }
     }
