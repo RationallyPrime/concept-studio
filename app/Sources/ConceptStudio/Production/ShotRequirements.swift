@@ -115,7 +115,6 @@ struct ShotRequirementsView: View {
                             "Review how Studio will send each checkpoint. Local files need a private Hugging Face dataset."
                         )
                     }
-                    Button("Review Compute") { session.workspace = .compute }
                 } else {
                     ShotAccountSummary(session: session, project: project, shot: shot, plan: plan, details: true)
                 }

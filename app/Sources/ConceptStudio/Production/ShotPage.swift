@@ -579,6 +579,11 @@ private extension ShotPage {
         if draft?.hasShotText(for: shot) != true {
             return ShotPlan.emptyShotMessage + " Write the shot on Setup first."
         }
+        if !rendersOnPod, session.compute.jobs.hasUncollectedRetainedTake(
+            in: project.directory, sceneID: scene.id, shotID: shot.id
+        ) {
+            return "Collect this shot’s finished take in Compute before rendering another."
+        }
         if let issue = issues.first {
             return issues.count == 1 ? issue : "\(issues.count) shot issues to fix first. " + issue
         }

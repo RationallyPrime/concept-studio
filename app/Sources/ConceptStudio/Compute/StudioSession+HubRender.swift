@@ -68,7 +68,12 @@ extension StudioSession {
             throw StudioError.message("Add your RunPod API key in Settings to render on RunPod Serverless.")
         }
         guard !compute.jobs.records.contains(where: {
-            $0.state == .waiting || ($0.state.occupiesGPU && !$0.runsBesideServerless)
+            $0.isServerlessRender && $0.state == .retained && $0.awaitsAutomaticCollection
+        }) else {
+            throw StudioError.message("Collect the finished take in Compute before starting another render.")
+        }
+        guard !compute.jobs.records.contains(where: {
+            ($0.state == .waiting && $0.kind == .render) || ($0.state.occupiesGPU && !$0.runsBesideServerless)
         }) else {
             throw StudioError.message("Finish the waiting jobs in Compute first.")
         }
@@ -245,7 +250,21 @@ extension StudioSession {
             throw refusal
         } catch {
             if take.execution.submittedAt == nil {
-                try jobs.cancelWaiting(take.id)
+                if let row = jobs.records.first(where: { $0.id == take.id }), row.state == .waiting {
+                    try jobs.cancelWaiting(take.id)
+                } else if let row = jobs.records.first(where: { $0.id == take.id }),
+                          row.state == .preparing, row.remoteID == nil {
+                    let detail = take.execution.encoderJob != nil
+                        ? "Preparation ended before rendering. Review the shot again."
+                        : "Interrupted before submitting the take."
+                    if take.cost.gpuCost == nil, let encoderCost = take.cost.encoderCost {
+                        take.cost.gpuCost = encoderCost
+                    }
+                    take.execution.state = .failed
+                    take.execution.failure = detail
+                    try? project.saveTake(take, sceneID: sceneID)
+                    try? jobs.update(take.id, state: .failed, detail: detail, executionCost: take.cost.gpuCost)
+                }
             }
             throw error
         }
@@ -315,8 +334,8 @@ extension StudioSession {
         }
         let client = RunPodServerless(key: provider.key, transport: provider.transport)
         if case .fittingExamPair = row.request { compute.jobs.nativeStops.insert(id) }
-        if gpu.receiptEndpoint(endpoint.queueURL, route: .h3Encoder) != nil ||
-            gpu.receiptEndpoint(endpoint.queueURL, route: .h3Renderer) != nil {
+        let stoppingRenderer = gpu.receiptEndpoint(endpoint.queueURL, route: .h3Renderer) != nil
+        if stoppingRenderer || gpu.receiptEndpoint(endpoint.queueURL, route: .h3Encoder) != nil {
             compute.jobs.nativeStops.insert(id)
         }
         if try await client.cancel(job, on: endpoint),
@@ -324,8 +343,28 @@ extension StudioSession {
            current.remoteID == job, current.externalEndpoint == endpoint.queueURL {
             try compute.jobs.confirmStopRequest(id)
         }
+        if stoppingRenderer {
+            await cancelOverlappingNativeEncoders(for: row, client: client)
+        }
         if !busy, !compute.stoppingAll,
            let current = compute.jobs.records.first(where: { $0.id == id }) { checkComputeJob(current) }
+    }
+
+    private func cancelOverlappingNativeEncoders(for rendererRow: ComputeJob, client: RunPodServerless) async {
+        let overlapping = compute.jobs.records.filter { other in
+            other.id != rendererRow.id && other.canRequestHubStop && other.originPath == rendererRow.originPath
+                && gpu.receiptEndpoint(other.externalEndpoint, route: .h3Encoder) != nil
+        }
+        for other in overlapping {
+            guard let job = other.remoteID,
+                  let endpoint = gpu.receiptEndpoint(other.externalEndpoint, route: .h3Encoder) else { continue }
+            compute.jobs.nativeStops.insert(other.id)
+            if await (try? client.cancel(job, on: endpoint)) == true,
+               let current = compute.jobs.records.first(where: { $0.id == other.id }),
+               current.remoteID == job, current.externalEndpoint == endpoint.queueURL {
+                try? compute.jobs.confirmStopRequest(other.id)
+            }
+        }
     }
 
     /// A running local task owns the POST until it has saved the result. On relaunch only the receipts remain.
@@ -426,10 +465,13 @@ extension StudioSession {
             }
             let detail = unsubmitted ? "Interrupted before submitting the take."
                 : "The submission expired without a job ID. RunPod may have billed one run."
+            if take.cost.gpuCost == nil, let encoderCost = take.cost.encoderCost {
+                take.cost.gpuCost = encoderCost
+            }
             take.execution.state = .failed
             take.execution.failure = detail
             try project.saveTake(take, sceneID: sceneID)
-            try compute.jobs.update(take.id, state: .failed, detail: detail)
+            try compute.jobs.update(take.id, state: .failed, detail: detail, executionCost: take.cost.gpuCost)
             return true
         }
         return false

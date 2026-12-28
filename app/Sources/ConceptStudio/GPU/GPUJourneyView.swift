@@ -234,26 +234,12 @@ struct GPUJourneyView: View {
                     workspace.needsTrainingImageSwap ? "Queue training" : "Start training",
                     systemImage: "play.fill"
                 ) {
-                    Task {
-                        await session.fillDefaultTrainingOutput()
-                        // Class images are captioned with the project's captioner, whose ChatGPT model list is
-                        // otherwise only loaded on the Captioning screen.
-                        if workspace.usesRegularization { await session.prepareChatGPTModels() }
-                        await workspace.train(
-                            datasetRepo: datasetRepo, output: session.trainingOutput,
-                            captureLocal: session.captureTrainingInputs,
-                            regularizationCaptioning: session.regularizationCaptioning
-                        )
-                    }
+                    Task { await startTraining() }
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("Start training (⌘↩)")
-                .disabled(workspace.isBusy || workspace.isTraining || !workspace
-                    .hasRunningPod && !workspace.needsTrainingImageSwap || session.busy || session
-                    .editing || (workspace.trainingUnavailableReason != nil && !workspace.needsTrainingImageSwap)
-                    || workspace.fittingTrainingIssue != nil
-                    || (!workspace.usesLocalDataset && trainingDatasetRepo.isEmpty))
+                .disabled(!canStartTraining)
                 if workspace.needsTrainingImageSwap {
                     Text("Compute will show the price to switch from the H3 render pod.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
@@ -524,8 +510,12 @@ extension GPUJourneyView {
             if showsSpendControls, workspace.hasRunningPod {
                 Text("GPU spend · \(workspace.estimatedSpendText)")
                     .font(.headline).monospacedDigit()
-                Button(session.isStoppingCloudWork ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
-                    session.requestStopEverything()
+                let separatePod = !session.demoMode && session.compute.hasServerlessWork
+                Button(
+                    session.isStoppingCloudWork ? "Stopping…" : separatePod ? "Stop training pod" : "Stop everything",
+                    systemImage: "stop.circle"
+                ) {
+                    if separatePod { session.requestStopTrainingPod() } else { session.requestStopEverything() }
                 }.disabled(session.isStoppingCloudWork)
             }
         }

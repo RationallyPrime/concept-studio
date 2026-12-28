@@ -154,6 +154,7 @@ extension StudioSession {
                 guard !compute.jobs.nativeStops.contains(submitted.id) else { throw CancellationError() }
             }
         } catch {
+            guard !compute.leaveServerlessRendering else { throw error }
             // An already prepared successor may have finished before its predecessor failed.
             // Join the child first, then settle any remaining encoder receipt without starting a render.
             let outstanding = Set(inputs.map(\.take.id))
@@ -190,17 +191,23 @@ extension StudioSession {
         var take = input.take
         queue.apply(to: &take)
         take.execution.preparingNativeInput = true
+        guard let owner = cache.repo.namespace else { throw CancellationError() }
+        take.execution.pendingEncoding = .init(owner: owner, path: input.path)
         take = try await startHubJob(
             take, project: project, sceneID: sceneID, runpod: queue.client, endpoint: queue.endpoint,
             payload: payload, preparingAfter: previous
         )
         guard let job = take.execution.promptID else { throw CancellationError() }
         do {
-            let receipt = try await queue.uploadReceipt(job)
+            let receipt = try await queue.uploadReceipt(job) { receipt in
+                take.execution.pendingEncoding?.receipt = receipt
+                try project.saveTake(take, sceneID: sceneID)
+            }
             let status = try await queue.client.status(of: job, on: queue.endpoint)
             take.cost.encoderCost = status.executionCost(hourlyRate: queue.rate)
             try checkNativeDispatch(account, cache: cache)
             take.execution.conditioning = try await cache.commit(receipt, path: input.path)
+            take.execution.pendingEncoding = nil
             take.execution.encoderJob = job
             take.execution.encoderEndpoint = queue.endpoint
             take.execution.preparedAt = Date()
@@ -209,6 +216,7 @@ extension StudioSession {
             take.execution.submittedAt = nil
             return take
         } catch {
+            if Task.isCancelled, compute.leaveServerlessRendering { throw error }
             let saved = take
             try await Task { @MainActor in
                 if let state = try? await queue.client.status(of: job, on: queue.endpoint),
@@ -248,17 +256,50 @@ extension StudioSession {
         let status = try await client.status(of: job, on: endpoint, expiry: expiry)
         guard status.isTerminal else { throw StudioError.message("Preparation is still running. Check Compute.") }
         var take = original
+        take.cost.encoderCost = status.executionCost(hourlyRate: take.cost.approvedHourlyRate)
+        take.cost.gpuCost = take.cost.encoderCost
+        if status.state == .completed, let pending = take.execution.pendingEncoding {
+            let queue = NativeH3Queue(client: client, endpoint: endpoint, rate: take.cost.approvedHourlyRate ?? 0)
+            if pending.receipt == nil {
+                _ = try await queue.uploadReceipt(job) { receipt in
+                    take.execution.pendingEncoding?.receipt = receipt
+                    try project.saveTake(take, sceneID: sceneID)
+                }
+            }
+            guard let receipt = take.execution.pendingEncoding?.receipt,
+                  try await refPackPublisher() == pending.owner,
+                  gpu.receiptEndpoint(endpoint.queueURL, route: .h3Encoder) == endpoint,
+                  let token = try keyStore.read(gpu.renderTokenKey), !token.isEmpty else {
+                throw StudioError.message("Restore the original render and Hugging Face accounts, then check the job.")
+            }
+            let connection = huggingFace
+            let cache = try NativeH3Cache(
+                repo: RepoID(pending.owner + "/" + NativeH3Cache.name),
+                writer: HubClient(
+                    tokenProvider: { try await connection.optionalAccessToken() }, transport: provider.transport
+                ),
+                reader: HubClient(token: token, transport: provider.transport)
+            )
+            take.execution.conditioning = try await cache.commit(receipt, path: pending.path)
+            take.execution.encoderJob = job
+            take.execution.encoderEndpoint = endpoint
+            take.execution.preparedAt = Date()
+            take.execution.pendingEncoding = nil
+            take.execution.preparingNativeInput = false
+        }
         take.execution.state = .failed
-        let detail = "Preparation ended before rendering. Review the shot again."
+        let detail = take.execution.conditioning == nil
+            ? "Preparation ended before rendering. Review the shot again."
+            : "Preparation saved for reuse. No movie was rendered. Review the shot to start rendering."
         take.execution.failure = detail
-        take.cost.gpuCost = status.executionCost(hourlyRate: take.cost.approvedHourlyRate)
         try project.saveTake(take, sceneID: sceneID)
         try compute.jobs.update(take.id, state: .failed, detail: detail, executionCost: take.cost.gpuCost)
     }
 }
 
+@MainActor
 extension NativeH3Queue {
-    func uploadReceipt(_ job: String) async throws -> JSONObject {
+    func uploadReceipt(_ job: String, save: (JSONObject) throws -> Void) async throws -> JSONObject {
         var receipt: JSONObject?
         while true {
             try Task.checkCancellation()
@@ -266,7 +307,9 @@ extension NativeH3Queue {
             for item in read.items {
                 if let uploaded = item.objectValue?["uploaded"]?.objectValue {
                     guard receipt == nil else { throw StudioError.message("Duplicate preparation receipt.") }
-                    receipt = uploaded
+                    let file = JSONObject(uploaded.pairs.filter { ["path", "sha256", "size"].contains($0.key) })
+                    try save(file)
+                    receipt = file
                 }
             }
             switch read.state {

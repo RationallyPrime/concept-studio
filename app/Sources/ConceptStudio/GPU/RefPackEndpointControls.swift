@@ -1,9 +1,15 @@
 import SwiftUI
 
 extension GPUWorkspace {
+    /// True when the running cloud GPU can accept a RefPack build locally without interrupting training.
+    var canBuildReferenceOnPod: Bool {
+        hasRunningPod && agent != nil && !isTraining && !isBusy && !isStopping
+            && unavailableServicesReason(referenceAssetServices) == nil
+    }
+
     /// True when the next RefPack build will route through Runpod serverless instead of a rented pod.
     var refPackBuildUsesServerless: Bool {
-        !hasRunningPod && canBuildReferenceServerless
+        canBuildReferenceServerless && !canBuildReferenceOnPod
     }
 
     var refPackBuildActionTitle: String {
