@@ -15,6 +15,8 @@ This is the roadmap. Each film starts with something a director should be able t
 
 **Which print have I got?** [Latest installer and release notes](https://github.com/RationallyPrime/concept-studio/releases/latest) · [Older builds](https://github.com/RationallyPrime/concept-studio/releases). “On main” means the source is there. A screening records what somebody actually tried.
 
+**28 December · Which knock?** A film can now carry its [screenplay](#11--which-knock-was-that). Select a line to see the shots that cover it and play them, or go from a shot back to its words. It is the first of two parts, and links don’t follow a rewrite yet. It isn’t in 1.2.
+
 **28 December · Claude, trim the skyline.** An AI app on the Mac can now [work on a saved film](app/docs/manual/Manual.md#edit-with-an-ai-app) through a connector built into Studio. It uses the July 2026 version of the Model Context Protocol and still answers apps on older ones. See [Who Called Action?](#09--who-called-action) for what it does and what has been tried. It isn't in 1.2.
 
 **28 December · The door stays open.** Sending a project folder to Studio while it is running, as Finder’s **Open With** does, no longer makes it quit. Studio [takes the folder itself](app/Sources/ConceptStudio/ProjectFolderEvents.swift), so macOS doesn’t replace the window. [Tests](app/Tests/ConceptStudioTests/ExternalProjectOpenTests.swift) send it the same event. An isolated test copy passed with real folders. Still to do: try Finder’s menu and the Dock by hand. The fix isn’t in 1.2.
@@ -278,15 +280,17 @@ Ship the finished short beside an editable production. Start with a script, stor
 **Screening test** · On a clean Mac, watch the short without an account. Open one board, change the reveal, compare saved takes and export a different edit without renting a GPU. A new generation shows its requirements and cost first.
 
 ### 11 · Which Knock Was That?
-*Screenplay in production · Proposed · Next after the connector*
+*Screenplay in production · Part one on main · Part two next*
 
 > “She knocks three times in this script. Show me the second one, and tell me whether we filmed it.”
 
-Open a production’s Fountain screenplay in Studio, readable and with its original file untouched. The director confirms which passages belong to which scenes and shots, and can then jump either way: from a line to the shots and trims that cover it, or from a shot back to its words. A shot can cover several lines and a line can need several shots. Nothing is matched by title or position alone, because a film can have two scenes with one name.
+**The script, linked to the cut.** A production with a Fountain file has a [Screenplay](app/docs/manual/Manual.md#follow-the-script-through-the-cut) page. It [reads](app/Sources/ConceptStudio/Screenplay/FountainReader.swift) headings, action, cues, dialogue, sounds and transitions, and never writes to the file. The director [confirms the links](app/Sources/ConceptStudio/Screenplay/ScreenplayLinks.swift) from a passage to scenes and shots. A line then shows its shots, their chosen takes, each trimmed placement and a button that plays only those. **Show in script** goes the other way. Nothing is matched by name or position, and the links are saved apart from the scenes and the cut.
 
-The window, `production` in Terminal and the [connector](#09--who-called-action) read the same links. After a rewrite, a link stays only where the passage is still unmistakable. Anything changed, ambiguous or gone is listed for review, and the takes and the edit are left alone. Reading a screenplay costs nothing.
+The window, `production script` in [Terminal](app/docs/RUNNING.md#look-up-the-screenplay-in-terminal) and the connector’s `read_screenplay` give [the same answer](app/Sources/ConceptStudio/Screenplay/ScreenplayQuery.swift). A passage ID is valid for one version of the file, so an old one is refused instead of landing on another line. [Tests](app/Tests/ConceptStudioTests/ScreenplayLinkTests.swift) use a public script with three knocks, two scenes of one name and a shot used twice.
 
-It lands in two parts. First the reader, the confirmed links and the read-only query. Then keeping those links true through a rewrite. Later, a line of dialogue leads to its speaker’s approved performance, a passage goes to shot planning and Blockout, and Review separates planned coverage from what is in the cut.
+A disposable copy of *Lanternfall* was read too: 514 passages and 13 headings, with every repeated sound under an ID of its own. A passage was found, linked and played in the app’s window, and Terminal gave the same frames. The original film’s files were identical afterwards. A director hasn’t linked a whole film yet.
+
+**Next: keep links true through a rewrite.** Any change to the file now puts every link up for review. Part two keeps a link where the passage is still unmistakable, and lists only what changed, became ambiguous or went. After that, a line of dialogue leads to its speaker’s approved performance, a passage goes to shot planning and Blockout, and Review separates planned coverage from what is in the cut.
 
 **Screening test** · Search for a sound that appears three times and open the middle one. See its shots, its chosen takes and the part of the cut that plays it, or the gap where it is missing. Ask an agent the same question and get the same answer. Then revise a line, insert a scene, repeat a heading and remove a passage. Every surviving link is right, every doubtful one is flagged, and the cut hasn’t changed.
 

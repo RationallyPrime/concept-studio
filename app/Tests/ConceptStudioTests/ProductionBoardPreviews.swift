@@ -200,6 +200,9 @@ extension PreviewRenderTests {
             captures: &captures,
             settleFor: .seconds(1)
         )
+        try await captureScreenplay(
+            project: project, session: session, output: output, filter: filter, captures: &captures
+        )
         session.selectCast()
         try await capture(
             "production-cast",

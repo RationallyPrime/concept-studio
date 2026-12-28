@@ -137,6 +137,7 @@ final class StudioSession {
                 editHistories.removeAll()
                 stillDraft = StillDraft()
                 sceneShots = nil
+                screenplay.open(production)
                 return
             }
             let sceneIDs = Set(production.scenes.map(\.id))
@@ -145,6 +146,7 @@ final class StudioSession {
         }
     }
 
+    let screenplay = ScreenplayDesk()
     var showRenderQuote = false
     var castSelection: UUID?
     var stillDraft = StillDraft()

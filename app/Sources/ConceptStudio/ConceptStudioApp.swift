@@ -210,6 +210,8 @@ struct JourneyCommands: Commands {
             Button("Scene Edit") {
                 if let id = session.selectedSceneID { session.openScene(id, edit: true) }
             }.keyboardShortcut("4", modifiers: [.option, .command]).disabled(session.selectedSceneID == nil)
+            Button("Screenplay") { session.selectScreenplay() }
+                .keyboardShortcut("5", modifiers: [.option, .command]).disabled(!session.screenplay.isPresent)
             Button("Shots") { session.showShots() }.keyboardShortcut("0", modifiers: .command)
                 .disabled(!session.canShowShots)
             Button("Training workspace") { session.showTraining() }.disabled(session.project == nil)

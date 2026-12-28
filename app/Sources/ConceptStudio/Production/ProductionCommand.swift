@@ -10,6 +10,8 @@ import ShotsMedia
     ConceptStudio production trim PROJECT --scene ID --placement ID --in-frame N --out-frame-exclusive M
     ConceptStudio production export PROJECT --out FOLDER [--scene ID] [--codec prores|h264] [--subtitles]
     ConceptStudio production spend PROJECT
+    ConceptStudio production script PROJECT [--find WORDS | --passage ID | --heading ID | --all]
+    ConceptStudio production script PROJECT --scene ID [--shot ID]
 
     Inspect prints JSON with scene and shot IDs, takes, saved cost estimates and the cut in playback order.
     A repeated placement does not repeat the cost. An absent estimate means unmeasured.
@@ -25,6 +27,11 @@ import ShotsMedia
     For the installed app, open the project in Studio once, then close it. Export inside the project folder.
     Spend prints the estimates saved with each attempt, as Render costs shows them in Studio. One job is one
     line however often its take is placed. Attempts still waiting in Studio's Compute queue are not listed.
+    Script reads the film's Fountain screenplay and the links confirmed in Studio, and changes neither.
+    On its own it lists the scene headings. --find gives every place the words appear, --heading one scene of
+    the script, and --scene or --shot the passages linked to it. Each passage comes with its shots, their chosen
+    takes and where the cut plays them. --nearby N sets how many passages to show on each side, 2 by default.
+    A passage ID belongs to one version of the script and stops working when the file changes.
     No command renders a take or spends anything.
     """
 
@@ -76,6 +83,10 @@ import ShotsMedia
         case "spend":
             guard rest.isEmpty else { throw StudioError.message(usage) }
             return try ProductionInspection.json(ProductionInspection.spend(project))
+        case "script":
+            return try await script(Options(
+                rest, values: ["--find", "--passage", "--heading", "--scene", "--shot", "--nearby"], flags: ["--all"]
+            ), in: project)
         case "choose":
             return try await choose(Options(
                 rest, values: ["--scene", "--shot", "--take", "--revision"],
@@ -92,6 +103,26 @@ import ShotsMedia
             ), in: project)
         default: throw StudioError.message(usage)
         }
+    }
+
+    private static func script(_ options: Options, in project: ProductionProject) async throws -> String {
+        var asked: [ScreenplayQuery] = []
+        if let words = options["--find"] { asked.append(.find(words)) }
+        if let id = options["--passage"] { asked.append(.passage(id)) }
+        if let id = options["--heading"] { asked.append(.heading(id)) }
+        if options.has("--all") { asked.append(.everything) }
+        if let scene = options["--scene"] {
+            asked.append(options["--shot"].map { .shot($0, in: scene) } ?? .scene(scene))
+        } else if options["--shot"] != nil {
+            throw StudioError.message("Add --scene with the ID of the scene the shot is in.")
+        }
+        guard asked.count <= 1 else {
+            throw StudioError.message("Ask one thing at a time: --find, --passage, --heading, --scene or --all.")
+        }
+        guard let nearby = Int(options["--nearby"] ?? "2"), 0 ... 20 ~= nearby else {
+            throw StudioError.message("Give --nearby a whole number from 0 to 20.")
+        }
+        return try await ProductionInspection.json(project.answer(asked.first ?? .outline, nearby: nearby))
     }
 
     /// The app asks before a new take moves existing trims. Here the caller confirms with a flag instead.
