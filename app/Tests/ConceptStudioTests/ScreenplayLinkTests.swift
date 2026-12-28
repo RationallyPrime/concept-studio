@@ -229,6 +229,23 @@ import Testing
         #expect((tally.inCut.count, tally.planned.count, tally.withoutShot.count) == (1, 0, 5))
     }
 
+    @Test func aPassagePlaysFromTheFirstPlacementThatHasAMovie() async throws {
+        let film = try await Film()
+        defer { film.remove() }
+        func first() async throws -> Int? {
+            try await ScreenplayCoverage(film.project, scenes: [film.take.sceneID]).row(for: film.shot)?
+                .firstPlayingFrame
+        }
+        #expect(try await first() == 0)
+        // A trim past the end of the take leaves the first placement with nothing to play.
+        let edit = try film.project.edit(for: film.take.sceneID)
+        var placements = edit.placements
+        placements[0].inFrame = 900
+        placements[0].outFrameExclusive = 910
+        try film.project.updatePlacements(for: film.take.sceneID, edit: edit, placements: placements)
+        #expect(try #require(try await first()) > 0)
+    }
+
     @Test func aNewTrimChangesWhatThePlayerIsShowing() async throws {
         let film = try await Film()
         defer { film.remove() }

@@ -97,6 +97,15 @@ struct ScreenplayCoverage {
     }
 }
 
+extension ScreenplayCoverage.Row {
+    /// Where the cut first shows a movie of this shot. An earlier placement can be without one.
+    var firstPlayingFrame: Int? {
+        guard let shot, let scene else { return nil }
+        return scene.placements(of: [shot.id]).filter { $0.url != nil }
+            .map { EditorialReviewRevision.timelineRange(of: $0).lowerBound }.min()
+    }
+}
+
 extension ScreenplayCoverage.Scene {
     /// Every placement of these shots, in the order the cut plays them.
     func placements(of shots: Set<ShotID>) -> [SceneCut.Placement] {

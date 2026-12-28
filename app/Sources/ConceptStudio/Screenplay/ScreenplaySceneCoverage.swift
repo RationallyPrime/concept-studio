@@ -64,7 +64,8 @@ struct ScreenplaySceneCoverage: View {
                             .foregroundStyle(InstantPrint.inkSecondary)
                     }
                 }
-                .task(id: engine.revision) {
+                // A take’s file can come back without any edit, so what plays counts as well as the revision.
+                .task(id: [engine.revision] + engine.cut.placements.map { $0.url?.path ?? "" }) {
                     guard let read = try? await ScreenplayCoverage(project, scenes: [scene.id]) else { return }
                     coverage = read
                 }
@@ -118,7 +119,7 @@ struct ScreenplaySceneCoverage: View {
     ) -> some View {
         let passage = screenplay.script.passages[index]
         let rows = screenplay.targets(at: index).filter { $0.sceneID == scene.id }.compactMap(coverage.row)
-        let start = rows.filter { $0.state == .inCut }.flatMap(\.placements).map(\.timelineStartFrame).min()
+        let start = rows.compactMap(\.firstPlayingFrame).min()
         return Button {
             if state == .inCut, let start { play(from: start) } else { show(index) }
         } label: {
