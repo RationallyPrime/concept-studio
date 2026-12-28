@@ -14,7 +14,8 @@
 #   No upstream SwiftFormat issue found yet (0.64.8 changelog: "Fixed redundantMemberwiseInit handling
 #   of implicit nil defaults"; https://github.com/nicklockwood/SwiftFormat/releases/tag/0.64.8).
 #   0.64.8 also brings a new wrapArguments balancing (~150 files) and redundantThrows on 42 test
-#   functions, both mechanical; apply them when the pin moves. Revisit at the next SwiftFormat release.
+#   functions, both mechanical; apply them when the pin moves. Re-tested 2026-12-28: 0.64.8 is still the
+#   newest release. Revisit at the next SwiftFormat release.
 #
 # Xcode cannot come from mise; CI pins it in .github/workflows/ci.yml, and the version of mise
 # itself sits beside it there.
