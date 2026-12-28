@@ -84,3 +84,51 @@ def test_app_pins(solar):
     recipe = (ROOT / "pod/images/Dockerfile.serverless-solar").read_text()
     assert solar.UPSTREAM in recipe
     assert "/custom_nodes/skills/solarrenderer-caption/conditions.py" in recipe
+
+
+@pytest.mark.parametrize("kind", ["int8", "nvfp4"])
+def test_fused_pair_is_never_applied_twice(solar, kind):
+    graph = solar.graph_for(shot(), "fused-" + kind, True)
+    assert graph["unet"]["inputs"]["unet_name"] == f"solar_{kind}.safetensors"
+    assert graph["fast"]["inputs"]["model"] == ["unet", 0]
+    assert all(node["class_type"] != "SolarRendererLoraLoader" for node in graph.values())
+
+
+def test_reference_index_is_local_to_job(solar, monkeypatch, tmp_path):
+    native = importlib.import_module("solar_native")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    data = b"[]"
+    (cache / "inventory.json").write_bytes(data)
+    (cache / "model_index.json").write_text("{}")
+    before = {"vae": ["diffusers", "vae", {"pretrained_model_name_or_path": "source"}]}
+    (cache / "modular_model_index.json").write_text(json.dumps(before))
+    (cache / "transformer_ref").mkdir()
+    model = tmp_path / "model"
+    monkeypatch.setattr(native, "INVENTORY", hashlib.sha256(data).hexdigest())
+    native.prepare(cache, model)
+    assert json.loads((cache / "modular_model_index.json").read_bytes()) == before
+    local = json.loads((model / "modular_model_index.json").read_bytes())
+    assert local["vae"][2]["pretrained_model_name_or_path"] == str(model)
+    assert (model / "ref2va/transformer").resolve() == cache / "transformer_ref"
+
+
+def test_reframe_receipt_and_bounds(solar):
+    repair = importlib.import_module("reframe_serverless")
+    payload = {
+        "graph": shot(39),
+        "assets": {"structure.mp4": {}},
+        "rectangle": [320, 320, 288, 192, 13, 39],
+    }
+    graph = repair.repair_graph(payload)
+    assert graph["mask"]["inputs"]["lo"] == 13
+    assert graph["mask"]["inputs"]["hi"] == 39
+    assert graph["lora1"]["inputs"]["lora_name"] == "ReFrameVideo-H3-LoRA-v1.safetensors"
+    assert graph["schedule"]["inputs"]["steps"] == 6
+    for box in [
+        [321, 320, 288, 192, 13, 39],
+        [320, 320, 288, 192, 13, 40],
+        [320, 320, 1088, 192, 13, 39],
+    ]:
+        with pytest.raises(ValueError):
+            repair.repair_graph(payload | {"rectangle": box})

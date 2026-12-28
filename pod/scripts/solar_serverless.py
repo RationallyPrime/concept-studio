@@ -26,6 +26,14 @@ UPSTREAM = "fa8e6f18695552c9d9a999996b7d44db2cf11d69"
 SILENCE = "h3_silence_153_158_170.safetensors"
 SILENCE_SHA = "e3be621209aee7a7833bdc17316c15522cf3bbd222f9185c44fced9c756ae331"
 PINS = {
+    "fused-int8": (
+        "c6ad4b0985e0ff6b24738ef57a5fa3c8c88846c7",
+        "98c1703eff57801b1e519330accb764f0246a13ef24ce4fd041387f1615b20d5",
+    ),
+    "fused-nvfp4": (
+        "2dc31b923c05d36e53a3ec5ae9b98406a9d04a06",
+        "c50777292064de4c57aa2e8439a9d724cf66735e65cd5e17ea8353922c682a9b",
+    ),
     "short": (
         "6f7b3a178cfd1d45e64401ea6fbda2e44af88335",
         "d9771a7ec93e510a54752fe0fd44dfe52b2976b11e6823c66353e84ba21cd450",
@@ -39,7 +47,8 @@ PINS = {
 
 def models(mode: str, root: Path) -> None:
     revision, digest = PINS[mode]
-    cache = worker.CACHE / f"models--RationallyPrime--h3-solar-{mode}-int8" / "snapshots" / revision
+    release = "short-" + mode if mode.startswith("fused-") else mode + "-int8"
+    cache = worker.CACHE / f"models--RationallyPrime--h3-solar-{release}" / "snapshots" / revision
     raw = (cache / "inventory.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("Unexpected SolarRenderer inventory.")
@@ -92,13 +101,16 @@ def graph_for(spec: dict, mode: str, styled: bool) -> dict:
         return [key, 0]
 
     prefix = "solarrenderer_causal_" if mode == "long" else "solarrenderer_"
+    fused = mode.removeprefix("fused-") if mode.startswith("fused-") else None
     model = node(
         "unet",
         "UNETLoader",
-        unet_name="minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        unet_name=f"solar_{fused}.safetensors"
+        if fused
+        else "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
         weight_dtype="default",
     )
-    for name in ("4step", "control"):
+    for name in () if fused else ("4step", "control"):
         model = node(
             name,
             "SolarRendererLoraLoader",

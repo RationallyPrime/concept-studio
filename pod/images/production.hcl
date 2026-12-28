@@ -62,3 +62,21 @@ target "solar-serverless" {
   contexts = { render-serverless = "target:render-serverless" }
   tags = ["concept-studio-solar-serverless:dev"]
 }
+
+target "solar-native" {
+  dockerfile = "pod/images/Dockerfile.solar-native"
+  target = "native"
+  tags = ["concept-studio-solar-native:dev"]
+}
+
+target "solar-fusion" {
+  dockerfile = "pod/images/Dockerfile.solar-native"
+  target = "fusion"
+  tags = ["concept-studio-solar-fusion:dev"]
+}
+
+target "reframe-serverless" {
+  dockerfile = "pod/images/Dockerfile.serverless-reframe"
+  contexts = { render-serverless = "target:render-serverless" }
+  tags = ["concept-studio-reframe-serverless:dev"]
+}
