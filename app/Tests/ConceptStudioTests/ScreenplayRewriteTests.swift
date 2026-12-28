@@ -67,7 +67,7 @@ import Testing
         #expect(try places(of: "let the light go out", in: old, after: change) == [nil])
     }
 
-    @Test func curledQuotesChangeNeitherAWordNorAName() throws {
+    @Test func curledQuotesChangeNeitherAWordNorAName() {
         let old = script("INT. STAIRS - NIGHT\n\nO'NEIL\nIt's shut.\n\nO'NEIL (CONT'D)\nWe must leave this room.")
         let new = script(old.text.replacing("'", with: "’"))
         #expect(ScreenplayRewrite(from: old, to: new).places.count == old.passages.count)

@@ -45,7 +45,8 @@ struct ScreenplaySceneCoverage: View {
     /// Closes Review, for a passage that is looked at in the script instead.
     let leave: () -> Void
     @State private var coverage: ScreenplayCoverage?
-    @State private var expanded = true
+    /// Nil until the director folds it or opens it. A long list would push the notes out of view.
+    @State private var expanded: Bool?
 
     var body: some View {
         if let screenplay = session.screenplay.screenplay {
@@ -74,7 +75,8 @@ struct ScreenplaySceneCoverage: View {
     private func panel(
         _ tally: ScreenplayTally, _ screenplay: ProductionScreenplay, _ coverage: ScreenplayCoverage
     ) -> some View {
-        DisclosureGroup(isExpanded: $expanded) {
+        let count = tally.inCut.count + tally.planned.count + tally.withoutShot.count
+        return DisclosureGroup(isExpanded: Binding(get: { expanded ?? (count <= 12) }, set: { expanded = $0 })) {
             VStack(alignment: .leading, spacing: 14) {
                 group("In the cut", .inCut, tally.inCut, screenplay, coverage)
                 group("Planned, not in the cut", .notInCut, tally.planned, screenplay, coverage)
