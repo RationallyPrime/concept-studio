@@ -76,6 +76,12 @@ extension ProductionProject {
             request: parent.request, inputs: inputs
         )
         child.origin = "sound"
+        child.setup = parent.setup
+        if var opening = parent.inputs.first(where: { $0.slot == ShotFrameEndpoint.first.branch.rawValue }) {
+            opening.socket = nil
+            opening.stagedName = nil
+            child.inputs.append(opening)
+        }
         child.parentTakeID = parent.id
         child.appearances = parent.appearances
         child.cues = parent.cues

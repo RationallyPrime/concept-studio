@@ -164,15 +164,14 @@ private extension SceneDeliveryProvenanceResolver {
             return EngineAttribution(id: nil, displayName: "Audio repair", variant: "Repair dialogue line")
         }
         // The parent take carries the model and its terms.
-        if take.recomposition != nil {
-            return EngineAttribution(id: nil, displayName: "Made on this Mac", variant: "New set")
+        if take.origin == "sound" || take.recomposition != nil {
+            let operation = take.origin == "sound" ? "Sound mix" : "New set"
+            return EngineAttribution(id: nil, displayName: "Made on this Mac", variant: operation)
         }
-        let model = take.request.renderModel ?? .h3
-        let modelID = model.rawValue
+        let model = take.request.renderModel ?? .h3, modelID = model.rawValue
         let row = ModelTable.shared.row(id: modelID)
         let displayName = row?.displayName ?? (model == .ltx25 ? "LTX-2.5" : "MiniMax H3")
         let variant = describeVariant(for: take, model: model)
-
         var bucket = engines[modelID] ?? EngineBucket(
             id: modelID, displayName: displayName, licenseID: row?.license.id,
             licenseName: row?.license.name, licenseURL: row?.license.url
@@ -209,6 +208,7 @@ private extension SceneDeliveryProvenanceResolver {
             }
             return hasAdapter ? "Distilled · \(mode) · Adapter" : "Distilled · \(mode)"
         }
+        if take.request.solar != nil { return "Ref2VA · SolarRenderer INT8" }
         if take.request.controls["41.unet_name"] == .string(NativeH3Shot.checkpoint) {
             return ServerlessRenderRoute.nativeH3.title
         }

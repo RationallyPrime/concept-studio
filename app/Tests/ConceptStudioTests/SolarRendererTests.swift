@@ -74,19 +74,43 @@ struct SolarRendererTests {
         var project = try ProductionProject.create(at: root)
         let scene = try project.createScene(named: "Sound")
         let shot = try #require(scene.shots.first)
-        let movie = try await ProductionMovieFixture.deliver(
+        var movie = try await ProductionMovieFixture.deliver(
             in: project,
             sceneID: scene.id,
             shotID: shot.id,
             frames: 124
         )
+        let still = root.appendingPathComponent("first.png")
+        try Data("retained".utf8).write(to: still)
+        movie.inputs = try [TakeInput(
+            role: "startFrame", slot: ShotFrameEndpoint.first.branch.rawValue,
+            digest: RunArtifacts.sha256(of: still), retainedPath: "first.png"
+        )]
+        var plan = ShotPlan()
+        plan.branches.insert(.controlVideo)
+        plan.fullScene = true
+        plan.setSource(.picture("first.png"), for: .first)
+        movie.setup = try TakeSetup(shot: shot, blocking: #require(scene.blocking.first), plan: plan)
+        movie.request.solar = SolarShot(canvas: shot.canvas, mode: .economy)
+        movie.execution.modelRevisions = ["test/renderer": "revision"]
+        try project.saveTake(movie, sceneID: scene.id)
         let sound = root.appendingPathComponent("impact.wav")
         try TakeSound.cup(at: sound)
         let mixed = try await project.addSound(to: movie, sceneID: scene.id, sounds: [
             TakeSound(label: "Cup", source: sound, frame: 12),
             TakeSound(label: "Cup", source: sound, frame: 118, gain: 0.3),
         ])
-        #expect(!mixed.canReuseSettings)
+        #expect(mixed.canReuseSettings)
+        let draft = try project.draft(from: mixed, named: "Again", in: scene) { _ in root }
+        #expect(draft.plan.usesSolar)
+        #expect(draft.plan.source(for: .first) == .picture("first.png"))
+        var edit = SceneEdit()
+        edit.append(shotID: shot.id)
+        edit.chosenTakeByShot[shot.id] = mixed.id.uuidString
+        let report = project.deliveryProvenance(scene: scene, edit: edit)
+        #expect(report.placements.first?.variant == "Sound mix")
+        #expect(report.enginesUsed.first?.variants == ["Ref2VA · SolarRenderer INT8"])
+        #expect(report.enginesUsed.first?.hasUnrecordedRevision == false)
         #expect(mixed.parentTakeID == movie.id)
         #expect(mixed.completedMovie?.media?.audioTracks == 1)
         #expect(mixed.completedMovie?.media?.frameCount == 124)

@@ -25,7 +25,7 @@ extension TakeRecord {
     /// Repairs, refinements and new sets change a finished movie. They were never set up as a shot.
     var canReuseSettings: Bool {
         repair == nil && !isRefinement && finish == nil && recomposition == nil && pixelPromotion == nil
-            && origin != "sound"
+            && (origin != "sound" || setup != nil)
     }
 }
 
