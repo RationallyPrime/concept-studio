@@ -188,7 +188,7 @@ struct ScreenplayPlanSection: View {
                     }.disabled(!project.isSceneWritable(scene.id))
                 }
                 Text(
-                    "The words, sounds and spoken lines go into the shot’s notes in Blockout, and the passage is linked to it."
+                    "Its words go into the shot’s notes in Blockout, and the passage is linked to it."
                 )
                 .font(.caption).foregroundStyle(StudioStyle.supportingText)
             }
