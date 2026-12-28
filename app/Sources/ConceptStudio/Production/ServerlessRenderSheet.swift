@@ -58,7 +58,8 @@ struct ServerlessRenderSheet: View {
     var nativeShot: NativeH3Shot?
     var sequence: [NativeH3Plan] = []
     var submitNative: ((NativeH3Review, String) -> Void)?
-    @State private var selection = 1
+    /// Zero rerolls the last take. Higher numbers render that many shots.
+    @State var selection = 1
 
     private var cacheOwner: String? {
         guard variant == .nativeH3, !sequence.isEmpty, submitNative != nil,

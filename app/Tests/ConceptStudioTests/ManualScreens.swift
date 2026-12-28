@@ -51,7 +51,6 @@ extension PreviewRenderTests {
             filter: [],
             captures: &captures
         )
-        try await captureProductionNewScene(project: project, output: output, filter: [], captures: &captures)
         // Open this exact fixture with the staged executable before capturing its native views.
         let app = Process()
         app.executableURL = try URL(fileURLWithPath: #require(environment["CONCEPTSTUDIO_MANUAL_EXECUTABLE"]))
@@ -61,6 +60,7 @@ extension PreviewRenderTests {
         app.waitUntilExit()
         try #require(app.terminationStatus == 0)
         try await rooftopScreens(session: session, project: project, output: output)
+        try await featureScreens(sample: sample, movies: movies, output: output, folder: folder)
         try await captureProductionTraining(
             session: session,
             adapter: adapter,
@@ -219,7 +219,7 @@ extension PreviewRenderTests {
         return (bus, id)
     }
 
-    private func captureWindow(
+    func captureWindow(
         _ output: URL,
         _ name: String,
         _ content: some View,

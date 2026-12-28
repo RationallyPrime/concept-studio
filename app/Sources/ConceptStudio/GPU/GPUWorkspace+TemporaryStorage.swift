@@ -214,9 +214,7 @@ extension GPUWorkspace {
         _ file: RunFile, runID: String, into folder: URL, agent: any PodAgent
     ) async throws -> Bool {
         let destination = folder.appendingPathComponent(file.path)
-        let available = try? folder.deletingLastPathComponent().deletingLastPathComponent()
-            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage
+        let available = checkpointFreeBytes(folder.deletingLastPathComponent().deletingLastPathComponent())
         if let available, available < Int64(file.size) + 1_000_000_000 {
             throw StudioError.message("This Mac has too little free space to save the checkpoint "
                 + "\((file.path as NSString).lastPathComponent).")

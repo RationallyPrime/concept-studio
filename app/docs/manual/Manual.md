@@ -21,33 +21,34 @@ To try editing right away, turn to **Open the City Lights practice project** in 
 8. [Direct the rooftop shot](#direct-the-rooftop-shot)
 9. [Build a cast you can reuse](#build-a-cast-you-can-reuse)
 10. [Match references to the shot](#match-references-to-the-shot)
-11. [Guide the opening and closing frames](#guide-the-opening-and-closing-frames)
+11. [Work with RefPacks](#work-with-refpacks)
+12. [Guide the opening and closing frames](#guide-the-opening-and-closing-frames)
 
 **III  /  Editing and finishing**
 
-12. [Compare takes](#compare-takes)
-13. [Cut the scene](#cut-the-scene)
-14. [Repair a detail or replace a set](#repair-a-detail-or-replace-a-set)
-15. [Finish and export](#finish-and-export)
+13. [Compare takes](#compare-takes)
+14. [Cut the scene](#cut-the-scene)
+15. [Repair a detail or replace a set](#repair-a-detail-or-replace-a-set)
+16. [Finish and export](#finish-and-export)
 
 **IV  /  Advanced rendering and costs**
 
-16. [Manage cost and storage](#manage-cost-and-storage)
-17. [Direct a more demanding shot](#direct-a-more-demanding-shot)
-18. [Try the same scene with Ingredients](#try-the-same-scene-with-ingredients)
+17. [Manage cost and storage](#manage-cost-and-storage)
+18. [Direct a more demanding shot](#direct-a-more-demanding-shot)
+19. [Try the same scene with Ingredients](#try-the-same-scene-with-ingredients)
 
 **V  /  Adapter training**
 
-19. [Train an adapter](#train-an-adapter)
-20. [Caption, train and keep the result](#caption-train-and-keep-the-result)
-21. [Import and compare adapters](#import-and-compare-adapters)
+20. [Train an adapter](#train-an-adapter)
+21. [Caption, train and keep the result](#caption-train-and-keep-the-result)
+22. [Import and compare adapters](#import-and-compare-adapters)
 
 **VI  /  Reference**
 
-22. [Resolve common issues](#resolve-common-issues)
-23. [Shortcuts and project files](#shortcuts-and-project-files)
-24. [Glossary](#glossary)
-25. [Optional appendix for Terminal users](#optional-appendix-for-terminal-users)
+23. [Resolve common issues](#resolve-common-issues)
+24. [Shortcuts and project files](#shortcuts-and-project-files)
+25. [Glossary](#glossary)
+26. [Optional appendix for Terminal users](#optional-appendix-for-terminal-users)
 
 ---
 
@@ -87,14 +88,14 @@ A night bus passes without stopping. Nora watches it go, checks the timetable an
 
 1. Choose **Start a scene** on Welcome or File → **New scene**. Enter *Night market* in **Name**. This is the scene title.
 2. Under **Project**, choose **New project**. Name it *My City Lights* so you can tell your work apart from the *City Lights* practice project.
-3. Select *My City Lights*. Set **Shape** to **16:9** and leave **Style** on **Photorealistic**. Every new shot in the film starts with them.
+3. Keep *My City Lights* selected. **Shape** starts on **9:16**, for a phone held upright. Change it to **16:9** so the bus has room to cross the frame. Leave **Style** on **Photorealistic**. Every new shot in the film starts with them.
 4. Choose **Start scene**.
 
-![Night market is the scene name. City Lights is selected, with Nora, two outfits and one skyline in its shared library.](Images/new-scene.png)
+![Night market is the scene name. My City Lights is the new project, with Shape set to 16:9 and Style set to Photorealistic.](Images/new-film.png)
 
-*The selected production already contains Rooftop scene. The four pictures below it are available in Night market.*
+*A new film asks for its shape and style. For a film that already has scenes, the same place offers a cast to copy.*
 
-The screenshots use the supplied *City Lights* project. Its cast and rooftop scene are already in place. Your new project starts with an empty cast. You can make the bus shot with words alone.
+Your new project starts with an empty cast. You can make the bus shot with words alone. The other screenshots in this part use the supplied *City Lights* project, where Nora and the rooftop scene are already in place.
 
 [Contents](#contents)
 
@@ -183,7 +184,19 @@ Choose **Set up your first take…** on Welcome or **Finish setup** under **Gene
 
 **Hugging Face · Publish local assets** lets you upload reference material. Check the destination first.
 
-Studio saves credentials in macOS Keychain. Collaborators connect their own accounts.
+### Know which key does what
+
+Hugging Face has two separate jobs in Studio, so it has two separate connections.
+
+| Connection | What it can do | What it needs |
+|---|---|---|
+| **RunPod API key** | Starts and stops the computers you pay for. | A key from your own RunPod account. |
+| **Hugging Face read token** | Lets the worker download the render model and your private reference files. | Read access only. If you limit the token to certain repositories, include the render model, **conceptstudio-refpacks** and **conceptstudio-h3-cache**. [Sequences and rerolls](#render-several-shots-or-reroll-one) need two more models. |
+| **Hugging Face · Publish local assets** | Uploads files from your Mac and creates the private datasets. | Your own sign-in, with permission to write. |
+
+Studio saves credentials in macOS Keychain. The worker needs the read token too, so when you render, Studio also stores that one as a secret on your RunPod account. If you replace or delete the token on Hugging Face, enter the new one in Studio before the next render.
+
+Collaborators connect their own accounts.
 
 [Contents](#contents)
 
@@ -197,35 +210,12 @@ Studio saves credentials in macOS Keychain. Collaborators connect their own acco
 
 1. In *The wait*, open **Setup**. Read the shot aloud once. Does the passenger look down only after the headlights pass?
 2. If Studio flags a problem, choose **Review shot issues** or **Fix 1 issue** to return to the relevant control. Check the duration and frame shape before continuing.
-3. Choose **Render…** at the bottom of the window. Check the rate and the shot details. Choose **Cancel** to leave the review without starting a job.
+3. Choose **Render…** at the bottom of the window. Check the rate and the shot details. If you see only **Render one take**, Studio is ready to make this shot. Choose **Cancel** to leave the review without starting a job.
 4. To confirm the charge and start the job, choose **Render one take**. Follow progress in **Compute**. When the movie arrives, open **Takes**.
 
-While the worker starts, the job waits in a queue. Wait for the movie to finish downloading before closing the project. If the connection drops, use **Check job** before trying another render.
+While the worker starts, the job waits in a queue. Wait for the movie to finish downloading before closing the project. If you have to leave, read [Before you close Studio](#before-you-close-studio) first. If the connection drops, use **Check job** before trying another render.
 
-### Choose serverless quality
-
-For an H3 shot that uses reference pictures, open **Setup → Serverless quality**.
-
-- **Automatic** uses the lower-cost RTX 5090 when the shot fits. Longer shots, larger pictures or extra controls can move the shot to the RTX PRO 6000. Studio keeps your requested length and picture size.
-- **Maximum quality** selects the RTX PRO 6000 and the larger version of the model. Choose it when you want to compare a hero shot with the full model.
-
-**Speed** is a separate choice. Leave **Full 30-step** selected for the ordinary take. For a quick five-second comparison, try **Pika Flex 6-step**. Watch both versions with sound. The action and the ambience can change even with the same text and reference pictures.
-
-The render review shows which computer Studio will use and what it can cost. Keeping a take for later refinement uses the larger worker. Check the price again after changing that option. The first request on a new machine can take several extra minutes while it gets the model ready.
-
-### Render several shots or try another take
-
-Sign in to Hugging Face in **Settings**. For a supported H3 shot with reference pictures, choose **Automatic** and open the Serverless render review.
-
-- Choose **This shot** for one movie. Studio saves the prepared prompt and pictures so it can use them again.
-- For a sequence, start on the first shot and choose **Through** followed by the last shot’s name. Check the names in order and the total price before you confirm. The list stops at the first shot that needs a different setup. Studio prepares the next shot while the current one renders. Each movie appears in its own **Takes** list.
-- Choose **Reroll last take with a new seed** to keep the last take’s exact directions and references and try a new performance. You keep the original movie. Changing the words, pictures or render settings can require fresh preparation.
-
-Before your first sequence or reroll, follow **Allow access to the sequence and reroll model** in the render review. Accept the model terms with the Hugging Face account that owns your read token. If the token is restricted to selected models, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8) and [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4).
-
-Studio keeps this preparation in your private Hugging Face dataset **conceptstudio-h3-cache**. Give your worker’s read token access to it. The saved data can contain details of your pictures and prompt. You can delete the dataset on Hugging Face after rendering. Studio will prepare the next shot again when needed.
-
-If a sequence stops, check **Compute** for any unfinished jobs. Review the remaining shots before starting them. Preparation can incur a charge even when you stop before the movie starts.
+Leave speed and quality alone for this take. Once you have a shot with reference pictures, [Choose serverless quality](#choose-serverless-quality) explains what they change.
 
 ### Judge the action
 
@@ -257,7 +247,7 @@ Open *Rooftop scene*. The edit already contains *Skyline*, *Arrival* and *Railin
 
 ### Start with a cut or explore the setup
 
-To edit now, go to **Compare takes** in chapter 12. Chapters 8–11 explore the direction and references. Changes belong to this editable copy. Unpack the ZIP into another folder for a fresh start. Your own *My City Lights* project stays separate.
+To edit now, go to **Compare takes** in chapter 13. Chapters 8–12 explore the direction and references. Changes belong to this editable copy. Unpack the ZIP into another folder for a fresh start. Your own *My City Lights* project stays separate.
 
 [Contents](#contents)
 
@@ -279,9 +269,15 @@ At 24 frames per second, the 124 frames of *Arrival* play for about 5.17 seconds
 
 ### Write the prompt yourself or ask for a draft
 
-Try changing the last sentence in **Shot**. The existing takes stay as they are. For an assisted draft in your own production, connect a writing service and choose **Write H3 prompt** in the Blockout shot inspector.
+Try changing the last sentence in **Shot**. The existing takes stay as they are.
 
-For short H3 shots, check **Rewrite short shot prompts** in Settings. When it’s on, the Prompt model can rewrite the text at render time. Check **Submitted prompts** on the take to see the final wording.
+Studio can also write for you, with the **Prompt model** you pick in **Settings → Shot prompts**. Your provider can charge for each draft.
+
+- *You’ve staged the shot in Blockout.* Choose **Write H3 prompt** in the Blockout shot inspector. The draft describes who moves where. If you have already typed your own words in **Setup**, they stay. Choose **Use Blockout draft** above them to switch to the new draft.
+- *You’re making an LTX shot.* Choose **Write LTX prompt** above the text in **Setup**.
+- *You’ve written a short H3 shot yourself.* **Rewrite short shot prompts** in **Settings** decides what happens at render time. On, the model puts your words into H3’s format. Off, Studio sends them without a rewrite. H3 shots longer than 15 seconds are [always rewritten](#time-a-long-h3-performance).
+
+To see what was sent, select the take and open **Submitted prompts**.
 
 [Contents](#contents)
 
@@ -304,9 +300,14 @@ For short H3 shots, check **Rewrite short shot prompts** in Settings. When it’
 
 A character, a location or an artifact can have several *appearances*. Nora can have her hair down on the roof and cut short in the next scene and still be Nora. Each appearance has its own pictures, description and RefPack, and a shot uses the one you add to it.
 
-1. Select *NORA7* and open the **Appearance** menu at the top of the page. In *City Lights* she has one.
-2. Choose **New appearance…** and name it for what the audience sees, such as *Short hair*. It starts with the same pictures and description. Change those, then build its RefPack.
-3. Use **Name…** to rename the one you’re looking at.
+1. Select *NORA7*. In *City Lights* she has one look, so the page offers just **New appearance…**. Choose it and name the look *Short hair*, for what the audience sees.
+2. Now that she has two looks, the **Appearance** menu is there. Use it to switch between them. Her first look is called **Default** until you name it.
+3. **Name…** renames the look you’re viewing. Switch to **Default** and call it *Long hair*.
+4. Go back to *Short hair*. It starts with the same pictures and description as her first look. Change those, then build its RefPack.
+
+![Nora’s page after adding a second look. The Appearance menu shows Short hair, with Name… and New appearance… beside it.](Images/appearances.png)
+
+*The Appearance menu and Name… arrive with the second look. The pictures are still copies of the first until you change them.*
 
 Locations and props can have appearances too, for a change that lasts, such as the roof before and after the fire. The film’s styles, movement clips and sounds are its own material and have no appearances.
 
@@ -318,7 +319,12 @@ Find *Leather jacket* and *Burgundy turtleneck* under **Outfits**. An outfit bel
 
 The skyline is under **Places**. When adding your own place, choose **Location** and use a view without actors.
 
-If only the jacket changes, keep Nora’s usual appearance. Set **Worn by** on the jacket to *NORA7*. If you always film Nora in a particular costume, you can also save a picture of her wearing it as a separate appearance.
+If only the jacket changes, keep Nora’s usual appearance and choose who wears it. There are two places to do that.
+
+- *For the whole scene*, open a shot’s **Cast & References**, choose **Scene cast…**, find *Leather jacket* and set **Worn by** to *NORA7*.
+- *For one shot*, select *NORA7* under **Cast & References** and change **Wears**.
+
+If you always film Nora in a particular costume, you can also save a picture of her wearing it as a separate appearance.
 
 ### Review the source pictures
 
@@ -335,7 +341,11 @@ Every film belongs to a *World*, which holds its characters, places and artifact
 3. When you change Nora in one film, choose **Save to** followed by the World’s name. Select what to save and write what changed. This makes a new version. The film’s style can go with it. Another film then starts its new shots with that style, unless it has chosen its own.
 4. The other film keeps the version it has until you choose **Update from** in that film. If you changed Nora in both, that film keeps its own Nora and tells you.
 
-**Earlier versions…** lists every version saved on this Mac. Going back moves only the film you’re in. **Undo changes** replaces your changes to one entry with the World’s copy.
+**Earlier versions…** lists every version saved on this Mac. Choose **Use** to go back to one. Only the film you’re in moves. Your finished takes stay as they are. **Undo changes** replaces your changes to one entry with the World’s copy.
+
+![Versions of City Lights lists three saved versions with their notes. The newest is marked In this film and the others have Use. NORA7 is listed under Changed in this film with Undo changes.](Images/world-versions.png)
+
+*The note you write when you save is what you’ll look for here. Nora has a change that hasn’t been saved to the World yet.*
 
 To work with someone else, or on another Mac, keep the World in a private dataset on Hugging Face. Connect your account in Settings first.
 
@@ -356,7 +366,19 @@ In **Cast & World**, choose **Voice casting…** and select *NORA7*. Try a line 
 3. Turn on **Matched level (−16 LUFS)** so a louder voice doesn’t win by accident. Use **Auto-play** to hear saved readings in sequence. Star the voices you want to hear again for Nora.
 4. Choose the voice you want for Nora. Try a second reading with different direction. On the recording you want to keep, choose **Approve performance**.
 
-The voice is your casting choice. The approved performance is one particular reading. Both travel with the project. Use **Export recording & JSON…** to share a reading with its lines, direction, voice and model details. Keep the two files together. When importing the JSON file on another Mac, choose the containing folder if Studio asks for access to the recording.
+![Voice casting for NORA7. The line and direction are written under the player. Zephyr is marked as the chosen voice and its reading as the approved performance.](Images/casting-room.png)
+
+*The reading in this example is a silent stand-in, so there is nothing to listen to.*
+
+The voice is your casting choice. The approved performance is one particular reading. Both stay with the project. If you share Nora through a World, her chosen voice goes with her. The auditions and the approved reading stay in this film.
+
+Approving a reading doesn’t put it in a take. H3 and LTX make the voice and the picture together, so Nora’s voice in a finished take can differ from the reading you chose. To use the recording itself:
+
+1. Select it and choose **Export recording & JSON…**. The sound file is the performance. The JSON file records the line, direction, provider, model, voice ID and the recording’s own identity. Keep the two together.
+2. In Edit, export your scene with **Edit list for Final Cut or Resolve**.
+3. Place the recording against the picture in that editor and check the lip movement.
+
+When importing the JSON file on another Mac, choose the containing folder if Studio asks for access to the recording.
 
 In **Settings**, set **Voice casting** to **Enabled**, **Advanced only** or **Disabled**. With **Advanced only**, turn on **Advanced user** to see the controls. Hiding them keeps your recordings and choices.
 
@@ -378,7 +400,7 @@ Open *Arrival → Cast & References*. Select *NORA7* and check **Wears**, then s
 
 ### Choose how H3 recognises each asset
 
-The finished practice clips are ready to review. For a new render in your own project, choose **RefPack** to use pictures or clips with a description. Choose **Open asset**, inspect the pictures and **RefPack text**, then **Build RefPack**. Check the cost before starting.
+The finished practice clips are ready to review. For a new render in your own project, choose **RefPack** to use pictures or clips with a description. [Work with RefPacks](#work-with-refpacks) shows how to build one and how to choose its pictures.
 
 If you’ve trained an adapter yourself, choose **Adapter** and select its checkpoint. Check the trigger and strength. A portrait RefPack is another way to guide a new shot with your character pictures.
 
@@ -392,6 +414,10 @@ Most shots in a scene share the same people, clothes and place. Choose them once
 2. Pick an **Appearance** for anyone who has more than one. Under *Leather jacket*, set **Worn by** to *NORA7*. Choose **Nobody** for clothes left on a chair.
 3. Choose **Save cast**. New shots in *Rooftop scene* start with it, and the jacket is already on Nora.
 
+![Cast of Rooftop scene lists NORA7, Leather jacket and Rooftop. Worn by on the jacket is set to NORA7.](Images/scene-cast.png)
+
+*Worn by belongs to the clothes. For a single shot, the same choice is called Wears and belongs to the person.*
+
 Come back here when the scene changes. If Nora takes the jacket off, every shot that uses the scene’s cast follows, and one Undo puts them all back. A shot you gave its own cast changes only where it had the same person, place or outfit. Studio names any shot it left alone because its blocking or its text depends on who is in it.
 
 In an older shot, choose **Use the scene’s cast** to bring it in. Anything only that shot has stays. To change one shot and leave the rest, use **Appearance** and **Wears** on the right.
@@ -404,23 +430,94 @@ When the next scene has the same people, open **New scene** and pick *Rooftop sc
 
 One scene can look different, such as a dream in **3D CG**. Choose its **Style** in **New scene**. In a scene you already have, set the style on a shot in **Setup**, then choose **Use for new shots in this scene**.
 
-### One cloak, two ways to film it
-
-Build as many RefPacks as you find useful. Studio encodes the pictures once when you build a pack. Reuse it across shots without paying to encode those pictures again. Only the packs you include in a shot count towards its reference tokens.
-
-In *Lanternfall*, Amara wears a blue cloak. For a scene where she takes it off and lends it to a friend, keep the cloak separate. You can change who wears it without changing either character.
-
-For a close-up of Amara wrapped in the cloak, a single picture of her wearing it can do both jobs. Choose *Amara · Travelling cloak* and leave the separate cloak out of that shot.
-
-Select each RefPack in **Cast & References** to see its token count. Tokens measure how much picture information the model takes in. At the same picture resolution, *Amara · Front* and *Blue cloak · Front* use 666 tokens each, or 1,332 together. *Amara · Travelling cloak* uses 666. The saving comes from sending one picture instead of two. Putting the same two pictures in one RefPack keeps both in the count.
-
-Fewer reference tokens can help a shot fit in GPU memory. The length and size of the shot still matter. If Amara turns away from the camera, a view of the back of the cloak may be worth the extra tokens.
-
 [Contents](#contents)
 
 ---
 
 **II  /  Cast and direction**  ·  Chapter 11
+
+## Work with RefPacks
+
+### What a RefPack does
+
+A RefPack is a set of reference pictures, with a short description, prepared for H3. It tells the model what Nora, her jacket or the roof looks like without training anything.
+
+Build as many as you find useful. Studio encodes the pictures once, when you build the pack, and every shot can use the result. A large library costs a shot nothing. Only the packs you add to a shot count towards it, because the worker reads those pictures alongside your description each time.
+
+### Build Nora’s first pack
+
+1. In **Cast & World**, select the character and review her pictures. For most shots, one clear picture at the angle you plan to film is a good start.
+2. Read **RefPack text**. Describe what stays the same, such as her face and hair. Leave the action for the shot. Choose **Save text**.
+3. Choose **Build RefPack…** and check the cost. Keep Studio open until the pack is saved. If you close it during the build, Studio asks RunPod to stop, and you can’t collect that build later.
+4. Open a shot. In **Cast & References**, add the character and set **Method** to **RefPack**.
+
+Change a picture later and the pack stays as it was built. Choose **Build new RefPack…** when you want the change. Takes you already made don’t change.
+
+### Read the token count
+
+Select a pack in **Cast & References** to see its count. Tokens measure how much picture information the model takes in.
+
+Fewer tokens can help a shot fit the lower-cost graphics card and finish sooner. They don’t guarantee it. Studio also checks the number of pictures, the length and size of the shot, the words and the settings. The render review shows which computer the shot will use, so compare that before and after a change.
+
+### One cloak, two ways to film it
+
+In *Lanternfall*, Amara wears a blue cloak. For a scene where she takes it off and lends it to a friend, keep the cloak separate. You can change who wears it without changing either character.
+
+For a close-up of Amara wrapped in the cloak, a single picture of her wearing it can do both jobs. Choose *Amara · Travelling cloak* and leave the separate cloak out of that shot.
+
+![The same Lanternfall shot set up twice. The first has separate RefPacks for Amara and the blue cloak, at 666 tokens each. The second has one RefPack of Amara wearing the cloak, at 666 tokens.](Images/refpack-tokens.png)
+
+*Above, two pictures come to 1,332 tokens. Below, one picture of Amara in the cloak uses 666. Here both versions fit the same graphics card and get the same time estimate.*
+
+The saving comes from sending one picture instead of two. Putting the same two pictures in one RefPack keeps both in the count.
+
+If Amara turns away from the camera, a view of the back of the cloak may be worth the extra tokens.
+
+### Choose separate or combined views
+
+| Choose | When |
+|---|---|
+| *Separate packs* for the person and the clothes | The clothes change hands, come off or appear in several scenes on different people. |
+| *One picture of the person dressed* | They wear the same thing for the whole shot and you want fewer tokens. |
+| *A second view* in the same pack | The shot shows a side the first picture doesn’t, such as the back of the cloak. |
+| *A new appearance* | The look lasts, such as short hair or a scar, and you’ll use it again. |
+
+A shot starts with [the scene’s cast](#give-the-scene-a-cast), including the appearance you picked there. To use another pack in one shot, change **Appearance** on that shot. To carry the packs to another film, save them to [the World](#share-the-cast-with-your-next-film).
+
+### Choose serverless quality
+
+This is an optional return visit. Open an H3 shot that uses a RefPack, such as one with your own character. **Serverless quality** appears in **Setup** for those shots.
+
+- **Automatic** uses the lower-cost RTX 5090 when the shot fits. Longer shots, larger pictures or extra controls can move the shot to the RTX PRO 6000. Studio keeps your requested length and picture size.
+- **Maximum quality** selects the RTX PRO 6000 and the larger version of the model. Choose it when you want to compare a hero shot with the full model.
+
+**Speed** is a separate choice. Turn on **Advanced** to see it, on the right in **Setup**. Leave **Full 30-step** selected for the ordinary take. For a quick five-second comparison, try **Pika Flex 6-step**. Watch both versions with sound. The action and the ambience can change even with the same text and reference pictures.
+
+The render review shows which computer Studio will use and what it can cost. Keeping a take for later refinement uses the larger worker. Check the price again after changing that option. The first request on a new machine can take several extra minutes while it gets the model ready.
+
+### Render several shots or reroll one
+
+Sign in to Hugging Face in **Settings**. In a supported H3 shot with RefPacks, set **Serverless quality** to **Automatic** and choose **Render…**. What the review offers depends on the shot.
+
+- If you see only **Render one take**, Studio is ready to make this shot, and there is nothing else to choose.
+- **Through** appears when the next shot can join this one. Start on the first shot and choose the last one you want. Check the names in order and the total price before you confirm. The list stops at the first shot that needs a different setup. Studio prepares the next shot while the current one renders. Each movie appears in its own **Takes** list.
+- **Reroll last take with a new seed** appears when your latest take was made this way and nothing in the shot has changed since. It repeats the same directions and references for a new performance. You keep the original movie. If you change the words, pictures or settings, the choice goes away and the shot renders as a new take.
+
+![Two render reviews for Arrival. On the left, Render is set to Through Railing and lists Arrival, then Railing. On the right it is set to Reroll last take with a new seed. Both show the graphics card, a time estimate and the highest rendering charge.](Images/render-review.png)
+
+*A sequence on the left, a reroll on the right. The time estimate comes from similar shots. Worker startup, idle time and storage cost extra.*
+
+Before your first sequence or reroll, follow **Allow access to the sequence and reroll model** in the render review. Accept the model terms with the Hugging Face account that owns your read token. If the token is restricted to selected repositories, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8), the [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4) and your private **conceptstudio-h3-cache** dataset.
+
+Studio keeps the prepared words and pictures in that dataset, so a reroll can skip that step. [Where your work goes](#where-your-work-goes) explains what it holds.
+
+If a sequence stops, check **Compute** for any unfinished jobs. Review the remaining shots before starting them. Preparation can incur a charge even when you stop before the movie starts.
+
+[Contents](#contents)
+
+---
+
+**II  /  Cast and direction**  ·  Chapter 12
 
 ## Guide the opening and closing frames
 
@@ -444,15 +541,25 @@ To continue with the practice project, go straight to **Takes**. To make a new c
 
 ---
 
-**III  /  Editing and finishing**  ·  Chapter 12
+**III  /  Editing and finishing**  ·  Chapter 13
 
 ## Compare takes
 
 ### Catch up on a project
 
-On the production home screen, **Waiting on you** appears when there’s a take to review, a choice between takes or a failed render to check. Select **Review takes** to compare the results. Choosing a take settles earlier alternatives, even if you prefer the first one. You can still find all of them in **Takes**.
+On the production home screen, **Waiting on you** lists takes to review, choices between takes and failed renders to check. Select **Review takes** to compare the results. When nothing needs you, the list disappears and you see your scenes. All your takes are still in **Takes**.
 
-Open the menu beside a reminder to keep your current take, choose **Remind me later** or **Dismiss**. These reminders belong to this Mac. A new take can bring the shot back. Look in **Cast & World** for pictures to review.
+Open the menu beside a reminder to put it away.
+
+- If the shot already has a chosen take, the menu offers to keep it. This hides the reminder.
+- **Dismiss** hides the reminder too.
+- **Remind me later** brings it back in an hour or a day.
+
+None of these changes your cut or judges a take. They tidy the list on this Mac, and a new take can bring the shot back.
+
+Two other buttons do more. **Choose** puts a take in the cut, everywhere that shot is used, and settles the earlier alternatives. **Approve** records your opinion and leaves the cut alone.
+
+Look in **Cast & World** for pictures to review.
 
 ### Compare three framings of Arrival
 
@@ -478,6 +585,18 @@ Under **Verdict**, choose **Approve** or **Reject**. A rejection needs a reason,
 A verdict doesn’t change the cut. **Choose** does that.
 
 Each new take remembers the appearances and RefPacks it was made with. If you change Nora’s pictures later, her older takes say so. They still play and stay in the cut. Render again only if you want the new version.
+
+### Pick the right way to try again
+
+| You want to | Use | What you get |
+|---|---|---|
+| See another performance of the same shot | **Reroll last take with a new seed** in the render review | A new take in the same shot, with the same words and references. |
+| Change the plan and keep the original | **Duplicate shot** in the scene list’s shortcut menu | A copy of the shot as it is planned now. |
+| Go back to what made an earlier take work | **Use these settings** on that take | A new shot set up as that take was made. |
+| Keep the movement and change the look | **Restyle…** on the chosen take | A draft guided by the outlines of the original movie. |
+| Fix a hand, a line or a few frames | **Repair** on the take | A new take with the marked part changed. |
+
+Duplicate, Use these settings and Restyle make drafts. Nothing is rendered until you ask. **Reroll last take with a new seed** is there only when the last take fits [the conditions in chapter 11](#render-several-shots-or-reroll-one).
 
 ### Try a different look
 
@@ -507,7 +626,7 @@ For a take with sound, mark the beginning and end of a passage with `I` and `O`.
 
 ---
 
-**III  /  Editing and finishing**  ·  Chapter 13
+**III  /  Editing and finishing**  ·  Chapter 14
 
 ## Cut the scene
 
@@ -535,6 +654,10 @@ A close-up can look perfect on its own and still feel too early after the skylin
 2. Try another take from the note. Use **Replay** to watch the same moment again or **½ speed** to study the join. Return to **In the cut** to compare. You can try every version before changing the edit.
 3. Choose **Accept** beside the version you want to keep. Choosing a take changes every placement of that shot. To keep the original, choose **Dismiss**. Play **Full cut** again to check the rhythm.
 
+![Editorial review for Rooftop scene. A note on Arrival offers the take in the cut or a closer framing, with Accept, Revise and Dismiss. A second note suggests a tighter crop for Railing.](Images/review-cut.png)
+
+*Trying an alternative plays it in place. The saved cut changes only when you choose Accept.*
+
 If you edit the scene elsewhere, choose **Refresh cut**. Check each note labelled **Cut changed**, then choose **Acknowledge changes and re-anchor notes**. A note follows the part of the moment that survives a trim. If you cut the whole moment, the note stays marked **Cut changed**. Choose **Dismiss** when you no longer need it.
 
 For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends opening frames, trims, prompts and the list of unused takes to your writing service. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
@@ -553,7 +676,7 @@ For a finished movie, choose a delivered take for every placement.
 
 ---
 
-**III  /  Editing and finishing**  ·  Chapter 14
+**III  /  Editing and finishing**  ·  Chapter 15
 
 ## Repair a detail or replace a set
 
@@ -581,7 +704,7 @@ For a delivered 24 fps take, approve a mask from the first frame to the last. Ch
 
 ---
 
-**III  /  Editing and finishing**  ·  Chapter 15
+**III  /  Editing and finishing**  ·  Chapter 16
 
 ## Finish and export
 
@@ -617,13 +740,19 @@ Click **Choose folder…** and wait for the export to finish. Then add the movie
 
 Choose **Play film** beside the scenes on the production page. Every scene's cut plays in story order. Choose a scene under the player to jump to it. A scene with nothing in its cut stays out, and Studio lists it with any shot that still needs a take.
 
+![Play film for Lanternfall. The cavern plays first, with The balcony and Out at sea after it. A notice says The landing is not in the film because nothing is in its cut yet.](Images/film.png)
+
+*The second scene, The landing, has nothing in its cut yet, so the film plays without it. Check this list before you export.*
+
+This differs from [exporting one scene](#write-and-check-the-files). There, Studio writes only the scene you have open. **Export film…** joins every scene that has a cut.
+
 **Export film…** writes one movie for the whole film. Each scene keeps the loudness you set in Edit. The film takes the shape most of its running time has, and a scene with another shape gets black bars. When the file is ready, choose **Add to Photos**, **Share…** or **Show in Finder**. To put the film on YouTube, upload the H.264 file there.
 
 [Contents](#contents)
 
 ---
 
-**IV  /  Advanced rendering and costs**  ·  Chapter 16
+**IV  /  Advanced rendering and costs**  ·  Chapter 17
 
 ## Manage cost and storage
 
@@ -631,7 +760,7 @@ Choose **Play film** beside the scenes on the production page. Every scene's cut
 
 **Serverless** is how Studio renders a take. Choose **Render…** and submit from the review. RunPod starts workers when needed and scales them down after idle time. RunPod handles shutdown for you. A request to stop one job still needs confirmation.
 
-Studio keeps your Mac awake while a serverless take renders. Closing the lid can still put it to sleep. If you quit and leave the take rendering, open Studio again soon. It saves the finished take by itself. RunPod keeps a result for only 30 minutes after it finishes. If a take isn’t saved, open the job in **Compute** and choose **Check job** or **Collect**.
+Studio keeps your Mac awake while a serverless take renders. Closing the lid can still put it to sleep. If you need to quit, read [Before you close Studio](#before-you-close-studio).
 
 You can render while an adapter trains on its own rented GPU. Studio follows one take at a time.
 
@@ -657,6 +786,32 @@ With your production open, go to **Compute**. Under **Jobs**, choose **Productio
 
 The total adds up the estimates Studio has recorded. **Unknown** means Studio has no price for that job. Check your provider’s bill for the full charge, including startup, idle time and storage.
 
+### Before you close Studio
+
+Studio asks what to do when you quit with work running. The right answer depends on the work.
+
+| What is running | What to do |
+|---|---|
+| A serverless take with a job ID | You can choose **Leave and check RunPod**. Open Studio again soon, with the same RunPod account and the project folder in place. It collects the movie by itself. RunPod keeps a result for only 30 minutes after it finishes. If the take isn’t there, open **Compute** and choose **Check job** or **Collect**. |
+| A render with no job ID | Don’t send it again yet. RunPod may have accepted the job and may still charge for it, even though the reply never reached you. Check the queue in the RunPod account you used. Studio can’t collect a job it can’t identify. |
+| A RefPack build | Keep Studio open until the pack is saved. Closing asks RunPod to stop, and the build can’t be collected later. You may still be charged for the time it ran. |
+| A rented GPU | Read [Before stopping a rental](#before-stopping-a-rental). Check that the movie and anything else you need are on your Mac first. Then check that RunPod shows the machine as stopped. |
+
+If you’re rendering while an adapter trains, **Leave both running** keeps the two going.
+
+### Where your work goes
+
+Your film lives on your Mac. Studio uses up to three places on Hugging Face, and each has its own purpose.
+
+| Place | What it holds | Can you delete it? |
+|---|---|---|
+| The project folder on your Mac | The cut, shots, takes, verdicts, cast and voice recordings. When you move it, bring any linked originals and adapter files too. | No. This is the film. |
+| **conceptstudio-refpacks**, private | RefPacks built on this Mac that a worker needs to read. | Keep it while you use those packs. This is your reference library online. |
+| **conceptstudio-h3-cache**, private | Prepared words and pictures from recent renders, which can show details of both. | Yes, once your renders have finished. Studio prepares a shot again when it needs to. |
+| A World you publish | The characters, places and artifacts you chose to share, with pictures, RefPacks and chosen voices. | Only if nobody else uses it. Films keep their own copies. |
+
+The render review names the dataset before anything is uploaded. Your worker’s read token needs access to the two private ones.
+
 ### Before stopping a rental
 
 1. Check **Compute** for running work and pending downloads. For a render, open the take on your Mac and confirm the movie plays. Save any work you produced outside Studio separately.
@@ -669,15 +824,35 @@ The total adds up the estimates Studio has recorded. **Unknown** means Studio ha
 
 ---
 
-**IV  /  Advanced rendering and costs**  ·  Chapter 17
+**IV  /  Advanced rendering and costs**  ·  Chapter 18
 
 ## Direct a more demanding shot
 
 ### Time a long H3 performance
 
+H3 makes a shot longer than 15 seconds in overlapping sections, and each section needs its own text. Studio always asks your **Prompt model** to write them, even with **Rewrite short shot prompts** turned off. Connect it before you start.
+
+1. Open **Settings → Shot prompts** and choose a **Prompt model** that is connected and working.
+2. Set **Duration** and write the whole performance in **Shot**, in the order it happens.
+3. Open **What each window sees** in **Setup**. A window is one section. The list shows the frames it covers and which references it carries. Neighbouring windows can share references across the overlap.
+4. After the render, open **Submitted prompts** on the take. Read what each section was told to do before you judge the performance.
+
+Name a character, outfit or place in the part of the shot where it matters. A reference you never mention can be carried through every window.
+
+### Edit or continue another clip
+
+When a shot changes a source clip or picks up where it ended, H3 also needs to be told who is in the clip, what happens in it and what must stay the same. Studio doesn’t guess at these. Do one of the following.
+
+- Let the **Prompt model** write them. For a short shot, turn on **Rewrite short shot prompts** in **Settings**.
+- Write all six H3 sections yourself in the shot text. Studio then sends your words.
+
+If neither is in place, Studio stops before the render and tells you. Check the result in **Submitted prompts**.
+
+### Adjust the timing
+
 Turn on **Advanced**. The frame controls move to **Generation** on the right, alongside **Megapixels** and **Speed**. **New shots** on the left sets the project default. **Render model** on the right changes the selected shot. For a long H3 take, check where the sections overlap. Look at Nora’s jacket, stride and sound on either side of the join.
 
-Set a beat where you want the action to change. The writing model uses your timing as direction. Check the delivered frame before relying on an exact cue. To place a picture, movement or sound at a specific frame, use a single-section shot on a managed H3 pod.
+Under **Beat cues for the prompt writer**, set a beat where you want the action to change. The writing model uses your timing as direction. Check the delivered frame before relying on an exact cue. To place a picture, movement or sound at a specific frame, use a single-section shot on a managed H3 pod.
 
 To check the wardrobe before a long H3 shot, choose **Make a 5s screen test draft** in **Setup**. Review the shorter shot’s cast and clothing. Under **Speed**, match the preset to the H3 model you selected before comparing takes.
 
@@ -701,7 +876,7 @@ Render the draft on the serverless queue or a managed LTX pod. To enlarge it, us
 
 ---
 
-**IV  /  Advanced rendering and costs**  ·  Chapter 18
+**IV  /  Advanced rendering and costs**  ·  Chapter 19
 
 ## Try the same scene with Ingredients
 
@@ -725,7 +900,7 @@ For a standard clip guided by text or key pictures, choose **Render…**. For a 
 
 ---
 
-**V  /  Adapter training**  ·  Chapter 19
+**V  /  Adapter training**  ·  Chapter 20
 
 ## Train an adapter
 
@@ -763,7 +938,7 @@ Face matching can run on the Mac. A request to a hosted captioning or review mod
 
 ---
 
-**V  /  Adapter training**  ·  Chapter 20
+**V  /  Adapter training**  ·  Chapter 21
 
 ## Caption, train and keep the result
 
@@ -779,7 +954,33 @@ Choose File → **Try the demo**. Open **Captioning**, read **How captions are w
 
 Open your training project from **Recent**. In **Captioning**, select the provider and model. Check the instructions for the description, then choose **Start captioning**. An optional reviewer can make a second provider request for each sample.
 
-Describe what changes from picture to picture. If the trigger means Nora, a caption could read *NORA7 in a burgundy turtleneck, standing by a window with bookshelves behind her*. That tells the model that the clothes and room can change.
+Check **Caption format** too. The choices follow the model you plan to train, because each one learns from a different style of caption.
+
+Describe what changes from picture to picture. If the trigger means Nora, the clothes, the room and the light belong in the caption. That tells the model that they can change. Leave out the features that make her Nora, such as the shape of her face. Her name stands for those.
+
+### Read a caption for a picture
+
+This is how the portrait by the window could be captioned with *H3 Image · image captions*, the format for training the image model.
+
+> A portrait photograph of NORA7, a woman, framed from the chest up at eye level, standing just left of center beside a tall white window. Her body is turned to the left while her face turns back to the camera. She smiles with closed lips and looks into the lens. She wears a chunky burgundy turtleneck and a small dark stud earring. Behind her, wooden shelves hold books and potted plants, all softly out of focus. Daylight comes through the window from the left, lighting one side of her face and leaving the room behind her dim. The image contains no text, letters or numbers.
+
+It names the trigger once, then covers the framing, the pose, the clothes, the room and the light. If a picture shows a shop sign, describe how it looks, such as *white block lettering on a green sign*, and leave out what it says. To train H3 video on pictures, choose *H3 · still-image captions* instead.
+
+### Caption a clip from a contact sheet
+
+With a ChatGPT plan, Studio sends a *contact sheet* in place of the clip. It’s a grid of still frames taken at intervals. The model can see who is in the frame, how the pose and camera change from one picture to the next, and roughly when. It can miss a quick gesture between two frames.
+
+It can’t hear anything. The sheet doesn’t show whether anybody spoke, what they said or whether the clip was silent. If your clip has sound, play it and add the words and sounds yourself in **Review**. Correct any caption that calls it silent. A connected model that takes video can work from the clip itself.
+
+Here is a caption in *H3 · video captions* for an imagined five-second clip, checked against nine frames. The file has no audio track, so *N/A* is right for both kinds of sound.
+
+> integrated_multimodal_description: [Shot 1] A medium-wide shot of NORA7, a woman in a black leather jacket, on a flat rooftop with a steel railing and a city skyline behind her. She starts at the left of the frame and walks toward the railing as the camera holds still. She stops beside it, puts one hand on the top rail and turns her face toward the skyline. Low sunlight comes from the right.
+>
+> overall_soundscape: N/A
+>
+> non_diegetic_music: N/A
+
+The nine frames support the walk, the stop and the turn, because each shows a new position. They don’t show how many steps she took or the exact moment she turned, so the caption doesn’t say. If the file had sound, *N/A* would be a guess.
 
 ### Review captions beside their pictures
 
@@ -818,7 +1019,7 @@ Older results are in **Adapter library**. Check the checkpoint, trigger and stre
 
 ---
 
-**V  /  Adapter training**  ·  Chapter 21
+**V  /  Adapter training**  ·  Chapter 22
 
 ## Import and compare adapters
 
@@ -849,7 +1050,7 @@ Choose **Freeze blind exam plan** and **Review & quote Ref2VA pair**. Check the 
 
 ---
 
-**VI  /  Reference**  ·  Chapter 22
+**VI  /  Reference**  ·  Chapter 23
 
 ## Resolve common issues
 
@@ -859,11 +1060,21 @@ Open the shot’s issues and check the model, words, timing and pictures. For LT
 
 ### Recover a job after a lost connection
 
+[Before you close Studio](#before-you-close-studio) covers takes, RefPack builds and rentals separately. Start there if you closed the app with work running.
+
 Open **Compute** and select the job. Choose **Check job**. If the job has started, let it finish or request a stop. For an unconfirmed submission, match the time and identifier against the provider’s job list before trying again. A second submission can incur another charge.
 
 If a result is waiting, use **Collect** when offered. Keep the original production folder accessible. When Studio collects a take separately after a scene error, preserve that copy while restoring the scene.
 
-### Restore a reference picture
+### Find an option that isn’t there
+
+- **Speed**, frame controls and beat cues need **Advanced** at the top of the window.
+- **Serverless quality** appears only for H3 shots with references.
+- **Appearance** and **Name…** appear when a character, place or prop has two looks.
+- **Through** and **Reroll last take with a new seed** appear in the render review only when [the shot allows it](#render-several-shots-or-reroll-one).
+- **Cast** appears in **New scene** when another scene in the film has a cast.
+
+### Restore a missing file
 
 Use **Locate folder…** if a project moved. For missing RefPack sources, open the asset and choose **Restore source media**. Supply the originals. After changing pictures, inspect any approved sheet that uses them and renew the approval.
 
@@ -881,7 +1092,7 @@ Choose **Help → Report a problem on GitHub…** to write it up where others ca
 
 ---
 
-**VI  /  Reference**  ·  Chapter 23
+**VI  /  Reference**  ·  Chapter 24
 
 ## Shortcuts and project files
 
@@ -902,7 +1113,7 @@ Save, close the project and copy the whole folder. Open the copy and play a chos
 
 ---
 
-**VI  /  Reference**  ·  Chapter 24
+**VI  /  Reference**  ·  Chapter 25
 
 ## Glossary
 
@@ -1094,7 +1305,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 ---
 
-**VI  /  Reference**  ·  Chapter 25
+**VI  /  Reference**  ·  Chapter 26
 
 ## Optional appendix for Terminal users
 
@@ -1110,7 +1321,7 @@ P="$HOME/Movies/City Lights"
 
 ### Export a scene
 
-Replace **SCENE_ID** with the identifier for the scene you want. The following command creates an Exports folder inside the project and saves an H.264 movie there.
+In *City Lights*, find *Rooftop scene* in the inspection and copy its identifier. Put it in place of **SCENE_ID**. The following command creates an Exports folder inside the project and saves an H.264 movie there.
 
 ```
 mkdir -p "$P/Exports"
@@ -1118,7 +1329,7 @@ mkdir -p "$P/Exports"
   --out "$P/Exports" --codec h264
 ```
 
-Leave out `--scene` to export the whole film in story order. The command stops if a scene has nothing in its cut.
+Keep `--scene` for *City Lights*. *Night market* has nothing in its cut yet. **Play film** in Studio leaves such a scene out and tells you. The command has nobody to tell, so it stops without writing a movie and names the scene. Once every scene has a cut, leave out `--scene` to export the whole film in story order.
 
 Inspection lists the saved shots, takes and placements. Frame counting begins at zero and the out frame is excluded. The export uses the saved cut without starting a render job. Add `--subtitles` to save the spoken lines as an .srt file beside the movie.
 
