@@ -216,6 +216,15 @@ def validate(payload, template):
             raise ValueError("Invalid Cockpit continuity.")
         if "35" not in graph:
             raise ValueError("Supply the approved shot prompts.")
+        references = graph["192"]["inputs"]
+        if (
+            any(
+                field.startswith("picture_") or (field.startswith("item_") and v != "(none)")
+                for field, v in references.items()
+            )
+            and not graph["35"]["inputs"].get("reference_sections", "").strip()
+        ):
+            raise ValueError("Prepare the reference sections in Studio before generation.")
     needs_run = "71" not in graph or graph["71"]["inputs"]["action"] == "reroll last"
     if needs_run and "run" not in payload:
         raise ValueError("Restore this saved run before continuing.")
@@ -259,6 +268,30 @@ def _stage_file(asset, path):
     worker.verify(path, asset["sha256"], asset.get("bytes"))
 
 
+def rebind_packs(manifest_path, root, assets):
+    """Match only verified digest-named sets. Keep the original table, order and picture hashes."""
+    paths = {}
+    for name in assets:
+        if re.fullmatch(r"conceptstudio/[a-f0-9]{64}\.references\.safetensors", name):
+            path = root / "models/refpacks/references" / name
+            info = path.stat()
+            paths[path.name] = [str(path), [info.st_mtime_ns, info.st_size]]
+    if not paths:
+        return
+    manifest = json.loads(manifest_path.read_bytes())
+    for clip in manifest["clips"].values():
+        for revision in (
+            clip.get("references", {}).get("revision", []),
+            clip.get("take", {}).get("reference_revision", []),
+        ):
+            for i, entry in enumerate(revision):
+                if isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], str):
+                    current = paths.get(Path(entry[0]).name)
+                    if current and isinstance(entry[1], list) and entry[1][1:] == current[1][1:]:
+                        revision[i] = current
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False))
+
+
 def stage(payload, root):
     graph = payload["graph"]
     assets = dict(payload["assets"])
@@ -279,7 +312,9 @@ def stage(payload, root):
     if "run" in payload:
         source = root / "previous.h3run"
         _stage_file(payload["run"], source)
-        restore(source, root / "output" / run_path(graph))
+        directory = root / "output" / run_path(graph)
+        restore(source, directory)
+        rebind_packs(directory / "manifest.json", root, assets)
         source.unlink()
 
 

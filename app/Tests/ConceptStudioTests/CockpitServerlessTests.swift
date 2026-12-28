@@ -298,8 +298,52 @@ extension CockpitServerlessTests {
                 to: URL(fileURLWithPath: folder).appendingPathComponent("cockpit-pack-graph.json"), options: .atomic
             )
         }
+        graph.set("192", "item_2", .string("refpack: conceptstudio/" + name))
+        let repeated = try CockpitServerlessRequest(graph: graph.nodes, stage: .generateOnly, project: root)
+        #expect(H3CockpitGraph.Draft(repeated.graph).input("35", "reference_sections") == .string(text))
+        if env["CONCEPT_STUDIO_COCKPIT_PACK"] == nil {
+            let mixed = try withPicture(graph, in: root, label: "Picture 3: the door | keep it red")
+            #expect(mixed.contains("<Picture 3>"))
+            #expect(!mixed.contains("<Picture 4>"))
+            #expect(mixed.contains("the door") && mixed.contains("keep it red"))
+        }
         graph.set("35", "reference_sections", .string("The director’s notes"))
         let edited = try CockpitServerlessRequest(graph: graph.nodes, stage: .generateOnly, project: root)
         #expect(H3CockpitGraph.Draft(edited.graph).input("35", "reference_sections") == .string("The director’s notes"))
+    }
+
+    @Test func plainPictureSectionsUseTheDirectorsLabelWithoutAWriter() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var graph = try H3CockpitGraph.Draft(prompt(.generateOnly))
+        graph.set("41", "unet_name", .string(ShotPlan.referenceCheckpoint))
+        let text = try withPicture(graph, in: root, label: "<Picture 1>: the kitchen wall")
+        #expect(text.contains("<Picture 1>") && text.contains("the kitchen wall"))
+    }
+
+    private func withPicture(_ source: H3CockpitGraph.Draft, in root: URL, label: String) throws -> String {
+        let folder = root.appendingPathComponent(".conceptstudio/cockpit/inputs")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("fixture")
+        try Data([42]).write(to: file)
+        let name = try RunArtifacts.sha256(of: file) + ".png"
+        try FileManager.default.moveItem(at: file, to: folder.appendingPathComponent(name))
+        var draft = source
+        let graph = try H3CockpitGraph.bundled()
+        let nodes = try graph.prompt(
+            for: .init(scene: "", seconds: 2, shotCount: 1, seed: 42), stage: .generateOnly,
+            branches: [.reference1, .manualPrompts],
+            overrides: [
+                .init(node: "92", input: "image"): .string(name),
+                .init(node: "41", input: "unet_name"): .string(ShotPlan.referenceCheckpoint),
+                .init(node: "35", input: "shots_json"): source.input("35", "shots_json") ?? .string(""),
+            ]
+        )
+        draft.nodes["92"] = nodes["92"]
+        draft.set("92", "image", .string(name))
+        draft.set("192", "picture_1", .array([.string("92"), .int(0)]))
+        draft.set("192", "labels", .string(label))
+        let request = try CockpitServerlessRequest(graph: draft.nodes, stage: .generateOnly, project: root)
+        return try #require(H3CockpitGraph.Draft(request.graph).input("35", "reference_sections")?.stringValue)
     }
 }

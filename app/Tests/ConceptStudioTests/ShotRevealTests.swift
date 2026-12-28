@@ -349,12 +349,7 @@ extension ShotRevealTests {
         try await submit()
         let bodies = await wire.submissions
         try #require(bodies.count == 2)
-        let submittedGuides = try bodies.map { data in
-            let input = try #require(JSONValue(parsing: data).objectValue?["input"]?.objectValue)
-            let guide = try #require(input["graph"]?.objectValue?["100"]?.objectValue?["inputs"]?
-                .objectValue?["video"]?.stringValue)
-            return try #require(input["assets"]?.objectValue?[guide]?.objectValue?["sha256"]?.stringValue)
-        }
+        let submittedGuides = try submittedGuideDigests(bodies)
         let reopened = try ProductionProject.open(at: root)
         let takes = try reopened.takes(sceneID: f.scene.id, shotID: f.shot.id)
         #expect(takes.count == 2)
@@ -377,6 +372,15 @@ extension ShotRevealTests {
         #expect(takes.compactMap { $0.completedMovie?.media?.frameCount } == [f.shot.frameCount, f.shot.frameCount])
         #expect(session.compute.jobs.records.map(\.state) == [.done, .done])
         try await checkPoses(takes, project: reopened, fixture: f, root: root)
+    }
+
+    private func submittedGuideDigests(_ bodies: [Data]) throws -> [String] {
+        try bodies.map { data in
+            let input = try #require(JSONValue(parsing: data).objectValue?["input"]?.objectValue)
+            let guide = try #require(input["graph"]?.objectValue?["100"]?.objectValue?["inputs"]?
+                .objectValue?["video"]?.stringValue)
+            return try #require(input["assets"]?.objectValue?[guide]?.objectValue?["sha256"]?.stringValue)
+        }
     }
 
     private func checkPoses(

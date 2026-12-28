@@ -225,3 +225,40 @@ def test_seedvr2_and_alternate_interpolator_use_only_pinned_files(cockpit, tmp_p
     with pytest.raises(ValueError, match="installed"):
         cockpit.link_enhancers(graph, root, tmp_path / "cache")
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("item_1", "refpack: conceptstudio/" + "a" * 64 + ".references.safetensors"),
+        ("picture_1", ["15", 0]),
+    ],
+)
+def test_refuse_unprepared_reference_writing(cockpit, field, value):
+    job = payload(cockpit, "generateOnly")
+    job["graph"]["192"]["inputs"][field] = value
+    job["graph"]["35"]["inputs"]["reference_sections"] = " "
+    with pytest.raises(ValueError, match="reference sections"):
+        cockpit.validate(job, json.loads(GRAPH.read_text()))
+
+
+def test_resume_verifies_the_same_pack_in_a_fresh_directory(cockpit, tmp_path):
+    data = b"compiled"
+    name = "conceptstudio/" + hashlib.sha256(data).hexdigest() + ".references.safetensors"
+    revision = []
+    for root in (tmp_path / "old", tmp_path / "new"):
+        path = root / "models/refpacks/references" / name
+        path.parent.mkdir(parents=True)
+        path.write_bytes(data)
+        revision.append([str(path), [path.stat().st_mtime_ns, len(data)]])
+    other = ["/old/" + "a" * 64 + ".references.safetensors", [1, len(data)]]
+    picture = ["picture", "abcd"]
+    table = [{"name": "saved labels"}]
+    refs = [revision[0], other, picture, table]
+    manifest = tmp_path / "manifest.json"
+    clip = {"references": {"revision": refs}, "take": {"reference_revision": refs}}
+    manifest.write_text(json.dumps({"clips": {"1": clip}}))
+    cockpit.rebind_packs(manifest, tmp_path / "new", {name: asset(data)})
+    restored = json.loads(manifest.read_text())["clips"]["1"]
+    expected = [revision[1], other, picture, table]
+    assert restored["references"]["revision"] == restored["take"]["reference_revision"] == expected

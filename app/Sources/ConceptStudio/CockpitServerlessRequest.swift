@@ -333,10 +333,12 @@ extension CockpitServerlessRequest {
         guard supplied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         var numbering = ReferenceGroupNumbering()
         var map = ShotReferenceMap()
+        var seen = Set<URL>()
         let slots = graph.nodes["192"]?.objectValue?["inputs"]?.objectValue ?? [:]
         for key in slots.keys.sorted() where key.hasPrefix("item_") {
             guard let value = slots[key]?.stringValue, value.hasPrefix("refpack: "),
-                  let source = sources[String(value.dropFirst("refpack: ".count))] else { continue }
+                  let source = sources[String(value.dropFirst("refpack: ".count))],
+                  seen.insert(source).inserted else { continue }
             for item in try referenceGroups(at: source) {
                 guard let group = item.objectValue, let kind = group["role"]?.stringValue,
                       let role = ReferenceAssetRole(rawValue: kind),
@@ -355,13 +357,51 @@ extension CockpitServerlessRequest {
                     slug: "\(key)-\(map.groups.count)", name: group["name"]?.stringValue ?? role.displayName,
                     role: role, roleID: assigned.roleID, subjectID: assigned.subjectID,
                     subjectTag: assigned.subjectID.map { "<Subject \($0)>" },
-                    roleAlias: role.aliasTag(roleID: assigned.roleID), tags: assigned.tags,
+                    roleAlias: group["alias"]?.stringValue ?? role.aliasTag(roleID: assigned.roleID),
+                    tags: assigned.tags,
                     mediaKinds: media, description: group["description"]?.stringValue ?? ""
                 ))
             }
         }
+        let pictures = slots.keys.filter { $0.hasPrefix("picture_") }
+        for (index, slot) in pictures.sorted().enumerated() {
+            guard slot == "picture_\(index + 1)" else {
+                throw StudioError.message("Add reference pictures in order, starting with Reference 1.")
+            }
+            let number = numbering.next(role: .reference, entries: [.image])
+            map.groups.append(.init(
+                slug: slot, name: "Picture input \(index + 1)", role: .reference,
+                roleID: number.roleID, tags: number.tags, mediaKinds: [.image]
+            ))
+        }
         guard !map.isEmpty else { return }
+        if let labels = slots["labels"]?.stringValue {
+            applyReferenceLabels(labels, to: &map)
+        }
         let sections = ShotPromptCompiler.sharedReferenceSections(for: map).joined(separator: "\n\n")
         graph.set("35", "reference_sections", .string(sections))
+    }
+
+    private static func applyReferenceLabels(_ labels: String, to map: inout ShotReferenceMap) {
+        func key(_ string: String) -> String {
+            string.trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "<>")).lowercased()
+        }
+        for line in labels.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            let label = key(parts[0])
+            let candidates = map.groups.indices.filter { index in
+                let group = map.groups[index]
+                var names = [group.name, group.roleAlias ?? "\(group.role.displayName) \(group.roleID)"]
+                if group.slug.hasPrefix("picture_") { names += group.tags }
+                return names.contains { key($0) == label }
+            }
+            guard candidates.count == 1, let index = candidates.first else { continue }
+            let text = parts[1].trimmingCharacters(in: .whitespaces)
+            if !text.isEmpty {
+                map.groups[index].description = text.replacingOccurrences(of: " | ", with: ". ")
+            }
+        }
     }
 }

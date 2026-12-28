@@ -119,10 +119,18 @@ On the same hardware the FL2VA queue validated the two-second fixture in
 assembled the saved take in 7.15 s. An independent SeedVR2 enhancement
 and assembly took 47.34 s. It produced 1216 × 704 with 56 content frames,
 a 72-frame slate and 48 kHz sound. A Pika reroll returned the replacement
-and the prior clip under the archive’s rejected folder. The Turbo 8-step
-case ran validation only. The original full-step worker also demonstrated
+and the prior clip under the archive’s rejected folder. A Turbo 8-step take on the final worker took 34.56 s. The original full-step worker also demonstrated
 a 1920 × 1080 enhanced assembly with RIFE at 72 fps. These checks used
 the stage receipts and a saved run between independent worker jobs.
+
+With no shared reference notes, a six-picture Ref2VA job originally failed
+when ClipLoops tried to start a private writer on the worker. Studio now
+prepares the notes on the Mac from unique sets and ordinary picture slots.
+It preserves supplied notes. The paid worker rejects missing sections before
+calling Comfy. Repeating the shot with the Mac’s sections took 40.28 s.
+Opening that run on a fresh worker with Skip took 10.28 s and returned
+byte-identical movie, latent and anchor files. An explicit reroll took
+47.12 s. Only verified digest-named RefPacks can rebind a stored path.
 
 The graph worker links the main H3 release locally. When requested,
 SeedVR2 and additional interpolators use only the paths, revisions and
