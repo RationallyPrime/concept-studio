@@ -48,6 +48,7 @@ extension ScreenplayLinks {
         source = try box.decodeIfPresent(String.self, forKey: .source)
         links = try box.decode([Link].self, forKey: .links)
         scripts = try box.decodeIfPresent([String: String].self, forKey: .scripts) ?? [:]
+        speakers = try box.decodeIfPresent([String: UUID].self, forKey: .speakers) ?? [:]
     }
 }
 
