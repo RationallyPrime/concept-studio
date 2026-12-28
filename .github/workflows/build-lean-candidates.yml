@@ -1,0 +1,28 @@
+name: Stage lean H3 candidates
+on:
+  push:
+    branches: [codex/lean-worker-build-1228]
+    paths: [.github/workflows/build-lean-candidates.yml]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    if: github.repository == 'RationallyPrime/concept-studio'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish immutable candidates
+        working-directory: pod/images/native-h3
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --driver docker-container --use
+          for role in encoder renderer combined; do
+            tag="ghcr.io/rationallyprime/studio-h3-build:$role-${GITHUB_SHA:0:12}"
+            docker buildx build --platform linux/amd64 --target "$role" --provenance=false \
+              --output "type=image,name=$tag,push=true,oci-mediatypes=true" --progress plain .
+          done
