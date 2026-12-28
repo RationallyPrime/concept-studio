@@ -327,13 +327,24 @@ final class ComputeJobList {
                   prior.state.occupiesGPU || prior.state == .done else { throw CancellationError() }
         }
         let serverless = external?.host == "api.runpod.ai"
-        let active = records.filter { $0.state.occupiesGPU && !(serverless && $0.runsBesideServerless) }
+        let podBesideServerless = job.kind != .render && podID != nil && external == nil
+        let active = records.filter {
+            $0.state.occupiesGPU
+                && !(serverless && $0.runsBesideServerless)
+                && !(podBesideServerless && $0.isServerlessRender)
+        }
         let overlap = active.count == 1 && active.first?.id == previous &&
             active.first?.isServerlessRender == true && active.first?.remoteID != nil &&
             active.first?.externalEndpoint != external && serverless &&
             active.first?.stopRequested != true && active.first?.originPath == job.originPath
-        guard active.isEmpty || overlap,
-              records.first(where: { $0.state == .waiting })?.id == id else {
+        let nextWaitingID: UUID? = if serverless, job.kind == .render {
+            records.first(where: { $0.state == .waiting && $0.kind == .render })?.id
+        } else if podBesideServerless {
+            records.first(where: { $0.state == .waiting && $0.kind != .render })?.id
+        } else {
+            records.first(where: { $0.state == .waiting })?.id
+        }
+        guard active.isEmpty || overlap, nextWaitingID == id else {
             throw StudioError.message("This job is waiting behind an earlier Compute job.")
         }
         guard let destination = job.bookmark else { throw StudioError.message("Open the job’s original folder.") }
@@ -523,5 +534,13 @@ final class ComputeJobList {
         case .failed: .failed
         }
         try update(job.id, state: state, detail: result.summary, spend: spend)
+    }
+
+    func hasUncollectedRetainedTake(in origin: URL, sceneID: String, shotID: String) -> Bool {
+        let path = origin.standardizedFileURL.path
+        return records.contains {
+            $0.isServerlessRender && $0.state == .retained && $0.originPath == path
+                && $0.request?.productionScene == sceneID && $0.request?.productionShot == shotID
+        }
     }
 }

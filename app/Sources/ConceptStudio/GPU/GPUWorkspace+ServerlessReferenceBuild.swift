@@ -95,8 +95,6 @@ extension GPUWorkspace {
         progress("Preparing reference media for serverless…")
         let prepared = try await ServerlessReferenceMediaPrep.prepare(files: rawFiles, manifest: rawManifest)
         defer { prepared.cleanup() }
-        beginAppWork()
-        defer { endAppWork() }
         let built = try await IncrementalRefPackBuild.build(
             prepared, in: projectDirectory, image: image
         ) { files, manifest in

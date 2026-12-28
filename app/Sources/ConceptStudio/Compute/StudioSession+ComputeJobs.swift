@@ -4,10 +4,17 @@ import Foundation
 extension StudioSession {
     func dispatchReadyComputeJob() {
         let jobs = compute.jobs
-        guard !busy, !editing, !demoMode, !gpu.isBusy, compute.swap == nil, jobs.scheduledOn == nil,
-              !jobs.records.contains(where: \.state.occupiesGPU),
-              let job = jobs.records.first(where: { $0.state == .waiting }), job.preparationFailure == nil,
-              let request = job.request else { return }
+        guard !busy, !editing, !demoMode, !gpu.isBusy, compute.swap == nil, jobs.scheduledOn == nil else { return }
+        let hasPodWork = jobs.records.contains { $0.state.occupiesGPU && !$0.isServerlessRender }
+        let hasServerlessWork = jobs.records.contains { $0.state.occupiesGPU && $0.isServerlessRender }
+        let candidate: ComputeJob? = if !hasPodWork, !hasServerlessWork {
+            jobs.records.first { $0.state == .waiting }
+        } else if !hasPodWork {
+            jobs.records.first { $0.state == .waiting && $0.kind != .render }
+        } else {
+            nil
+        }
+        guard let job = candidate, job.preparationFailure == nil, let request = job.request else { return }
         let grant: ComputeDispatchGrant
         switch request {
         case let .render(_, _, external, _):
@@ -30,8 +37,10 @@ extension StudioSession {
     }
 
     func runWaitingComputeJob(_ job: ComputeJob, grant approved: ComputeDispatchGrant? = nil) {
-        guard !demoMode, let next = compute.jobs.records.first(where: { $0.state == .waiting }),
-              next.id == job.id, let grant = next.bookmark else {
+        let nextInLane = compute.jobs.records.first {
+            $0.state == .waiting && ($0.kind == .render) == (job.kind == .render)
+        }
+        guard !demoMode, let next = nextInLane, next.id == job.id, let grant = next.bookmark else {
             errorMessage = "Run the first waiting job, or remove it from the queue."
             return
         }
@@ -190,6 +199,37 @@ extension StudioSession {
 
     var isStoppingCloudWork: Bool {
         compute.stoppingAll || gpu.isStopping || cockpitPodRental?.stopRequested == true
+    }
+
+    func requestStopTrainingPod() {
+        Task { [gpu] in
+            guard gpu === self.gpu, gpu.hasRunningPod, !gpu.isStopping, !compute.stoppingAll else { return }
+            var discardingPendingResult = false
+            if gpu.stopNeedsDecision {
+                switch await ask(.stopWithPendingResult(losing: gpu.outputsLostByStopping)) {
+                case .confirm:
+                    await gpu.retrieveResult()
+                    guard !gpu.stopNeedsDecision else { return }
+                case .alternate: discardingPendingResult = true
+                case .cancel: return
+                }
+            }
+            guard gpu === self.gpu else { return }
+            await stopTrainingPodOnly(discardingPendingResult: discardingPendingResult)
+        }
+    }
+
+    /// Stops only the training cloud GPU without cancelling active serverless renders or sequences.
+    func stopTrainingPodOnly(discardingPendingResult: Bool = false) async {
+        guard !demoMode, !gpu.demoMode, gpu.hasRunningPod else { return }
+        for job in compute.jobs.records where job.state == .waiting && job.kind != .render {
+            do { try compute.jobs.cancelWaiting(job.id) } catch { errorMessage = error.localizedDescription }
+        }
+        if taskUsesPod, let task {
+            task.cancel()
+            await task.value
+        }
+        await gpu.stopEverything(discardingPendingResult: discardingPendingResult)
     }
 
     func requestStopEverything() {

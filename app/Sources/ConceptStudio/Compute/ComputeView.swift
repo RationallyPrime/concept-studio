@@ -246,6 +246,11 @@ struct ComputeView: View {
                         .help("H3 Lab fixes its idle limit when the pod is rented.")
                 }
             }
+            if session.gpu.hasRunningPod, !session.demoMode, session.compute.hasServerlessWork {
+                Button("Stop training pod") { session.requestStopTrainingPod() }
+                    .disabled(session.gpu.isStopping || session.compute.stoppingAll)
+                    .help("Stop only the training pod and leave serverless renders running.")
+            }
             Menu("Change GPU…") {
                 Button("Training GPU…") {
                     openLimits = false

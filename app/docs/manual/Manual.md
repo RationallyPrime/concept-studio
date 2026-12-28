@@ -828,7 +828,7 @@ The render review names the dataset before anything is uploaded. Your worker’s
 
 1. Check **Compute** for running work and pending downloads. For a render, open the take on your Mac and confirm the movie plays. Save any work you produced outside Studio separately.
 2. Read the storage description on the rental. New render rentals use temporary disk space. Stopping erases anything left only on that machine. If you trained an adapter, [check the saved checkpoint](#bring-the-result-home) first. Retained storage can still cost money after a stop.
-3. Choose **Stop pod…** in the rental controls and confirm. Check that the provider shows the machine as stopped. In **Compute**, **Stop pod now** and **Stop everything** also cancel waiting work. Review the full list before confirming.
+3. Choose **Stop pod…** in the rental controls and confirm. Check that the provider shows the machine as stopped. In **Compute**, **Stop pod now** and **Stop everything** also cancel waiting work. When a training pod runs beside serverless renders, **Stop training pod** stops only the pod and leaves the renders running. Review the full list before confirming.
 
 **Production costs…** tracks spending by shot, including failed attempts. The rental limit applies to the current machine. Check the provider’s bill for the final amount, including startup and idle time.
 

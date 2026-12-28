@@ -225,7 +225,7 @@ extension StudioSession {
             if compute.buildingServerless {
                 work.serverlessNotice = "A RefPack is building. Closing will request a stop. "
                     + "This build cannot be collected after closing. RunPod may charge for processing."
-            } else if saved?.values.contains(nil) == true {
+            } else if compute.hasUnidentifiedServerlessRender {
                 work.serverlessNotice = "No job ID. RunPod may still bill you. Check the queue before retrying. "
                     + "Leaving keeps the submission record but cannot recover an unidentified result."
             } else if saved != nil {

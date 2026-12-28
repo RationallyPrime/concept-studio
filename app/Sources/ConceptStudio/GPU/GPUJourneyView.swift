@@ -524,8 +524,12 @@ extension GPUJourneyView {
             if showsSpendControls, workspace.hasRunningPod {
                 Text("GPU spend · \(workspace.estimatedSpendText)")
                     .font(.headline).monospacedDigit()
-                Button(session.isStoppingCloudWork ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
-                    session.requestStopEverything()
+                let separatePod = !session.demoMode && session.compute.hasServerlessWork
+                Button(
+                    session.isStoppingCloudWork ? "Stopping…" : separatePod ? "Stop training pod" : "Stop everything",
+                    systemImage: "stop.circle"
+                ) {
+                    if separatePod { session.requestStopTrainingPod() } else { session.requestStopEverything() }
                 }.disabled(session.isStoppingCloudWork)
             }
         }

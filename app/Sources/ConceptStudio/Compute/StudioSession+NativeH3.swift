@@ -154,6 +154,7 @@ extension StudioSession {
                 guard !compute.jobs.nativeStops.contains(submitted.id) else { throw CancellationError() }
             }
         } catch {
+            guard !compute.leaveServerlessRendering else { throw error }
             // An already prepared successor may have finished before its predecessor failed.
             // Join the child first, then settle any remaining encoder receipt without starting a render.
             let outstanding = Set(inputs.map(\.take.id))
@@ -209,6 +210,7 @@ extension StudioSession {
             take.execution.submittedAt = nil
             return take
         } catch {
+            if Task.isCancelled, compute.leaveServerlessRendering { throw error }
             let saved = take
             try await Task { @MainActor in
                 if let state = try? await queue.client.status(of: job, on: queue.endpoint),

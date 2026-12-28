@@ -72,13 +72,14 @@ extension GPUWorkspace {
         }
         if needsAgentImageSwap { return nil }
         if !hasRunningPod || agent == nil {
-            if !hasRunningPod, canBuildReferenceServerless { return nil }
+            if canBuildReferenceServerless { return nil }
             if !hasRunningPod, !hasProvider, serverlessWorkerImage != nil {
                 return "Connect RunPod to build a RefPack on demand."
             }
             return "Building reference assets runs on an AI Toolkit cloud GPU. "
                 + "Rent one in Compute, then come back here."
         }
+        if refPackBuildUsesServerless { return nil }
         if isTraining { return "The cloud GPU is training. Build reference assets after the run finishes." }
         if isBusy || isStopping {
             return "The cloud GPU is busy with another action. Try again when it finishes."
@@ -172,7 +173,7 @@ extension GPUWorkspace {
         try Self.validateReferenceAssetRequest(request, in: projectDirectory)
         guard await reviewLicence(for: .referenceBuild, model: modelTable.nativeRecipeRow(.minimaxH3))
         else { throw CancellationError() }
-        if !hasRunningPod, canBuildReferenceServerless {
+        if refPackBuildUsesServerless {
             // Keep a queued request intact when the user declines the endpoint before submission.
             let queued = computeJobs?.records.first {
                 $0.kind == .referenceBuild && $0.state == .waiting && $0.remoteID == proposedRunID
