@@ -38,8 +38,7 @@ final class FilmAccounts {
 
     func refresh(
         _ session: StudioSession, route: ServerlessRenderRoute,
-        transport: any HTTPTransport = URLSessionTransport(timeout: 15), recheck: Bool = false,
-        h3ImagePin: ServerlessRenderRoute.H3ImageServerlessPin? = ServerlessRenderRoute.currentH3ImagePin
+        transport: any HTTPTransport = URLSessionTransport(timeout: 15), recheck: Bool = false
     ) async {
         guard !session.demoMode, !Task.isCancelled else { return }
         if session.gpu.provider == nil { session.configureGPU() }
@@ -75,10 +74,7 @@ final class FilmAccounts {
         checks[route] = initial
         let task = Task {
             defer { if !Task.isCancelled { running[route] = nil } }
-            await check(
-                session, route: route, provider: provider, token: token,
-                transport: transport, h3ImagePin: h3ImagePin
-            )
+            await check(session, route: route, provider: provider, token: token, transport: transport)
         }
         running[route] = task
         await task.value
@@ -86,7 +82,7 @@ final class FilmAccounts {
 
     private func check(
         _ session: StudioSession, route: ServerlessRenderRoute, provider: RunPodProvider?, token: String,
-        transport: any HTTPTransport, h3ImagePin: ServerlessRenderRoute.H3ImageServerlessPin?
+        transport: any HTTPTransport
     ) async {
         func valid() -> Bool {
             !session.demoMode && !Task.isCancelled && account == session.gpu.runpodKeyFingerprint
@@ -108,7 +104,7 @@ final class FilmAccounts {
             try await hub.checkReadToken()
             guard valid() else { return }
             checks[route]?.states[.readToken] = .met
-            try await hub.checkModel(route, h3ImagePin: h3ImagePin)
+            try await hub.checkModel(route)
             guard valid() else { return }
             checks[route]?.states[.modelAccess] = .met
         } catch {

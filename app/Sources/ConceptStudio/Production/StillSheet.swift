@@ -6,10 +6,7 @@ import SwiftUI
 struct StillSheet: View {
     @Bindable var session: StudioSession
     let project: ProductionProject
-    let quote: () -> ProductionOperationQuote?
-    let submit: @MainActor (StillBatch) async throws -> Void
-    var serverlessPin: ServerlessRenderRoute.H3ImageServerlessPin? = ServerlessRenderRoute.currentH3ImagePin
-    var submitServerless: (@MainActor (StillBatch, String, String, RefPackPublishing.Review?) async throws -> Void)?
+    let submitServerless: @MainActor (StillBatch, String, RefPackPublishing.Review?) async throws -> Void
     var hubTransport: any HTTPTransport = URLSessionTransport(timeout: 15)
     @Environment(\.dismiss) private var dismiss
     private var draft: StillDraft {
@@ -20,13 +17,8 @@ struct StillSheet: View {
     @State private var gallery: [StillBatch] = []
     @State private var selected: StillBatch.Picture?
     @State private var prepared: StillBatch?
-    @State private var renderRepos = ""
     private var preparing: Bool {
         session.editing
-    }
-
-    private var usesServerless: Bool {
-        !session.demoMode && !session.compute.rental.mayBeBilling && serverlessPin != nil && submitServerless != nil
     }
 
     @State private var error: String?
@@ -135,9 +127,7 @@ struct StillSheet: View {
             Text("One").tag(1)
             Text("Four variations").tag(4)
         }.pickerStyle(.segmented)
-        Text(usesServerless
-            ? "Runs on RunPod Serverless and leaves any training pod alone. Video is a separate render."
-            : "Uses the current H3 rental. Animation is a separate render with its own price.")
+        Text("Runs on RunPod Serverless and leaves any training pod alone. Video is a separate render.")
             .font(.caption).foregroundStyle(.secondary)
         Button("Review inputs and price…") { prepare() }
             .disabled(draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -191,34 +181,24 @@ struct StillSheet: View {
     }
 
     @ViewBuilder private func review(_ batch: StillBatch) -> some View {
-        let isServerless = batch.quote == nil && usesServerless
-        let pending = isServerless && batch.parent == nil
+        let pending = batch.parent == nil
             ? project.refPacksPendingPublication(for: batch.routes, matching: batch.requiredRefPackDigests) : []
         let publication = !pending.isEmpty && session.huggingFace.isConnected ? session.huggingFace.username.map {
             RefPackPublishing.Review(owner: $0, files: pending.flatMap(\.files))
         } : nil
-        let operation = FilmSetup.Operation.take(
-            publish: isServerless && FilmSetup.needsPublisher(localPacks: !pending.isEmpty, repositories: renderRepos),
-            long: false
-        )
-        let remaining = isServerless ? session.filmSetup(for: .h3Image).outstanding(for: operation) : []
-        let retainedBlocked = isServerless && session.compute.jobs.hasUncollectedRetainedStills(in: project.directory)
+        let operation = FilmSetup.Operation.take(publish: !pending.isEmpty, long: false)
+        let remaining = session.filmSetup(for: .h3Image).outstanding(for: operation)
+        let retainedBlocked = session.compute.jobs.hasUncollectedRetainedStills(in: project.directory)
 
         VStack(alignment: .leading, spacing: 12) {
-            Text(isServerless ? "Review serverless H3 Image" : "Review before sending").font(.headline)
+            Text("Review serverless H3 Image").font(.headline)
             Text("\(batch.seeds.count) × \(batch.width) × \(batch.height)  ·  \(batch.steps) steps")
             if let input = batch.input {
                 let size = (try? batch.sourceURLSize(in: project)) ?? "Unknown size"
-                if isServerless {
-                    Text(input.role == "refpack"
-                        ? "\(size) of visual references go to RunPod Serverless, "
-                        + "including recognisable pictures. No audio."
-                        : "Your original picture (\(size)) travels inline in this RunPod Serverless request.")
-                } else {
-                    Text(input.role == "refpack"
-                        ? "\(size) of references go to this RunPod pod, including recognisable pictures. No audio."
-                        : "Your original picture (\(size)) goes to your current RunPod pod.")
-                }
+                Text(input.role == "refpack"
+                    ? "\(size) of visual references go to RunPod Serverless, "
+                    + "including recognisable pictures. No audio."
+                    : "Your original picture (\(size)) travels inline in this RunPod Serverless request.")
                 Text(batch.routes.compactMap { route in
                     project.assets.first { $0.slug == route.slug }?.name
                 }.joined(separator: " · ")).font(.callout.bold())
@@ -233,25 +213,25 @@ struct StillSheet: View {
             Text(batch.prompt).textSelection(.enabled).font(.callout)
             Text(batch.checkpoint).font(.caption.monospaced()).textSelection(.enabled)
             Divider()
-            if isServerless {
-                let route = ServerlessRenderRoute.h3Image
-                let ceiling = StudioMoney.format(route.maximumRate * route.timeout / 3600)
-                Text(
-                    "RunPod Serverless · execution up to \(ceiling) at \(StudioMoney.perHour(route.maximumRate)) "
-                        + "for up to \(Int(route.timeout)) seconds. " + ComputePresentation.serverlessExtras
+            let route = ServerlessRenderRoute.h3Image
+            let ceiling = StudioMoney.format(route.maximumRate * route.timeout / 3600)
+            Text(
+                "RunPod Serverless · execution up to \(ceiling) at \(StudioMoney.perHour(route.maximumRate)) "
+                    + "for up to \(Int(route.timeout)) seconds. " + ComputePresentation.serverlessExtras
+            )
+            .font(.callout)
+            if session.compute.rental.mayBeBilling {
+                Text("Stop the render pod in Compute before sending pictures to Serverless. Training can continue.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if retainedBlocked {
+                Text("Collect the finished H3 Image batch in Compute before rendering another.")
+                    .font(.caption).foregroundStyle(.red)
+            }
+            if !remaining.isEmpty {
+                FilmSetupView(
+                    session: session, operation: operation, route: .h3Image, transport: hubTransport
                 )
-                .font(.callout)
-                if retainedBlocked {
-                    Text("Collect the finished H3 Image batch in Compute before rendering another.")
-                        .font(.caption).foregroundStyle(.red)
-                }
-                if !remaining.isEmpty {
-                    FilmSetupView(
-                        session: session, operation: operation, route: .h3Image, transport: hubTransport
-                    )
-                }
-            } else if let quote = batch.quote {
-                Text(quote.description).font(.callout)
             }
             Text("Only these stills will run. Video needs a separate approval.").font(.caption)
             HStack {
@@ -260,14 +240,13 @@ struct StillSheet: View {
                     render(batch, publication: publication)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!remaining.isEmpty || retainedBlocked)
+                .disabled(!remaining.isEmpty || retainedBlocked || session.compute.rental.mayBeBilling)
             }
         }
-        .task(id: isServerless ? session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision) : "") {
-            guard isServerless else { return }
+        .task(id: session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
             await session.loadFilmConnections(operation)
             await session.filmAccounts.refresh(
-                session, route: .h3Image, transport: hubTransport, h3ImagePin: serverlessPin
+                session, route: .h3Image, transport: hubTransport
             )
         }
     }
@@ -382,13 +361,11 @@ private extension StillSheet {
     func prepare() {
         error = nil
         let request = draft
-        let serverless = usesServerless
-        session.perform("Checking the visual inputs…", gate: .edit, usesPod: !serverless) {
+        session.perform("Checking the visual inputs…", gate: .edit, usesPod: false) {
             do {
-                let quote = serverless ? nil : quote()
                 let project = project
                 let batch = try await Task.detached(priority: .userInitiated) {
-                    try request.freeze(in: project, quote: quote, serverless: serverless)
+                    try request.freeze(in: project, quote: nil, serverless: true)
                 }.value
                 try Task.checkCancellation()
                 prepared = batch
@@ -399,17 +376,12 @@ private extension StillSheet {
 
     func render(_ batch: StillBatch, publication: RefPackPublishing.Review?) {
         error = nil
-        let serverless = batch.quote == nil && usesServerless
-        session.perform("Making H3 pictures…", usesPod: !serverless) {
+        session.perform("Making H3 pictures…", usesPod: false) {
             do {
-                if serverless, let submitServerless {
-                    guard let token = session.checkedRenderToken(for: .h3Image) else {
-                        throw StudioError.message("Check RunPod and Hugging Face access above before sending.")
-                    }
-                    try await submitServerless(batch, renderRepos, token, publication)
-                } else {
-                    try await submit(batch)
+                guard let token = session.checkedRenderToken(for: .h3Image) else {
+                    throw StudioError.message("Check RunPod and Hugging Face access above before sending.")
                 }
+                try await submitServerless(batch, token, publication)
                 refresh(batch.id)
                 reuseCast = false
                 prepared = nil

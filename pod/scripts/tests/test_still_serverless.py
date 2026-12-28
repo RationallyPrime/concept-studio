@@ -86,6 +86,54 @@ def populate_cache(still, monkeypatch, *, nested_vae: bool = False):
     return snap
 
 
+def test_qwen_mount_and_warm_image_weights_survive_input_eviction(still, monkeypatch, tmp_path):
+    monkeypatch.setenv("STILL_MODEL_REPO", "RationallyPrime/h3-native-qwen-encoder-nvfp4")
+    snapshot = still.snapshot()
+    encoder = f"text_encoders/{still.ENCODER}"
+    (snapshot / encoder).parent.mkdir(parents=True)
+    (snapshot / encoder).write_bytes(b"qwen")
+    inventory = json.dumps([{"path": encoder, "bytes": 4, "sha256": sha256(b"qwen")}]).encode()
+    (snapshot / "inventory.json").write_bytes(inventory)
+    monkeypatch.setenv("RENDER_INVENTORY_SHA256", sha256(inventory))
+
+    # Keep the release filenames and the real download verification, with tiny offline weights.
+    release = [(name, len(name), sha256(name.encode())) for name, _, _ in still.IMAGE_RELEASE]
+    monkeypatch.setattr(still, "IMAGE_RELEASE", release)
+    requests = []
+
+    def fetch(asset, destination):
+        requests.append(asset["url"])
+        destination.write_bytes(asset["url"].removeprefix(still.IMAGE_URL).encode())
+
+    monkeypatch.setattr(still.worker, "fetch", fetch)
+    store = tmp_path / "cache"
+    store.mkdir()
+    models = tmp_path / "first/models"
+    still.link_models(snapshot, models, store)
+    assert (models / encoder).resolve() == snapshot / encoder
+    assert requests == [still.IMAGE_URL + name for name, _, _ in release]
+
+    stale = store / sha256(b"old input")
+    stale.write_bytes(b"old input")
+    png = make_png(64, 64)
+    digest = sha256(png)
+    name = digest + ".png"
+    spec = {"source_kind": "edit", "source_name": name, "width": 64, "height": 64}
+    assets = {name: {"sha256": digest, "data": base64.b64encode(png).decode()}}
+    second = tmp_path / "second"
+    still.stage_inputs(spec, assets, second, store)
+    assert not stale.exists()
+    assert (second / "input" / name).read_bytes() == png
+
+    def unexpected_download(*args):
+        pytest.fail("Warm weights must be linked without re-downloading or re-hashing them")
+
+    monkeypatch.setattr(still.worker, "download", unexpected_download)
+    still.link_models(snapshot, second / "models", store)
+    for path in (encoder, f"diffusion_models/{still.CHECKPOINT}", f"vae/{still.DECODER}"):
+        assert (second / "models" / path).samefile(models / path)
+
+
 def test_help_and_check_without_gpu(tmp_path):
     help_run = subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "--help"], capture_output=True, text=True, check=True

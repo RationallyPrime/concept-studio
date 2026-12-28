@@ -2,26 +2,6 @@ import ConceptCore
 import Foundation
 
 extension StudioSession {
-    func makeStills(_ batch: StillBatch, in project: ProductionProject) async throws {
-        let jobs = compute.jobs
-        guard !demoMode, compute.store.failure == nil, production?.id == project.id,
-              !jobs.records.contains(where: { $0.state.occupiesGPU || $0.state == .waiting }),
-              let quote = batch.quote, quote == ProductionOperationQuote(rental: compute.rental) else {
-            throw StudioError
-                .message("Check the current project, render pod and queue in Compute, then review the price again.")
-        }
-        guard !jobs.records.contains(where: { $0.id == batch.id }) else {
-            throw StudioError.message("Check this batch in Compute before sending another request.")
-        }
-        try project.checkPendingCockpitTake()
-        try project.saveStills(batch)
-        var job = ComputeJob(id: batch.id, kind: .render, origin: project.directory)
-        job.request = .stills
-        job.budget = quote.budget
-        let queued = try jobs.enqueue(job, in: project.directory)
-        try await runStills(queued, in: project)
-    }
-
     private func stillRun(in project: ProductionProject) -> H3CockpitRun {
         let run = H3CockpitRun(project: project.directory, preferences: preferences)
         run.managedRental = compute.rental

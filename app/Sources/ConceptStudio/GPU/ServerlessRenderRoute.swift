@@ -5,53 +5,6 @@ import PrevisCore
 /// The two H3 queues keep their existing names, model pins and saved endpoint keys.
 /// LTX uses a separate worker. Each queue pins its tested worker by digest.
 enum ServerlessRenderRoute: Hashable, CaseIterable {
-    /// Release pin for the isolated H3 Image stills worker. Stays `nil` until live-screened;
-    /// dev/screening runs can supply all required fields via `CONCEPT_STUDIO_H3_STILL_*` env vars.
-    struct H3ImageServerlessPin: Equatable, Sendable {
-        static let defaultRepo = "RationallyPrime/Minimax-H3-Image-Serverless"
-        /// Intentionally nil until the live-screened image, model revision and inventory pin land.
-        static let released: Self? = nil
-
-        let image: String
-        let repo: String
-        let revision: String
-        let inventorySHA256: String
-
-        init?(image: String, repo: String = Self.defaultRepo, revision: String, inventorySHA256: String) {
-            let trimmedImage = image.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedRepo = repo.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedRevision = revision.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedInventory = inventorySHA256.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmedImage.wholeMatch(of: /[^@]+@sha256:[a-f0-9]{64}/) != nil,
-                  trimmedRepo.wholeMatch(of: /[\w.-]+\/[\w.-]+/) != nil,
-                  trimmedRevision.wholeMatch(of: /[a-f0-9]{40}/) != nil,
-                  trimmedInventory.wholeMatch(of: /[a-f0-9]{64}/) != nil else {
-                return nil
-            }
-            self.image = trimmedImage
-            self.repo = trimmedRepo
-            self.revision = trimmedRevision
-            self.inventorySHA256 = trimmedInventory
-        }
-
-        static func current(environment: [String: String] = ProcessInfo.processInfo.environment) -> Self? {
-            if let released { return released }
-            guard let image = environment["CONCEPT_STUDIO_H3_STILL_WORKER_IMAGE"],
-                  let revision = environment["CONCEPT_STUDIO_H3_STILL_MODEL_REVISION"],
-                  let inventory = environment["CONCEPT_STUDIO_H3_STILL_INVENTORY_SHA256"] else {
-                return nil
-            }
-            let repo = environment["CONCEPT_STUDIO_H3_STILL_MODEL_REPO"]?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return Self(
-                image: image,
-                repo: repo?.isEmpty == false ? repo! : Self.defaultRepo,
-                revision: revision,
-                inventorySHA256: inventory
-            )
-        }
-    }
-
     case h3(H3VideoVariant)
     case nativeH3, h3Encoder, h3Renderer
     case h3Image
@@ -60,11 +13,6 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     static let fl2va = Self.h3(.fl2va)
     static let ref2va = Self.h3(.ref2va)
     static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.nativeH3, .h3Encoder, .h3Renderer, .h3Image, .ltx25]
-    static var currentH3ImagePin: H3ImageServerlessPin? {
-        H3ImageServerlessPin.current()
-    }
-
-    static let h3ImageUnavailable = "This build has no verified H3 Image serverless worker yet."
     static let ltxImage: String? =
         "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:ltx-serverless-20261216-18ed170419"
             + "@sha256:7f84c4b529c48f1c64075ed0b0b2032f580c6af960dfbcac0a5b05d47d612834"
@@ -107,15 +55,10 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     var repo: String {
-        repo(h3ImagePin: Self.currentH3ImagePin)
-    }
-
-    func repo(h3ImagePin: H3ImageServerlessPin?) -> String {
         switch self {
         case .nativeH3: "RationallyPrime/h3-native-ref2va-v2-int8"
-        case .h3Encoder: "RationallyPrime/h3-native-qwen-encoder-nvfp4"
+        case .h3Encoder, .h3Image: "RationallyPrime/h3-native-qwen-encoder-nvfp4"
         case .h3Renderer: "RationallyPrime/h3-native-ref2va-v2-renderer-int8"
-        case .h3Image: h3ImagePin?.repo ?? H3ImageServerlessPin.defaultRepo
         case .ltx25: Self.ltx?.modelRef ?? ""
         case .h3: H3VideoVariant.repo
         }
@@ -126,15 +69,10 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     var revision: String {
-        revision(h3ImagePin: Self.currentH3ImagePin)
-    }
-
-    func revision(h3ImagePin: H3ImageServerlessPin?) -> String {
         switch self {
         case .nativeH3: "7d5c0838587ae55d44e61c91244103015f81550e"
-        case .h3Encoder: "af6abeda1bd54b2711925ac7585406d89c3965f1"
+        case .h3Encoder, .h3Image: "af6abeda1bd54b2711925ac7585406d89c3965f1"
         case .h3Renderer: "d877fbd39f3897c3f05aa0f573a7913358cc2ce6"
-        case .h3Image: h3ImagePin?.revision ?? ""
         case let .h3(variant): variant.revision
         case .ltx25: Self.ltx?.source.revision ?? ""
         }
@@ -145,11 +83,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     var reference: String {
-        reference(h3ImagePin: Self.currentH3ImagePin)
-    }
-
-    func reference(h3ImagePin: H3ImageServerlessPin?) -> String {
-        "https://huggingface.co/\(repo(h3ImagePin: h3ImagePin)):\(revision(h3ImagePin: h3ImagePin))"
+        "https://huggingface.co/\(repo):\(revision)"
     }
 
     var pool: String {
@@ -166,10 +100,6 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     var environment: JSONObject {
-        environment(h3ImagePin: Self.currentH3ImagePin)
-    }
-
-    func environment(h3ImagePin: H3ImageServerlessPin?) -> JSONObject {
         if isNative {
             var env: JSONObject = [
                 "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
@@ -182,9 +112,9 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         if self == .h3Image {
             return [
                 "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
-                "STILL_MODEL_REPO": .string(repo(h3ImagePin: h3ImagePin)),
-                "RENDER_REVISION": .string(revision(h3ImagePin: h3ImagePin)),
-                "RENDER_INVENTORY_SHA256": .string(h3ImagePin?.inventorySHA256 ?? ""),
+                "STILL_MODEL_REPO": .string(repo),
+                "RENDER_REVISION": .string(revision),
+                "RENDER_INVENTORY_SHA256": .string("e34c04a4a6224695036488f0db3278f76ddc2d5b0537c39852803a9a5fd74f28"),
                 "RENDER_TIMEOUT_SECONDS": .string(String(Int(timeout) - 80)),
             ]
         }
@@ -201,10 +131,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         return values
     }
 
-    func image(
-        ltxImage: String? = Self.ltxImage,
-        h3ImagePin: H3ImageServerlessPin? = Self.currentH3ImagePin
-    ) throws -> String {
+    func image(ltxImage: String? = Self.ltxImage) throws -> String {
         if self == .h3Encoder {
             return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-encoder-d4114b03a640"
                 + "@sha256:d4114b03a6401b9ae1c3e3844ac0da289dd66b2d64b8f88716d39d72d3cb39d3"
@@ -218,8 +145,8 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
                 + "@sha256:7146b7b29507bc37c9ee825802a5ef7a154077f7d0fcec9de0ca136c18860fc2"
         }
         if self == .h3Image {
-            guard let pin = h3ImagePin else { throw StudioError.message(Self.h3ImageUnavailable) }
-            return pin.image
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-still-40b8a3b7348a"
+                + "@sha256:40b8a3b7348a92f27a979be7ca7850ad514d6fa8c7467cedde560635242546a9"
         }
         guard self == .ltx25 else { return H3VideoVariant.renderImage }
         guard let ltxImage, ltxImage.wholeMatch(of: /[^@]+@sha256:[a-f0-9]{64}/) != nil,
@@ -354,12 +281,9 @@ struct RenderHub {
         return response.body
     }
 
-    func checkAccess(
-        _ route: ServerlessRenderRoute,
-        h3ImagePin: ServerlessRenderRoute.H3ImageServerlessPin? = ServerlessRenderRoute.currentH3ImagePin
-    ) async throws {
+    func checkAccess(_ route: ServerlessRenderRoute) async throws {
         try await checkReadToken()
-        try await checkModel(route, h3ImagePin: h3ImagePin)
+        try await checkModel(route)
         if route == .h3Renderer { try await checkModel(.h3Encoder) }
     }
 
@@ -378,27 +302,19 @@ struct RenderHub {
         }
     }
 
-    func checkModel(
-        _ route: ServerlessRenderRoute,
-        h3ImagePin: ServerlessRenderRoute.H3ImageServerlessPin? = ServerlessRenderRoute.currentH3ImagePin
-    ) async throws {
+    func checkModel(_ route: ServerlessRenderRoute) async throws {
         let asset: String
-        let repo = route.repo(h3ImagePin: h3ImagePin)
-        let revision = route.revision(h3ImagePin: h3ImagePin)
         if route == .ltx25 {
             guard let model = try LTXClip.template()["model"]?.objectValue,
-                  let name = model["inputs"]?.objectValue?["unet_name"]?.stringValue, !revision.isEmpty else {
+                  let name = model["inputs"]?.objectValue?["unet_name"]?.stringValue, !route.revision.isEmpty else {
                 throw StudioError.message(ServerlessRenderRoute.unavailable)
             }
             asset = "diffusion_models/" + name
         } else {
-            if route == .h3Image, revision.isEmpty {
-                throw StudioError.message(ServerlessRenderRoute.h3ImageUnavailable)
-            }
             asset = "inventory.json"
         }
-        let url = URL(string: "https://huggingface.co/\(repo)/resolve/\(revision)/\(asset)")!
-        _ = try await request(url, method: "HEAD", target: .renderModel(repo))
+        let url = URL(string: "https://huggingface.co/\(route.repo)/resolve/\(route.revision)/\(asset)")!
+        _ = try await request(url, method: "HEAD", target: .renderModel(route.repo))
     }
 
     func resolve(
@@ -453,54 +369,5 @@ struct RenderHub {
                     + "or rent a render GPU in Compute to use files that are only on this Mac.")
         }
         return found
-    }
-}
-
-extension RunPodServerless.Endpoint {
-    var queueURL: URL {
-        URL(string: "https://api.runpod.ai/v2")!.appendingPathComponent(endpointID)
-    }
-}
-
-extension GPUWorkspace {
-    var renderTokenKey: String {
-        "\(H3VideoVariant.secret).\(runpodKeyFingerprint)"
-    }
-
-    func renderEndpointKey(_ route: ServerlessRenderRoute, name: String? = nil, revision: String? = nil) -> String {
-        "ConceptStudio.render.\(runpodKeyFingerprint).\(name ?? route.rawValue).\(revision ?? route.revision)"
-    }
-
-    func renderEndpoint(_ route: ServerlessRenderRoute, revision: String? = nil) -> RunPodServerless.Endpoint? {
-        savedRenderEndpoint(renderEndpointKey(route, revision: revision))
-    }
-
-    private func savedRenderEndpoint(_ key: String) -> RunPodServerless.Endpoint? {
-        preferences.data(forKey: key).flatMap { try? JSONDecoder().decode(RunPodServerless.Endpoint.self, from: $0) }
-    }
-
-    /// Earlier queues remain available only to recover a job saved on this account.
-    func receiptEndpoint(
-        _ url: URL?, route: ServerlessRenderRoute? = nil, revision: String? = nil
-    ) -> RunPodServerless.Endpoint? {
-        guard let url else { return nil }
-        for candidate in route.map({ [$0] }) ?? ServerlessRenderRoute.allCases {
-            if let current = renderEndpoint(candidate, revision: candidate == .h3Image ? revision : nil),
-               current.queueURL == url { return current }
-            if candidate == .h3Image {
-                let prefix = "ConceptStudio.render.\(runpodKeyFingerprint).\(candidate.rawValue)."
-                for key in preferences.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
-                    if let saved = savedRenderEndpoint(key), saved.queueURL == url { return saved }
-                }
-            }
-            guard let previous = candidate.previousNativeQueue else { continue }
-            let previousKey = renderEndpointKey(candidate, name: previous)
-            if let saved = savedRenderEndpoint(previousKey), saved.queueURL == url { return saved }
-            guard candidate == .h3Encoder || candidate == .h3Renderer else { continue }
-            let prior = candidate == .h3Encoder ? "native-h3-encoder-4090" : "native-h3-renderer-5090"
-            let key = renderEndpointKey(.nativeH3, name: prior)
-            if let saved = savedRenderEndpoint(key), saved.queueURL == url { return saved }
-        }
-        return nil
     }
 }

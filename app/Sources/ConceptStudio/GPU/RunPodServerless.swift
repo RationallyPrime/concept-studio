@@ -70,7 +70,6 @@ struct RunPodServerless {
     let key: String
     let transport: any HTTPTransport
     var render: ServerlessRenderRoute?
-    var h3ImagePin: ServerlessRenderRoute.H3ImageServerlessPin? = ServerlessRenderRoute.currentH3ImagePin
     private let control = URL(string: "https://api.runpod.io/v2")!
     private let graphql = URL(string: "https://api.runpod.io/graphql")!
     private let invoke = URL(string: "https://api.runpod.ai/v2")!
@@ -169,7 +168,7 @@ struct RunPodServerless {
             "image": .string(image),
             "serverless": .bool(true),
             "disk": .int(60),
-            "env": .object(render?.environment(h3ImagePin: h3ImagePin) ?? [
+            "env": .object(render?.environment ?? [
                 "H3_VAE_REPO": .string(Self.vaeRepo),
                 "H3_VAE_REVISION": .string(Self.vaeRevision),
             ]),
@@ -191,8 +190,7 @@ struct RunPodServerless {
         let query = """
         mutation SaveEndpoint($input: EndpointInput!) { saveEndpoint(input: $input) { id } }
         """
-        let reference = render?.reference(h3ImagePin: h3ImagePin)
-            ?? "https://huggingface.co/\(Self.vaeRepo):\(Self.vaeRevision)"
+        let reference = render?.reference ?? "https://huggingface.co/\(Self.vaeRepo):\(Self.vaeRevision)"
         var input: JSONObject = [
             "name": .string(render?.name ?? Self.name),
             "templateId": .string(templateID),
@@ -241,21 +239,16 @@ struct RunPodServerless {
     }
 
     func verifyRenderEndpoint(
-        _ endpoint: Endpoint,
-        route: ServerlessRenderRoute,
-        ltxImage: String? = ServerlessRenderRoute.ltxImage,
-        h3ImagePin: ServerlessRenderRoute.H3ImageServerlessPin? = ServerlessRenderRoute.currentH3ImagePin
+        _ endpoint: Endpoint, route: ServerlessRenderRoute, ltxImage: String? = ServerlessRenderRoute.ltxImage
     ) async throws {
-        let pin = h3ImagePin ?? self.h3ImagePin
-        let image = try route.image(ltxImage: ltxImage, h3ImagePin: pin)
-        let expectedEnv = route.environment(h3ImagePin: pin)
+        let image = try route.image(ltxImage: ltxImage)
         let reply = try await call(control.appendingPathComponent("serverless/\(endpoint.endpointID)"))
         let config = try JSONValue(parsing: reply.body).objectValue
         let workers = config?["workers"]?.objectValue
         let gpu = config?["gpu"]?.objectValue
         guard endpoint.image == image, config?["image"]?.stringValue == image,
-              !route.isNative || config?["env"]?.objectValue?["H3_ROLE"] == expectedEnv["H3_ROLE"],
-              expectedEnv.pairs.allSatisfy({ config?["env"]?.objectValue?[$0.key] == $0.value }),
+              !route.isNative || config?["env"]?.objectValue?["H3_ROLE"] == route.environment["H3_ROLE"],
+              route.environment.pairs.allSatisfy({ config?["env"]?.objectValue?[$0.key] == $0.value }),
               config?["timeout"]?.intValue == Int(route.timeout * 1000),
               workers?["min"]?.intValue == 0, workers?["max"]?.intValue == 1,
               workers?["idleTimeout"]?.intValue == 5, gpu?["count"]?.intValue == 1,

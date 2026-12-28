@@ -69,9 +69,7 @@ struct CastWorldView: View {
                     if session.showsVoiceCasting {
                         CastLink("Voice casting…") { openVoiceCasting(in: project) }
                     }
-                    let stillLabel = ServerlessRenderRoute.currentH3ImagePin != nil
-                        && !session.compute.rental.mayBeBilling ? "H3 Image…" : "H3 Image on rental…"
-                    CastLink(stillLabel) { makingStills = true }
+                    CastLink("H3 Image…") { makingStills = true }
                     CastLink("Bring in from another project…") { importing = true }
                     CastLink("Import from Hugging Face…") { importingHub = true }
                 }
@@ -141,11 +139,9 @@ struct CastWorldView: View {
             .sheet(isPresented: $makingStills) {
                 StillSheet(
                     session: session, project: project,
-                    quote: { ProductionOperationQuote(rental: session.compute.rental) },
-                    submit: { try await session.makeStills($0, in: project) },
-                    submitServerless: { batch, repos, token, publication in
+                    submitServerless: { batch, token, publication in
                         try await session.submitServerlessStills(
-                            batch, in: project, repositories: repos, token: token, publication: publication
+                            batch, in: project, token: token, publication: publication
                         )
                     }
                 )

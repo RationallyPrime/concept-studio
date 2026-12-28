@@ -17,12 +17,10 @@ extension StudioSession {
         repositories: String = "",
         token: String,
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30),
-        publication: RefPackPublishing.Review? = nil,
-        pin: ServerlessRenderRoute.H3ImageServerlessPin? = ServerlessRenderRoute.currentH3ImagePin
+        publication: RefPackPublishing.Review? = nil
     ) async throws {
         let route = ServerlessRenderRoute.h3Image
-        let image = try route.image(h3ImagePin: pin)
-        guard let pin else { throw StudioError.message(ServerlessRenderRoute.h3ImageUnavailable) }
+        let image = try route.image()
         let jobs = compute.jobs
         let provider = try requireServerlessComputeReady()
         guard !jobs.hasUncollectedRetainedStills(in: project.directory) else {
@@ -39,11 +37,11 @@ extension StudioSession {
         var batch = original
         let account = gpu.runpodKeyFingerprint
         let runpod = RunPodServerless(
-            key: provider.key, transport: provider.transport, render: route, h3ImagePin: pin
+            key: provider.key, transport: provider.transport, render: route
         )
         let hub = RenderHub(token: trimmedToken, transport: hubTransport)
         message = "Checking Hugging Face access and frozen files…"
-        try await hub.checkAccess(route, h3ImagePin: pin)
+        try await hub.checkAccess(route)
         let rate = try await runpod.renderRate()
         try requireServerlessAccount(account)
 
@@ -58,18 +56,18 @@ extension StudioSession {
         try await storeRenderToken(trimmedToken, provider: provider)
         try requireServerlessAccount(account)
         message = "Preparing the H3 Image queue…"
-        let endpointKey = gpu.renderEndpointKey(route, revision: pin.revision)
+        let endpointKey = gpu.renderEndpointKey(route)
         let endpoint = try await runpod.ensureEndpoint(
-            gpu.renderEndpoint(route, revision: pin.revision), image: image
+            gpu.renderEndpoint(route), image: image
         )
         try requireServerlessAccount(account)
         try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: endpointKey)
-        try await runpod.verifyRenderEndpoint(endpoint, route: route, h3ImagePin: pin)
+        try await runpod.verifyRenderEndpoint(endpoint, route: route)
         try Task.checkCancellation()
 
         batch.renderEndpoint = endpoint
         batch.server = endpoint.queueURL
-        batch.modelRevisions = [pin.repo: pin.revision]
+        batch.modelRevisions = [route.repo: route.revision]
         batch.imageDigest = endpoint.image.components(separatedBy: "@").last
         batch.approvedHourlyRate = rate
         batch.costBasis = "Serverless execution rate. Startup and idle time are charged separately."
@@ -81,7 +79,7 @@ extension StudioSession {
         let submitted = try await startHubStillJob(
             batch, in: project, runpod: runpod, endpoint: endpoint, payload: payload
         )
-        try await followServerlessStills(submitted, in: project, pin: pin)
+        try await followServerlessStills(submitted, in: project)
     }
 
     private func pinStillInputs(
@@ -177,8 +175,7 @@ extension StudioSession {
 
     func followServerlessStills(
         _ original: StillBatch,
-        in project: ProductionProject,
-        pin: ServerlessRenderRoute.H3ImageServerlessPin? = ServerlessRenderRoute.currentH3ImagePin
+        in project: ProductionProject
     ) async throws {
         var batch = original
         if !batch.pictures.isEmpty {
@@ -195,7 +192,7 @@ extension StudioSession {
         let client: RunPodServerless? = if pages.drained {
             nil
         } else {
-            try stillCollectionClient(endpoint: endpoint, pin: pin)
+            try stillCollectionClient(endpoint: endpoint)
         }
 
         var delivered = false
@@ -280,8 +277,7 @@ extension StudioSession {
     }
 
     func stopSavedServerlessStills(
-        _ row: ComputeJob,
-        pin: ServerlessRenderRoute.H3ImageServerlessPin? = ServerlessRenderRoute.currentH3ImagePin
+        _ row: ComputeJob
     ) async throws {
         guard let bookmark = row.bookmark else {
             throw StudioError.message("Open the original project to check the H3 Image batch.")
@@ -297,11 +293,11 @@ extension StudioSession {
             return
         }
         if batch.promptID == nil {
-            try await followServerlessStills(batch, in: project, pin: pin)
+            try await followServerlessStills(batch, in: project)
             return
         }
         let (endpoint, job) = try savedHubStillJob(batch)
-        let client = try stillCollectionClient(endpoint: endpoint, pin: pin)
+        let client = try stillCollectionClient(endpoint: endpoint)
         if row.stopRequested != true, try await client.cancel(job, on: endpoint) {
             try compute.jobs.confirmStopRequest(row.id)
         }
@@ -326,14 +322,13 @@ extension StudioSession {
     }
 
     private func stillCollectionClient(
-        endpoint: RunPodServerless.Endpoint,
-        pin: ServerlessRenderRoute.H3ImageServerlessPin?
+        endpoint: RunPodServerless.Endpoint
     ) throws -> RunPodServerless {
         guard let provider = gpu.provider as? RunPodProvider,
-              gpu.receiptEndpoint(endpoint.queueURL, route: .h3Image, revision: pin?.revision) != nil else {
+              gpu.receiptEndpoint(endpoint.queueURL, route: .h3Image) != nil else {
             throw StudioError.message("Check this H3 Image batch on the original RunPod account before trying again.")
         }
-        return RunPodServerless(key: provider.key, transport: provider.transport, render: .h3Image, h3ImagePin: pin)
+        return RunPodServerless(key: provider.key, transport: provider.transport, render: .h3Image)
     }
 
     private func savedHubStillJob(_ batch: StillBatch) throws -> (RunPodServerless.Endpoint, String) {

@@ -1,6 +1,46 @@
 import ConceptCore
 import Foundation
 
+extension RunPodServerless.Endpoint {
+    var queueURL: URL {
+        URL(string: "https://api.runpod.ai/v2")!.appendingPathComponent(endpointID)
+    }
+}
+
+extension GPUWorkspace {
+    var renderTokenKey: String {
+        "\(H3VideoVariant.secret).\(runpodKeyFingerprint)"
+    }
+
+    func renderEndpointKey(_ route: ServerlessRenderRoute, name: String? = nil) -> String {
+        "ConceptStudio.render.\(runpodKeyFingerprint).\(name ?? route.rawValue).\(route.revision)"
+    }
+
+    func renderEndpoint(_ route: ServerlessRenderRoute) -> RunPodServerless.Endpoint? {
+        savedRenderEndpoint(renderEndpointKey(route))
+    }
+
+    private func savedRenderEndpoint(_ key: String) -> RunPodServerless.Endpoint? {
+        preferences.data(forKey: key).flatMap { try? JSONDecoder().decode(RunPodServerless.Endpoint.self, from: $0) }
+    }
+
+    /// Earlier queues remain available only to recover a job saved on this account.
+    func receiptEndpoint(_ url: URL?, route: ServerlessRenderRoute? = nil) -> RunPodServerless.Endpoint? {
+        guard let url else { return nil }
+        for candidate in route.map({ [$0] }) ?? ServerlessRenderRoute.allCases {
+            if let current = renderEndpoint(candidate), current.queueURL == url { return current }
+            guard let previous = candidate.previousNativeQueue else { continue }
+            let previousKey = renderEndpointKey(candidate, name: previous)
+            if let saved = savedRenderEndpoint(previousKey), saved.queueURL == url { return saved }
+            guard candidate == .h3Encoder || candidate == .h3Renderer else { continue }
+            let prior = candidate == .h3Encoder ? "native-h3-encoder-4090" : "native-h3-renderer-5090"
+            let key = renderEndpointKey(.nativeH3, name: prior)
+            if let saved = savedRenderEndpoint(key), saved.queueURL == url { return saved }
+        }
+        return nil
+    }
+}
+
 private extension TakeCost {
     mutating func recordServerlessExecution(_ status: RunPodServerless.Job?) {
         guard let status, status.isTerminal else { return }

@@ -169,7 +169,11 @@ struct StillBatchTests {
     @MainActor @Test func sheetSelectsARealBatchThenStartsTheShotOnItsEdit() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let (project, _) = try fitting(root)
+        let (project, draft) = try fitting(root)
+        _ = try await RefPackPublishing.publish(
+            project.refPacksPendingPublication(for: draft.routes), owner: "artist",
+            client: HubClient(token: "write", transport: RefPackTestHub())
+        )
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         let chat = ChatGPTAccounts(
@@ -181,8 +185,12 @@ struct StillBatchTests {
             computeURL: root.appendingPathComponent("compute.json")
         )
         session.production = project
+        let wire = H3StillServerlessWire()
+        session.gpu.provider = RunPodProvider(key: "rpa_still_key", transport: wire)
+        session.gpuKeysLoadedFor = session.gpu
+        try session.secrets.save("hf_read_test", account: session.gpu.renderTokenKey)
         var submissions = [StillBatch]()
-        let sheet = StillSheet(session: session, project: project, quote: { quote }, submit: { original in
+        let sheet = StillSheet(session: session, project: project, submitServerless: { original, _, _ in
             var batch = original
             let outputs = files(batch)
             try await batch.collect(files: outputs, in: project) { file, url in
@@ -194,7 +202,7 @@ struct StillBatchTests {
             }
             try project.saveStills(batch)
             submissions.append(batch)
-        })
+        }, hubTransport: wire)
         let controls = ShotControls(content: sheet)
         defer { controls.close() }
         for asset in project.assets {
@@ -205,7 +213,8 @@ struct StillBatchTests {
         try #require(session.stillDraft.prompt == "A walk to the window.")
         try await controls.press("Review inputs and price…")
         await session.editTask?.value
-        try await controls.requireText("Review before sending")
+        try await controls.requireText("Review serverless H3 Image")
+        try #require(await eventually { session.checkedRenderToken(for: .h3Image) != nil })
         #expect(submissions.isEmpty)
         try await controls.press("Make four pictures")
         await session.task?.value
@@ -322,8 +331,8 @@ extension StillBatchTests {
         )
         session.production = project
         let sheet = ShotControls(content: StillSheet(
-            session: session, project: project, quote: { quote },
-            submit: { _ in Issue.record("Setting a guide must not render.") }
+            session: session, project: project,
+            submitServerless: { _, _, _ in Issue.record("Setting a guide must not render.") }
         ))
         defer { sheet.close() }
         try await sheet.requireText(

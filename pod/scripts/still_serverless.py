@@ -36,6 +36,22 @@ CHECKPOINT = "minimax_h3_image_pruned_int8_convrot.safetensors"
 ENCODER = "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors"
 DECODER = "vae/minimax_h3_image_vae_fp16.safetensors"
 STEPS = 6
+IMAGE_URL = (
+    "https://huggingface.co/Comfy-Org/MiniMax-H3-Image/resolve/"
+    "bacff39403ac8e4a4cb6e34d5a130455b3da3bf2/"
+)
+IMAGE_RELEASE = [
+    (
+        "diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors",
+        20979314802,
+        "83eb140f1ff95c068f8a6886e6d3f3d0d4ab2e07bb2fe6d2ef992a51146ee622",
+    ),
+    (
+        "vae/minimax_h3_image_vae_fp16.safetensors",
+        1168505312,
+        "d80e9c2e5cfc9844869961ff5a58c9a9e52182df6bfb30b26018dd7f348721af",
+    ),
+]
 OUTPUT_NODE = "save"
 
 REPO_RE = re.compile(r"[\w.-]+/[\w.-]+")
@@ -58,7 +74,7 @@ def snapshot() -> Path:
     return worker.CACHE / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
 
 
-def link_models(cache: Path, models: Path) -> None:
+def link_models(cache: Path, models: Path, store: Path | None = None) -> None:
     """Link the three pinned H3 Image weights from the verified snapshot without hashing on GPU time."""
     if not (cache / "inventory.json").is_file():
         raise ValueError(f"Missing still cache inventory at {cache}. Check the model reference.")
@@ -82,8 +98,36 @@ def link_models(cache: Path, models: Path) -> None:
             raise ValueError("Invalid model byte count in still cache inventory.")
         entries[name.as_posix()] = entry
 
+    if os.getenv("STILL_MODEL_REPO") == "RationallyPrime/h3-native-qwen-encoder-nvfp4":
+        encoder = f"text_encoders/{ENCODER}"
+        if encoder not in entries or store is None:
+            raise ValueError("Missing H3 Image encoder snapshot or model storage.")
+        worker.link_weight(cache / encoder, models / encoder, entries[encoder]["sha256"], entries[encoder]["bytes"])
+        # stage_inputs evicts unused job inputs. Keep immutable models outside its eviction set.
+        store = store / "weights"
+        store.mkdir(exist_ok=True)
+        for name, size, digest in IMAGE_RELEASE:
+            target = models / ("vae/" + name if name == DECODER else name)
+            pinned = store / digest
+            if not pinned.exists():
+                asset = {"url": IMAGE_URL + name, "sha256": digest, "bytes": size}
+                for attempt in range(2):
+                    try:
+                        worker.download(asset, store)
+                        break
+                    except ValueError as error:
+                        if attempt or not str(error).startswith("Could not read the frozen input"):
+                            raise
+                        time.sleep(2)
+            worker.link_weight(pinned, target, digest, size)
+        return
+
     vae_source = (
-        f"vae/{DECODER}" if f"vae/{DECODER}" in entries else DECODER if DECODER in entries else None
+        f"vae/{DECODER}"
+        if f"vae/{DECODER}" in entries
+        else DECODER
+        if DECODER in entries
+        else None
     )
     required = [
         (f"diffusion_models/{CHECKPOINT}", models / "diffusion_models" / CHECKPOINT),
@@ -499,7 +543,7 @@ def handler(job: dict[str, Any], *, cache: Path | None = None) -> Iterator[dict[
     with tempfile.TemporaryDirectory(prefix="still-") as scratch:
         root = Path(scratch)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            linked = pool.submit(link_models, snapshot(), root / "models")
+            linked = pool.submit(link_models, snapshot(), root / "models", cache)
             bundles = stage_inputs(spec, payload.get("assets", {}), root, cache)
             linked.result()
         staged = time.monotonic()

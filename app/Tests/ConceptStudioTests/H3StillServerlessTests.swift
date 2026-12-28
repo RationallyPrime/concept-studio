@@ -16,7 +16,6 @@ actor H3StillServerlessWire: HTTPTransport {
         let items: [JSONValue]
     }
 
-    let pin: ServerlessRenderRoute.H3ImageServerlessPin
     private(set) var runBodies: [JSONObject] = []
     private(set) var cancelPaths: [String] = []
     private(set) var statusPaths: [String] = []
@@ -26,10 +25,6 @@ actor H3StillServerlessWire: HTTPTransport {
     private var runCounter = 0
     private var blobFiles: [String: (path: String, bytes: Int, sha256: String)] = [:]
     private var failNextStream = false
-
-    init(pin: ServerlessRenderRoute.H3ImageServerlessPin) {
-        self.pin = pin
-    }
 
     func registerHubBlob(path: String, data: Data, sha256: String) {
         blobFiles[sha256] = (path, data.count, sha256)
@@ -54,7 +49,7 @@ actor H3StillServerlessWire: HTTPTransport {
         if host == "huggingface.co" {
             return handleHuggingFace(method: method, path: path)
         }
-        if let control = handleRunPodControl(method: method, path: path) {
+        if let control = try handleRunPodControl(method: method, path: path) {
             return control
         }
         return try handleRunPodQueue(method: method, path: path, body: request.httpBody)
@@ -78,7 +73,7 @@ actor H3StillServerlessWire: HTTPTransport {
             }
             let body: JSONValue = .object([
                 "private": .bool(true),
-                "sha": .string(pin.revision),
+                "sha": .string(ServerlessRenderRoute.h3Image.revision),
                 "siblings": .array(siblings),
             ])
             return HTTPResponse(status: 200, body: body.pythonDumpsData())
@@ -86,16 +81,16 @@ actor H3StillServerlessWire: HTTPTransport {
         return HTTPResponse(status: 200, body: Data("{}".utf8))
     }
 
-    private func handleRunPodControl(method: String, path: String) -> HTTPResponse? {
+    private func handleRunPodControl(method: String, path: String) throws -> HTTPResponse? {
         if path.hasSuffix("/catalog/gpus") {
             let body = #"{"gpus":[{"id":"pro6000","pool":"BLACKWELL_96","price":{"serverless":3.5}}]}"#
             return HTTPResponse(status: 200, body: Data(body.utf8))
         }
         if method == "GET", path.hasSuffix("/serverless/ep-h3-image") {
             let route = ServerlessRenderRoute.h3Image
-            let config: JSONValue = .object([
-                "image": .string(pin.image),
-                "env": .object(route.environment(h3ImagePin: pin)),
+            let config: JSONValue = try .object([
+                "image": .string(route.image()),
+                "env": .object(route.environment),
                 "timeout": .int(Int(route.timeout * 1000)),
                 "gpu": .object(["count": .int(1), "pools": .array([.string(route.pool)])]),
                 "workers": .object(["min": .int(0), "max": .int(1), "idleTimeout": .int(5)]),
@@ -156,14 +151,6 @@ actor H3StillServerlessWire: HTTPTransport {
 @MainActor
 @Suite("H3 Image serverless stills", .serialized)
 struct H3StillServerlessTests {
-    private static let testPin = ServerlessRenderRoute.H3ImageServerlessPin(
-        image: "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:still-test"
-            + "@sha256:1111111111111111111111111111111111111111111111111111111111111111",
-        repo: "RationallyPrime/Minimax-H3-Image-Serverless",
-        revision: "2222222222222222222222222222222222222222",
-        inventorySHA256: "3333333333333333333333333333333333333333333333333333333333333333"
-    )!
-
     private func prohibitActivation() {
         NSApplication.shared.setActivationPolicy(.prohibited)
     }
@@ -235,12 +222,12 @@ struct H3StillServerlessTests {
         }
         session.gpu.provider = RunPodProvider(key: "rpa_still_key", transport: wire)
         session.gpuKeysLoadedFor = session.gpu
-        let endpoint = RunPodServerless.Endpoint(
-            endpointID: "ep-h3-image", templateID: "tpl-h3-image", image: Self.testPin.image
+        let endpoint = try RunPodServerless.Endpoint(
+            endpointID: "ep-h3-image", templateID: "tpl-h3-image", image: ServerlessRenderRoute.h3Image.image()
         )
         try session.gpu.preferences.set(
             JSONEncoder().encode(endpoint),
-            forKey: session.gpu.renderEndpointKey(.h3Image, revision: Self.testPin.revision)
+            forKey: session.gpu.renderEndpointKey(.h3Image)
         )
         var project = try ProductionProject.create(at: root)
         _ = try project.createScene(named: "Rooftop")
@@ -257,36 +244,23 @@ struct H3StillServerlessTests {
         return (session, project, cleanup)
     }
 
-    @Test func unpinnedRouteNeverExposesUntestedWorkerAndValidatesEnvOverride() throws {
-        #expect(ServerlessRenderRoute.H3ImageServerlessPin.released == nil)
-        #expect(ServerlessRenderRoute.H3ImageServerlessPin.current(environment: [:]) == nil)
-        #expect(throws: StudioError.self) {
-            _ = try ServerlessRenderRoute.h3Image.image(h3ImagePin: nil)
-        }
-        let bad = ServerlessRenderRoute.H3ImageServerlessPin.current(environment: [
-            "CONCEPT_STUDIO_H3_STILL_WORKER_IMAGE": "ghcr.io/example/unpinned:latest",
-            "CONCEPT_STUDIO_H3_STILL_MODEL_REVISION": Self.testPin.revision,
-            "CONCEPT_STUDIO_H3_STILL_INVENTORY_SHA256": Self.testPin.inventorySHA256,
-        ])
-        #expect(bad == nil)
-
-        let valid = try #require(ServerlessRenderRoute.H3ImageServerlessPin.current(environment: [
-            "CONCEPT_STUDIO_H3_STILL_WORKER_IMAGE": Self.testPin.image,
-            "CONCEPT_STUDIO_H3_STILL_MODEL_REVISION": Self.testPin.revision,
-            "CONCEPT_STUDIO_H3_STILL_INVENTORY_SHA256": Self.testPin.inventorySHA256,
-        ]))
-        #expect(valid == Self.testPin)
-        let env = ServerlessRenderRoute.h3Image.environment(h3ImagePin: valid)
-        #expect(env["STILL_MODEL_REPO"] == .string(Self.testPin.repo))
-        #expect(env["RENDER_REVISION"] == .string(Self.testPin.revision))
-        #expect(env["RENDER_INVENTORY_SHA256"] == .string(Self.testPin.inventorySHA256))
+    @Test func stillsUseScreenedWorkerAndExistingEncoderSnapshot() throws {
+        let route = ServerlessRenderRoute.h3Image
+        let env = route.environment
+        #expect(try route.image().hasSuffix("@sha256:40b8a3b7348a92f27a979be7ca7850ad514d6fa8c7467cedde560635242546a9"))
+        #expect(route.reference == ServerlessRenderRoute.h3Encoder.reference)
+        #expect(env["STILL_MODEL_REPO"] == .string(route.repo))
+        #expect(env["RENDER_REVISION"] == .string(route.revision))
+        #expect(env["RENDER_INVENTORY_SHA256"] == .string(
+            "e34c04a4a6224695036488f0db3278f76ddc2d5b0537c39852803a9a5fd74f28"
+        ))
         #expect(env["RENDER_TIMEOUT_SECONDS"] == .string("520"))
     }
 
     @Test func rejectsArbitraryGraphsAndAcceptsApprovedTextEditAndRefPackSubmissions() throws {
         let client = RunPodServerless(
-            key: "rpa_still_key", transport: H3StillServerlessWire(pin: Self.testPin),
-            render: .h3Image, h3ImagePin: Self.testPin
+            key: "rpa_still_key", transport: H3StillServerlessWire(),
+            render: .h3Image
         )
         let id = UUID()
         let prefix = "still-\(id.uuidString)"
@@ -312,7 +286,7 @@ struct H3StillServerlessTests {
     }
 
     @Test func fourStillsCompiledRefPackAndOneStillEditRunBesideTrainingPod() async throws {
-        let wire = H3StillServerlessWire(pin: Self.testPin)
+        let wire = H3StillServerlessWire()
         let f = try await makeFixture(wire: wire, withTrainingPod: true)
         defer { f.cleanup() }
         var project = f.project
@@ -345,7 +319,7 @@ struct H3StillServerlessTests {
         #expect(f.session.gpu.isTraining && f.session.gpu.appWorkInFlight == 0)
         try await f.session.submitServerlessStills(
             batch, in: project, repositories: "datasets/filmmaker/packs", token: "hf_read_test",
-            hubTransport: wire, pin: Self.testPin
+            hubTransport: wire
         )
         #expect(f.session.gpu.isTraining && f.session.gpu.appWorkInFlight == 0)
 
@@ -376,7 +350,7 @@ struct H3StillServerlessTests {
         let editedPNG = try makePNG(red: 240)
         await wire.setStreamPages(makeStillStream(batchID: editBatch.id, pngs: [editedPNG]))
         try await f.session.submitServerlessStills(
-            editBatch, in: project, token: "hf_read_test", hubTransport: wire, pin: Self.testPin
+            editBatch, in: project, token: "hf_read_test", hubTransport: wire
         )
         let savedEdit = try project.stillBatch(editBatch.id)
         #expect(savedEdit.pictures.count == 1 && savedEdit.parent == targetPic)
@@ -385,7 +359,7 @@ struct H3StillServerlessTests {
     }
 
     @Test func outputCustodyRecoveryDuringBusyTrainingAndNoDuplicatePayment() async throws {
-        let wire = H3StillServerlessWire(pin: Self.testPin)
+        let wire = H3StillServerlessWire()
         let f = try await makeFixture(wire: wire, withTrainingPod: true)
         defer { f.cleanup() }
         let project = f.project
@@ -397,7 +371,7 @@ struct H3StillServerlessTests {
         await wire.setStreamPages(makeStillStream(batchID: badBatch.id, pngs: [wrongSizePNG]))
         await #expect(throws: StudioError.self) {
             try await f.session.submitServerlessStills(
-                badBatch, in: project, token: "hf_read_test", hubTransport: wire, pin: Self.testPin
+                badBatch, in: project, token: "hf_read_test", hubTransport: wire
             )
         }
         #expect(try project.stillBatch(badBatch.id).pictures.isEmpty)
@@ -414,7 +388,7 @@ struct H3StillServerlessTests {
         await wire.setStatus("COMPLETED", executionTime: 8000, delayTime: 500)
         await #expect(throws: URLError.self) {
             try await f.session.submitServerlessStills(
-                batch, in: project, token: "hf_read_test", hubTransport: wire, pin: Self.testPin
+                batch, in: project, token: "hf_read_test", hubTransport: wire
             )
         }
         #expect(f.session.compute.jobs.hasUncollectedRetainedStills(in: project.directory))
@@ -434,8 +408,8 @@ struct H3StillServerlessTests {
         // 3. Ambiguous `.unknown` still batch without remoteID never repeats before expiry.
         var ambiguous = try StillDraft(prompt: "Fog.", width: 64, height: 64, count: 1)
             .freeze(in: project, quote: nil, serverless: true)
-        let endpoint = RunPodServerless.Endpoint(
-            endpointID: "ep-h3-image", templateID: "tpl-h3-image", image: Self.testPin.image
+        let endpoint = try RunPodServerless.Endpoint(
+            endpointID: "ep-h3-image", templateID: "tpl-h3-image", image: ServerlessRenderRoute.h3Image.image()
         )
         ambiguous.renderEndpoint = endpoint
         ambiguous.server = endpoint.queueURL
@@ -455,7 +429,7 @@ struct H3StillServerlessTests {
 
     @Test func stillSheetServerlessUserFlowWorksOffscreenWithoutRenderPod() async throws {
         prohibitActivation()
-        let wire = H3StillServerlessWire(pin: Self.testPin)
+        let wire = H3StillServerlessWire()
         let f = try await makeFixture(wire: wire, withTrainingPod: true)
         defer { f.cleanup() }
         try f.session.secrets.save("hf_read_test", account: f.session.gpu.renderTokenKey)
@@ -464,10 +438,7 @@ struct H3StillServerlessTests {
         let sheet = StillSheet(
             session: f.session,
             project: f.project,
-            quote: { ProductionOperationQuote(rental: f.session.compute.rental) },
-            submit: { _ in Issue.record("Pod submit must not run when serverless H3 Image is active.") },
-            serverlessPin: Self.testPin,
-            submitServerless: { batch, repos, token, publication in
+            submitServerless: { batch, token, publication in
                 let pngs = try batch.seeds.indices.map { try makePNG(
                     width: batch.width,
                     height: batch.height,
@@ -475,8 +446,8 @@ struct H3StillServerlessTests {
                 ) }
                 await wire.setStreamPages(makeStillStream(batchID: batch.id, pngs: pngs))
                 try await f.session.submitServerlessStills(
-                    batch, in: f.project, repositories: repos, token: token,
-                    hubTransport: wire, publication: publication, pin: Self.testPin
+                    batch, in: f.project, token: token,
+                    hubTransport: wire, publication: publication
                 )
                 submittedBatches.append(batch)
             },
@@ -520,9 +491,8 @@ struct H3StillServerlessTests {
         let payload = try batch.prepareHubStills(files: [:], directory: project.directory)
         let client = RunPodServerless(
             key: "rpa_export_only",
-            transport: H3StillServerlessWire(pin: Self.testPin),
-            render: .h3Image,
-            h3ImagePin: Self.testPin
+            transport: H3StillServerlessWire(),
+            render: .h3Image
         )
         let body = try client.submission(payload)
         let data = JSONValue.object(body).pythonDumpsData()
