@@ -275,9 +275,7 @@ extension CockpitComfyClientTests {
         let passes = try await f.project.freezeTakeFinishes(
             sceneID: f.scene, shotID: chosen.shotID, takeID: chosen.id, upscale: true, interpolate: true
         )
-        let movie = AsyncGate(), reply = AsyncGate()
-        if stopping { await wire.setFault(.cancelDuringDelivery(movie, reply)) }
-        let send = Task { @MainActor in
+        let submit: @MainActor () async throws -> Void = {
             for var take in passes {
                 try f.project.resolveFinishInput(&take, sceneID: f.scene)
                 let plan = try await ServerlessPost(take: take, project: f.project) { nil }
@@ -288,14 +286,8 @@ extension CockpitComfyClientTests {
             }
         }
         if stopping {
-            let ready = await eventually { jobs.records.first?.canRequestHubStop == true }
-            if !ready { await movie.open() }
-            try #require(ready)
-            let stop = Task { try await session.requestHubStop(passes[0].id) }
-            await #expect(throws: CancellationError.self) { try await send.value }
-            await reply.open()
-            _ = try? await stop.value
-        } else { try await send.value }
+            try await wire.stopDuringDelivery(session, submit: submit)
+        } else { try await submit() }
         #expect(await wire.submissions.count == (stopping ? 1 : 2))
         #expect(jobs.records.allSatisfy { $0.state == .done })
         let reopened = try ProductionProject.open(at: f.project.directory)

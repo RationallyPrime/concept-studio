@@ -1,6 +1,7 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import Observation
 import Testing
 
 @MainActor @Suite("Private Serverless staging for local shot inputs")
@@ -189,6 +190,10 @@ struct LocalTakeStagingTests {
         let remote = RefPackTestHub()
         session.gpu.provider = RunPodProvider(key: "first", transport: remote)
         let account = session.gpu.runpodKeyFingerprint
+        let presentedOrFinished = AsyncGate()
+        _ = withObservationTracking { session.pendingPrompt } onChange: {
+            Task { await presentedOrFinished.open() }
+        }
         let waiting = Task {
             try await session.stageLocalTakeFiles(
                 fixture.take, directory: root, pins: [:], hub: RenderHub(token: "read", transport: remote),
@@ -196,7 +201,8 @@ struct LocalTakeStagingTests {
             )
         }
         defer { waiting.cancel() }
-        try #require(await eventually { session.pendingPrompt != nil })
+        Task { _ = await waiting.result; await presentedOrFinished.open() }
+        await presentedOrFinished.wait()
         let prompt = try #require(session.pendingPrompt)
         guard case .stageRenderFiles = prompt.kind else {
             Issue.record("Expected consent before staging local files.")

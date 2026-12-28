@@ -7,7 +7,7 @@ import Testing
 actor FittingQueueWire: HTTPTransport {
     enum Fault {
         case pause(AsyncStream<Void>.Continuation)
-        case cancelDuringDelivery(AsyncGate, AsyncGate)
+        case cancelDuringDelivery(AsyncGate, AsyncGate, AsyncGate)
         case lostID(Int), disconnect(Int), reject(Int), corrupt, rate, changedImage
     }
 
@@ -79,7 +79,7 @@ actor FittingQueueWire: HTTPTransport {
         }
         let id = request.url?.lastPathComponent ?? ""
         if path.contains("/cancel/") {
-            if case let .cancelDuringDelivery(movie, reply) = fault {
+            if case let .cancelDuringDelivery(_, movie, reply) = fault {
                 await movie.open()
                 await reply.wait()
                 return HTTPResponse(status: 404, body: Data())
@@ -94,7 +94,10 @@ actor FittingQueueWire: HTTPTransport {
             ])
         }
         if path.contains("/stream/"), let index = Int(id.dropFirst(7)) {
-            if case let .cancelDuringDelivery(movie, _) = fault { await movie.wait() }
+            if case let .cancelDuringDelivery(streaming, movie, _) = fault {
+                await streaming.open()
+                await movie.wait()
+            }
             if case let .pause(entered) = fault {
                 entered.yield(())
                 let waiting = AsyncStream<Void>.makeStream()
@@ -198,11 +201,13 @@ extension FittingQueueWire {
     func stopDuringDelivery(
         _ session: StudioSession, submit: @escaping @MainActor () async throws -> Void
     ) async throws {
-        let movie = AsyncGate(), reply = AsyncGate()
-        await setFault(.cancelDuringDelivery(movie, reply))
+        let streaming = AsyncGate(), movie = AsyncGate(), reply = AsyncGate()
+        await setFault(.cancelDuringDelivery(streaming, movie, reply))
         let send = Task { try await submit() }
         let jobs = session.compute.jobs
-        let ready = await eventually { jobs.records.first?.canRequestHubStop == true }
+        Task { _ = await send.result; await streaming.open() }
+        await streaming.wait()
+        let ready = jobs.records.first?.canRequestHubStop == true
         if !ready { await movie.open() }
         try #require(ready)
         let id = try #require(jobs.records.first?.id)
