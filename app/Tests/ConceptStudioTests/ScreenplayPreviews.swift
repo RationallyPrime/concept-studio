@@ -88,6 +88,14 @@ extension PreviewRenderTests {
             output: output, filter: filter, captures: &captures,
             renderSizes: [("sheet", CGSize(width: 560, height: 560))], settleFor: .milliseconds(600)
         )
+        var dangling = links
+        dangling.link(line, to: links.targets(at: line) + [.init(sceneID: scene.id, shotID: "gone")])
+        try await capture(
+            "screenplay-missing",
+            view: ScreenplayLinkSheet(project: project, screenplay: dangling, selection: line ... line) { _, _ in },
+            output: output, filter: filter, captures: &captures,
+            renderSizes: [("sheet", CGSize(width: 560, height: 560))], settleFor: .milliseconds(600)
+        )
         let file = project.directory.appendingPathComponent("Screenplay/City Lights.fountain")
         let original = try Data(contentsOf: file)
         defer { try? original.write(to: file) }

@@ -94,6 +94,17 @@ struct ProductionScreenplay {
         return from.map(\.sceneID).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
+    /// Links from these passages to scenes and shots the film no longer has.
+    func missing(from scenes: [PrevisScene], in selection: ClosedRange<Int>) -> [ScreenplayLinks.Target] {
+        selection.flatMap(targets).reduce(into: []) { found, target in
+            let scene = scenes.first { $0.id == target.sceneID }
+            let exists = scene.map { scene in
+                target.shotID.map { id in scene.shots.contains { $0.id == id } } ?? true
+            } ?? false
+            if !exists, !found.contains(target) { found.append(target) }
+        }
+    }
+
     /// Passages linked to a shot, or to a scene or any shot in it.
     func passages(for scene: SceneID, shot: ShotID? = nil) -> [Int] {
         record.links.filter { link in

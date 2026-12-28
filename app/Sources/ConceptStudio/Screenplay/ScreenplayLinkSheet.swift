@@ -8,6 +8,7 @@ struct ScreenplayLinkSheet: View {
     let selection: ClosedRange<Int>
     let save: (_ added: Set<ScreenplayLinks.Target>, _ removed: Set<ScreenplayLinks.Target>) -> Void
     private let original: Set<ScreenplayLinks.Target>
+    private let missing: [ScreenplayLinks.Target]
     @Environment(\.dismiss) private var dismiss
     @State private var targets: Set<ScreenplayLinks.Target>
     @State private var sceneID: SceneID
@@ -23,6 +24,7 @@ struct ScreenplayLinkSheet: View {
         self.save = save
         let linked = Set(selection.flatMap(screenplay.targets))
         original = linked
+        missing = screenplay.missing(from: project.scenes, in: selection)
         _targets = State(initialValue: linked)
         // The scene confirmed for this passage or its heading. A name that looks right is not a reason to pick one.
         let known = selection.lazy.flatMap(screenplay.scenes).first { id in project.scenes.contains { $0.id == id } }
@@ -47,6 +49,7 @@ struct ScreenplayLinkSheet: View {
                 }
             }
             if let scene { shots(scene) } else { Spacer() }
+            if !missing.isEmpty { gone }
             HStack {
                 Text(summary).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 Spacer()
@@ -84,6 +87,19 @@ struct ScreenplayLinkSheet: View {
                 }
             }.toggleStyle(.checkbox).frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// These have no row among the shots, so without their own they could never be unticked.
+    private var gone: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Text("Linked, but missing from the film. Untick to remove the link.")
+                .font(.caption).foregroundStyle(InstantPrint.attentionText)
+            ForEach(missing, id: \.self) { target in
+                let scene = project.scenes.first { $0.id == target.sceneID }
+                Toggle(scene.map { "Missing shot in \($0.name)" } ?? "Missing scene", isOn: linked(target))
+            }
+        }.toggleStyle(.checkbox)
     }
 
     private func linked(_ target: ScreenplayLinks.Target) -> Binding<Bool> {

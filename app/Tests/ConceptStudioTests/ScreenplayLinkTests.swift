@@ -205,6 +205,23 @@ import Testing
         #expect(ScreenplayCoverage().state(for: [film.shot]) == nil)
     }
 
+    @Test func aNewTrimChangesWhatThePlayerIsShowing() async throws {
+        let film = try await Film()
+        defer { film.remove() }
+        func content() async throws -> [String]? {
+            let scene = film.take.sceneID
+            return try await ScreenplayCoverage(film.project, scenes: [scene]).scenes[scene]?
+                .content(of: [film.take.shotID])
+        }
+        let before = try await content()
+        #expect(try await content() == before)
+        let edit = try film.project.edit(for: film.take.sceneID)
+        var placements = edit.placements
+        placements[0].inFrame = (placements[0].inFrame ?? 0) + 1
+        try film.project.updatePlacements(for: film.take.sceneID, edit: edit, placements: placements)
+        #expect(try await content() != before)
+    }
+
     @Test func aRemovedShotIsReportedAndItsWordsAreNotCovered() async throws {
         let film = try await Film()
         defer { film.remove() }
@@ -212,6 +229,14 @@ import Testing
         let passage = try #require(try await film.passages("--all").first { $0["linkID"] != nil })
         #expect(passage["coverage"] as? String == "missing")
         #expect((passage["links"] as? [[String: Any]])?.allSatisfy { $0["problem"] is String } == true)
+
+        // Only the missing ones are offered for removal, and removing one leaves a good link beside it.
+        let gone = ScreenplayLinks.Target(sceneID: film.take.sceneID, shotID: "gone")
+        try film.link(3, to: [film.shot, .init(sceneID: film.take.sceneID), gone])
+        var script = try film.script
+        #expect(script.missing(from: film.project.scenes, in: 3 ... 3) == [gone])
+        script.change(3 ... 3, adding: [], removing: [gone])
+        #expect(script.targets(at: 3) == [film.shot, .init(sceneID: film.take.sceneID)])
     }
 
     @Test func aFilmWithoutAScriptIsAsItWasAndTwoScriptsAreAChoice() async throws {

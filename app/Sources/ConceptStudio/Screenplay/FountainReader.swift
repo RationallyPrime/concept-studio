@@ -95,15 +95,19 @@ struct FountainReader {
         return line.hasSuffix("TO:") || line.firstMatch(of: /^(FADE|DISSOLVE|CUT|SMASH CUT|MATCH CUT)\b/) != nil
     }
 
+    /// A note runs to its ]], over empty lines too. One that is never closed ends at the first empty line, so a
+    /// stray [[ can't hide the rest of the script.
     private mutating func readNote() {
         let first = next
-        var text: [String] = []
-        while next < lines.count {
-            text.append(trimmed(next))
-            next += 1
-            if text.last?.contains("]]") == true || isBlank(next) { break }
+        let blank = lines[(first + 1)...].firstIndex { $0.allSatisfy(\.isWhitespace) }
+        var last = (blank ?? lines.count) - 1
+        if let close = lines[first...].firstIndex(where: { $0.contains("]]") }) {
+            let within = lines[first ... close].joined(separator: "\n").components(separatedBy: "]]")[0]
+            if within.ranges(of: "[[").count == 1 { last = close }
         }
-        let note = text.joined(separator: "\n").replacing("[[", with: "").replacing("]]", with: "")
+        next = last + 1
+        let text = (first ... last).map(trimmed).joined(separator: "\n")
+        let note = text.replacing("[[", with: "").replacing("]]", with: "")
         found.append(Found(kind: .note, text: note.trimmingCharacters(in: .whitespaces), line: first + 1))
     }
 

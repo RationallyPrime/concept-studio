@@ -103,6 +103,11 @@ extension ScreenplayCoverage.Scene {
         zip(edit.placements, cut.placements).filter { shots.contains($0.0.shotID) }.map(\.1)
     }
 
+    /// Changes with anything that changes what `section` plays: a trim, another take or a new finish.
+    func content(of shots: Set<ShotID>) -> [String] {
+        [revision] + placements(of: shots).map { "\($0.id) \($0.url?.path ?? "")" }
+    }
+
     /// Those placements alone, one after another, as trimmed and finished in the scene. Nil when none has a movie.
     func section(of shots: Set<ShotID>) -> SceneCut? {
         let playing = placements(of: shots).filter { $0.url != nil }

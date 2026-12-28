@@ -92,6 +92,15 @@ struct ScreenplayTests {
         ])
     }
 
+    @Test func aNoteRunsToItsEndAndAnOpenOneHidesNothing() throws {
+        #expect(try shape("[[Maybe:\n\nEXT. ROOF - NIGHT\n\nShe jumps.]]\n\nEXT. SEA - DAY") == [
+            "note: Maybe:\n\nEXT. ROOF - NIGHT\n\nShe jumps.", "heading: EXT. SEA - DAY",
+        ])
+        #expect(try shape("[[Never closed\n\nEXT. SEA - DAY\n\n[[Fine.]]") == [
+            "note: Never closed", "heading: EXT. SEA - DAY", "note: Fine.",
+        ])
+    }
+
     @Test func cutTextLeavesNoWordsAndMovesNoLineNumbers() throws {
         let script = try read("One.\r\n\r\n/* Gone.\r\n\r\nAlso gone. */\r\n\r\nTwo.")
         #expect(script.passages.map(\.text) == ["One.", "Two."])

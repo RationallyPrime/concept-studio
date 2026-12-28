@@ -94,7 +94,7 @@ struct ScreenplayInspector: View {
                     Button("Open") { session.openCut(id, on: nil) }.help("Open this scene in Edit")
                 }
                 if let section = scene.section(of: shots) {
-                    ScreenplaySectionPlayer(section: section)
+                    ScreenplaySectionPlayer(section: section).id(scene.content(of: shots))
                 }
             }
             ForEach(targets, id: \.self) { target in
@@ -207,11 +207,12 @@ struct ScreenplayInspector: View {
     }
 }
 
-/// Plays only the linked placements, trimmed as they are in the cut.
+/// Plays only the linked placements, trimmed as they are in the cut. Its identity is what it plays, so a new cut
+/// gets a new player and the old one stops.
 private struct ScreenplaySectionPlayer: View {
     let section: SceneCut
     @State private var player = AVPlayer()
-    @State private var loading = false
+    @State private var loading: Task<Void, Never>?
     @State private var loaded = false
     @State private var failure: String?
 
@@ -220,15 +221,16 @@ private struct ScreenplaySectionPlayer: View {
             if loaded {
                 VideoPlayer(player: player).aspectRatio(section.size, contentMode: .fit).frame(maxHeight: 340)
             }
-            Button(loading ? "Loading…" : "Play what’s in the cut", systemImage: "play.fill") { play() }
-                .disabled(loading)
+            Button(loading != nil ? "Loading…" : "Play what’s in the cut", systemImage: "play.fill") { play() }
+                .disabled(loading != nil)
             if let failure { Text(failure).font(.caption).foregroundStyle(InstantPrint.attentionText) }
         }
-        .onChange(of: section.placements.map(\.id)) { stop() }
         .onDisappear { stop() }
     }
 
     private func stop() {
+        loading?.cancel()
+        loading = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         loaded = false
@@ -240,17 +242,18 @@ private struct ScreenplaySectionPlayer: View {
             player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
             return player.play()
         }
-        loading = true
-        let asked = section.placements.map(\.id)
-        Task {
-            defer { loading = false }
+        loading = Task {
             do {
                 let item = try await SceneMovie.playerItem(section)
-                guard asked == section.placements.map(\.id) else { return }
+                guard !Task.isCancelled else { return }
                 player.replaceCurrentItem(with: item)
                 loaded = true
                 player.play()
-            } catch { failure = StudioSession.describe(error) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                failure = StudioSession.describe(error)
+            }
+            loading = nil
         }
     }
 }
