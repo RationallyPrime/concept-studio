@@ -774,7 +774,7 @@ This differs from [exporting one scene](#write-and-check-the-files). There, Stud
 
 Studio keeps your Mac awake while a serverless take renders. Closing the lid can still put it to sleep. If you need to quit, read [Before you close Studio](#before-you-close-studio).
 
-You can render while an adapter trains on its own rented GPU. Studio follows one take at a time.
+You can render while an adapter trains on its own rented GPU. Studio follows one take at a time. When an H3 Image serverless worker is pinned in your build, H3 Image stills also run on their own serverless queue beside training and collect in **Compute**.
 
 A **pod** is a rented cloud computer. Adapters train on one. A few tools also need one, such as **Render with Ingredients**, **Pixel 2×** and a guide timed to a frame. While a render pod is rented, **Render** queues takes on it. In **Compute**, open the render GPU controls, choose a profile and refresh the offers. Check the hourly price, spending limit and idle interval before selecting **Rent GPU**. Startup and downloads use rental time.
 
