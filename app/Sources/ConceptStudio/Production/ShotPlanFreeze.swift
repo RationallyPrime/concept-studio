@@ -35,7 +35,7 @@ extension ProductionProject {
         let request: TakeRequest
         let namingText: String
         var revisions: [String: String]?
-        if plan.usesSolar {
+        if shot.model == .h3, plan.usesSolar {
             let text = plan.withCast(prompt.text, prompt: prompt, wardrobe: wardrobe(
                 for: plan, prompt: prompt, references: context.references
             )).joined(separator: "\n")

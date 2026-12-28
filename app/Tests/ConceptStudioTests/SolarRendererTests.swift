@@ -56,6 +56,18 @@ struct SolarRendererTests {
         #expect(plan.solarIssue(for: shot) != nil)
     }
 
+    @Test func switchingToLTXIgnoresFullScene() throws {
+        let scene = PrevisScene.make(id: "s", name: "Set", takeID: "t", shotID: "shot", cameraMarkID: "camera")
+        var shot = scene.shots[0]
+        var plan = ShotPlan()
+        plan.branches.insert(.controlVideo)
+        plan.fullScene = true
+        shot.setRenderModel(.ltx25)
+        try plan.requireSolarBlocking(shot, in: scene)
+        #expect(plan.recipeDescription(for: shot).hasPrefix("LTX"))
+        #expect(ServerlessRenderRoute(model: shot.model, plan: plan) == .ltx25)
+    }
+
     @Test func soundMakesNewTake() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -74,6 +86,7 @@ struct SolarRendererTests {
             TakeSound(label: "Cup", source: sound, frame: 12),
             TakeSound(label: "Cup", source: sound, frame: 118, gain: 0.3),
         ])
+        #expect(!mixed.canReuseSettings)
         #expect(mixed.parentTakeID == movie.id)
         #expect(mixed.completedMovie?.media?.audioTracks == 1)
         #expect(mixed.completedMovie?.media?.frameCount == 124)

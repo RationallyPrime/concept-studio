@@ -79,8 +79,8 @@ def test_media(solar, tmp_path, monkeypatch):
 
 def test_app_pins(solar):
     app = (ROOT / "app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift").read_text()
-    for revision, _ in solar.PINS.values():
-        assert revision in app
+    assert solar.PINS["short"][0] in app
+    assert solar.PINS["long"][0] not in app
     recipe = (ROOT / "pod/images/Dockerfile.serverless-solar").read_text()
     assert solar.UPSTREAM in recipe
     assert "/custom_nodes/skills/solarrenderer-caption/conditions.py" in recipe

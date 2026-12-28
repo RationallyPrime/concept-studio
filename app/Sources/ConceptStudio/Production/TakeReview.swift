@@ -124,7 +124,7 @@ struct TakeReview: View {
                         if let current, current.request.solar != nil, current.completedMovie != nil {
                             TakeSoundButton(
                                 project: project, sceneID: scene.id, shot: shot, take: current,
-                                frame: clock.frame, saved: showNewSet
+                                frame: min(clock.frame, current.request.expectedFrameCount - 1), saved: showNewSet
                             ).disabled(readOnly)
                         }
                         if let current {

@@ -142,6 +142,7 @@ struct ShotReveal {
         copy.writtenShot = plan.shotText(for: original.shot)
         copy.fixedSeed = seed
         // The entrance is measured on the first visible pose pixel.
+        copy.fullScene = nil
         copy.blockingGuide = .pose
         copy.branches.insert(.controlVideo)
         return copy

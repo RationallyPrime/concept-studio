@@ -28,7 +28,7 @@ extension ShotPlan {
     }
 
     func recipeDescription(for shot: Shot) -> String {
-        if usesSolar { return solarMode.title }
+        if shot.model == .h3, usesSolar { return solarMode.title }
         if shot.model == .h3 { return "\(h3Variant.title) · \(recipe(for: shot).title)" }
         if source(for: .last) != .none,
            source(for: .first) == .none { return "LTX-2.5 distilled · Last frame only (unsupported)" }
@@ -49,7 +49,9 @@ extension ProductionProject {
         adapterFolder: (UUID) throws -> URL
     ) -> ShotRequirements {
         var result = ShotRequirements()
-        if plan.usesSolar, let problem = plan.solarIssue(for: shot) { result.staging.append(problem) }
+        if shot.model == .h3, plan.usesSolar, let problem = plan.solarIssue(for: shot) {
+            result.staging.append(problem)
+        }
         if !plan.hasValidDuration(for: shot) { result.setup.append(ShotPlan.durationError(for: shot)) }
         do { _ = try ShotFrame(shot: shot, plan: plan).resolution() } catch {
             result.setup.append(error.localizedDescription)

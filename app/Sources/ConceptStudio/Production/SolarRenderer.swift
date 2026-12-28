@@ -61,7 +61,7 @@ extension ShotPlan {
     }
 
     func requireSolarBlocking(_ shot: Shot, in scene: PrevisScene) throws {
-        guard usesSolar else { return }
+        guard shot.model == .h3, usesSolar else { return }
         guard shot.hasBlocking(in: scene) else { throw StudioError.message("Stage the shot in Blockout first.") }
         if let problem = solarIssue(for: shot) { throw StudioError.message(problem) }
     }
