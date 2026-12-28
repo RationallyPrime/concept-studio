@@ -127,6 +127,7 @@ struct StudioRootView: View {
             Text(breadcrumb).font(.system(size: 13)).foregroundStyle(InstantPrint.frameMuted)
                 .lineLimit(1).truncationMode(.middle)
             if !trailingBreadcrumb { Spacer(minLength: 0) }
+            if session.workspace.isOpenScene { ShowInScriptButton(session: session) }
             if case .sceneShots = session.workspace, session.sceneShots?.currentShot != nil, !session.editingBlockout {
                 HStack(spacing: 4) {
                     Toggle("Advanced", isOn: $session.advancedUser)
@@ -155,7 +156,7 @@ struct StudioRootView: View {
 
     private var trailingBreadcrumb: Bool {
         switch session.workspace {
-        case .training, .adapter, .adapterLibrary, .sceneEdit, .castWorld: true
+        case .training, .adapter, .adapterLibrary, .sceneEdit, .castWorld, .screenplay: true
         default: false
         }
     }
@@ -173,6 +174,7 @@ struct StudioRootView: View {
         case .sceneEdit: return [project, scene].compactMap(\.self).joined(separator: " › ")
         case .production: return project ?? "Production"
         case .castWorld: return [project, "Cast & World"].compactMap(\.self).joined(separator: " › ")
+        case .screenplay: return [project, "Screenplay"].compactMap(\.self).joined(separator: " › ")
         case .cockpit: return "Cockpit"
         case .shots: return "Adapter folder › Shots"
         }
@@ -282,6 +284,7 @@ struct StudioRootView: View {
             }
         case .production: ProductionHome(session: session, review: { reviewingTake = $0 }).id(session.production?.id)
         case .castWorld: CastWorldView(session: session).id(session.production?.id)
+        case .screenplay: ScreenplayView(session: session).id(session.production?.id)
         case .sceneEdit: ProductionEditView(session: session)
         case .sceneShots:
             ProductionShotWorkspace(session: session) { reviewingTake = $0 }

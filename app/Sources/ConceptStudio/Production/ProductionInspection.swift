@@ -144,7 +144,15 @@ enum ProductionInspection {
                 takes: takes, unreadableTakes: records.unreadable
             )
         }
-        let placements = zip(edit.placements, cut.placements).map { saved, resolved in
+        return try Scene(
+            id: scene.id, name: scene.name, revision: edit.revision(), frameRate: FrameGrid.fps,
+            durationFrames: editFrame(cut.duration), loudness: (edit.loudness ?? .noChange).rawValue,
+            shots: shots, placements: placements(edit: edit, cut: cut)
+        )
+    }
+
+    static func placements(edit: SceneEdit, cut: SceneCut) -> [Placement] {
+        zip(edit.placements, cut.placements).map { saved, resolved in
             Placement(
                 id: resolved.id, shotID: saved.shotID, takeID: edit.chosenTakeByShot[saved.shotID],
                 inFrame: resolved.inFrame, outFrameExclusive: resolved.outFrameExclusive,
@@ -154,11 +162,6 @@ enum ProductionInspection {
                 issue: resolved.issue, finish: resolved.finishStatus
             )
         }
-        return try Scene(
-            id: scene.id, name: scene.name, revision: edit.revision(), frameRate: FrameGrid.fps,
-            durationFrames: editFrame(cut.duration), loudness: (edit.loudness ?? .noChange).rawValue,
-            shots: shots, placements: placements
-        )
     }
 
     struct SceneSummary: Encodable {

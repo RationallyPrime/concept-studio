@@ -19,6 +19,10 @@ import MCP
     Look at takes with view_take before comparing them. It returns still frames without sound, so do not judge \
     movement or performance from it as if you had watched the take.
 
+    read_screenplay finds words in the film's script and shows which shots the director linked to them and where the \
+    cut plays them. The same word can be on several lines, so use the passage ID and never assume the first match. \
+    When nothing is linked, say so instead of guessing from names. Links are confirmed in Studio, not here.
+
     choose_take and trim_placement save at once and need the revision from inspect_scene. Use dry_run to show the \
     director the result first. If a call says the cut has changed, inspect the scene again before retrying.
     """
@@ -35,6 +39,7 @@ import MCP
             instructions: Self.instructions
         )
         await addReading(to: server)
+        await addScreenplay(to: server)
         await addEditing(to: server)
         return server
     }
@@ -83,6 +88,32 @@ import MCP
             title: "Render costs", annotations: [.readOnly, .closedWorld]
         ), arguments: ConnectorFilmArguments.self) { arguments, _ in
             try await .text(run(["spend", path(arguments.film)]))
+        }
+    }
+
+    private func addScreenplay(to server: Server) async {
+        await server.addTool(Tool(
+            name: "read_screenplay",
+            description: "Reads the film's screenplay with the shots linked to it, their chosen takes and where the "
+                + "cut plays them. With only a film it lists the scene headings. Otherwise give one of find, passage, "
+                + "heading, scene (with or without shot) or whole_script.",
+            inputSchema: Self.schema([
+                "film": Self.film, "scene": Self.scene, "shot": Self.shot,
+                "find": ["type": "string", "description": "Words to look for. Every place they appear is returned."],
+                "passage": ["type": "string", "description": "A passage ID. It stops working if the script changes."],
+                "heading": ["type": "string", "description": "A scene heading's ID, for everything under it."],
+                "whole_script": [
+                    "type": "boolean",
+                    "description": "Return every passage. It is long.",
+                ],
+                "nearby": [
+                    "type": "integer", "minimum": 0, "maximum": 20,
+                    "description": "How many passages to show before and after each one found. 2 unless you say.",
+                ],
+            ], optional: ["scene", "shot", "find", "passage", "heading", "whole_script", "nearby"]),
+            title: "Read screenplay", annotations: [.readOnly, .closedWorld]
+        ), arguments: ConnectorScriptArguments.self) { arguments, _ in
+            try await .text(run(["script", path(arguments.film)] + arguments.options))
         }
     }
 
@@ -170,7 +201,7 @@ private extension StudioConnector {
             return try await ProductionCommand.run(arguments + chosen)
         } catch let StudioError.message(text) {
             throw StudioError.message(text.replacing(/--([a-z]+(?:-[a-z]+)*)/) {
-                $0.output.1.replacing("-", with: "_")
+                $0.output.1 == "all" ? "whole_script" : $0.output.1.replacing("-", with: "_")
             })
         }
     }

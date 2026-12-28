@@ -651,6 +651,35 @@ Both print the scene as it is after the change, with `saved`, the
 result without saving. Changing a take or a trim leaves an existing finish out
 of date; the placement's `finish` says so, and export then uses the source take.
 
+### Look up the screenplay in Terminal
+
+`script` reads the [Fountain](https://fountain.io) file in the project's `Screenplay` folder with the links
+confirmed in Studio. It changes neither and contacts nothing.
+
+```bash
+swift run --package-path app ConceptStudio production script "$PROJECT"
+swift run --package-path app ConceptStudio production script "$PROJECT" --find "KNOCK"
+swift run --package-path app ConceptStudio production script "$PROJECT" --scene "$SCENE_ID" --shot "$SHOT_ID"
+```
+
+On its own it lists the scene headings. `--find` returns every place the words appear, `--passage` one passage,
+`--heading` everything under one heading, `--scene` the passages linked to a scene of the film, and `--all` the
+whole script. `--nearby N` sets how many neighbouring passages to include. Each passage has its text, kind,
+speaker, heading, line in the file and links. A link gives the shot, its chosen take and every placement with
+source and timeline frames, as `inspect` does. `coverage` is one of these, and is absent when nothing is linked:
+
+| `coverage` | Meaning |
+| --- | --- |
+| `in_cut` | A linked shot plays in the cut |
+| `no_movie` | It has a placement without a take to play |
+| `not_in_cut` | The shot is linked but has no placement |
+| `scene_only` | Only a scene is linked, to the passage or its heading |
+| `missing` | The linked scene or shot is gone or can't be read |
+
+A passage ID contains the start of the file's `revision` and stops working when the file changes. Links made in
+another version of the script are listed in `linksToReview` and point nowhere. Links are saved in
+`screenplay.json` beside `production.json`.
+
 ### Connect an AI app
 
 `ConceptStudio mcp` serves the same operations to an AI app over the
@@ -664,12 +693,13 @@ versions that begin with `initialize`.
 | `inspect_film`, `inspect_scene` | Scenes, then one scene's shots, takes and cut |
 | `view_take` | Up to eight still frames from a take |
 | `render_costs` | The same report as `production spend` |
+| `read_screenplay` | The same answers as `production script` |
 | `choose_take`, `trim_placement` | The same change as `choose` and `trim`, with a required revision |
 | `export_movie` | A scene or the whole film into the project's `Exports` folder |
 
 It reaches only productions opened in Studio, names them by an ID instead of a
-path, and has no tool that renders or spends. The frames and names it returns
-go to the company behind the AI app.
+path, and has no tool that renders or spends. The frames, names and script it
+returns go to the company behind the AI app.
 
 The installed app adds itself to Claude from Accounts & settings. For another
 app, or a development build, add a local STDIO server with the app's executable

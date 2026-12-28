@@ -116,6 +116,14 @@ enum ProjectAccess {
         return panel.runModal() == .OK ? panel.urls : []
     }
 
+    static func chooseScreenplay() -> URL? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = UTType(filenameExtension: "fountain").map { [$0] } ?? []
+        panel.message = "Choose a Fountain screenplay. Studio copies it into the film and leaves the original alone."
+        panel.prompt = "Add screenplay"
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
     static func chooseVoiceImports() -> [URL] {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio, .json]

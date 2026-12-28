@@ -100,6 +100,27 @@ import Testing
         }
     }
 
+    @Test func theScreenplayToolFindsTheRightLineAndAnswersLikeTerminal() async throws {
+        try await withSession { @MainActor (session: Session) async throws in
+            let project = session.film.project
+            try project.addScreenplay(from: ScreenplayTests.fixture)
+            let original = try #require(try project.screenplay())
+            var linked = original
+            linked.link(
+                original.script.search("KNOCK")[1],
+                to: [.init(sceneID: session.film.sceneID, shotID: session.film.shotID)]
+            )
+            try project.saveScreenplay(linked, replacing: original)
+            let film = Value.string(StudioConnector.id(for: session.folder.path))
+            let answer = try await session.call("read_screenplay", ["film": film, "find": "knock"])
+            let terminal = try await ProductionCommand.run(["script", session.folder.path, "--find", "knock"])
+            #expect(answer.content.first?.textValue == terminal)
+            let both = try await session.call("read_screenplay", ["film": film, "find": "a", "whole_script": true])
+            #expect(both.isError == true)
+            #expect(both.content.first?.textValue?.contains("whole_script") == true)
+        }
+    }
+
     @Test func viewingATakeReturnsTheFramesAskedFor() async throws {
         try await withSession { @MainActor (session: Session) async throws in
             let take: [String: Value] = [

@@ -3,7 +3,7 @@ import Foundation
 enum StudioWorkspace: Equatable, Sendable {
     case training, shots, cockpit, adapterLibrary, compute
     case adapter(UUID)
-    case production(UUID), castWorld(UUID)
+    case production(UUID), castWorld(UUID), screenplay(UUID)
     case sceneShots(UUID, String), sceneEdit(UUID, String)
 
     var isTraining: Bool {
@@ -15,7 +15,7 @@ enum StudioWorkspace: Equatable, Sendable {
 
     var isProduction: Bool {
         switch self {
-        case .production, .castWorld, .sceneShots, .sceneEdit: true
+        case .production, .castWorld, .screenplay, .sceneShots, .sceneEdit: true
         default: false
         }
     }
