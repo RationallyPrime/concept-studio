@@ -215,6 +215,10 @@ extension StudioSession {
     ) async throws -> TakeRecord {
         var take = prepared
         let jobs = compute.jobs
+        if take.finish?.upstreamFinishID != nil {
+            try Task.checkCancellation()
+            guard !compute.stoppingAll, !compute.leaveServerlessRendering else { throw CancellationError() }
+        }
         if take.execution.encoderJob == nil {
             try jobs.enqueueTakes([take], sceneID: sceneID, in: project, budget: nil)
         }
@@ -279,11 +283,8 @@ extension StudioSession {
             throw StudioError.message("Check the original RunPod account and wait for the queued job ID.")
         }
         let client = RunPodServerless(key: provider.key, transport: provider.transport)
-        if case .fittingExamPair = row.request { compute.jobs.nativeStops.insert(id) }
+        compute.jobs.nativeStops.insert(id)
         let stoppingRenderer = gpu.receiptEndpoint(endpoint.queueURL, route: .h3Renderer) != nil
-        if stoppingRenderer || gpu.receiptEndpoint(endpoint.queueURL, route: .h3Encoder) != nil {
-            compute.jobs.nativeStops.insert(id)
-        }
         if try await client.cancel(job, on: endpoint),
            let current = compute.jobs.records.first(where: { $0.id == id }),
            current.remoteID == job, current.externalEndpoint == endpoint.queueURL {

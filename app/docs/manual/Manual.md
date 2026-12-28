@@ -782,7 +782,7 @@ Small pictures and clips can go directly to the worker. For local adapters and l
 
 For **Direct a reveal**, choose **Review two takes on Serverless…**. Check the frame where each version first shows the actor and the price for both. Studio checks the first movie before requesting the second. If Studio closes, it can collect the job you already sent. Review any remaining take before spending more.
 
-If you use Cockpit under Advanced, look for **RunPod Serverless**. Write your own shot prompts or choose **Prepare prompts…**, read the result and choose **Use these prompts**. Choose **Review render…** to check the files and price. Keep the project’s saved run if you want to reroll a shot, enhance it or assemble it later. For a connection to a ComfyUI server you run yourself, choose **Use my ComfyUI…**.
+If you use Cockpit under Advanced, look for **RunPod Serverless**. Write your own shot prompts or choose **Prepare prompts…**, read the result and choose **Use these prompts**. Choose **Review render…** to check the files and price. When you use a RefPack, Studio uses your reference notes or prepares them from the pack on your Mac. Keep the project’s saved run if you want to reroll a shot, enhance it or assemble it later. For a connection to a ComfyUI server you run yourself, choose **Use my ComfyUI…**.
 
 ![In this example, a training job is running and the first take of Arrival is complete. The rental estimate is $2.14 against a $5.00 limit.](Images/compute.png)
 

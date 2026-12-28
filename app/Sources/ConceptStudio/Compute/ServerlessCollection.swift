@@ -30,6 +30,7 @@ extension StudioSession {
     private func isReadyToReconcileServerless(_ row: ComputeJob) async -> Bool {
         if row.state == .preparing, row.remoteID == nil {
             if row.isServerlessCockpit { return true }
+            if case .fittingExamPair = row.request { return true }
             guard let saved = savedTake(row) else { return false }
             if saved.execution.preparingNativeInput == true,
                let encoderJob = saved.execution.promptID, !encoderJob.isEmpty,

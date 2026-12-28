@@ -112,6 +112,25 @@ Run the [H3](../../pod/scripts/tests/test_render_serverless.py) and
 [LTX](../../pod/scripts/tests/test_ltx_serverless.py) worker tests before
 repeating the screening. No existing user endpoint was changed for this test.
 
+### Cockpit stage checks
+
+On the same hardware the FL2VA queue validated the two-second fixture in
+9.25 s, generated 56 frames at 608 × 352 with Turbo 4-step in 29.06 s and
+assembled the saved take in 7.15 s. An independent SeedVR2 enhancement
+and assembly took 47.34 s. It produced 1216 × 704 with 56 content frames,
+a 72-frame slate and 48 kHz sound. A Pika reroll returned the replacement
+and the prior clip under the archive’s rejected folder. The Turbo 8-step
+case ran validation only. The original full-step worker also demonstrated
+a 1920 × 1080 enhanced assembly with RIFE at 72 fps. These checks used
+the stage receipts and a saved run between independent worker jobs.
+
+The graph worker links the main H3 release locally. When requested,
+SeedVR2 and additional interpolators use only the paths, revisions and
+digests in [weights.txt](../../pod/images/render/weights.txt). An external
+ComfyUI connection is still required for GPT Image plates and ntfy.
+Recovery never buys a follow-up stage. A stop requested during collection
+preserves an already finished movie and prevents the next charge.
+
 ## Which cache?
 
 Runpod allows [one cached model per endpoint](https://docs.runpod.io/serverless/endpoints/model-caching)
@@ -354,7 +373,7 @@ mono mixes peaked at zero delay across the take and in each of five sections.
 The test used no cast. The Ref2VA graph and reuse of adapter and RefPack pins
 were tested on CPU.
 
-## LTX text worker · offline acceptance
+## LTX clip, Ingredients and Pixel workers
 
 The separate [ltx-serverless build target](../../pod/images/production.hcl)
 runs [ltx_serverless.py](../../pod/scripts/ltx_serverless.py). It shares the
@@ -365,13 +384,13 @@ It uses the app's two-stage 24 fps recipe with sound and no retained latent.
 Studio shows the frozen first frame (node 88) and optional last frame (node 90)
 before submission. The worker verifies the PNGs and their SHA-256 names.
 First-only repeats the key at refinement. Paired keys use the full-size pass.
-The complete request must fit inline. No picture is published to the Hub.
-For one identity adapter, first import the published model into Cast & World.
+Small inputs fit inline. Larger inputs and local training checkpoints use
+the private transfer reviewed on the Mac. For a published identity adapter,
+first import the model into Cast & World.
 The app checks the frozen file, then verifies the same path, revision, digest
 and read access on the Hub before creating a queue. The worker stages the file
 in its private job folder and verifies the digest before starting Comfy.
-Only the model loader is added. There is no implicit upload or conditioning-only
-adapter path. Screen adapter fidelity separately from the text fixture.
+Screen adapter fidelity separately from the text fixture.
 
 The worker reads the five `ltx` entries in the image's
 [weight inventory](../../pod/images/render/weights.txt) from the same pinned
@@ -387,14 +406,15 @@ one for the other) plus the matching pinned adapter (`ltx-ingredients` from
 commit-pinned HTTPS/Hub draft movies for Pixel 2× (verifying optional original
 audio reuse via `ffprobe`), and fetches the pinned `ComfyUI-LTXVideo` runtime
 pack via `start-comfy.sh --ltx-runtime-packs-only` only for IC-LoRA jobs.
-Provision each gated revision on the volume outside the job.
-Verify model bytes when provisioning the pinned snapshots. LTX links nonempty
+Mount the gated LTX base snapshot. The app resolves the IC file at its own
+revision and sends the worker the approved URL, digest and size. The worker
+can reuse that verified file on a warm process. Verify the mounted model
+bytes when provisioning the pinned snapshots. LTX links nonempty
 files from those revisions and compares blob addresses where available. Both
 render workers leave the first read of mounted weights to the model loader.
 This relies on immutable storage. In-place damage to a flat file can escape
 these metadata checks. Job inputs and output receipts still have their own
-checksums. The worker never fetches a
-missing weight. Set `RENDER_TIMEOUT_SECONDS` for the job and, if supplied,
+checksums. A missing backbone fails the job. Set `RENDER_TIMEOUT_SECONDS` for the job and, if supplied,
 `RENDER_REVISION` (plus `RENDER_INGREDIENTS_REVISION` for Ingredients or
 `RENDER_PIXEL_UPSCALE_REVISION` for Pixel 2×) must match the inventory. The image runs `--check` without
 a GPU to verify the recipe and pins. Before streaming, ffprobe checks the

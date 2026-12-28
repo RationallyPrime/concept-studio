@@ -121,6 +121,50 @@ import Testing
         #expect(try test.saved().pairHasVerifiedOutputs(test.pair, in: test.folder))
     }
 
+    @Test(arguments: [false, true])
+    func reopenBetweenPairMembersKeepsFirstMovieAndNeverSubmitsSecond(savedAttempt: Bool) async throws {
+        let test = try await setup()
+        defer { test.close() }
+        await test.wire.setFault(.disconnect(0))
+        await #expect(throws: Error.self) { try await test.submit() }
+        var row = try #require(test.session.compute.jobs.records.last)
+        let approval = try test.review.requireApprovedRender()
+        await test.wire.setFault(nil)
+        try await test.session.collectFittingTake(row, approval: approval, in: test.folder)
+        var exam = try test.saved()
+        let first = try #require(exam.take(forCode: test.pair.left))
+        let movie = try #require(first.recordedOutput)
+        let endpoint = try #require(first.serverless?.endpoint)
+
+        // Recreate the handoff after the first download, on either side of saving the next local receipt.
+        row.state = .submitted
+        row.finishedAt = nil
+        test.session.compute.jobs.restore([row])
+        try test.session.compute.jobs.advanceToRenderer(row.id, encoderJob: "ticket-0", endpoint: endpoint.queueURL)
+        if savedAttempt {
+            let attempt = UUID()
+            try exam.saveSubmission(for: test.pair.right, in: test.folder) {
+                $0.serverless = .init(computeID: row.id, endpoint: endpoint, attempt: attempt)
+                $0.submittedAt = Date()
+                $0.clientID = attempt
+            }
+        }
+        let reopened = test.env.reopen(test.folder)
+        let job = try #require(reopened.compute.jobs.records.last)
+        #expect(job.state == .preparing && job.remoteID == nil)
+        await reopened.collectFinishedServerlessRenders()
+        await reopened.collectFinishedServerlessRenders()
+        #expect(reopened.compute.jobs.records.last?.state == .failed)
+        #expect(reopened.compute.jobs.records.last?.cost == 0.005)
+        let saved = try test.saved()
+        #expect(!saved.pairHasPendingSubmission(test.pair, in: test.folder))
+        #expect(saved.isOutputVerified(forCode: test.pair.left, in: test.folder))
+        #expect(saved.take(forCode: test.pair.left)?.recordedOutput?.sha256 == movie.sha256)
+        let review = try await reopened.fittingExamPairReview(saved, pair: test.pair.pair, in: test.folder)
+        #expect(review.approvedTakeCodes == [test.pair.right])
+        #expect(await test.wire.submissions.count == 1)
+    }
+
     @Test(arguments: [true, false])
     func singleTakeApprovalNeverWidensAndPreservesTheFirstJudgement(delete: Bool) async throws {
         let test = try await setup()

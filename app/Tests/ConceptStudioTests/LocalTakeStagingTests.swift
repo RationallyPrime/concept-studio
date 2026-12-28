@@ -95,6 +95,49 @@ struct LocalTakeStagingTests {
         #expect(saved.range(of: Data(Data(repeating: 27, count: 256).base64EncodedString().utf8)) == nil)
     }
 
+    private func timedStill(in root: URL, ext: String, bytes: Int) throws -> TakeRecord {
+        let fixture = try shot(in: root, guideBytes: bytes, guideExtension: ext)
+        let input = TakeInput(
+            role: "anchor", slot: "Timed guide", socket: ShotAnchor.picture,
+            digest: fixture.guide.digest, retainedPath: fixture.guide.retainedPath
+        )
+        var take = fixture.take
+        take.inputs = [input]
+        take.request.graph = try ShotAnchor(start: 18, length: 1, inputs: [input]).connect(to: take.request.graph)
+        return take
+    }
+
+    @Test(arguments: ["JPEG", "jpg", "WebP"])
+    func oversizedTimedPicturesUsePrivateTransfers(_ ext: String) throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bytes = 7 * 1024 * 1024
+        var take = try timedStill(in: root, ext: ext, bytes: bytes)
+        let digest = try #require(take.inputs.first?.digest)
+        let name = digest + "." + ext.lowercased()
+        let files = try take.privateTakeFiles(in: root, pins: [:])
+        #expect(files.map(\.path) == [name])
+        let revision = String(repeating: "a", count: 40)
+        let pin = RenderHubFile(
+            url: "https://huggingface.co/datasets/artist/takes/resolve/" + revision + "/" + name,
+            sha256: digest, bytes: bytes
+        )
+        let payload = try take.prepareHubTake(files: [:], directory: root, transfers: [digest: pin])
+        #expect(payload["assets"]?.objectValue?[name] == pin.value)
+        #expect(take.request.controls["anchor-still.image"] == .string(name))
+        #expect(take.request.controls["71.anchor_frame"] == .int(18))
+    }
+
+    @Test(arguments: [256, 7 * 1024 * 1024])
+    func previouslySavedUnsupportedTimedPictureFailsBeforeUploadOrSubmission(_ bytes: Int) throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var take = try timedStill(in: root, ext: "heic", bytes: bytes)
+        let failure = try #require(throws: StudioError.self) { try take.privateTakeFiles(in: root, pins: [:]) }
+        #expect(failure.localizedDescription.contains("timed picture"))
+        #expect(throws: StudioError.self) { try take.prepareHubTake(files: [:], directory: root) }
+    }
+
     @Test func combinedEnvelopeReservesGraphAndRefPackLayoutAndDeduplicatesTheUpload() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

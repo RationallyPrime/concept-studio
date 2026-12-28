@@ -25,6 +25,8 @@ if __name__ == "__main__":
 
 import render_serverless as worker
 
+WEIGHTS = Path("/opt/render/weights.txt")
+
 STAGES = {
     "generateOnly": ("71",),
     "enhanceOnly": ("81",),
@@ -185,7 +187,11 @@ def validate(payload, template):
         )
         if set(node["inputs"]) - fields:
             raise ValueError("Unexpected Cockpit control.")
-        for value in node["inputs"].values():
+        for field, value in node["inputs"].items():
+            if key == "49" and field == "preset.lora":
+                bundled = template["choices"]["49"]["preset"].values()
+                if isinstance(value, str) and value in {preset.get("lora") for preset in bundled}:
+                    continue
             if isinstance(value, list) and (
                 len(value) != 2 or value[0] not in graph or type(value[1]) is not int
             ):
@@ -316,7 +322,41 @@ def _results(history, phases, output):
     return files, "\n".join(report), partial
 
 
-def handler(job):
+def link_enhancers(graph, models, cache):
+    """Only fetch optional enhancement weights absent from the mounted H3 release."""
+    if "81" not in graph:
+        return
+    settings = graph["140"]["inputs"]
+    wanted = set()
+    if settings["pixel_upscale"] == "SeedVR2":
+        wanted.update(
+            [
+                "diffusion_models/" + settings["pixel_upscale.dit"],
+                "vae/" + settings["pixel_upscale.vae"],
+            ]
+        )
+    if settings["interpolation"] == "RIFE / FILM":
+        wanted.add("frame_interpolation/" + settings["interpolation.model"])
+    if not wanted:
+        return
+    entries = {}
+    for line in WEIGHTS.read_text().splitlines():
+        if not line or line.startswith("#"):
+            continue
+        group, name, digest, source = line.split("|")
+        if group in {"seedvr2", "interpolation", "enhance"}:
+            entries[name] = {"url": "https://huggingface.co/" + source, "sha256": digest}
+    if wanted - entries.keys():
+        raise ValueError("Choose an installed enhancement model.")
+    for name in sorted(wanted):
+        target = models / name
+        if not target.is_file():
+            cache.mkdir(exist_ok=True)
+            source = worker.download(entries[name], cache)
+            worker.link_weight(source, target, entries[name]["sha256"])
+
+
+def handler(job, *, cache=None):
     payload = job["input"]
     deadline = time.monotonic() + int(os.environ["RENDER_TIMEOUT_SECONDS"])
     required = validate(payload, json.loads(worker.GRAPH.read_bytes()))
@@ -326,6 +366,7 @@ def handler(job):
         yield {"phase": "staging"}
         if required:
             worker.link_models(worker.snapshot(), root / "models", required)
+            link_enhancers(graph, root / "models", cache or root / "enhancers")
         stage(payload, root)
         yield {"phase": "rendering"}
         history = run_graph(graph, root, deadline)
@@ -376,7 +417,12 @@ def main():
         return
     import runpod  # ty: ignore[import-not-found]  # Installed in the worker image.
 
-    runpod.serverless.start({"handler": handler, "return_aggregate_stream": False})
+    with tempfile.TemporaryDirectory(prefix="enhancers-") as cache:
+
+        def serve(job):
+            yield from handler(job, cache=Path(cache))
+
+        runpod.serverless.start({"handler": serve, "return_aggregate_stream": False})
 
 
 if __name__ == "__main__":

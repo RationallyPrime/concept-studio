@@ -101,7 +101,10 @@ extension TakeRecord {
     /// The delivered finish of this whole take, or the last of two when smooth motion followed the upscale.
     func finishedRecord(in finishes: [TakeRecord]) -> TakeRecord? {
         guard let source = completedMovie else { return nil }
-        let intermediate = Set(finishes.compactMap { $0.finish?.upstreamFinishID })
+        let intermediate = Set(finishes.compactMap { record -> UUID? in
+            guard let media = record.completedMovie?.media, record.finish?.accepts(media) == true else { return nil }
+            return record.finish?.upstreamFinishID
+        })
         return finishes.reversed().first { record in
             guard let finish = record.finish, finish.placementID == nil, finish.sourceTakeID == id,
                   finish.sourceDigest == source.digest, !intermediate.contains(record.id),

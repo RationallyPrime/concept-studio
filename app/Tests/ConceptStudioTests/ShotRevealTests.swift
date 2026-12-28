@@ -293,7 +293,7 @@ private actor RevealClient: ModelClient {
 }
 
 extension ShotRevealTests {
-    @Test(arguments: ["written", "inherited", "disconnect"])
+    @Test(arguments: ["written", "inherited", "disconnect", "stop"])
     func pairedRevealsUseTwoReviewedServerlessJobsWithIndependentPoseMovies(scenario: String) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -326,6 +326,11 @@ extension ShotRevealTests {
         await #expect(throws: StudioError.self) { try await submit() }
         #expect(session.compute.jobs.records.isEmpty)
         #expect(await wire.submissions.isEmpty)
+        if scenario == "stop" {
+            try await wire.stopDuringDelivery(session, submit: submit)
+            #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.shot.id).first?.completedMovie != nil)
+            return
+        }
         if scenario == "disconnect" {
             await wire.setFault(.disconnect(0))
             await #expect(throws: (any Error).self) { try await submit() }

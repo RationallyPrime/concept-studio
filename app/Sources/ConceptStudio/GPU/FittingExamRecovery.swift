@@ -24,7 +24,10 @@ extension StudioSession {
             try exam.finishSubmission(for: take.blindCode, in: folder, status: nil)
             let notice = job.state == .preparing ? "Interrupted before submitting. Review the remaining fitting take."
                 : "The fitting request expired without an ID. RunPod may have billed this take."
-            try compute.jobs.update(job.id, state: .failed, detail: notice)
+            try compute.jobs.update(
+                job.id, state: .failed, detail: notice,
+                executionCost: job.state == .preparing ? approval.cost(for: job, in: exam) : nil
+            )
             return
         }
         try await collectFittingTake(job, approval: approval, in: folder, stop: stop)

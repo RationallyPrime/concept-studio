@@ -215,20 +215,22 @@ extension RunPodServerlessTests {
     }
 
     /// The movie worker streams raw chunks. The builder uses deflate for RefPack files.
-    func movieStream(_ data: Data, corrupt: Bool = false, missing: Bool = false) -> [JSONValue] {
+    func movieStream(
+        _ data: Data, corrupt: Bool = false, missing: Bool = false, name: String = "take.mp4"
+    ) -> [JSONValue] {
         let chunk = 256
         let count = (data.count + chunk - 1) / chunk
         var items: [JSONValue] = []
         for i in 0 ..< count where !missing || i != 0 {
             let bytes = data[(i * chunk) ..< min(data.count, (i + 1) * chunk)]
             items.append(.object([
-                "path": .string("take.mp4"), "chunk": .int(i), "chunks": .int(count),
+                "path": .string(name), "chunk": .int(i), "chunks": .int(count),
                 "data": .string(bytes.base64EncodedString()),
             ]))
         }
         let digest = corrupt ? String(repeating: "0", count: 64) : sha256(data)
         items.append(.object(["files": .array([.object([
-            "path": .string("take.mp4"), "size": .int(data.count), "sha256": .string(digest),
+            "path": .string(name), "size": .int(data.count), "sha256": .string(digest),
         ])])]))
         return items
     }

@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import ConceptCore
 @testable import ConceptStudio
@@ -211,6 +212,35 @@ struct TakeExcerptTests {
         let graph = H3CockpitGraph.Draft(frozen.request.graph)
         #expect(graph.input("71", "anchor_frame") == .int(18))
         #expect(graph.input("71", "anchor_frames") == .int(1))
+        try checkGuideSubmission(frozen)
+    }
+
+    @Test func timedTIFFRetainsAPNGAndLeavesTheOriginalUntouched() async throws {
+        defer { clean() }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Kitchen")
+        let shot = scene.shots[0]
+        let file = root.appendingPathComponent("cup.tiff")
+        let image = try ViewportLookThroughTests().makeSolidImage(width: 128, height: 96, red: 120)
+        let original = try #require(NSBitmapImageRep(cgImage: image).tiffRepresentation)
+        try original.write(to: file)
+        let asset = project.newAsset(name: "Cup", role: .character)
+        try project.storeAsset(asset)
+        try project.addPictures([file], cuts: [:], originals: [file], to: asset.id)
+        let picture = try #require(project.assets.first?.pictures.first)
+        let guide = try project.timedGuide(shot: shot, start: 18, visual: picture.id, sound: nil)
+        let input = try #require(guide.inputs.first)
+        #expect(input.sourceID == picture.id.uuidString && input.retainedPath.hasSuffix(".png"))
+        let retained = try Data(contentsOf: root.appendingPathComponent(input.retainedPath))
+        #expect(retained.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+        let decoded = try MediaEditor.orientedImage(retained)
+        #expect(decoded.width == image.width && decoded.height == image.height)
+        #expect(try Data(contentsOf: picture.source(in: root)) == original)
+        var plan = ShotPlan(writtenShot: "A cup rocks.", fixedSeed: 78)
+        plan.timedGuide = guide
+        let frozen = try await project.freezeTake(
+            scene: scene, shot: shot, plan: plan, catalog: .bundled()
+        ) { _ in throw CancellationError() }
         try checkGuideSubmission(frozen)
     }
 

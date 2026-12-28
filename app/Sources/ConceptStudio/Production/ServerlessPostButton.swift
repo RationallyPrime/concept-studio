@@ -220,6 +220,10 @@ struct ServerlessPostSheet: View {
         let transferOwner = transferOwner
         let token = readToken.trimmingCharacters(in: .whitespacesAndNewlines)
         let started = session.perform("Preparing the serverless operation…", usesPod: false) {
+            defer {
+                session.compute.jobs.nativeStops.remove(take.id)
+                if let secondPass { session.compute.jobs.nativeStops.remove(secondPass.id) }
+            }
             do {
                 try session.requireServerlessAccount(approval.price.account)
                 try await session.submitHubRender(
@@ -227,6 +231,7 @@ struct ServerlessPostSheet: View {
                 )
                 var delivered = take.id
                 if var second = secondPass {
+                    try session.compute.jobs.requireDelivered(take.id)
                     try Task.checkCancellation()
                     guard !session.compute.leaveServerlessRendering, !session.compute.stoppingAll,
                           session.huggingFace.username == transferOwner else { throw CancellationError() }

@@ -84,6 +84,7 @@ struct CockpitServerlessRequest: Equatable {
         }
 
         try Self.captureInputs(graph, variant: variant, in: project, sources: &sources)
+        if stage.generates { try Self.bindReferences(in: &graph, sources: sources) }
         self.graph = graph.nodes
         var remaining = ServerlessPost.inlineBudget(reserved: JSONValue.object(graph.nodes).pythonDumpsData().count)
         guard remaining > 0 else { throw StudioError.message("Reduce the size of the Cockpit graph.") }
@@ -275,16 +276,7 @@ extension H3CockpitRun {
                     throw StudioError.message("Choose an H3 video LoRA.")
                 }
             } else {
-                let header = try SafetensorsHeader.read(at: source)
-                guard let text = header.metadata[ReferenceAssetSafetensors.referencesMetaKey],
-                      let bundle = try JSONValue(parsing: text).objectValue,
-                      bundle["format"] == .string(ReferenceAssetSafetensors.referencesFormat),
-                      bundle["version"] == .int(ReferenceAssetSafetensors.referencesVersion),
-                      let references = bundle["references"]?.objectValue,
-                      let target = references["target"]?.stringValue, ["h3", "h3_video"].contains(target),
-                      references["groups"]?.arrayValue?.isEmpty == false else {
-                    throw StudioError.message("Choose a compiled H3 RefPack bundle (.references.safetensors).")
-                }
+                _ = try CockpitServerlessRequest.referenceGroups(at: source)
             }
         } else {
             guard CockpitServerlessRequest.mediaExtensions(field.address?.input ?? "").contains(ext) else {
@@ -317,5 +309,59 @@ extension H3CockpitRun {
         } else {
             setValue(.string(pack ? "refpack: conceptstudio/" + name : name), for: field)
         }
+    }
+}
+
+extension CockpitServerlessRequest {
+    static func referenceGroups(at source: URL) throws -> [JSONValue] {
+        let header = try SafetensorsHeader.read(at: source)
+        guard let text = header.metadata[ReferenceAssetSafetensors.referencesMetaKey],
+              let bundle = try JSONValue(parsing: text).objectValue,
+              bundle["format"] == .string(ReferenceAssetSafetensors.referencesFormat),
+              bundle["version"] == .int(ReferenceAssetSafetensors.referencesVersion),
+              let references = bundle["references"]?.objectValue,
+              let target = references["target"]?.stringValue, ["h3", "h3_video"].contains(target),
+              let groups = references["groups"]?.arrayValue, !groups.isEmpty else {
+            throw StudioError.message("Choose a compiled H3 RefPack bundle (.references.safetensors).")
+        }
+        return groups
+    }
+
+    /// Empty sections would cause ClipLoops to invoke its local prompt writer on the paid worker.
+    private static func bindReferences(in graph: inout H3CockpitGraph.Draft, sources: [String: URL]) throws {
+        let supplied = graph.input("35", "reference_sections")?.stringValue ?? ""
+        guard supplied.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        var numbering = ReferenceGroupNumbering()
+        var map = ShotReferenceMap()
+        let slots = graph.nodes["192"]?.objectValue?["inputs"]?.objectValue ?? [:]
+        for key in slots.keys.sorted() where key.hasPrefix("item_") {
+            guard let value = slots[key]?.stringValue, value.hasPrefix("refpack: "),
+                  let source = sources[String(value.dropFirst("refpack: ".count))] else { continue }
+            for item in try referenceGroups(at: source) {
+                guard let group = item.objectValue, let kind = group["role"]?.stringValue,
+                      let role = ReferenceAssetRole(rawValue: kind),
+                      let entries = group["entries"]?.arrayValue, !entries.isEmpty else {
+                    throw StudioError.message("Check the roles in the selected RefPacks.")
+                }
+                let media = try entries.map { entry -> ReferenceMediaKind in
+                    guard let kind = entry.objectValue?["kind"]?.stringValue,
+                          let type = ReferenceMediaKind(rawValue: kind) else {
+                        throw StudioError.message("Check the media types in the selected RefPacks.")
+                    }
+                    return type
+                }
+                let assigned = numbering.next(role: role, entries: media)
+                map.groups.append(.init(
+                    slug: "\(key)-\(map.groups.count)", name: group["name"]?.stringValue ?? role.displayName,
+                    role: role, roleID: assigned.roleID, subjectID: assigned.subjectID,
+                    subjectTag: assigned.subjectID.map { "<Subject \($0)>" },
+                    roleAlias: role.aliasTag(roleID: assigned.roleID), tags: assigned.tags,
+                    mediaKinds: media, description: group["description"]?.stringValue ?? ""
+                ))
+            }
+        }
+        guard !map.isEmpty else { return }
+        let sections = ShotPromptCompiler.sharedReferenceSections(for: map).joined(separator: "\n\n")
+        graph.set("35", "reference_sections", .string(sections))
     }
 }

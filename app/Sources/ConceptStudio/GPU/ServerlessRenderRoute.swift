@@ -15,8 +15,8 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.nativeH3, .h3Encoder, .h3Renderer, .ltx25]
         + H3VideoVariant.allCases.map(Self.cockpit)
     static let cockpitImage =
-        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-cockpit-a827d64142cd"
-            + "@sha256:a827d64142cd89d21c22c71d966bc6d472eb52ff41a5bd8c8c1bf5e6d0656d7f"
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-cockpit-1e73aca89127"
+            + "@sha256:1e73aca89127dbcf5dd6692778a8c2536d7bba2b98cdb3f10dd4dfdd1d9a4c7d"
     static let ltxImage: String? =
         "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-ltx-8bdd1eb9c9e5"
             + "@sha256:8bdd1eb9c9e556fd523491e207ecc350e52a3b8c440c1cad8a2be94849e74cd1"

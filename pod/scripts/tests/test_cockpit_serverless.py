@@ -18,6 +18,7 @@ def cockpit(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / "pod/scripts"))
     module = importlib.import_module("cockpit_serverless")
     monkeypatch.setattr(module.worker, "GRAPH", GRAPH)
+    monkeypatch.setattr(module, "WEIGHTS", ROOT / "pod/images/render/weights.txt")
     monkeypatch.setenv("RENDER_TIMEOUT_SECONDS", "820")
     return module
 
@@ -85,7 +86,13 @@ def test_stage_roundtrip(cockpit, tmp_path, stage, monkeypatch):
     generating = "71" in request["graph"]
     if not generating:
         request["run"] = saved(cockpit, tmp_path)
-    monkeypatch.setattr(cockpit.worker, "link_models", lambda *_: None)
+
+    def link_models(cache, models, required):
+        rife = models / "frame_interpolation/rife_v4.26_heavy.safetensors"
+        rife.parent.mkdir(parents=True)
+        rife.write_bytes(b"mounted")
+
+    monkeypatch.setattr(cockpit.worker, "link_models", link_models)
 
     def run(graph, root, deadline):
         relative = cockpit.run_path(graph)
@@ -139,7 +146,13 @@ def test_reject_untrusted_state(cockpit, tmp_path, bad):
 def test_validate_and_partial(cockpit, monkeypatch):
     request = payload(cockpit, "all")
     request["graph"]["15"]["inputs"]["validate_only"] = True
-    monkeypatch.setattr(cockpit.worker, "link_models", lambda *_: None)
+
+    def link_models(cache, models, required):
+        rife = models / "frame_interpolation/rife_v4.26_heavy.safetensors"
+        rife.parent.mkdir(parents=True)
+        rife.write_bytes(b"mounted")
+
+    monkeypatch.setattr(cockpit.worker, "link_models", link_models)
     monkeypatch.setattr(
         cockpit,
         "run_graph",
@@ -165,3 +178,50 @@ def test_replacement_audio(cockpit, tmp_path):
     assert cockpit.validate(request, json.loads(GRAPH.read_text())) is None
     cockpit.stage(request, tmp_path)
     assert (tmp_path / "input" / name).read_bytes() == b"audio"
+
+
+def test_installed_accelerators_only(cockpit):
+    template = json.loads(GRAPH.read_text())
+    job = payload(cockpit, "generateOnly")
+    settings = job["graph"]["49"]["inputs"]
+    for preset in ("Turbo 4-step", "Turbo 8-step", "Pika Flex 6-step"):
+        settings["preset"] = preset
+        settings["preset.lora"] = template["choices"]["49"]["preset"][preset]["lora"]
+        cockpit.validate(job, template)
+    settings["preset.lora"] = "MiniMax H3/speed/another.safetensors"
+    with pytest.raises(ValueError, match="installed"):
+        cockpit.validate(job, template)
+
+
+def test_seedvr2_and_alternate_interpolator_use_only_pinned_files(cockpit, tmp_path, monkeypatch):
+    graph = payload(cockpit, "all")["graph"]
+    settings = graph["140"]["inputs"]
+    settings["pixel_upscale"] = "SeedVR2"
+    choice = json.loads(GRAPH.read_text())["choices"]["140"]["pixel_upscale"]["SeedVR2"]
+    settings.update({"pixel_upscale." + field: value for field, value in choice.items()})
+    settings["interpolation.model"] = "film_net_fp16.safetensors"
+    calls = []
+
+    def download(asset, cache):
+        assert len(asset["sha256"]) == 64 and asset["url"].startswith(
+            "https://huggingface.co/Comfy-Org/"
+        )
+        calls.append(asset["url"])
+        file = cache / asset["sha256"]
+        file.write_bytes(b"verified")
+        return file
+
+    monkeypatch.setattr(cockpit.worker, "download", download)
+    root = tmp_path / "models"
+    cockpit.link_enhancers(graph, root, tmp_path / "cache")
+    assert len(calls) == 3
+    for folder, name in [
+        ("diffusion_models", choice["dit"]),
+        ("vae", choice["vae"]),
+        ("frame_interpolation", settings["interpolation.model"]),
+    ]:
+        assert (root / folder / name).read_bytes() == b"verified"
+    settings["pixel_upscale.dit"] = "other.safetensors"
+    with pytest.raises(ValueError, match="installed"):
+        cockpit.link_enhancers(graph, root, tmp_path / "cache")
+    assert len(calls) == 3

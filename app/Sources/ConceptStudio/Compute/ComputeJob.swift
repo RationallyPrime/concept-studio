@@ -241,6 +241,16 @@ final class ComputeJobList {
         try store(job)
         return job
     }
+}
+
+extension ComputeJobList {
+    /// Stop intent is synchronous. A late successful movie is kept but cannot authorize a new charge.
+    func requireDelivered(_ id: UUID) throws {
+        guard !nativeStops.contains(id), let row = records.first(where: { $0.id == id }),
+              row.isServerlessRender, row.state == .done, row.stopRequested != true else {
+            throw CancellationError()
+        }
+    }
 
     func enqueueTakes(_ takes: [TakeRecord], sceneID: String, in project: ProductionProject, budget: Double?) throws {
         guard !takes.isEmpty, Set(takes.map(\.id)).count == takes.count,
@@ -278,7 +288,13 @@ final class ComputeJobList {
                     : .productionFinish(sceneID: sceneID, shotID: take.shotID)
                 job.operationTitle = take.operationTitle
                 job.upstreamFinishID = take.finish?.upstreamFinishID
-                if job.upstreamFinishID != nil { job.state = .planned }
+                if let previous = job.upstreamFinishID {
+                    if take.execution.renderEndpoint != nil {
+                        try requireDelivered(previous)
+                    } else {
+                        job.state = .planned
+                    }
+                }
                 job.ceiling = take.cost.operationQuote?.budget
                 job.budget = budget
                 job.bookmark = grant
@@ -326,7 +342,9 @@ final class ComputeJobList {
         }
         return takes
     }
+}
 
+extension ComputeJobList {
     func dispatch(
         _ id: UUID, podID: String?, external: URL? = nil, ceiling: Double?, spend: Double?,
         preparingAfter previous: UUID? = nil

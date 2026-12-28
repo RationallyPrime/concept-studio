@@ -273,11 +273,15 @@ extension ShotReveal {
         let endpoint = try await client.ensureEndpoint(gpu.renderEndpoint(route), image: route.image())
         try check()
         try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
+        let jobs = session.compute.jobs
+        defer { jobs.nativeStops.subtract(takes.map(\.id)) }
+        var previous: UUID?
         for (original, payload) in prepared {
             try check()
             try await client.verifyRenderEndpoint(endpoint, route: route)
             try await checkPrice()
             _ = try session.requireServerlessComputeReady()
+            if let previous { try jobs.requireDelivered(previous) }
             var take = original
             take.execution.renderEndpoint = endpoint
             take.execution.server = endpoint.queueURL
@@ -287,8 +291,8 @@ extension ShotReveal {
                 take, project: project, sceneID: sceneID, runpod: client, endpoint: endpoint, payload: payload
             )
             try await session.followHubRender(submitted, project: project, sceneID: sceneID)
-            guard let row = session.compute.jobs.records.first(where: { $0.id == take.id }),
-                  row.state == .done, row.stopRequested != true else { throw CancellationError() }
+            try jobs.requireDelivered(take.id)
+            previous = take.id
         }
     }
 }

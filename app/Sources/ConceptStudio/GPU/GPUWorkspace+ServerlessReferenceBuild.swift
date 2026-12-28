@@ -234,22 +234,20 @@ extension GPUWorkspace {
                     throw StudioError.message(
                         "‘\(largest.sampleID)’ is still too large after preparing for serverless "
                             + "(\(largestText) encoded, limit \(limitText)). "
-                            + "Trim or remove ‘\(largest.sampleID)’, lower reference megapixels, "
-                            + "or rent a cloud GPU to build it."
+                            + "Trim or remove ‘\(largest.sampleID)’, or lower reference megapixels."
                     )
                 }
                 throw StudioError.message(
                     "These references are still too large after preparing for serverless "
                         + "(\(totalText) encoded, limit \(limitText)). "
                         + "Largest file: ‘\(largest.sampleID)’ (\(largestText)). "
-                        + "Trim or remove ‘\(largest.sampleID)’, use fewer files, "
-                        + "or rent a cloud GPU to build it."
+                        + "Trim or remove ‘\(largest.sampleID)’, or use fewer files."
                 )
             }
             throw StudioError.message(
-                "These references are too large to build without a cloud GPU "
+                "These references are too large for one Serverless request "
                     + "(\(totalText) encoded, limit \(limitText)). "
-                    + "Use fewer or smaller pictures or clips, or rent a cloud GPU and build there."
+                    + "Use fewer or smaller pictures or clips."
             )
         }
         var encoded = JSONObject()

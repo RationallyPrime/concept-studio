@@ -13,9 +13,8 @@ struct BeforeYouStartSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("ConceptStudio is a Mac app for preparing pictures and clips, training adapters on them "
                         + "and rendering shots with them. This beta is provided as is under the MIT License.")
-                    Text("Training and rendering run on computers you rent from RunPod, through your own RunPod "
-                        + "account. RunPod bills you directly. The budget cap, idle stop and quit warning "
-                        + "are conveniences.")
+                    Text("Studio uses RunPod Serverless for rendering and rented GPUs for training. "
+                        + "RunPod bills your account directly. Check your jobs and rental status in Compute.")
                     Text("Each model has its own licence. You accept that licence yourself, and you are responsible "
                         + "for following it.")
                     Text("Your pictures, clips, captions, adapters and renders are yours. You are responsible for "

@@ -7,6 +7,7 @@ import Testing
 actor FittingQueueWire: HTTPTransport {
     enum Fault {
         case pause(AsyncStream<Void>.Continuation)
+        case cancelDuringDelivery(AsyncGate, AsyncGate)
         case lostID(Int), disconnect(Int), reject(Int), corrupt, rate, changedImage
     }
 
@@ -78,6 +79,11 @@ actor FittingQueueWire: HTTPTransport {
         }
         let id = request.url?.lastPathComponent ?? ""
         if path.contains("/cancel/") {
+            if case let .cancelDuringDelivery(movie, reply) = fault {
+                await movie.open()
+                await reply.wait()
+                return HTTPResponse(status: 404, body: Data())
+            }
             cancellations.append(id)
             return ok(["status": .string("IN_PROGRESS")])
         }
@@ -88,6 +94,7 @@ actor FittingQueueWire: HTTPTransport {
             ])
         }
         if path.contains("/stream/"), let index = Int(id.dropFirst(7)) {
+            if case let .cancelDuringDelivery(movie, _) = fault { await movie.wait() }
             if case let .pause(entered) = fault {
                 entered.yield(())
                 let waiting = AsyncStream<Void>.makeStream()
@@ -183,5 +190,27 @@ extension FittingExamTests {
         try process.run()
         process.waitUntilExit()
         #expect(process.terminationStatus == 0)
+    }
+}
+
+@MainActor
+extension FittingQueueWire {
+    func stopDuringDelivery(
+        _ session: StudioSession, submit: @escaping @MainActor () async throws -> Void
+    ) async throws {
+        let movie = AsyncGate(), reply = AsyncGate()
+        await setFault(.cancelDuringDelivery(movie, reply))
+        let send = Task { try await submit() }
+        let jobs = session.compute.jobs
+        let ready = await eventually { jobs.records.first?.canRequestHubStop == true }
+        if !ready { await movie.open() }
+        try #require(ready)
+        let id = try #require(jobs.records.first?.id)
+        let stop = Task { try await session.requestHubStop(id) }
+        await #expect(throws: CancellationError.self) { try await send.value }
+        await reply.open()
+        _ = try? await stop.value
+        #expect(jobs.records.map(\.state) == [.done])
+        #expect(await submissions.count == 1)
     }
 }

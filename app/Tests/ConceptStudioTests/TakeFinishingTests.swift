@@ -251,6 +251,58 @@ extension CockpitComfyClientTests {
         #expect(f.studio.compute.jobs.records.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func serverlessFinishDeliversBothOrStopsWithTheVerifiedUpscale(stopping: Bool) async throws {
+        let f = try await OperationFixture()
+        let preferences = IsolatedDefaults()
+        defer { f.clean(); preferences.remove() }
+        let chosen = try await f.chooseSource()
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Fixtures/Production")
+        let pages = try ["take-2x.mov", "take-2x-48fps.mov"].map { name in
+            try RunPodServerlessTests().movieStream(
+                Data(contentsOf: directory.appendingPathComponent(name)),
+                name: name
+            )
+        }
+        let wire = FittingQueueWire(movies: pages, route: .fl2va)
+        let session = FittingExamTests.openQueue(project: f.project.directory, preferences: preferences, backend: wire)
+        session.production = f.project
+        let jobs = session.compute.jobs
+        let price = ServerlessPost.Price(
+            hourlyRate: 2.5, seconds: H3VideoVariant.timeout, account: session.gpu.runpodKeyFingerprint
+        )
+        let passes = try await f.project.freezeTakeFinishes(
+            sceneID: f.scene, shotID: chosen.shotID, takeID: chosen.id, upscale: true, interpolate: true
+        )
+        let movie = AsyncGate(), reply = AsyncGate()
+        if stopping { await wire.setFault(.cancelDuringDelivery(movie, reply)) }
+        let send = Task { @MainActor in
+            for var take in passes {
+                try f.project.resolveFinishInput(&take, sceneID: f.scene)
+                let plan = try await ServerlessPost(take: take, project: f.project) { nil }
+                try await session.submitHubRender(
+                    take, project: f.project, sceneID: f.scene, repositories: "", token: "read",
+                    hubTransport: wire, post: .init(plan: plan, price: price)
+                )
+            }
+        }
+        if stopping {
+            let ready = await eventually { jobs.records.first?.canRequestHubStop == true }
+            if !ready { await movie.open() }
+            try #require(ready)
+            let stop = Task { try await session.requestHubStop(passes[0].id) }
+            await #expect(throws: CancellationError.self) { try await send.value }
+            await reply.open()
+            _ = try? await stop.value
+        } else { try await send.value }
+        #expect(await wire.submissions.count == (stopping ? 1 : 2))
+        #expect(jobs.records.allSatisfy { $0.state == .done })
+        let reopened = try ProductionProject.open(at: f.project.directory)
+        let results = try reopened.takeFinishes(sceneID: f.scene, shotID: chosen.shotID)
+        #expect(chosen.finishedRecord(in: results)?.id == passes[stopping ? 0 : 1].id)
+    }
+
     @Test func readOnlyChosenTakeSendsNoFinishingRequests() async throws {
         let f = try await OperationFixture()
         defer { f.clean() }

@@ -19,6 +19,7 @@ extension TakeRecord {
         files: [String: RenderHubFile], directory: URL, transfers: [String: RenderHubFile] = [:]
     ) throws -> JSONObject {
         var payload = try stageHubInputs(files: files) { input in
+            try ShotAnchor.checkPicture(input)
             if let pin = transfers[input.digest] {
                 guard pin.sha256 == input.digest else { throw StudioError.message("The reviewed file changed.") }
                 return (input.digest + "." + (input.retainedPath as NSString).pathExtension.lowercased(), pin.value)
@@ -122,6 +123,7 @@ extension TakeRecord {
         }
         var remaining = ServerlessPost.inlineBudget(reserved: reserved)
         let files = try local.map { input -> (TakeInput, RefPackPublishing.File) in
+            try ShotAnchor.checkPicture(input)
             guard let url = ReferenceAssetPaths.confinedURL(relativePath: input.retainedPath, in: directory),
                   let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
                 throw StudioError.message("Restore \(input.slot) before rendering.")
@@ -142,7 +144,8 @@ extension TakeRecord {
                 continue
             }
             let ext = file.url.pathExtension.lowercased()
-            guard input.role == "adapter" ? ext == "safetensors" : ["png", "mp4", "mov", "wav"].contains(ext),
+            let media = ShotAnchor.pictureExtensions.contains(ext) || ["mp4", "mov", "wav"].contains(ext)
+            guard input.role == "adapter" ? ext == "safetensors" : media,
                   try RunArtifacts.sha256(of: file.url) == input.digest else {
                 throw StudioError.message("Restore the original \(input.slot) before uploading it.")
             }

@@ -5,13 +5,15 @@ import Testing
 
 @MainActor struct CockpitServerlessTests {
     private func prompt(
-        _ stage: H3CockpitGraph.Stage, validating: Bool = false, reroll: Bool = false
+        _ stage: H3CockpitGraph.Stage, validating: Bool = false, reroll: Bool = false,
+        preset: String = "Full 30-step"
     ) throws -> JSONObject {
         let graph = try H3CockpitGraph.bundled()
         return try graph.prompt(
             for: .init(scene: "", seconds: 2, shotCount: 1, seed: 42), stage: stage,
             branches: [.manualPrompts, .sparseAttention, .notifications],
             overrides: [
+                .init(node: "49", input: "preset"): .string(preset),
                 .init(node: "18", input: "aspect_ratio.megapixels"): .double(0.2),
                 .init(node: "15", input: "validate_only"): .bool(validating),
                 .init(node: "71", input: "action"): .string(reroll ? "reroll last" : "generate"),
@@ -23,12 +25,12 @@ import Testing
         )
     }
 
-    @Test(arguments: [false, true])
-    func cockpitQueueFixture(validating: Bool) throws {
+    @Test(arguments: [false, true], ["Full 30-step", "Turbo 4-step", "Turbo 8-step", "Pika Flex 6-step"])
+    func cockpitQueueFixture(validating: Bool, preset: String) throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let request = try CockpitServerlessRequest(
-            graph: prompt(.generateOnly, validating: validating), stage: .generateOnly, project: root
+            graph: prompt(.generateOnly, validating: validating, preset: preset), stage: .generateOnly, project: root
         )
         #expect(request.route == .cockpit(.fl2va))
         #expect(request.graph["87"] == nil && request.notify && request.chime)
@@ -57,7 +59,8 @@ import Testing
             let folder = URL(fileURLWithPath: path, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let name = validating ? "cockpit-validate.json" : "cockpit-generate.json"
-            try body.write(to: folder.appendingPathComponent(name), options: .atomic)
+            let prefix = preset == "Full 30-step" ? "" : String(preset.prefix(7)) + "-"
+            try body.write(to: folder.appendingPathComponent(prefix + name), options: .atomic)
         }
     }
 
@@ -256,5 +259,47 @@ extension CockpitServerlessTests {
         #expect(await wire.runRequests == 0)
         #expect(await wire.cancelRequests == (stop ? 1 : 0))
         #expect(await wire.streamRequests == (stop ? 0 : 2))
+    }
+}
+
+extension CockpitServerlessTests {
+    @Test func cockpitBindsTheLocalPackBeforeSubmittingAndKeepsExplicitSections() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inputs = root.appendingPathComponent(".conceptstudio/cockpit/inputs")
+        try FileManager.default.createDirectory(at: inputs, withIntermediateDirectories: true)
+        let temp = inputs.appendingPathComponent("fixture")
+        let env = ProcessInfo.processInfo.environment
+        if let path = env["CONCEPT_STUDIO_COCKPIT_PACK"] {
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: temp)
+        } else {
+            let bundle = """
+            {"format":"bexplains.references","version":1,"references":{"target":"h3","groups":[
+            {"role":"character","entries":[{"kind":"image"},{"kind":"image"}]}]}}
+            """
+            try SafetensorsFile(
+                metadata: [ReferenceAssetSafetensors.referencesMetaKey: bundle],
+                tensors: ["one": .init(dtype: "U8", shape: [1], data: Data([1]))]
+            ).write(to: temp)
+        }
+        let name = try RunArtifacts.sha256(of: temp) + ".references.safetensors"
+        try FileManager.default.moveItem(at: temp, to: inputs.appendingPathComponent(name))
+        var graph = try H3CockpitGraph.Draft(prompt(.generateOnly, preset: "Pika Flex 6-step"))
+        graph.set("41", "unet_name", .string(ShotPlan.referenceCheckpoint))
+        graph.set("192", "item_1", .string("refpack: conceptstudio/" + name))
+        let request = try CockpitServerlessRequest(graph: graph.nodes, stage: .generateOnly, project: root)
+        let fields = H3CockpitGraph.Draft(request.graph)
+        let text = try #require(fields.input("35", "reference_sections")?.stringValue)
+        #expect(text.contains("<Picture 2>"))
+        #expect(text.contains("retention_analysis:"))
+        #expect(request.route == .cockpit(.ref2va))
+        if let folder = env["CONCEPT_STUDIO_COCKPIT_FIXTURES"], env["CONCEPT_STUDIO_COCKPIT_PACK"] != nil {
+            try JSONValue.object(request.graph).pythonDumpsData().write(
+                to: URL(fileURLWithPath: folder).appendingPathComponent("cockpit-pack-graph.json"), options: .atomic
+            )
+        }
+        graph.set("35", "reference_sections", .string("The director’s notes"))
+        let edited = try CockpitServerlessRequest(graph: graph.nodes, stage: .generateOnly, project: root)
+        #expect(H3CockpitGraph.Draft(edited.graph).input("35", "reference_sections") == .string("The director’s notes"))
     }
 }
