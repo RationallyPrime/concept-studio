@@ -60,6 +60,7 @@ struct ConceptStudioApp: App {
     var body: some Scene {
         Window("ConceptStudio", id: "studio") {
             StudioRootView(session: session).disclosureGroupStyle(StudioDisclosureStyle()).onAppear {
+                delegate.showStudioWindow = { openWindow(id: "studio") }
                 delegate.attach(session)
             }
             .task { await session.collectServerlessRenders() }
@@ -132,6 +133,8 @@ struct ConceptStudioApp: App {
         Settings { StudioSettingsView(session: session).disclosureGroupStyle(StudioDisclosureStyle()) }
         Window("ConceptStudio Help", id: "help") {
             StudioHelpView().disclosureGroupStyle(StudioDisclosureStyle()).tint(StudioStyle.accent)
+                // Studio can reopen with only Help showing.
+                .onAppear { delegate.showStudioWindow = { openWindow(id: "studio") } }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     ComputeWindowFooter(session: session, context: "Help") { openWindow(id: "studio") }
                 }

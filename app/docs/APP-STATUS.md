@@ -1,11 +1,9 @@
 # ConceptStudio app status
 
 **28 December 2026** · The [source version](../Sources/ConceptStudio/Resources/Version.txt) is **1.2**.
-[Published installers](https://github.com/RationallyPrime/concept-studio/releases) list their own
-versions. 1.1 is notarised and carries the updater and beta reporting. Its feed, signature and download were
-checked from the public address. An update through Sparkle has been
-[rehearsed with a separate test copy](#upgrade-rehearsal-2026-12-28). An update between two
-notarised builds of ConceptStudio is still untested. The December checks below used source builds, app components or cloud workers. A clean
+The [published installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.2.0) is **1.2**.
+It is notarised, and an installed 1.1 [updated itself to it](#the-first-public-update) from the public
+feed. The December checks below used source builds, app components or cloud workers. A clean
 installation still needs verification.
 
 The installed private build checked on 16 December was **0.9 (202612151318)**. Its bundled
@@ -161,11 +159,22 @@ to date. The new Help and **Blind A/B** were there.
 quit. Finder's **Open With** and a drop on the Dock icon use the same route, but were not tried.
 Both builds do it, so the update is not the cause. macOS replaces the window when a folder arrives,
 and Studio takes that for the last window closing. Quitting only when the user closes the window
-kept Studio running in a trial, but the window stayed hidden, so 1.2 ships with this open. Use
-**File → Open project…** meanwhile.
+kept Studio running in a trial, but the window stayed hidden, so 1.2 shipped with this open.
 
-**Not covered.** Two notarised builds, the public feed, saved keys in the Keychain, and quitting to
-update while a rental is running.
+**Fixed on `main` after 1.2.** Studio now [takes the folder itself](../Sources/ConceptStudio/ProjectFolderEvents.swift)
+once it is running, so macOS leaves the window alone. An isolated
+test copy stayed open and showed the film for one folder after another, for a folder that launched
+it, and with only Help open. Closing the last window still quit it. The folders were sent with
+`open -a` in the background, not dragged from Finder.
+
+### The first public update
+
+The installed 1.1 (202612271524) found [1.2](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.2.0)
+(202612280040) on the public feed, installed it and relaunched. Both are Developer ID signed and
+notarised, and the installed app is the published build. The visible settings, the recent films and
+the saved RunPod key came through.
+
+**Not covered.** Updating while a rental is running, and a paid take from the released 1.2.
 
 ## Private beta B1 — Developer ID updates (2026-12-09)
 
