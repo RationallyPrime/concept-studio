@@ -333,14 +333,9 @@ extension RunPodServerlessTests {
         try body.write(to: root.appendingPathComponent(name + ".json"), options: .atomic)
     }
 
-    @Test(arguments: ["ingredients-bf16", "ingredients-int8", "pixel-2x"])
-    func ltxServerlessICSubmission(_ mode: String) async throws {
-        let root = temporaryTestDirectory()
-        let preferences = IsolatedDefaults()
-        defer {
-            preferences.remove()
-            try? FileManager.default.removeItem(at: root)
-        }
+    private func prepareLTXIC(
+        _ mode: String, at root: URL
+    ) async throws -> (ProductionProject, String, TakeRecord) {
         let fixture = try LTXClipTests().makeApprovedIngredientsFixture(
             at: root, canvas: .init(width: 512, height: 960)
         )
@@ -380,6 +375,20 @@ extension RunPodServerlessTests {
                 seed: 42, backbone: mode == "ingredients-bf16" ? .bf16 : .int8
             )
         }
+        return (project, scene, take)
+    }
+
+    @Test(arguments: ["ingredients-bf16", "ingredients-int8", "pixel-2x"])
+    func ltxServerlessICSubmission(_ mode: String) async throws {
+        let root = temporaryTestDirectory()
+        let preferences = IsolatedDefaults()
+        defer {
+            preferences.remove()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let (project, scene, take) = try await prepareLTXIC(mode, at: root)
+        let shot = take.shotID
+        let pixel = mode == "pixel-2x"
         let ic = try #require(take.ltxICAdapter)
         let wire = LTXWire()
         await wire.serveIC(ic)

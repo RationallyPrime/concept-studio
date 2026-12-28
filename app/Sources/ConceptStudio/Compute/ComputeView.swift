@@ -113,11 +113,8 @@ struct ComputeView: View {
             if session.gpu.hasProvider, session.gpu.offers.isEmpty { await session.gpu.refreshOffers() }
         }
         .sheet(isPresented: $session.showRenderQuote) {
-            CockpitPodRentalSheet(rental: session.compute.rental, run: session.cockpit, showOffers: true) {
-                session.showRenderQuote = false
-                if let run = session.cockpit { Task { await session.compute.rental.connect(run) } }
-            }
-            .onChange(of: session.compute.swap?.id) { _, id in if id != nil { session.showRenderQuote = false } }
+            CockpitPodRentalSheet(rental: session.compute.rental)
+                .onChange(of: session.compute.swap?.id) { _, id in if id != nil { session.showRenderQuote = false } }
         }
     }
 
@@ -251,12 +248,9 @@ struct ComputeView: View {
                     .disabled(session.gpu.isStopping || session.compute.stoppingAll)
                     .help("Stop only the training pod and leave serverless renders running.")
             }
-            Menu("Change GPU…") {
-                Button("Training GPU…") {
-                    openLimits = false
-                    showTrainingControls = true
-                }
-                Button("H3 render GPU…") { session.showRenderQuote = true }
+            Button("Training GPU…") {
+                openLimits = false
+                showTrainingControls = true
             }.fixedSize()
         }
     }
@@ -343,6 +337,7 @@ struct ComputeView: View {
                     Text(gpu.keptContents(disk)).font(.caption).foregroundStyle(StudioStyle.supportingText)
                 }
                 if let disk = renderDisk {
+                    Button("Manage saved render disk…") { session.showRenderQuote = true }
                     LabeledContent(disk.id ?? disk.name, value: session.compute.renderStorageCost)
                         .textSelection(.enabled)
                 }

@@ -33,9 +33,9 @@ extension FittingExam {
             adapter = try file(checkpoint, digest: verified.sha256, ext: "safetensors")
             pictures = try [transfer.personReference, transfer.secondaryReference].map { reference in
                 guard let image = ReferenceAssetPaths.confinedURL(
-                    relativePath: reference.relativePath, in: folder, requireExisting: true
-                ), try RunArtifacts.sha256(of: image) == reference.sha256,
-                reference.sha256 != transfer.judgingTarget?.sha256 else {
+                          relativePath: reference.relativePath, in: folder, requireExisting: true
+                      ), try RunArtifacts.sha256(of: image) == reference.sha256,
+                      reference.sha256 != transfer.judgingTarget?.sha256 else {
                     throw StudioError.message("Restore the original person and item pictures before rendering.")
                 }
                 let ext = image.pathExtension.lowercased()

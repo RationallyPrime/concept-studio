@@ -20,6 +20,18 @@ struct ServerlessPost: Equatable {
         RunPodServerless.maxRequestBytes - reserved - 16 * 1024
     }
 
+    private static func extensions(for input: TakeInput, take: TakeRecord) -> [String] {
+        switch input.role {
+        case "source", "placement": ["mp4", "mov"]
+        case "dialogue": ["wav"]
+        case "mask": ["png"]
+        case "reference_sheet", "startFrame", "endFrame": take.isLTXTransfer ? ["png"] : []
+        case "adapter" where take.isLTXTransfer: ["safetensors"]
+        case "latent" where take.isRefinement: ["h3latent"]
+        default: []
+        }
+    }
+
     init(take: TakeRecord, project: ProductionProject, owner: @MainActor () async throws -> String?) async throws {
         guard take.isServerlessPost || take.isLTXTransfer,
               !take.inputs.isEmpty else {
@@ -51,15 +63,7 @@ struct ServerlessPost: Equatable {
                 throw StudioError.message("Restore \(input.slot) before sending it to the worker.")
             }
             let ext = url.pathExtension.lowercased()
-            let allowed: [String] = switch input.role {
-            case "source", "placement": ["mp4", "mov"]
-            case "dialogue": ["wav"]
-            case "mask": ["png"]
-            case "reference_sheet", "startFrame", "endFrame": take.isLTXTransfer ? ["png"] : []
-            case "adapter" where take.isLTXTransfer: ["safetensors"]
-            case "latent" where take.isRefinement: ["h3latent"]
-            default: []
-            }
+            let allowed = Self.extensions(for: input, take: take)
             guard allowed.contains(ext) else { throw StudioError.message("Check the format of \(input.slot).") }
             let file = RefPackPublishing.File(
                 url: url, path: input.digest + "." + ext, sha256: input.digest, bytes: size

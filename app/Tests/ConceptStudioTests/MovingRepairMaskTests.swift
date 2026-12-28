@@ -48,19 +48,7 @@ extension TakeRepairTests {
         try verifyMaskWorker(child)
         let input = try #require(child.inputs.first { $0.role == "mask" })
         let url = root.appendingPathComponent(input.retainedPath)
-        let image = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
-        try #require(CGImageSourceGetCount(image) == 12)
-        for (i, frame) in frames.enumerated() {
-            let picture = try #require(CGImageSourceCreateImageAtIndex(image, i, nil))
-            let expected = try #require(mask.pixels(at: frame))
-            let data = try #require(picture.dataProvider?.data) as Data
-            let stride = picture.bitsPerPixel / 8
-            let first = picture.alphaInfo == .noneSkipFirst ? 1 : 0
-            let red = Data(expected.indices.map { data[($0 / 32) * picture.bytesPerRow + ($0 % 32) * stride + first] })
-            #expect(red == expected)
-            #expect(red.contains { $0 > 0 && $0 < 255 })
-            #expect(red[6 * 32 + 9] == 0)
-        }
+        try verifyMaskFrames(at: url, mask: mask, frames: frames)
         child.execution.state = .failed
         try project.saveTake(child, sceneID: scene.id)
         let reopened = try ProductionProject.open(at: root)
@@ -90,6 +78,22 @@ extension TakeRepairTests {
         #expect(try encoder.encode(retry.request.graph) == encoder.encode(saved.request.graph))
         try Data([0]).write(to: url)
         await #expect(throws: (any Error).self) { try await reopened.retryRepair(saved, sceneID: scene.id) }
+    }
+
+    private func verifyMaskFrames(at url: URL, mask: RepairMask, frames: Range<Int>) throws {
+        let image = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        try #require(CGImageSourceGetCount(image) == 12)
+        for (i, frame) in frames.enumerated() {
+            let picture = try #require(CGImageSourceCreateImageAtIndex(image, i, nil))
+            let expected = try #require(mask.pixels(at: frame))
+            let data = try #require(picture.dataProvider?.data) as Data
+            let stride = picture.bitsPerPixel / 8
+            let first = picture.alphaInfo == .noneSkipFirst ? 1 : 0
+            let red = Data(expected.indices.map { data[($0 / 32) * picture.bytesPerRow + ($0 % 32) * stride + first] })
+            #expect(red == expected)
+            #expect(red.contains { $0 > 0 && $0 < 255 })
+            #expect(red[6 * 32 + 9] == 0)
+        }
     }
 
     private func verifyMaskWorker(_ child: TakeRecord) throws {

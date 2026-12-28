@@ -53,6 +53,27 @@ struct CockpitReceipt: Codable {
 }
 
 extension H3CockpitRun {
+    func advanceCounters(for stage: H3CockpitGraph.Stage) {
+        guard stage != .gptImageOnly else { return }
+        let keys = [("seedBehavior", "15.seed"), ("crfBehavior", "15.crf"), ("runNumberBehavior", "15.run_number")]
+        for (behavior, id) in keys {
+            guard behavior != "seedBehavior" || stage.generates,
+                  let policy = value(forID: behavior)?.stringValue, policy != "fixed",
+                  let field = catalog?.fields.first(where: { $0.id == id }),
+                  let current = value(for: field)?.intValue else { continue }
+            let low = Int(exactly: field.minimum ?? 0) ?? 0
+            let high = Int(exactly: field.maximum ?? Double(Int.max)) ?? Int.max
+            let next: Int
+            switch policy {
+            case "increment": next = current >= high ? low : current + 1
+            case "decrement": next = current <= low ? high : current - 1
+            case "randomize": next = Int.random(in: low ... high)
+            default: continue
+            }
+            setValue(.int(next), for: field)
+        }
+    }
+
     func clearUnsubmittedReceipt(for id: UUID) throws -> Bool {
         if let saved = try readReceipt() {
             guard saved.takeID == id else { return true }

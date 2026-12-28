@@ -99,7 +99,8 @@ import UniformTypeIdentifiers
             let assets = try #require(input["assets"]?.objectValue)
             #expect(assets.count == (arm == .on ? 3 : 2))
             let target = try Data(contentsOf: unseenTarget).base64EncodedString()
-            #expect(!String(decoding: body, as: UTF8.self).contains(target))
+            let json = try #require(String(data: body, encoding: .utf8))
+            #expect(!json.contains(target))
         }
         let targetHash = try RunArtifacts.sha256(of: unseenTarget)
         #expect(graphs.allSatisfy { !JSONValue.object($0).pythonDumps().contains(targetHash) })

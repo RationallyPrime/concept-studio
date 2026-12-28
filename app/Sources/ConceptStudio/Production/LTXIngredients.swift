@@ -353,9 +353,9 @@ extension ProductionProject {
         let approved = try ingredientsSheet(scene: scene, shot: shot, plan: plan)
         let canvas = try ShotFrame(shot: shot, plan: plan).resolution()
         guard let sheetURL = ReferenceAssetPaths.confinedURL(
-            relativePath: approved.imagePath, in: directory, requireExisting: true
-        ),
-            try RunArtifacts.sha256(of: sheetURL) == approved.imageDigest else {
+                  relativePath: approved.imagePath, in: directory, requireExisting: true
+              ),
+              try RunArtifacts.sha256(of: sheetURL) == approved.imageDigest else {
             throw StudioError.message(
                 "The approved reference sheet image is missing or changed on disk. Approve a fresh sheet."
             )

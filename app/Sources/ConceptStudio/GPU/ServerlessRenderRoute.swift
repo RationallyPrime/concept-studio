@@ -14,7 +14,9 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     static let ref2va = Self.h3(.ref2va)
     static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.nativeH3, .h3Encoder, .h3Renderer, .ltx25]
         + H3VideoVariant.allCases.map(Self.cockpit)
-    static let cockpitImage: String? = nil
+    static let cockpitImage =
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-cockpit-a827d64142cd"
+            + "@sha256:a827d64142cd89d21c22c71d966bc6d472eb52ff41a5bd8c8c1bf5e6d0656d7f"
     static let ltxImage: String? =
         "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-ltx-8bdd1eb9c9e5"
             + "@sha256:8bdd1eb9c9e556fd523491e207ecc350e52a3b8c440c1cad8a2be94849e74cd1"
@@ -136,12 +138,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
             return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-combined-7146b7b29507"
                 + "@sha256:7146b7b29507bc37c9ee825802a5ef7a154077f7d0fcec9de0ca136c18860fc2"
         }
-        if case .cockpit = self {
-            guard let image = Self.cockpitImage, image.wholeMatch(of: /[^@]+@sha256:[a-f0-9]{64}/) != nil else {
-                throw StudioError.message("This build has no verified Cockpit worker. Connect your own ComfyUI server.")
-            }
-            return image
-        }
+        if case .cockpit = self { return Self.cockpitImage }
         guard self == .ltx25 else { return H3VideoVariant.renderImage }
         guard let ltxImage, ltxImage.wholeMatch(of: /[^@]+@sha256:[a-f0-9]{64}/) != nil,
               !repo.isEmpty, revision.wholeMatch(of: /[a-f0-9]{40}/) != nil else {

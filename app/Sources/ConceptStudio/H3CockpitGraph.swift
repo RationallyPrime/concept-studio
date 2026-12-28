@@ -557,21 +557,33 @@ extension H3CockpitGraph {
     }
 }
 
-private extension H3CockpitGraph {
-    static func applyLoRAs(_ overrides: Overrides, to draft: inout Draft) throws {
-        if let rows = overrides[CockpitLoRAValues.rows], let text = overrides[CockpitLoRAValues.text] {
-            // Preserve inactive rows while the person is halfway through typing a tag; reject that draft on render.
-            _ = try CockpitLoRAValues.couple(at: CockpitLoRAValues.text, value: text, previous: rows)
-        }
-        let address = overrides[CockpitLoRAValues.rows] == nil ? CockpitLoRAValues.text : CockpitLoRAValues.rows
-        if let value = overrides[address] {
-            let coupled = try CockpitLoRAValues.couple(
-                at: address,
-                value: value,
-                previous: draft.value(CockpitLoRAValues.rows)
-            )
-            for (key, input) in coupled {
-                draft.set(key, input)
+extension H3CockpitGraph {
+    /// A saved API preset can include extra widgets installed on its own server.
+    /// Reject those fields on this Mac before publishing files or starting the queue.
+    static func checkCockpitControls(_ graph: JSONObject) throws {
+        let template = try resource.get()
+        let failure = StudioError.message(
+            "This preset uses custom controls. Restore the built-in defaults or use its ComfyUI server."
+        )
+        for (id, value) in graph.pairs {
+            guard let source = (template.base[id] ?? template.optional[id])?.objectValue,
+                  let defaults = source["inputs"]?.objectValue,
+                  let node = value.objectValue, node["class_type"] == source["class_type"],
+                  Set(node.keys).isSubset(of: source.keys), let fields = node["inputs"]?.objectValue else {
+                throw failure
+            }
+            for (name, field) in fields.pairs {
+                if let target = link(field) {
+                    guard graph[target] != nil else { throw failure }
+                    continue
+                }
+                if let existing = defaults[name], Self.matchesType(field, existing) { continue }
+                let split = name.split(separator: ".", maxSplits: 1).map(String.init)
+                guard split.count == 2,
+                      let choices = template.choices[id]?.objectValue?[split[0]]?.objectValue,
+                      let selection = fields[split[0]]?.stringValue,
+                      let existing = (choices[selection] ?? choices["*"])?.objectValue?[split[1]],
+                      Self.matchesType(field, existing) else { throw failure }
             }
         }
     }

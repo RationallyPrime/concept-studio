@@ -26,6 +26,10 @@ extension StudioSession {
     }
 
     private func trackRecordedRender(_ job: ComputeJob, origin: URL) async throws {
+        if job.isServerlessCockpit {
+            try await recoverCockpit(job, in: origin)
+            return
+        }
         if case .stills = job.request {
             try await recoverStills(job, in: ProductionProject.open(at: origin))
             return

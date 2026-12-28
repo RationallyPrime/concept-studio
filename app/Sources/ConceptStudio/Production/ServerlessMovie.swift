@@ -145,8 +145,13 @@ struct ServerlessMovie {
               let movie = contents.files.first(where: { $0.path.hasSuffix("." + ext) }) else { return nil }
         let latent = contents.files.first { $0.path == Self.latentName }
         guard !retainLatent || (ext == "mp4" && latent != nil) else { return nil }
-        return Contents(movie: movie, latent: latent, parts: contents.parts,
-                        warning: contents.manifest["warning"]?.stringValue, timing: contents.timing)
+        return Contents(
+            movie: movie,
+            latent: latent,
+            parts: contents.parts,
+            warning: contents.manifest["warning"]?.stringValue,
+            timing: contents.timing
+        )
     }
 
     /// Build each file in chunk order even when pages arrive out of order or share a chunk number.

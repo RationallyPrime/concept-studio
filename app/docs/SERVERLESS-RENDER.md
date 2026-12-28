@@ -89,6 +89,7 @@ the Mac’s uploads and playback. They do not establish visual quality.
 | --- | ---: | --- |
 | H3 timed guide | 208.2 | 209 frames with stereo sound, guide starts at frame 96 |
 | H3 moving repair | 23.7 | On a small lossless fixture, pixels changed in the marked interval and all frames outside it were identical |
+| Ref2VA fitting pair | 112.4 / 111.4 | 124 frames each, same request with and without a private synthetic rank-one adapter. This checks delivery and loading only |
 | H3 Pika with retained state | 45.9 | Movie and readable latent archive |
 | Refinement from that archive | 97.7 / 43.9 | Clean and retained settings both returned movies |
 | LTX clip / draft | 32.0 / 31.4 | Both returned 121 frames |
@@ -103,7 +104,11 @@ ClipLoops and H3Forge Python sources in their existing custom node folders.
 Use the entry point for the job type. The exact pull references belong in
 [ServerlessRenderRoute](../Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift).
 Keep credentials, models, inputs, run state and rendered output outside the
-image. Run the [H3](../../pod/scripts/tests/test_render_serverless.py) and
+image. From the repository root, build current sources on a Linux GPU build host with
+`docker buildx bake -f pod/images/production.hcl render-serverless ltx-serverless cockpit-serverless`.
+This builds the corresponding handlers from source. The screening reused the
+published parent layers, so a fresh build can produce different digests.
+Run the [H3](../../pod/scripts/tests/test_render_serverless.py) and
 [LTX](../../pod/scripts/tests/test_ltx_serverless.py) worker tests before
 repeating the screening. No existing user endpoint was changed for this test.
 

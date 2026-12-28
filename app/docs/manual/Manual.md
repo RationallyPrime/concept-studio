@@ -448,7 +448,7 @@ Build as many as you find useful. Studio encodes the pictures once, when you bui
 
 1. In **Cast & World**, select the character and review her pictures. For most shots, one clear picture at the angle you plan to film is a good start.
 2. Read **RefPack text**. Describe what stays the same, such as her face and hair. Leave the action for the shot. Choose **Save text**.
-3. Choose **Build RefPack…** and check the cost. Keep Studio open until the pack is saved. If you close it during the build, Studio asks RunPod to stop, and you can’t collect that build later.
+3. Choose **Build RefPack…** and check the cost. Studio uses Serverless even when a training computer is available. Keep Studio open until the pack is saved. If you close it during the build, Studio asks RunPod to stop, and you can’t collect that build later.
 4. Open a shot. In **Cast & References**, add the character and set **Method** to **RefPack**.
 
 Change a picture later and the pack stays as it was built. Choose **Build new RefPack…** when you want the change. Takes you already made don’t change.
@@ -780,6 +780,10 @@ A **pod** is a rented cloud computer. Studio uses one for adapter training. **Re
 
 Small pictures and clips can go directly to the worker. For local adapters and larger files, Studio shows what it needs to put in your private Hugging Face dataset. You can cancel before uploading. Files stay there for reuse. The worker needs read access to that dataset and to the selected model. A timed guide uses the frames and sound you chose in Staging.
 
+For **Direct a reveal**, choose **Review two takes on Serverless…**. Check the frame where each version first shows the actor and the price for both. Studio checks the first movie before requesting the second. If Studio closes, it can collect the job you already sent. Review any remaining take before spending more.
+
+If you use Cockpit under Advanced, look for **RunPod Serverless**. Write your own shot prompts or choose **Prepare prompts…**, read the result and choose **Use these prompts**. Choose **Review render…** to check the files and price. Keep the project’s saved run if you want to reroll a shot, enhance it or assemble it later. For a connection to a ComfyUI server you run yourself, choose **Use my ComfyUI…**.
+
 ![In this example, a training job is running and the first take of Arrival is complete. The rental estimate is $2.14 against a $5.00 limit.](Images/compute.png)
 
 *In this simulation, the running rental is estimated at $2.14. This month shows $0.18 for Take 1 of Arrival.*
@@ -814,21 +818,22 @@ If you’re rendering while an adapter trains, **Leave both running** keeps the 
 
 ### Where your work goes
 
-Your film lives on your Mac. Studio uses up to three places on Hugging Face, and each has its own purpose.
+Your film lives on your Mac. Studio can use four places on Hugging Face, and each has its own purpose.
 
 | Place | What it holds | Can you delete it? |
 |---|---|---|
 | The project folder on your Mac | The cut, shots, takes, verdicts, cast and voice recordings. When you move it, bring any linked originals and adapter files too. | No. This is the film. |
 | **conceptstudio-refpacks**, private | RefPacks built on this Mac that a worker needs to read. | Keep it while you use those packs. This is your reference library online. |
 | **conceptstudio-h3-cache**, private | Prepared words and pictures from recent renders, which can show details of both. | Yes, once your renders have finished. Studio prepares a shot again when it needs to. |
+| `conceptstudio-takes`, private | Local adapters and large inputs you agree to upload for a render, repair or finish. | Wait for the jobs to finish. Keep the files for retries or when you need to use the same inputs again. |
 | A World you publish | The characters, places and artifacts you chose to share, with pictures, RefPacks and chosen voices. | Only if nobody else uses it. Films keep their own copies. |
 
-The render review names the dataset before anything is uploaded. Your worker’s read token needs access to the two private ones.
+The render review names the dataset before anything is uploaded. Your worker’s read token needs access to the private datasets that the take uses.
 
 ### Before stopping a rental
 
 1. Check **Compute** for running work and pending downloads. For a render, open the take on your Mac and confirm the movie plays. Save any work you produced outside Studio separately.
-2. Read the storage description on the rental. New render rentals use temporary disk space. Stopping erases anything left only on that machine. If you trained an adapter, [check the saved checkpoint](#bring-the-result-home) first. Retained storage can still cost money after a stop.
+2. Read the storage description on the rental. Older render rentals can have temporary disk space. Stopping erases anything left only on that machine. If you trained an adapter, [check the saved checkpoint](#bring-the-result-home) first. Retained storage can still cost money after a stop.
 3. Choose **Stop pod…** in the rental controls and confirm. Check that the provider shows the machine as stopped. In **Compute**, **Stop pod now** and **Stop everything** also cancel waiting work. When a training pod runs beside serverless renders, **Stop training pod** stops only the pod and leaves the renders running. Review the full list before confirming.
 
 **Production costs…** tracks spending by shot, including failed attempts. The rental limit applies to the current machine. Check the provider’s bill for the final amount, including startup and idle time.
@@ -1057,7 +1062,7 @@ For a completed LTX-2.5 training run, open **Monitor → Generated results**. Se
 
 In **Training**, choose **Blind exam on unseen pairs…** for a saved fitting checkpoint. Add the person and item pictures, the pose and the prompt. Keep a photograph of the real result for judging only.
 
-Choose **Freeze blind exam plan** and **Review & quote Ref2VA pair**. Check the price for both takes before rendering. Score the two versions in motion. Look for slipping seams, changing buttons and hands passing through fabric. Record your preference for each pair, then choose **Reveal and tally**.
+Choose **Freeze blind exam plan** and **Review & quote Ref2VA pair**. Check the Serverless price for both takes before rendering. The judging photo stays on your Mac. If you already have one take, review the cost of the remaining one. Score the two versions in motion. Look for slipping seams, changing buttons and hands passing through fabric. Record your preference for each pair, then choose **Reveal and tally**.
 
 [Contents](#contents)
 

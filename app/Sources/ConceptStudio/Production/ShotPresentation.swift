@@ -44,7 +44,7 @@ struct ShotPresentation {
         case .preparing, .submitted:
             state = .preparing
             if job?.isServerlessRender == true {
-                detail = job?.state == .submitted ? "Submitted to RunPod Serverless." : "Preparing the Serverless request."
+                detail = job?.state == .submitted ? "Sent to RunPod Serverless." : "Preparing the Serverless request."
             } else {
                 detail = job?.state == .submitted ? "Submitted. Waiting for the render pod to report activity."
                     : "Preparing inputs on the approved pod. Billing has started."

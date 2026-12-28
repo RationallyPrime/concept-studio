@@ -17,6 +17,12 @@ import time
 import zipfile
 from pathlib import Path
 
+# The base image checks --help with an isolated interpreter before sibling imports.
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+
 import render_serverless as worker
 
 STAGES = {
@@ -363,14 +369,12 @@ def handler(job):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true")
-    if parser.parse_args().check:
+    if args.check:
         assert (
             json.loads(worker.GRAPH.read_bytes())["base"]["86"]["class_type"] == "MMH3AssembleScene"
         )
         return
-    import runpod
+    import runpod  # ty: ignore[import-not-found]  # Installed in the worker image.
 
     runpod.serverless.start({"handler": handler, "return_aggregate_stream": False})
 

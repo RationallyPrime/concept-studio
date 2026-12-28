@@ -110,7 +110,7 @@ struct H3CockpitView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "Your ComfyUI server sends your prompt to its image provider. A new plate can incur a generation charge."
+                "Your ComfyUI server sends this prompt to its image provider. The provider may charge for the plate."
             )
         }
     }
@@ -235,12 +235,13 @@ struct H3CockpitView: View {
                         }
                         .fixedSize().disabled(run.working)
                         Button(actionTitle, systemImage: "play.fill") {
-                            if !run.usesCockpitQueue && (run.stage == .gptImageOnly || run.branches.contains(.gptImage)) {
+                            if !run.usesCockpitQueue, run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
                                 confirmingPlate = true
                             } else { submit() }
                         }
                         .buttonStyle(.borderedProminent).tint(InstantPrint.developerButton)
-                        .disabled(run.demo || run.working || run.loadingServer || run.inputs == nil || (run.usesCockpitQueue && session.busy))
+                        .disabled(run.demo || run.working || run.loadingServer || run
+                            .inputs == nil || (run.usesCockpitQueue && session.busy))
                         .help(run
                             .demo ? "Open a production project to render on a GPU." :
                             "Review the selected stages and send them to the chosen worker.")
@@ -255,7 +256,7 @@ struct H3CockpitView: View {
 
     private var actionTitle: String {
         if run.stage == .gptImageOnly { return "Make Plate" }
-        if run.usesCockpitQueue && run.stage.generates && !run.branches.contains(.manualPrompts) {
+        if run.usesCockpitQueue, run.stage.generates, !run.branches.contains(.manualPrompts) {
             return "Prepare prompts…"
         }
         return run.usesCockpitQueue ? "Review render…" : "Render"
@@ -265,7 +266,7 @@ struct H3CockpitView: View {
         guard run.usesCockpitQueue else { run.render(); return }
         if run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
             run.problem = "For GPT Image plates, connect your own ComfyUI server with image access."
-        } else if run.stage.generates && !run.branches.contains(.manualPrompts) {
+        } else if run.stage.generates, !run.branches.contains(.manualPrompts) {
             reviewPrompts = true
         } else {
             run.problem = ""

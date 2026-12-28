@@ -162,5 +162,4 @@ struct TakeRepairSheet: View {
             next: next, movingMask: moving
         )
     }
-
 }

@@ -356,7 +356,6 @@ struct ShotSetupStep: View {
         .accessibilityLabel(title)
         .accessibilityValue(current)
     }
-
 }
 
 private extension ShotSetupStep {

@@ -428,7 +428,6 @@ extension ShotPage {
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
-
     private func render() {
         if usesPracticeQueue { enqueue(serverlessToken: nil) } else { reviewServerless() }
     }
@@ -545,11 +544,8 @@ extension ShotPage {
                 throw error
             }
             session.message = "Queued 1 take for \(shot.name)."
-            if session.compute.rental.renderLease == nil, !session.compute.rental.mayBeBilling {
-                if shot.model == .ltx25 { session.compute.rental.includeLTX = true }
-                session.showRenderQuote = true
-                session.workspace = .compute
-            } else { session.compute.jobs.ready() }
+            session.workspace = .compute
+            session.compute.jobs.ready()
         }
     }
 }
@@ -561,8 +557,10 @@ private extension ShotPage {
         return ServerlessRenderRoute.ltxImage == nil ? ServerlessRenderRoute.unavailable : nil
     }
 
-    // The practice project keeps its local, simulated queue.
-    var usesPracticeQueue: Bool { session.demoMode }
+    /// The practice project keeps its local, simulated queue.
+    var usesPracticeQueue: Bool {
+        session.demoMode
+    }
 
     var canRender: Bool {
         renderBlockedReason == nil
@@ -579,7 +577,7 @@ private extension ShotPage {
         if draft?.hasShotText(for: shot) != true {
             return ShotPlan.emptyShotMessage + " Write the shot on Setup first."
         }
-        if !rendersOnPod, session.compute.jobs.hasUncollectedRetainedTake(
+        if !usesPracticeQueue, session.compute.jobs.hasUncollectedRetainedTake(
             in: project.directory, sceneID: scene.id, shotID: shot.id
         ) {
             return "Collect this shot’s finished take in Compute before rendering another."

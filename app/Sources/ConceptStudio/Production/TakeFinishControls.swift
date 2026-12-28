@@ -77,7 +77,8 @@ struct TakeFinishControls: View {
         if !readOnly, let take, media != nil, upscale || interpolate {
             ServerlessPostButton(session: session, project: project, sceneID: sceneID, freeze: {
                 let passes = try await project.freezeTakeFinishes(
-                    sceneID: sceneID, shotID: take.shotID, takeID: take.id, upscale: upscale, interpolate: interpolate && !upscale
+                    sceneID: sceneID, shotID: take.shotID, takeID: take.id, upscale: upscale,
+                    interpolate: interpolate && !upscale
                 )
                 guard let first = passes.first else { throw StudioError.message("Choose a finishing pass.") }
                 return first

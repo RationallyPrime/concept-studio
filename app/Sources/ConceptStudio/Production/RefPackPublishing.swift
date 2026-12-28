@@ -166,7 +166,8 @@ extension RenderHub {
                 let found = added.isEmpty ? pins : try await resolve(
                     digests, repositories: known, origins: origins, allowMissing: true
                 )
-                if digests.subtracting(found.keys).isSubset(of: localAdapters.subtracting(take.requiredRefPackDigests)) {
+                if digests.subtracting(found.keys)
+                    .isSubset(of: localAdapters.subtracting(take.requiredRefPackDigests)) {
                     return found
                 }
             }

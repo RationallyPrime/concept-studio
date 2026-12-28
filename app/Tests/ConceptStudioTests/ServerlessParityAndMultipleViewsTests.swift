@@ -119,28 +119,25 @@ struct ServerlessParityAndMultipleViewsTests {
         // When the pod is actively training, RefPack builds route to serverless instead of blocking.
         gpu.trainingState = "running"
         #expect(gpu.isTraining)
-        #expect(!gpu.canBuildReferenceOnPod)
-        #expect(gpu.refPackBuildUsesServerless)
+        #expect(gpu.canBuildReferenceServerless)
         #expect(gpu.referenceAssetUnavailableReason == nil)
 
         // When the pod is busy or stopping, RefPack builds also route to serverless.
         gpu.trainingState = "idle"
         gpu.isBusy = true
-        #expect(!gpu.canBuildReferenceOnPod)
-        #expect(gpu.refPackBuildUsesServerless)
+        #expect(gpu.canBuildReferenceServerless)
         gpu.isBusy = false
         gpu.isStopping = true
-        #expect(!gpu.canBuildReferenceOnPod)
-        #expect(gpu.refPackBuildUsesServerless)
+        #expect(gpu.canBuildReferenceServerless)
         gpu.isStopping = false
 
-        // When the pod is idle and explicitly advertises build-reference-asset, pod building stays available.
+        // An idle training agent advertising the same service cannot change the reviewed route.
         gpu.updateServiceState([AgentService(
             name: GPUWorkspace.referenceAssetServiceName, state: "idle",
             groupAlive: false, available: true, supportsHFToken: true
         )])
-        #expect(gpu.canBuildReferenceOnPod)
-        #expect(!gpu.refPackBuildUsesServerless)
+        #expect(gpu.canBuildReferenceServerless)
+        #expect(gpu.refPackBuildSummary == ComputePresentation.refPackBilling)
     }
 
     @Test func filmSetupHidesRunPodSignUpBonusOnceConnectedForFilmmaking() async throws {

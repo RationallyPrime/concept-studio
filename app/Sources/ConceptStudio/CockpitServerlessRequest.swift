@@ -58,6 +58,8 @@ struct CockpitServerlessRequest: Equatable {
             throw StudioError.message("Use your own ComfyUI server for ntfy delivery, or clear the topic.")
         }
         graph.nodes["87"] = nil // Studio handles local notifications and sound after verified delivery.
+        try H3CockpitGraph.checkCockpitControls(graph.nodes)
+        try Self.rebuildLoRAs(in: &graph)
         let variant: H3VideoVariant = try stage == .assembleOnly ? .fl2va : H3VideoVariant(graph: graph.nodes)
         route = .cockpit(variant)
         self.stage = stage
@@ -81,6 +83,67 @@ struct CockpitServerlessRequest: Equatable {
             throw StudioError.message("Choose the number of a run saved in this project before continuing.")
         }
 
+        try Self.captureInputs(graph, variant: variant, in: project, sources: &sources)
+        self.graph = graph.nodes
+        var remaining = ServerlessPost.inlineBudget(reserved: JSONValue.object(graph.nodes).pythonDumpsData().count)
+        guard remaining > 0 else { throw StudioError.message("Reduce the size of the Cockpit graph.") }
+        files = try sources.keys.sorted().map { name in
+            guard let url = sources[name], let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  bytes > 0 else { throw StudioError.message("Restore the saved Cockpit files before rendering.") }
+            let digest = try RunArtifacts.sha256(of: url)
+            guard name == "run" || url.lastPathComponent.hasPrefix(digest + ".") else {
+                throw StudioError.message("The local input \(name) changed. Select it again.")
+            }
+            let path = name == "run" ? digest + ".h3run" : url.lastPathComponent
+            let encoded = (bytes + 2) / 3 * 4
+            let upload = encoded > remaining
+            if !upload { remaining -= encoded }
+            return File(
+                name: name,
+                source: .init(url: url, path: path, sha256: digest, bytes: bytes),
+                upload: upload
+            )
+        }
+    }
+
+    private static func rebuildLoRAs(in graph: inout H3CockpitGraph.Draft) throws {
+        if graph.nodes["155"] != nil {
+            guard let rows = graph.value(CockpitLoRAValues.rows)?.objectValue?["__value__"]?.arrayValue else {
+                throw StudioError.message("Check the Cockpit LoRA list.")
+            }
+            let enabled = try rows.compactMap { value -> JSONValue? in
+                guard let row = value.objectValue, let active = row["active"]?.boolValue else {
+                    throw StudioError.message("Check the Cockpit LoRA settings.")
+                }
+                guard active else { return nil }
+                guard let name = row["name"]?.stringValue, let strength = row["strength"]?.doubleValue,
+                      let clip = (row["clipStrength"] ?? row["strength"])?.doubleValue else {
+                    throw StudioError.message("Check the selected LoRA and its strengths.")
+                }
+                return .object([
+                    "name": .string(name),
+                    "strength": .double(strength),
+                    "clipStrength": .double(clip),
+                    "active": .bool(true),
+                ])
+            }
+            let cleaned = try CockpitLoRAValues.couple(
+                at: CockpitLoRAValues.rows,
+                value: .array(enabled),
+                previous: nil
+            )
+            for (address, value) in cleaned {
+                graph.set(address, value)
+            }
+            graph.set("155", "__lm_autocomplete_meta_text", .object([
+                "version": .int(1), "textWidgetName": .string("text"),
+            ]))
+        }
+    }
+
+    private static func captureInputs(
+        _ graph: H3CockpitGraph.Draft, variant: H3VideoVariant, in project: URL, sources: inout [String: URL]
+    ) throws {
         func capture(_ name: String, extensions: [String]) throws {
             let file = String(name.split(separator: "/").last ?? "")
             let digest = String(file.prefix(64))
@@ -114,26 +177,6 @@ struct CockpitServerlessRequest: Equatable {
                 throw StudioError.message("Choose Ref2VA and a local RefPack in Cockpit.")
             }
             try capture(String(name.dropFirst("refpack: ".count)), extensions: ["references.safetensors"])
-        }
-        self.graph = graph.nodes
-        var remaining = ServerlessPost.inlineBudget(reserved: JSONValue.object(graph.nodes).pythonDumpsData().count)
-        guard remaining > 0 else { throw StudioError.message("Reduce the size of the Cockpit graph.") }
-        files = try sources.keys.sorted().map { name in
-            guard let url = sources[name], let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  bytes > 0 else { throw StudioError.message("Restore the saved Cockpit files before rendering.") }
-            let digest = try RunArtifacts.sha256(of: url)
-            guard name == "run" || url.lastPathComponent.hasPrefix(digest + ".") else {
-                throw StudioError.message("The local input \(name) changed. Select it again.")
-            }
-            let path = name == "run" ? digest + ".h3run" : url.lastPathComponent
-            let encoded = (bytes + 2) / 3 * 4
-            let upload = encoded > remaining
-            if !upload { remaining -= encoded }
-            return File(
-                name: name,
-                source: .init(url: url, path: path, sha256: digest, bytes: bytes),
-                upload: upload
-            )
         }
     }
 
@@ -172,6 +215,36 @@ struct CockpitServerlessRequest: Equatable {
 }
 
 extension H3CockpitRun {
+    func savedCockpitFiles(matching regex: Regex<Substring>) -> [String] {
+        guard let folder = ReferenceAssetPaths.confinedURL(
+            relativePath: ".conceptstudio/cockpit/inputs", in: project
+        ), let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
+        return names.filter { $0.wholeMatch(of: regex) != nil }.sorted()
+    }
+
+    func serverlessChoices(for field: H3CockpitField) -> [String]? {
+        if usesCockpitQueue, let address = field.address {
+            if field.id == "41.unet_name" {
+                let name = try? H3CockpitGraph.bundled().value(at: address)?.stringValue
+                return [name, ShotPlan.referenceCheckpoint].compactMap(\.self)
+            }
+            if address.node == "192", address.input.hasPrefix("item_") {
+                let packs = savedCockpitFiles(matching: /[0-9a-f]{64}\.references\.safetensors/)
+                return ["(none)"] + packs.map { "refpack: conceptstudio/" + $0 }
+            }
+            if [.image, .audio, .video].contains(field.kind) {
+                let extensions = CockpitServerlessRequest.mediaExtensions(address.input)
+                return savedCockpitFiles(matching: /[0-9a-f]{64}\.[a-z0-9]+/).filter {
+                    extensions.contains(($0 as NSString).pathExtension)
+                }
+            }
+            if field.kind == .modelFile, let value = try? H3CockpitGraph.bundled().value(at: address)?.stringValue {
+                return [value]
+            }
+        }
+        return nil
+    }
+
     var usesCockpitQueue: Bool {
         let text = server.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty || managedRental?.waitsForPod(at: text) == true { return true }
@@ -202,7 +275,16 @@ extension H3CockpitRun {
                     throw StudioError.message("Choose an H3 video LoRA.")
                 }
             } else {
-                _ = try SafetensorsHeader.read(at: source)
+                let header = try SafetensorsHeader.read(at: source)
+                guard let text = header.metadata[ReferenceAssetSafetensors.referencesMetaKey],
+                      let bundle = try JSONValue(parsing: text).objectValue,
+                      bundle["format"] == .string(ReferenceAssetSafetensors.referencesFormat),
+                      bundle["version"] == .int(ReferenceAssetSafetensors.referencesVersion),
+                      let references = bundle["references"]?.objectValue,
+                      let target = references["target"]?.stringValue, ["h3", "h3_video"].contains(target),
+                      references["groups"]?.arrayValue?.isEmpty == false else {
+                    throw StudioError.message("Choose a compiled H3 RefPack bundle (.references.safetensors).")
+                }
             }
         } else {
             guard CockpitServerlessRequest.mediaExtensions(field.address?.input ?? "").contains(ext) else {

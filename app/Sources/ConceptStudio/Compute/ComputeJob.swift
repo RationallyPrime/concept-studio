@@ -53,7 +53,7 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var stopRequested: Bool?
     var serverlessExpiry: Date?
 
-    static let reviewRenderAgain = "Remove this unsent job, then open its project to review the current Serverless price."
+    static let reviewRenderAgain = "Remove this unsent job and reopen its project for a new Serverless quote."
 
     var needsRenderReview: Bool {
         guard state == .waiting, kind == .render else { return false }

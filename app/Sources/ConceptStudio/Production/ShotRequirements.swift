@@ -112,7 +112,7 @@ struct ShotRequirementsView: View {
                     }
                     if plan.routes.contains(where: { $0.method == .adapter && $0.importedAdapterID == nil }) {
                         Text(
-                            "Review how Studio will send each checkpoint. Local files need a private Hugging Face dataset."
+                            "Review each checkpoint. Local files need a private Hugging Face dataset."
                         )
                     }
                 } else {

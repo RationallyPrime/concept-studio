@@ -530,27 +530,6 @@ extension H3CockpitRun {
         }
     }
 
-    private func advanceCounters(for stage: H3CockpitGraph.Stage) {
-        guard stage != .gptImageOnly else { return }
-        let keys = [("seedBehavior", "15.seed"), ("crfBehavior", "15.crf"), ("runNumberBehavior", "15.run_number")]
-        for (behavior, id) in keys {
-            guard behavior != "seedBehavior" || stage.generates,
-                  let policy = value(forID: behavior)?.stringValue, policy != "fixed",
-                  let field = catalog?.fields.first(where: { $0.id == id }),
-                  let current = value(for: field)?.intValue else { continue }
-            let low = Int(exactly: field.minimum ?? 0) ?? 0
-            let high = Int(exactly: field.maximum ?? Double(Int.max)) ?? Int.max
-            let next: Int
-            switch policy {
-            case "increment": next = current >= high ? low : current + 1
-            case "decrement": next = current <= low ? high : current - 1
-            case "randomize": next = Int.random(in: low ... high)
-            default: continue
-            }
-            setValue(.int(next), for: field)
-        }
-    }
-
     func selectServerless() {
         managedRental?.selectExistingServer("", for: self)
         server = ""
@@ -559,33 +538,8 @@ extension H3CockpitRun {
         problem = ""
     }
 
-    private func savedCockpitFiles(matching regex: Regex<Substring>) -> [String] {
-        guard let folder = ReferenceAssetPaths.confinedURL(
-            relativePath: ".conceptstudio/cockpit/inputs", in: project
-        ), let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
-        return names.filter { $0.wholeMatch(of: regex) != nil }.sorted()
-    }
-
     func choices(for field: H3CockpitField) -> [String] {
-        if usesCockpitQueue, let address = field.address {
-            if field.id == "41.unet_name" {
-                let name = try? H3CockpitGraph.bundled().value(at: address)?.stringValue
-                return [name, ShotPlan.referenceCheckpoint].compactMap { $0 }
-            }
-            if address.node == "192", address.input.hasPrefix("item_") {
-                let packs = savedCockpitFiles(matching: /[0-9a-f]{64}\.references\.safetensors/)
-                return ["(none)"] + packs.map { "refpack: conceptstudio/" + $0 }
-            }
-            if [.image, .audio, .video].contains(field.kind) {
-                let extensions = CockpitServerlessRequest.mediaExtensions(address.input)
-                return savedCockpitFiles(matching: /[0-9a-f]{64}\.[a-z0-9]+/).filter {
-                    extensions.contains(($0 as NSString).pathExtension)
-                }
-            }
-            if field.kind == .modelFile, let value = try? H3CockpitGraph.bundled().value(at: address)?.stringValue {
-                return [value]
-            }
-        }
+        if let choices = serverlessChoices(for: field) { return choices }
         if connectedServer == server, let address = field.address,
            let name = H3CockpitGraph.stationNodeClasses[address.node] {
             if let choices = serverChoices.options[name]?[address.input], !choices.isEmpty { return choices }

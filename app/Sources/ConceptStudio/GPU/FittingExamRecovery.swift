@@ -83,15 +83,7 @@ extension StudioSession {
                 )
             }
             let status = try? await client?.status(of: remote, on: endpoint)
-            let assembled = pages
-            let file = try await Task.detached(priority: .userInitiated) {
-                try assembled.assemble(to: temporary)
-            }.value
-            let media = try await TakeMedia.measure(temporary)
-            guard let first = media.presentationTimes.first,
-                  media.matchesClock(count: approval.frames, fps: 24, startingAt: first) else {
-                throw StudioError.message("The returned fitting movie has the wrong duration.")
-            }
+            let file = try await verifyFittingMovie(pages, at: temporary, frames: approval.frames)
             var updated = try approval.load(in: folder)
             guard updated.take(forCode: take.blindCode) == take else {
                 throw StudioError.message("The saved fitting take changed during collection.")
@@ -121,6 +113,18 @@ extension StudioSession {
             }
             throw StudioError.message("The fitting take was interrupted. Check its saved request in Compute.")
         }
+    }
+
+    private func verifyFittingMovie(_ pages: ServerlessMovie, at temporary: URL, frames: Int) async throws -> RunFile {
+        let file = try await Task.detached(priority: .userInitiated) {
+            try pages.assemble(to: temporary)
+        }.value
+        let media = try await TakeMedia.measure(temporary)
+        guard let first = media.presentationTimes.first,
+              media.matchesClock(count: frames, fps: 24, startingAt: first) else {
+            throw StudioError.message("The returned fitting movie has the wrong duration.")
+        }
+        return file
     }
 
     private func closeFittingTicket(

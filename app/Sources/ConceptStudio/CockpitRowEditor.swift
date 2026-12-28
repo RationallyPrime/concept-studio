@@ -50,8 +50,9 @@ struct CockpitRowEditor: View {
     @ViewBuilder private func adapter(_ index: Int) -> some View {
         let name = string(index, "name")
         CockpitFileMenu(
-            title: "LoRA on the pod", options: run.availableLoRAs, selection: name,
-            connected: run.connectedServer == run.server, label: { $0 }
+            title: run.usesCockpitQueue ? "LoRA in this project" : "LoRA on your server", options: run.availableLoRAs,
+            selection: name,
+            connected: run.connectedServer == run.server, local: run.usesCockpitQueue, label: { $0 }
         )
         HStack {
             Toggle("Enabled", isOn: Binding(

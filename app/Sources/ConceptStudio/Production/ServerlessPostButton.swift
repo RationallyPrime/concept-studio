@@ -121,9 +121,11 @@ struct ServerlessPostSheet: View {
                 let price = approval.price
                 let multiplier = secondPass == nil ? 1 : 2
                 let ceiling = StudioMoney.format(price.maximumExecutionCost * Double(multiplier))
-                Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds) * multiplier) s of execution. "
-                    + "Maximum execution charge \(ceiling) for \(multiplier == 1 ? "one job" : "both jobs"). "
-                    + ComputePresentation.serverlessExtras)
+                Text(
+                    "\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds) * multiplier) seconds. "
+                        + "Maximum execution charge \(ceiling) for \(multiplier == 1 ? "one job" : "both jobs"). "
+                        + ComputePresentation.serverlessExtras
+                )
                 if submitted, session.busy { ProgressView(session.message).controlSize(.small) }
             } else if account.isEmpty {
                 RunPodAccountPrompt(message: "Connect RunPod in Settings to review a serverless price.")

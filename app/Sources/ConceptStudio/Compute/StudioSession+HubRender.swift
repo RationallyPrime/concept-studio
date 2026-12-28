@@ -271,60 +271,6 @@ extension StudioSession {
         return take
     }
 
-    func serverlessPayload(
-        for take: inout TakeRecord, project: ProductionProject, sceneID: String, hub: RenderHub,
-        repositories: String, post: ServerlessPost.Approval?, access: HubRenderAccess, rate: Double
-    ) async throws -> JSONObject {
-        let payload: JSONObject
-        if let post {
-            try project.requireWritableScene(sceneID)
-            try post.verify(
-                take,
-                owner: huggingFace.username,
-                account: access.account,
-                rate: rate,
-                project: project,
-                sceneID: sceneID
-            )
-            let pins = try await post.plan.pin(hub: hub, client: hubClient)
-            if access.route == .ltx25 {
-                let input = try take.ltxPayload(in: project.directory, pins: pins)
-                payload = try await take.pinLTXIdentity(input, hub: hub, pins: pins)
-            } else {
-                payload = try take.prepareHubPost(post.plan, pins: pins)
-            }
-            take.cost.serverlessQuote = post.price
-        } else if access.route == .ltx25 {
-            let input = try take.ltxPayload(in: project.directory)
-            payload = try await take.pinLTXIdentity(input, hub: hub)
-        } else {
-            if take.reveal != nil {
-                guard let price = take.cost.serverlessQuote, price.account == access.account,
-                      price.hourlyRate == rate, price.seconds == access.route.timeout else {
-                    throw StudioError.message("Review the reveal and the current Serverless price again.")
-                }
-            } else if take.operationTitle != nil {
-                throw StudioError.message("Review this operation before sending it.")
-            }
-            let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-            var pins = try await hub.pin(&take, in: project, repositories: repos, allowLocalAdapters: true) {
-                try await publishRefPacks($0, approved: access.publication)
-            }
-            if !access.route.isNative {
-                take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition")
-                    .nodes
-            }
-            let transfers = try await stageLocalTakeFiles(
-                take, directory: project.directory, pins: pins, hub: hub, account: access.account
-            )
-            for digest in take.requiredHubDigests where pins[digest] == nil {
-                pins[digest] = transfers[digest]
-            }
-            payload = try take.prepareHubTake(files: pins, directory: project.directory, transfers: transfers)
-        }
-        return payload
-    }
-
     /// The persisted account endpoint and remote ID both have to match. A request is not confirmation.
     func requestHubStop(_ id: UUID) async throws {
         guard let row = compute.jobs.records.first(where: { $0.id == id }),
@@ -386,6 +332,13 @@ extension StudioSession {
     }
 
     private func stopSavedServerlessRender(_ row: ComputeJob) async throws {
+        if row.isServerlessCockpit, let bookmark = row.bookmark {
+            let origin = try compute.jobs.resolveBookmark(bookmark)
+            let scoped = origin.startAccessingSecurityScopedResource()
+            defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
+            try await recoverCockpit(row, in: origin, stop: true)
+            return
+        }
         if case .fittingExamPair = row.request, let bookmark = row.bookmark {
             let origin = try compute.jobs.resolveBookmark(bookmark)
             let scoped = origin.startAccessingSecurityScopedResource()

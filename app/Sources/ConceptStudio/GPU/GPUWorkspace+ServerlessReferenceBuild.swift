@@ -59,7 +59,7 @@ extension GPUWorkspace {
             ?? RunPodServerless.releasedWorkerImage
     }
 
-    /// With no cloud GPU running, a RefPack builds on a serverless endpoint on the user's Runpod account.
+    /// On RunPod a RefPack builds on a serverless endpoint on the user's Runpod account.
     var canBuildReferenceServerless: Bool {
         !demoMode && hasProvider && provider is RunPodProvider && serverlessWorkerImage != nil
     }
