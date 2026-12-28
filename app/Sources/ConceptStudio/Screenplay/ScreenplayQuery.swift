@@ -72,10 +72,14 @@ struct ScreenplayAnswer: Encodable {
     /// A confirmed link whose words can't be placed in the script as it is now.
     struct Review: Encodable {
         let linkID: UUID
+        /// What happened to the words: `changed`, `unclear` or `gone`.
+        let reason: String
         let text: String
         let speaker: String?
         let heading: String?
         let confirmedInRevision: String
+        /// Where the words could be now: what replaced them, or each passage that says the same.
+        let candidates: [Near]
         let targets: [ScreenplayLinks.Target]
     }
 
@@ -84,6 +88,8 @@ struct ScreenplayAnswer: Encodable {
     let revision: String
     var headings: [Heading]?
     var passages: [Passage]?
+    /// Links confirmed before a rewrite whose passages are still in no doubt.
+    let linksKeptThroughRewrite: Int
     let linksToReview: [Review]
 }
 
@@ -99,12 +105,8 @@ extension ProductionProject {
         let coverage = try await ScreenplayCoverage(self, scenes: Set(wanted))
         var answer = ScreenplayAnswer(
             film: name, screenplay: screenplay.name, revision: script.revision,
-            linksToReview: screenplay.needingReview.map { link in
-                .init(
-                    linkID: link.id, text: link.passage.text, speaker: link.passage.speaker,
-                    heading: link.passage.heading, confirmedInRevision: link.passage.revision, targets: link.targets
-                )
-            }
+            linksKeptThroughRewrite: screenplay.keptThroughRewrite,
+            linksToReview: screenplay.needingReview.map { review($0, in: screenplay) }
         )
         if query == .outline {
             answer.headings = found.map { index in
@@ -131,6 +133,22 @@ extension ProductionProject {
             return passage
         }
         return answer
+    }
+
+    private func review(
+        _ link: ScreenplayLinks.Link, in screenplay: ProductionScreenplay
+    ) -> ScreenplayAnswer.Review {
+        let doubt = screenplay.doubt(about: link)
+        let reason = switch doubt {
+        case .changed: "changed"
+        case .unclear: "unclear"
+        case .gone: "gone"
+        }
+        return .init(
+            linkID: link.id, reason: reason, text: link.passage.text, speaker: link.passage.speaker,
+            heading: link.passage.heading, confirmedInRevision: link.passage.revision,
+            candidates: doubt.candidates.flatMap { near($0 ..< $0 + 1, in: screenplay.script) }, targets: link.targets
+        )
     }
 
     private func passages(for query: ScreenplayQuery, in screenplay: ProductionScreenplay) throws -> [Int] {

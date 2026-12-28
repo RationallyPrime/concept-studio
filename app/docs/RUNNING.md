@@ -676,9 +676,11 @@ source and timeline frames, as `inspect` does. `coverage` is one of these, and i
 | `scene_only` | Only a scene is linked, to the passage or its heading |
 | `missing` | The linked scene or shot is gone or can't be read |
 
-A passage ID contains the start of the file's `revision` and stops working when the file changes. Links made in
-another version of the script are listed in `linksToReview` and point nowhere. Links are saved in
-`screenplay.json` beside `production.json`.
+A passage ID contains the start of the file's `revision` and stops working when the file changes. A link made in
+an earlier version follows its passage while there is only one it can be; `linksKeptThroughRewrite` counts those.
+The others are in `linksToReview` and point nowhere until the director settles them in Studio. Their `reason` is
+`changed`, `unclear` or `gone`, and `candidates` lists the passages they could be now. Links are saved in
+`screenplay.json` beside `production.json`, with the text of each script version they were confirmed in.
 
 ### Connect an AI app
 

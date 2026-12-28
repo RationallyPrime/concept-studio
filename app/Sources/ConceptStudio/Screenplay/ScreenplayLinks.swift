@@ -13,8 +13,7 @@ struct ScreenplayLinks: Codable, Equatable {
         var shotID: ShotID?
     }
 
-    /// The passage as it was when the link was confirmed. A rewrite replaces the script, so whatever it takes to
-    /// recognise the passage afterwards has to be kept here.
+    /// The passage as it was when the link was confirmed.
     struct Saved: Codable, Equatable {
         let revision: String
         let line: Int
@@ -22,8 +21,6 @@ struct ScreenplayLinks: Codable, Equatable {
         let text: String
         var speaker: String?
         var heading: String?
-        var before: String?
-        var after: String?
     }
 
     struct Link: Codable, Equatable, Identifiable {
@@ -36,6 +33,9 @@ struct ScreenplayLinks: Codable, Equatable {
     /// The script in the film's folder. Nil until there is a reason to remember one.
     var source: String?
     var links: [Link] = []
+    /// The words of every script a link was confirmed in, by revision. A rewrite replaces the file, and a passage
+    /// can only be told from others like it by comparing the two scripts whole.
+    var scripts: [String: String] = [:]
 }
 
 /// A film's script with its confirmed links. The window, Terminal and the connector all ask this one.
@@ -49,16 +49,28 @@ struct ProductionScreenplay {
         didSet { place() }
     }
 
-    /// Each link's passage, and each passage's link.
+    /// Where each link's words are now, and the links of each passage.
     private var places: [UUID: Int] = [:]
-    private var linked: [Int: ScreenplayLinks.Link] = [:]
+    private var linked: [Int: [ScreenplayLinks.Link]] = [:]
+    private var earlier: [String: Earlier] = [:]
+
+    /// A script that links were confirmed in before the file changed.
+    private struct Earlier {
+        let lines: [Int: Int]
+        let rewrite: ScreenplayRewrite
+
+        init(_ old: Screenplay, now: Screenplay) {
+            lines = Dictionary(old.passages.enumerated().map { ($1.line, $0) }) { first, _ in first }
+            rewrite = ScreenplayRewrite(from: old, to: now)
+        }
+    }
 
     var name: String {
         URL(fileURLWithPath: source).lastPathComponent
     }
 
-    /// Where a link points in the script on disk. Nil when the script isn't the one the link was confirmed in:
-    /// Studio then keeps the link and asks, because a word like KNOCK. can be on several lines.
+    /// Where a link points in the script on disk. Nil when a rewrite left that in doubt: a word like KNOCK. can be
+    /// on several lines, so Studio keeps the link and asks.
     func index(of link: ScreenplayLinks.Link) -> Int? {
         places[link.id]
     }
@@ -66,12 +78,11 @@ struct ProductionScreenplay {
     private mutating func place() {
         places = [:]
         linked = [:]
-        let lines = Dictionary(script.passages.enumerated().map { ($1.line, $0) }) { first, _ in first }
-        for link in record.links where link.passage.revision == script.revision {
-            guard let index = lines[link.passage.line], script.passages[index].text == link.passage.text
-            else { continue }
-            places[link.id] = index
-            linked[index] = link
+        for link in record.links {
+            guard let old = earlier[link.passage.revision], let index = old.lines[link.passage.line],
+                  let place = old.rewrite.places[index] else { continue }
+            places[link.id] = place
+            linked[place, default: []].append(link)
         }
     }
 
@@ -79,12 +90,23 @@ struct ProductionScreenplay {
         record.links.filter { index(of: $0) == nil }
     }
 
+    /// Links confirmed in an earlier script that still have their passage.
+    var keptThroughRewrite: Int {
+        record.links.count { $0.passage.revision != script.revision && index(of: $0) != nil }
+    }
+
+    /// What became of a link's words, for one that needs review.
+    func doubt(about link: ScreenplayLinks.Link) -> ScreenplayRewrite.Doubt {
+        guard let old = earlier[link.passage.revision], let index = old.lines[link.passage.line] else { return .gone }
+        return old.rewrite.doubt(about: index)
+    }
+
     func link(at index: Int) -> ScreenplayLinks.Link? {
-        linked[index]
+        linked[index]?.first
     }
 
     func targets(at index: Int) -> [ScreenplayLinks.Target] {
-        link(at: index)?.targets ?? []
+        (linked[index] ?? []).flatMap(\.targets).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
     /// The scenes confirmed for a passage, its own or else those of the heading above it.
@@ -115,13 +137,31 @@ struct ProductionScreenplay {
     /// Replaces what a passage is linked to. No targets removes the link.
     mutating func link(_ index: Int, to targets: [ScreenplayLinks.Target]) {
         let targets = targets.reduce(into: [ScreenplayLinks.Target]()) { if !$0.contains($1) { $0.append($1) } }
+        let old = linked[index] ?? []
+        guard targets != self.targets(at: index) else { return }
         var updated = record
         updated.source = source
-        if let old = updated.links.firstIndex(where: { places[$0.id] == index }) {
-            if targets.isEmpty { updated.links.remove(at: old) } else { updated.links[old].targets = targets }
-        } else if !targets.isEmpty {
-            updated.links.append(.init(id: UUID(), passage: saved(index), targets: targets))
+        updated.links.removeAll { link in old.contains { $0.id == link.id } }
+        if !targets.isEmpty {
+            updated.links.append(.init(id: old.first?.id ?? UUID(), passage: saved(index), targets: targets))
         }
+        keep(updated)
+    }
+
+    /// Gives a link that needs review to the passage the director picked for it.
+    mutating func confirm(_ id: UUID, at index: Int) {
+        guard let link = record.links.first(where: { $0.id == id }), self.index(of: link) == nil else { return }
+        let all = targets(at: index) + link.targets
+        removeLink(id)
+        self.link(index, to: all)
+    }
+
+    /// Keeps the words of the scripts that links were confirmed in, and of no others.
+    private mutating func keep(_ updated: ScreenplayLinks) {
+        var updated = updated
+        updated.scripts[script.revision] = script.text
+        let used = Set(updated.links.map(\.passage.revision))
+        updated.scripts = updated.scripts.filter { used.contains($0.key) }
         record = updated
     }
 
@@ -137,18 +177,16 @@ struct ProductionScreenplay {
     }
 
     mutating func removeLink(_ id: UUID) {
-        record.links.removeAll { $0.id == id }
+        var updated = record
+        updated.links.removeAll { $0.id == id }
+        keep(updated)
     }
 
     private func saved(_ index: Int) -> ScreenplayLinks.Saved {
         let passage = script.passages[index]
-        func text(_ other: Int) -> String? {
-            script.passages.indices.contains(other) ? script.passages[other].text : nil
-        }
         return .init(
             revision: script.revision, line: passage.line, kind: passage.kind, text: passage.text,
-            speaker: passage.speaker, heading: script.heading(of: index)?.text,
-            before: text(index - 1), after: text(index + 1)
+            speaker: passage.speaker, heading: script.heading(of: index)?.text
         )
     }
 
@@ -156,6 +194,10 @@ struct ProductionScreenplay {
         self.source = source
         self.script = script
         self.record = record
+        earlier = record.scripts.filter { $0.key != script.revision }.reduce(into: [:]) { found, old in
+            found[old.key] = Earlier(Screenplay(text: old.value, revision: old.key), now: script)
+        }
+        earlier[script.revision] = Earlier(script, now: script)
         place()
     }
 }

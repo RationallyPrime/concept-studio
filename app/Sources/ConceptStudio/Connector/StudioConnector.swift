@@ -21,7 +21,8 @@ import MCP
 
     read_screenplay finds words in the film's script and shows which shots the director linked to them and where the \
     cut plays them. The same word can be on several lines, so use the passage ID and never assume the first match. \
-    When nothing is linked, say so instead of guessing from names. Links are confirmed in Studio, not here.
+    When nothing is linked, say so instead of guessing from names. After a rewrite, linksToReview has the links \
+    whose words are in doubt. Links are confirmed in Studio, not here.
 
     choose_take and trim_placement save at once and need the revision from inspect_scene. Use dry_run to show the \
     director the result first. If a call says the cut has changed, inspect the scene again before retrying.

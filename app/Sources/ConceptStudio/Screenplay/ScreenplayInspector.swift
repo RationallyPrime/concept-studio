@@ -18,7 +18,7 @@ struct ScreenplayInspector: View {
                     Text("Select a passage to see the shots that cover it. Shift-click selects several.")
                         .foregroundStyle(StudioStyle.supportingText)
                 }
-                review
+                ScreenplayLinkReview(session: session, project: project, screenplay: screenplay)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(18).frame(maxWidth: .infinity, alignment: .leading)
@@ -160,50 +160,6 @@ struct ScreenplayInspector: View {
     private static func clock(_ time: CMTime) -> String {
         let frames = time.convertScale(24, method: .default).value
         return String(format: "%lld:%02lld.%02lld", frames / 1440, frames / 24 % 60, frames % 24)
-    }
-
-    // MARK: - Links from an earlier script
-
-    @ViewBuilder private var review: some View {
-        let links = screenplay.needingReview
-        if !links.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Divider()
-                Label(
-                    links.count == 1 ? "1 link needs review" : "\(links.count) links need review",
-                    systemImage: "exclamationmark.triangle"
-                ).font(.callout.weight(.semibold)).foregroundStyle(InstantPrint.attentionText)
-                Text("The script has changed since these were confirmed, so Studio doesn’t guess where they belong. "
-                    + "Link the new passage, then remove the old link. The film itself hasn’t changed.")
-                    .font(.caption).foregroundStyle(StudioStyle.supportingText)
-                ForEach(links) { link in
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(link.passage.text).font(.callout).lineLimit(2)
-                            Text(names(link.targets)).font(.caption).foregroundStyle(StudioStyle.supportingText)
-                        }
-                        Spacer(minLength: 6)
-                        Button("Find") { find(link.passage.text) }.help("Look for these words in the script")
-                        Button("Remove") { session.editScreenplay { $0.removeLink(link.id) } }
-                            .disabled(!project.isWritable)
-                    }
-                }
-            }
-        }
-    }
-
-    private func find(_ text: String) {
-        if let index = screenplay.script.search(text).first { session.screenplay.select(index ... index) } else {
-            session.errorMessage = "Those words aren’t in the script anymore."
-        }
-    }
-
-    private func names(_ targets: [ScreenplayLinks.Target]) -> String {
-        targets.map { target in
-            guard let scene = project.scenes.first(where: { $0.id == target.sceneID }) else { return "Missing scene" }
-            guard let id = target.shotID else { return scene.name }
-            return scene.name + " · " + (scene.shots.first { $0.id == id }?.name ?? "Missing shot")
-        }.joined(separator: ", ")
     }
 }
 
