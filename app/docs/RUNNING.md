@@ -666,7 +666,9 @@ On its own it lists the scene headings. `--find` returns every place the words a
 `--heading` everything under one heading, `--scene` the passages linked to a scene of the film, and `--all` the
 whole script. `--nearby N` sets how many neighbouring passages to include. Each passage has its text, kind,
 speaker, heading, line in the file and links. A link gives the shot, its chosen take and every placement with
-source and timeline frames, as `inspect` does. `coverage` is one of these, and is absent when nothing is linked:
+source and timeline frames, as `inspect` does. `voice` names the character the
+director chose for a speaker, their approved performance and whether it says this line. `coverage` is one of these,
+and is absent when nothing is linked:
 
 | `coverage` | Meaning |
 | --- | --- |

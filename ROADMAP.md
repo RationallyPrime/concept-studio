@@ -288,7 +288,7 @@ Ship the finished short beside an editable production. Start with a script, stor
 **Screening test** · On a clean Mac, watch the short without an account. Open one board, change the reveal, compare saved takes and export a different edit without renting a GPU. A new generation shows its requirements and cost first.
 
 ### 11 · Which Knock Was That?
-*Screenplay in production · Links and rewrites on main · Voices, planning and coverage next*
+*Screenplay in production · Links, rewrites and voices on main · Planning and coverage next*
 
 > “She knocks three times in this script. Show me the second one, and tell me whether we filmed it.”
 
@@ -300,7 +300,9 @@ A disposable copy of *Lanternfall* was read too: 514 passages and 13 headings, w
 
 **Links that survive a rewrite.** Export a new draft over the old one and Studio [compares the two scripts](app/Sources/ConceptStudio/Screenplay/ScreenplayRewrite.swift). A link keeps its passage while there is only one it can be, also in a scene that moved. The rest are listed with what happened to the words and where they may be now, and the director [picks the passage or removes the link](app/Sources/ConceptStudio/Screenplay/ScreenplayLinkReview.swift). [Tests](app/Tests/ConceptStudioTests/ScreenplayRewriteTests.swift) take out one of three knocks, double another, move scenes and repeat a heading. In 120 rewrites made by random insertions, cuts, copies and moves in the *Lanternfall* script, no link landed on other words than its own.
 
-**Next.** A line of dialogue leads to its speaker’s approved performance, a passage goes to shot planning and Blockout, and Review separates planned coverage from what is in the cut.
+**A line and its voice.** The director says once who a name in the script is in Cast & World. Every line of theirs then [leads to the approved performance](app/Sources/ConceptStudio/Screenplay/ScreenplayVoice.swift), plays it and says whether it is a recording of those words. A character with the same name is [never picked for them](app/Tests/ConceptStudioTests/ScreenplayVoiceTests.swift).
+
+**Next.** A passage goes to shot planning and Blockout, and Review separates planned coverage from what is in the cut.
 
 **Screening test** · Search for a sound that appears three times and open the middle one. See its shots, its chosen takes and the part of the cut that plays it, or the gap where it is missing. Ask an agent the same question and get the same answer. Then revise a line, insert a scene, repeat a heading and remove a passage. Every surviving link is right, every doubtful one is flagged, and the cut hasn’t changed.
 

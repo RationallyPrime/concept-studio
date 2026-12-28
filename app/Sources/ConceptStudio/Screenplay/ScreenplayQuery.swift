@@ -42,6 +42,15 @@ struct ScreenplayAnswer: Encodable {
         let problem: String?
     }
 
+    /// The character the director named for a speaker.
+    struct Voice: Encodable {
+        let characterID: UUID
+        let character: String
+        let chosenVoice: String?
+        let approvedPerformanceID: UUID?
+        let saysThisLine: Bool
+    }
+
     struct Passage: Encodable {
         let id: String
         let linkID: UUID?
@@ -49,6 +58,8 @@ struct ScreenplayAnswer: Encodable {
         let kind: Screenplay.Kind
         let text: String
         let speaker: String?
+        /// Absent until the director has said who the speaker is.
+        let voice: Voice?
         let headingID: String?
         let heading: String?
         /// The film's scenes for these words: the passage's own, or those confirmed for its heading.
@@ -135,6 +146,16 @@ extension ProductionProject {
         return answer
     }
 
+    private func voice(at index: Int, in screenplay: ProductionScreenplay) -> ScreenplayAnswer.Voice? {
+        guard let speaker = screenplay.script.passages[index].speaker, let voice = voice(
+            of: speaker, saying: screenplay.script.lines(in: screenplay.script.speech(at: index)), in: screenplay
+        ) else { return nil }
+        return .init(
+            characterID: voice.character.id, character: voice.character.name, chosenVoice: voice.chosen?.label,
+            approvedPerformanceID: voice.approved?.id, saysThisLine: voice.saysTheseWords
+        )
+    }
+
     private func review(
         _ link: ScreenplayLinks.Link, in screenplay: ProductionScreenplay
     ) -> ScreenplayAnswer.Review {
@@ -206,7 +227,8 @@ extension ProductionProject {
         let scenes = screenplay.scenes(at: index)
         return .init(
             id: passage.id, linkID: screenplay.link(at: index)?.id, line: passage.line, kind: passage.kind,
-            text: passage.text, speaker: passage.speaker, headingID: heading?.id, heading: heading?.text,
+            text: passage.text, speaker: passage.speaker, voice: voice(at: index, in: screenplay),
+            headingID: heading?.id, heading: heading?.text,
             scenes: names(scenes), coverage: coverage.state(for: targets) ?? (scenes.isEmpty ? nil : .sceneOnly),
             links: targets.compactMap { target in
                 guard let row = coverage.row(for: target) else { return nil }

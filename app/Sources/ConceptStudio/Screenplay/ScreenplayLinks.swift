@@ -36,6 +36,8 @@ struct ScreenplayLinks: Codable, Equatable {
     /// The words of every script a link was confirmed in, by revision. A rewrite replaces the file, and a passage
     /// can only be told from others like it by comparing the two scripts whole.
     var scripts: [String: String] = [:]
+    /// The character in Cast & World for a name in the script, as the director said.
+    var speakers: [String: UUID] = [:]
 }
 
 /// A film's script with its confirmed links. The window, Terminal and the connector all ask this one.
@@ -174,6 +176,13 @@ struct ProductionScreenplay {
         for index in passages {
             link(index, to: targets(at: index).filter { !removed.contains($0) } + new)
         }
+    }
+
+    mutating func cast(_ speaker: String, as character: UUID) {
+        var updated = record
+        updated.source = source
+        updated.speakers[speaker] = character
+        record = updated
     }
 
     mutating func removeLink(_ id: UUID) {
