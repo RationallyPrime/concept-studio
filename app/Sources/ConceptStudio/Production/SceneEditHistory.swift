@@ -51,9 +51,11 @@ final class SceneEditHistory: StudioUndoTarget {
         undone = []
     }
 
-    /// Records what Terminal or a connected AI app saved over the cut on screen, so Undo can take it back.
+    /// Records what Terminal or a connected AI app saved over the cut on screen, so Undo can take it back. True when
+    /// the cut has to load again. With no cut on screen a load is under way and may have read the edit too early.
     func follow(_ shown: SceneEdit?) -> Bool {
-        guard let shown, let saved = try? session?.production?.edit(for: sceneID), saved != shown else { return false }
+        guard let shown else { return true }
+        guard let saved = try? session?.production?.edit(for: sceneID), saved != shown else { return false }
         record("outside change", from: shown, to: saved)
         return true
     }

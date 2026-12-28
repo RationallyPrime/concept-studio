@@ -161,6 +161,7 @@ import Testing
             let shown = try session.film.project.edit(for: scene)
             let history = studio.editHistory(for: scene)
             #expect(!history.follow(shown))
+            #expect(history.follow(nil), "A change during a load must start it again.")
             _ = try await session.json("trim_placement", [
                 "film": .string(StudioConnector.id(for: session.folder.path)), "scene": .string(scene),
                 "placement": .string(session.film.first.uuidString), "in_frame": 0, "out_frame_exclusive": 2,
