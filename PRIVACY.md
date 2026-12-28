@@ -38,7 +38,8 @@ under its own terms, in your account.
   - *Reference mapping* sends the picture, your reference pictures and your concepts.
 - **An AI app you connect to Studio** (for example Claude or ChatGPT, from **Accounts & settings
   → Connect an AI app**) receives what it asks for from the films you have opened: names of films,
-  scenes and shots, details of takes and the cut, cost estimates and still frames from takes.
+  scenes and shots, details of takes and the cut, cost estimates, still frames from takes and
+  passages of the film's screenplay.
 - **RunPod** receives requests made with your RunPod key to rent, check and stop computers.
   **Serverless workers** receive the prompts, settings and media needed to render or
   build a RefPack. A continued Cockpit run can include earlier clips and their prompts.

@@ -11,6 +11,31 @@ struct ConnectorSceneArguments: Decodable {
     let scene: String
 }
 
+struct ConnectorScriptArguments: Decodable {
+    let film: String
+    let find: String?
+    let passage: String?
+    let heading: String?
+    let scene: String?
+    let shot: String?
+    let wholeScript: Bool?
+    let nearby: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case film, find, passage, heading, scene, shot, nearby
+        case wholeScript = "whole_script"
+    }
+
+    /// The same options Terminal takes.
+    var options: [String] {
+        let given = [
+            ("--find", find), ("--passage", passage), ("--heading", heading), ("--scene", scene), ("--shot", shot),
+            ("--nearby", nearby.map(String.init)),
+        ]
+        return given.flatMap { name, value in value.map { [name, $0] } ?? [] } + (wholeScript == true ? ["--all"] : [])
+    }
+}
+
 struct ConnectorViewArguments: Decodable {
     let film: String
     let scene: String

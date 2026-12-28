@@ -132,6 +132,9 @@ private struct SceneEditView: View {
         .onChange(of: history.steps) { refresh() }
         .onChange(of: session.outsideEdits) { if !showingNote, !showingReview, history.follow(edit) { refresh() } }
         .onDisappear { player.pause() }
+        .onChange(of: selection) { _, id in
+            session.screenplay.shotInEdit = edit?.placements.first { $0.placementID == id }?.shotID
+        }
         .sheet(isPresented: $showingNote, onDismiss: refresh) {
             if let edit, let cut, let selection {
                 DirectorNoteSheet(
@@ -227,19 +230,6 @@ private struct SceneEditView: View {
                 lastExport = $0
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var cutDetail: String? {
-        guard let cut else { return nil }
-        let count = cut.placements.count
-        let missing = cut.placements.count { $0.url == nil }
-        return "\(count) \(count == 1 ? "shot" : "shots") · " +
-            (SceneRowSummary.durationLabel(seconds: cut.duration.seconds) ?? "—")
-            + (missing == 0 ? "" : " · \(missing) without a take")
-    }
-
-    private func finishNote(_ setting: SceneFinish.Settings) -> String {
-        setting == .upscale ? "RTX VSR" : "RIFE · never across a cut"
     }
 
     private func strip(_ cut: SceneCut) -> some View {
@@ -417,6 +407,7 @@ private struct SceneEditView: View {
             takeNumbers = numbers
             shotTakes = counts
             let routed = edit.placements.first { $0.shotID == session.sceneShots?.currentShotID }?.placementID
+            if let asked = session.screenplay.takePlacement() { selection = asked }
             let selected = resolved.placements.first { $0.id == selection } ??
                 resolved.placements.first { $0.id == routed } ?? resolved.placements.first
             selection = selected?.id
@@ -430,6 +421,21 @@ private struct SceneEditView: View {
         } catch {
             if !Task.isCancelled { session.errorMessage = StudioSession.describe(error) }
         }
+    }
+}
+
+private extension SceneEditView {
+    var cutDetail: String? {
+        guard let cut else { return nil }
+        let count = cut.placements.count
+        let missing = cut.placements.count { $0.url == nil }
+        return "\(count) \(count == 1 ? "shot" : "shots") · " +
+            (SceneRowSummary.durationLabel(seconds: cut.duration.seconds) ?? "—")
+            + (missing == 0 ? "" : " · \(missing) without a take")
+    }
+
+    func finishNote(_ setting: SceneFinish.Settings) -> String {
+        setting == .upscale ? "RTX VSR" : "RIFE · never across a cut"
     }
 }
 
