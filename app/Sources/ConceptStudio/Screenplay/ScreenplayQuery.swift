@@ -78,6 +78,10 @@ struct ScreenplayAnswer: Encodable {
         let scenes: [SceneName]
         let passages: Int
         let passagesLinkedToShots: Int
+        /// Of the action, sounds and spoken lines under it. Names and notes aren't filmed, so they aren't counted.
+        let passagesInCut: Int
+        let passagesPlanned: Int
+        let passagesWithoutShot: Int
     }
 
     /// A confirmed link whose words can't be placed in the script as it is now.
@@ -112,7 +116,8 @@ extension ProductionProject {
         }
         let script = screenplay.script
         let found = try passages(for: query, in: screenplay)
-        let wanted = found.flatMap { screenplay.targets(at: $0).map(\.sceneID) + screenplay.scenes(at: $0) }
+        let read = query == .outline ? Array(script.passages.indices) : found
+        let wanted = read.flatMap { screenplay.targets(at: $0).map(\.sceneID) + screenplay.scenes(at: $0) }
         let coverage = try await ScreenplayCoverage(self, scenes: Set(wanted))
         var answer = ScreenplayAnswer(
             film: name, screenplay: screenplay.name, revision: script.revision,
@@ -122,11 +127,14 @@ extension ProductionProject {
         if query == .outline {
             answer.headings = found.map { index in
                 let under = script.passages(under: index).dropFirst()
+                let tally = ScreenplayTally(under, in: screenplay, coverage: coverage)
                 return .init(
                     id: script.passages[index].id, line: script.passages[index].line,
                     text: script.passages[index].text, scenes: names(screenplay.scenes(at: index)),
                     passages: under.count,
-                    passagesLinkedToShots: under.count { screenplay.targets(at: $0).contains { $0.shotID != nil } }
+                    passagesLinkedToShots: under.count { screenplay.targets(at: $0).contains { $0.shotID != nil } },
+                    passagesInCut: tally.inCut.count, passagesPlanned: tally.planned.count,
+                    passagesWithoutShot: tally.withoutShot.count
                 )
             }
             return answer

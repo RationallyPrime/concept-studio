@@ -207,6 +207,28 @@ import Testing
         #expect(ScreenplayCoverage().state(for: [film.shot]) == nil)
     }
 
+    @Test func whatIsPlannedIsCountedApartFromWhatTheCutPlays() async throws {
+        let film = try await Film()
+        defer { film.remove() }
+        let script = try film.script.script
+        let stairs = script.search("LIGHTHOUSE STAIRS")[0]
+        try film.link(stairs, to: [.init(sceneID: film.take.sceneID)])
+        try film.link(script.search("KNOCK")[1], to: [film.shot])
+        // A shot of another scene with no place in any cut, for a line under the same heading.
+        let twin = ScreenplayLinks.Target(sceneID: film.twin.id, shotID: film.twin.shots[0].id)
+        try film.link(script.search("candle")[0], to: [twin])
+        let headings = try #require(try await film.ask()["headings"] as? [[String: Any]])
+        let counts = ["passagesInCut", "passagesPlanned", "passagesWithoutShot"].map { headings[1][$0] as? Int }
+        #expect(counts == [1, 1, 4])
+        #expect(headings[0]["passagesWithoutShot"] as? Int == 4)
+
+        // Review shows one scene, and a shot elsewhere covers nothing in it.
+        let coverage = try await ScreenplayCoverage(film.project, scenes: [film.take.sceneID, film.twin.id])
+        let under = script.passages(under: stairs)
+        let tally = try ScreenplayTally(under, in: film.script, coverage: coverage, scene: film.take.sceneID)
+        #expect((tally.inCut.count, tally.planned.count, tally.withoutShot.count) == (1, 0, 5))
+    }
+
     @Test func aNewTrimChangesWhatThePlayerIsShowing() async throws {
         let film = try await Film()
         defer { film.remove() }

@@ -670,6 +670,8 @@ A close-up can look perfect on its own and still feel too early after the skylin
 
 If you edit the scene elsewhere, choose **Refresh cut**. Check each note labelled **Cut changed**, then choose **Acknowledge changes and re-anchor notes**. A note follows the part of the moment that survives a trim. If you cut the whole moment, the note stays marked **Cut changed**. Choose **Dismiss** when you no longer need it.
 
+If the film has a screenplay, **Script coverage** shows how much of the scene’s script the cut plays. Passages in the cut come first, then those whose shot is planned but not in the cut, then those without a shot. Select one in the cut to play from there, or one of the others to go to it in **Screenplay**.
+
 For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends opening frames, trims, prompts and the list of unused takes to your writing service. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
 
 ### Give a note at the cut
