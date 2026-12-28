@@ -67,7 +67,7 @@ import Testing
         #expect(try places(of: "let the light go out", in: old, after: change) == [nil])
     }
 
-    @Test func curledQuotesChangeNeitherAWordNorAName() throws {
+    @Test func curledQuotesChangeNeitherAWordNorAName() {
         let old = script("INT. STAIRS - NIGHT\n\nO'NEIL\nIt's shut.\n\nO'NEIL (CONT'D)\nWe must leave this room.")
         let new = script(old.text.replacing("'", with: "’"))
         #expect(ScreenplayRewrite(from: old, to: new).places.count == old.passages.count)
@@ -88,6 +88,21 @@ import Testing
         let headings = old.passages.indices.filter { old.passages[$0].kind == .heading }
         #expect(headings.allSatisfy { rewrite.places[$0] != nil })
         #expect(old.search("KNOCK").compactMap { rewrite.places[$0] }.count >= 2)
+    }
+
+    @Test func aFileWithoutTheScriptsKeepsItsLinksUntilARewrite() async throws {
+        let film = try await ScreenplayLinkTests.Film()
+        defer { film.remove() }
+        try film.link(3, to: [film.shot])
+        let url = film.folder.appendingPathComponent("screenplay.json")
+        var saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        for key in saved.keys where !["version", "source", "links"].contains(key) {
+            saved[key] = nil
+        }
+        try JSONSerialization.data(withJSONObject: saved).write(to: url)
+        #expect(try film.script.targets(at: 3) == [film.shot])
+        try film.rewrite { "Title: Another\n\n" + $0 }
+        #expect(try film.script.needingReview.count == 1)
     }
 
     @Test func aRewriteKeepsTheLinksItCanAndTheDirectorSettlesTheRest() async throws {
