@@ -67,17 +67,7 @@ extension PreviewRenderTests {
                 settleFor: .seconds(1)
             )
         }
-        let nora = try #require(project.characterAssets.first)
-        var voiced = project
-        _ = try ScreenplayVoiceTests.approve(["That had better not be locked."], for: nora.id, in: &voiced)
-        session.production = voiced
-        session.editScreenplay { $0.cast("NORA", as: nora.id) }
-        let said = try passage("better not be locked")
-        session.screenplay.select(said - 1 ... said)
-        try await capture(
-            "screenplay-voice", view: StudioRootView(session: session), output: output, filter: filter,
-            captures: &captures, settleFor: .milliseconds(600)
-        )
+        try await captureVoice(project, session, output, filter, &captures)
         session.screenplay.words = "CLICK"
         try await capture(
             "screenplay-find", view: StudioRootView(session: session), output: output, filter: filter,
@@ -115,6 +105,23 @@ extension PreviewRenderTests {
         session.selectScreenplay()
         try await capture(
             "screenplay-review", view: StudioRootView(session: session), output: output, filter: filter,
+            captures: &captures, settleFor: .milliseconds(600)
+        )
+    }
+
+    private func captureVoice(
+        _ project: ProductionProject, _ session: StudioSession, _ output: URL, _ filter: Set<String>,
+        _ captures: inout [[String: String]]
+    ) async throws {
+        let nora = try #require(project.characterAssets.first)
+        var voiced = project
+        _ = try ScreenplayVoiceTests.approve(["That had better not be locked."], for: nora.id, in: &voiced)
+        session.production = voiced
+        session.editScreenplay { $0.cast("NORA", as: nora.id) }
+        let said = try #require(session.screenplay.screenplay?.script.search("better not be locked").first)
+        session.screenplay.select(said - 1 ... said)
+        try await capture(
+            "screenplay-voice", view: StudioRootView(session: session), output: output, filter: filter,
             captures: &captures, settleFor: .milliseconds(600)
         )
     }
