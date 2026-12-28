@@ -672,6 +672,10 @@ If you edit the scene elsewhere, choose **Refresh cut**. Check each note labelle
 
 If the film has a screenplay, **Script coverage** shows how much of the scene’s script the cut plays. Passages in the cut come first, then those whose shot is planned but not in the cut, then those without a shot. Select one in the cut to play from there, or one of the others to go to it in **Screenplay**.
 
+![Script coverage beside the Rooftop scene’s cut. Three passages play in the cut and the other lines of the scene have no shot yet.](Images/script-coverage.png)
+
+*What the scene still needs, passage by passage.*
+
 For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends opening frames, trims, prompts and the list of unused takes to your writing service. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
 
 ### Give a note at the cut

@@ -50,15 +50,23 @@ struct ScreenplaySceneCoverage: View {
     var body: some View {
         if let screenplay = session.screenplay.screenplay {
             let passages = screenplay.script.passages.indices.filter { screenplay.scenes(at: $0).contains(scene.id) }
-            Group {
-                if !passages.isEmpty, let coverage {
-                    let tally = ScreenplayTally(passages, in: screenplay, coverage: coverage, scene: scene.id)
-                    PrintPanel { panel(tally, screenplay, coverage) }
+            if !passages.isEmpty {
+                // Never empty: a task on a view with nothing in it doesn't run.
+                PrintPanel {
+                    if let coverage {
+                        panel(
+                            ScreenplayTally(passages, in: screenplay, coverage: coverage, scene: scene.id),
+                            screenplay, coverage
+                        )
+                    } else {
+                        Text("Reading the script’s coverage…").font(.callout)
+                            .foregroundStyle(InstantPrint.inkSecondary)
+                    }
                 }
-            }
-            .task(id: engine.revision) {
-                guard let read = try? await ScreenplayCoverage(project, scenes: [scene.id]) else { return }
-                coverage = read
+                .task(id: engine.revision) {
+                    guard let read = try? await ScreenplayCoverage(project, scenes: [scene.id]) else { return }
+                    coverage = read
+                }
             }
         }
     }
