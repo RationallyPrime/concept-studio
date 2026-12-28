@@ -75,7 +75,7 @@ struct ComputeJob: Identifiable, Codable, Equatable {
         if isServerlessCockpit { return true }
         guard kind == .render, externalEndpoint?.host == "api.runpod.ai" else { return false }
         if case let .fittingExamPair(approval) = request { return approval.serverless != nil }
-        return request?.productionScene != nil
+        return request?.productionScene != nil || request?.isStills == true
     }
 
     /// Training, RefPack builds and upscales keep to their own pod, so a serverless take can run beside them.
@@ -437,7 +437,12 @@ extension ComputeJobList {
         job.detail = detail
         if let spend, let baseline = job.baseline { job.cost = max(0, spend - baseline) }
         if let executionCost { job.cost = executionCost }
-        if [.done, .failed, .retained].contains(state) { job.finishedAt = Date() }
+        // Failed collection attempts do not extend the worker’s retention window.
+        if state == .retained {
+            job.finishedAt = job.finishedAt ?? Date()
+        } else if state == .done || state == .failed {
+            job.finishedAt = Date()
+        }
         if [.done, .failed].contains(state),
            let next = records.firstIndex(where: { $0.upstreamFinishID == id && $0.state == .planned }),
            let index = records.firstIndex(where: { $0.id == id }) {
@@ -571,12 +576,21 @@ extension ComputeJobList {
         }
         try update(job.id, state: state, detail: result.summary, spend: spend)
     }
+}
 
+extension ComputeJobList {
     func hasUncollectedRetainedTake(in origin: URL, sceneID: String, shotID: String) -> Bool {
         let path = origin.standardizedFileURL.path
         return records.contains {
             $0.isServerlessRender && $0.state == .retained && $0.originPath == path
                 && $0.request?.productionScene == sceneID && $0.request?.productionShot == shotID
+        }
+    }
+
+    func hasUncollectedRetainedStills(in origin: URL) -> Bool {
+        let path = origin.standardizedFileURL.path
+        return records.contains {
+            $0.isServerlessRender && $0.request?.isStills == true && $0.state == .retained && $0.originPath == path
         }
     }
 }

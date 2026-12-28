@@ -13,6 +13,10 @@ enum ComputeJobRequest: Codable, Equatable {
 }
 
 extension ComputeJobRequest {
+    var isStills: Bool {
+        if case .stills = self { true } else { false }
+    }
+
     var productionScene: String? {
         switch self {
         case let .productionTake(sceneID, _), let .productionFinish(sceneID, _): sceneID

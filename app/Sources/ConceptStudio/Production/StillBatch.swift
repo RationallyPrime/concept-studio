@@ -34,9 +34,9 @@ struct StillBatch: Codable, Equatable, Identifiable {
     let height: Int
     let seeds: [Int]
     let routes: [ShotRoute]
-    let input: TakeInput?
+    var input: TakeInput?
     let parent: Picture?
-    let quote: ProductionOperationQuote
+    let quote: ProductionOperationQuote?
     var checkpoint = H3ImageGraph.checkpoint
     var steps = H3ImageGraph.steps
     var submittedAt: Date?
@@ -44,6 +44,98 @@ struct StillBatch: Codable, Equatable, Identifiable {
     var pictures: [Picture] = []
     var gpuCost: Double?
     var completedAt: Date?
+    var renderEndpoint: RunPodServerless.Endpoint?
+    var server: URL?
+    var modelRevisions: [String: String]?
+    var imageDigest: String?
+    var approvedHourlyRate: Double?
+    var serverlessDelayMS: Int?
+    var serverlessExecutionMS: Int?
+    var workerTiming: ServerlessMovie.Timing?
+    var state: ComputeJob.State?
+    var failure: String?
+    var hubFiles: [String: RenderHubFile]?
+    var costBasis: String?
+
+    var isServerless: Bool {
+        renderEndpoint != nil || server?.host == "api.runpod.ai"
+    }
+
+    var requiredRefPackDigests: Set<String> {
+        guard parent == nil, let input, input.role == "refpack", let layout = input.bundleLayout else { return [] }
+        return Set(layout.parts.values.map(\.digest))
+    }
+
+    mutating func recordServerlessExecution(_ status: RunPodServerless.Job?) {
+        guard let status, status.isTerminal else { return }
+        if let delay = status.delayMilliseconds, delay >= 0 { serverlessDelayMS = delay }
+        if let execution = status.executionMilliseconds, execution >= 0 { serverlessExecutionMS = execution }
+        guard let cost = status.executionCost(hourlyRate: approvedHourlyRate) else { return }
+        gpuCost = cost
+        costBasis = "Estimated from RunPod execution time. Excludes startup and idle charges."
+    }
+
+    /// Build the exact approved H3ImageGraph and staged asset payload for RunPod Serverless.
+    mutating func prepareHubStills(files: [String: RenderHubFile], directory: URL) throws -> JSONObject {
+        var assets = JSONObject()
+        let stagedName: String?
+        if let current = input {
+            if parent != nil {
+                guard let url = ReferenceAssetPaths.confinedURL(relativePath: current.retainedPath, in: directory),
+                      url.pathExtension.lowercased() == "png",
+                      let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                      try RunArtifacts.sha256(of: url) == current.digest else {
+                    throw StudioError.message("Restore the original picture before editing.")
+                }
+                let data = try Data(contentsOf: url)
+                let oriented = try MediaEditor.orientedImage(data)
+                guard oriented.width == width, oriented.height == height else {
+                    throw StudioError.message("Select the original picture again to keep its full size.")
+                }
+                let name = "\(current.digest).png"
+                if let pinned = files[current.digest], pinned.sha256 == current.digest {
+                    assets[name] = pinned.value
+                } else {
+                    guard size <= RunPodServerless.maxRequestBytes * 3 / 4 else {
+                        throw StudioError.message("This picture exceeds the serverless request size limit.")
+                    }
+                    assets[name] = .object([
+                        "sha256": .string(current.digest),
+                        "data": .string(data.base64EncodedString()),
+                    ])
+                }
+                stagedName = name
+            } else {
+                guard current.role == "refpack", let layout = current.bundleLayout else {
+                    throw StudioError.message("Freeze the still-only RefPacks before rendering.")
+                }
+                var sources = JSONObject()
+                for part in layout.parts.values {
+                    guard let file = files[part.digest], file.sha256 == part.digest else {
+                        throw StudioError.message("Check the Hub RefPack for \(current.slot).")
+                    }
+                    sources[part.digest] = file.value
+                }
+                let name = "conceptstudio/\(current.digest).references.safetensors"
+                var bundle: JSONObject = try [
+                    "sha256": .string(current.digest),
+                    "sources": .object(sources),
+                    "layout": JSONValue(parsing: JSONEncoder().encode(layout)),
+                ]
+                if let size = current.bundleBytes { bundle["bytes"] = .int(size) }
+                assets[name] = .object(bundle)
+                stagedName = name
+            }
+            input?.stagedName = stagedName
+        } else {
+            stagedName = nil
+        }
+        let graph = try graph(stagedName: stagedName)
+        let payload: JSONObject = ["graph": .object(graph), "assets": .object(assets)]
+        try H3ImageGraph.validateSubmission(payload)
+        hubFiles = files
+        return payload
+    }
 
     func graph(stagedName: String? = nil) throws -> JSONObject {
         let source: H3ImageGraph.Source
@@ -60,10 +152,11 @@ struct StillBatch: Codable, Equatable, Identifiable {
     }
 
     mutating func measureExecution(_ record: JSONObject) {
+        guard let rate = quote?.hourlyRate ?? approvedHourlyRate else { return }
         var execution = TakeExecution(attemptID: id)
         execution.readHistory(record, outputNode: H3ImageGraph.outputNode)
         guard let start = execution.remoteStartedAt, let end = execution.remoteFinishedAt, end >= start else { return }
-        gpuCost = end.timeIntervalSince(start) * quote.hourlyRate / 3600
+        gpuCost = end.timeIntervalSince(start) * rate / 3600
     }
 
     func sourceURL(in project: ProductionProject) throws -> URL? {
@@ -182,7 +275,11 @@ struct StillDraft: Equatable {
     var original: StillBatch.Picture?
     var count = 4
 
-    func freeze(in project: ProductionProject, quote: ProductionOperationQuote?) throws -> StillBatch {
+    func freeze(
+        in project: ProductionProject,
+        quote: ProductionOperationQuote?,
+        serverless: Bool = false
+    ) throws -> StillBatch {
         var instruction = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !instruction.isEmpty else { throw StudioError.message("Describe the picture or the change you want.") }
         try H3ImageGraph.validateSize(width: width, height: height)
@@ -190,6 +287,7 @@ struct StillDraft: Equatable {
         let needsRental = StudioError.message(
             "The inputs are ready. Review a managed H3 render pod in Compute. Nothing has been sent."
         )
+        let approvedTarget = serverless || quote != nil
         var assignments = routes
         let input: TakeInput?
         if let original {
@@ -198,7 +296,7 @@ struct StillDraft: Equatable {
                 throw StudioError.message("Select the original picture again to keep its full size.")
             }
             let originalFile = try original.file(in: project)
-            guard quote != nil else { throw needsRental }
+            guard approvedTarget else { throw needsRental }
             assignments = parent.routes
             input = try project.retainTakeInput(
                 originalFile, role: "picture", slot: "Original", sourceID: original.id, socket: nil
@@ -211,7 +309,7 @@ struct StillDraft: Equatable {
             let map = try ReferenceAssetSafetensors.previewSceneMap(entries: selection.entries, bundleName: "image")
             try Self.checkPictures(map, routes: routes)
             instruction = try Self.guidance(for: map, routes: routes) + instruction
-            guard quote != nil else { throw needsRental }
+            guard approvedTarget else { throw needsRental }
             let frozen = try project.freezeRefPacks(selection, socket: nil)
             guard map.groups == frozen.map.groups else {
                 throw StudioError.message("The selected references changed. Review the cast again.")
@@ -220,7 +318,7 @@ struct StillDraft: Equatable {
         } else {
             input = nil
         }
-        guard let quote else { throw needsRental }
+        guard approvedTarget else { throw needsRental }
         let seed = Int.random(in: 0 ... 2_147_483_643)
         let batch = StillBatch(
             id: UUID(), created: Date(), prompt: instruction, width: width, height: height,

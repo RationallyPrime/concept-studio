@@ -91,6 +91,74 @@ enum H3ImageGraph {
         try validate(classes: classes, catalog: catalog)
     }
 
+    /// Reject arbitrary graphs or mismatched assets before any RunPod Serverless still submission.
+    static func validateSubmission(_ payload: JSONObject) throws {
+        guard let graph = payload["graph"]?.objectValue,
+              let positive = graph["positive"]?.objectValue,
+              let posClass = positive["class_type"]?.stringValue,
+              let posInputs = positive["inputs"]?.objectValue,
+              let prompt = posInputs["prompt"]?.stringValue,
+              let width = posInputs["width"]?.intValue,
+              let height = posInputs["height"]?.intValue,
+              let prefix = graph[outputNode]?.objectValue?["inputs"]?.objectValue?["filename_prefix"]?.stringValue,
+              prefix.wholeMatch(
+                  of: /still-[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/
+              ) != nil else {
+            throw RunPodServerless.SubmissionRejected(detail: "Review the H3 Image graph before rendering.")
+        }
+        let count = graph["batch"] != nil ? 4 : 1
+        let seeds = (0 ..< count)
+            .compactMap { graph["sample\($0)"]?.objectValue?["inputs"]?.objectValue?["seed"]?.intValue }
+        guard seeds.count == count else {
+            throw RunPodServerless.SubmissionRejected(detail: "Review the H3 Image seeds before rendering.")
+        }
+        let source: Source
+        let expectedAssetKey: String?
+        if posClass == "H3ForgeRefPackImageConditioning" {
+            guard let name = posInputs["references"]?.stringValue,
+                  name.wholeMatch(of: /conceptstudio\/[0-9a-f]{64}\.references\.safetensors/) != nil else {
+                throw RunPodServerless.SubmissionRejected(detail: "Choose a staged visual RefPack scene.")
+            }
+            source = .references(name)
+            expectedAssetKey = name
+        } else if posClass == "MiniMaxH3ImageConditioning", graph["original"] != nil {
+            guard let name = graph["original"]?.objectValue?["inputs"]?.objectValue?["image"]?.stringValue,
+                  name.wholeMatch(of: /[0-9a-f]{64}\.png/) != nil else {
+                throw RunPodServerless.SubmissionRejected(detail: "Choose a digest-named PNG original picture.")
+            }
+            source = .edit(name)
+            expectedAssetKey = name
+        } else if posClass == "MiniMaxH3ImageConditioning" {
+            source = .text
+            expectedAssetKey = nil
+        } else {
+            throw RunPodServerless.SubmissionRejected(detail: "Unsupported H3 Image conditioning node.")
+        }
+        let expected: JSONObject
+        do {
+            expected = try make(
+                prompt: prompt, width: width, height: height, seeds: seeds, source: source, prefix: prefix
+            )
+        } catch {
+            throw RunPodServerless.SubmissionRejected(detail: error.localizedDescription)
+        }
+        guard graph == expected else {
+            throw RunPodServerless.SubmissionRejected(detail: "Send only the app’s approved H3 Image graph.")
+        }
+        let assets = payload["assets"]?.objectValue ?? [:]
+        if let expectedAssetKey {
+            guard assets.pairs.count == 1, let entry = assets[expectedAssetKey]?.objectValue,
+                  let digest = entry["sha256"]?.stringValue, digest.wholeMatch(of: /[0-9a-f]{64}/) != nil,
+                  URL(fileURLWithPath: expectedAssetKey).lastPathComponent.split(separator: ".")
+                      .first == Substring(digest)
+            else {
+                throw RunPodServerless.SubmissionRejected(detail: "Supply the single verified H3 Image input asset.")
+            }
+        } else if !assets.pairs.isEmpty {
+            throw RunPodServerless.SubmissionRejected(detail: "Text-only H3 Image stills accept no assets.")
+        }
+    }
+
     private static func validate(classes: Set<String>, catalog: CockpitPodCatalog) throws {
         if let missing = classes.subtracting(catalog.options.keys).sorted().first {
             throw StudioError.message("The render pod needs the H3 Image node \(missing).")

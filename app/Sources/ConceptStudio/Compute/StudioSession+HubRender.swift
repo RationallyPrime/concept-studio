@@ -333,6 +333,10 @@ extension StudioSession {
     }
 
     private func stopSavedServerlessRender(_ row: ComputeJob) async throws {
+        if case .stills = row.request {
+            try await stopSavedServerlessStills(row)
+            return
+        }
         if row.isServerlessCockpit, let bookmark = row.bookmark {
             let origin = try compute.jobs.resolveBookmark(bookmark)
             let scoped = origin.startAccessingSecurityScopedResource()

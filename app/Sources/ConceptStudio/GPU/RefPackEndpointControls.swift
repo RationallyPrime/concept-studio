@@ -89,6 +89,14 @@ struct RefPackServerlessEndpointSection: View {
     }
 }
 
+extension ComputeJobList {
+    func canRemoveRenderEndpoint(_ endpoint: RunPodServerless.Endpoint) -> Bool {
+        !records.contains {
+            $0.externalEndpoint == endpoint.queueURL && ($0.state.occupiesGPU || $0.state == .retained)
+        }
+    }
+}
+
 private struct RenderEndpointControl: View {
     let session: StudioSession
     let route: ServerlessRenderRoute
@@ -98,9 +106,7 @@ private struct RenderEndpointControl: View {
     @State private var removing = false
 
     private func canRemove(_ endpoint: RunPodServerless.Endpoint) -> Bool {
-        !removing && !session.busy && !session.compute.jobs.records.contains {
-            $0.externalEndpoint == endpoint.queueURL && ($0.state.occupiesGPU || $0.state == .retained)
-        }
+        !removing && !session.busy && session.compute.jobs.canRemoveRenderEndpoint(endpoint)
     }
 
     var body: some View {

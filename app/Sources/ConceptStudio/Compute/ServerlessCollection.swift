@@ -28,6 +28,19 @@ extension StudioSession {
     }
 
     private func isReadyToReconcileServerless(_ row: ComputeJob) async -> Bool {
+        if row.request?.isStills == true {
+            if row.state == .preparing, row.remoteID == nil {
+                guard let saved = savedStillBatch(row) else { return false }
+                return saved.promptID == nil
+            }
+            let job: String? = row.remoteID ?? savedStillBatch(row)?.promptID
+            guard let job, !job.isEmpty else {
+                return row.state == .unknown && row.serverlessExpiry.map { $0 <= Date() } == true
+            }
+            return await isTerminalServerlessJob(
+                job, endpointURL: row.externalEndpoint, route: .h3Image, expiry: row.serverlessExpiry
+            )
+        }
         if row.state == .preparing, row.remoteID == nil {
             if row.isServerlessCockpit { return true }
             if case .fittingExamPair = row.request { return true }
@@ -64,6 +77,14 @@ extension StudioSession {
         let client = RunPodServerless(key: provider.key, transport: provider.transport)
         guard let status = try? await client.status(of: job, on: endpoint, expiry: expiry) else { return false }
         return status.isTerminal
+    }
+
+    private func savedStillBatch(_ row: ComputeJob) -> StillBatch? {
+        guard let bookmark = row.bookmark, let origin = try? compute.jobs.resolveBookmark(bookmark) else { return nil }
+        let scoped = origin.startAccessingSecurityScopedResource()
+        defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
+        guard let project = try? ProductionProject.open(at: origin) else { return nil }
+        return try? project.stillBatch(row.id)
     }
 
     /// Studio can quit after the take has saved its job ID and before Compute has. Checking the job then restores it.

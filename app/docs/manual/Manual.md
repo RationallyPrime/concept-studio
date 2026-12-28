@@ -531,6 +531,16 @@ In *Arrival → Staging*, select **First frame** to inspect the wide picture of 
 
 Do you need the same roof in the rain? Choose **A picture** and pick a photograph of it, then **Make or edit with AI…**. Under **Direction**, say what changes and what stays, such as *Rain falls and the roof is wet. Keep the railing, the skyline and the camera angle.* Compare it with the original and keep it in the first frame. The take starts from that picture, and the roof’s own pictures and RefPack stay as they are. This needs an OpenAI or Gemini key, and your provider charges for each picture.
 
+### Make a starting picture with H3 Image
+
+In **Cast & World**, choose **H3 Image…**. Describe the picture and choose **One** or **Four variations**. For a familiar face or outfit, select its saved visual RefPack. Leave the packs unchecked for a picture from words alone. Audio stays out.
+
+Choose **Review inputs and price…**. Check the RunPod Serverless charge and any private RefPack uploads before choosing **Make one picture** or **Make four pictures**. You can do this while an adapter trains. If you have a separate render pod running, stop it in **Compute** first.
+
+Select a result and choose **Edit this one** to send a copy with new directions. The original stays in the project. Choose a scene and shot, then **Set first frame**. This replaces the opening guide. Rendering the video is a separate decision.
+
+If you lose the connection, reopen the same project with the same RunPod account and check **Compute**. Choose **Collect** before sending another batch. Studio keeps the queue while pictures are waiting. After the 30-minute collection window, **Collect** still saves a complete local copy. If part of the batch never arrived, Studio marks it failed. Review a new batch separately to try again.
+
 ### Carry movement into the take
 
 For this portrait, leave **Follow the blocking** off. To try a guided move, use **Open Blockout** to place Nora, return to **Staging** and turn on **Follow the blocking**. Preview **Pose** to check the gesture or **Layout boxes** to check position and scale.
