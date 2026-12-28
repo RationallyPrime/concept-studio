@@ -76,6 +76,10 @@ extension TakeRecord {
             return media.width > source.width && media.height > source.height
                 && media.covers(request: request) && media.audioTracks == 1
         }
+        if let canvas = request.solar?.canvas {
+            return media.width == canvas.width && media.height == canvas.height && media.covers(request: request)
+                && media.audioTracks == (origin == "sound" ? 1 : 0)
+        }
         if reveal != nil { return media.covers(request: request) }
         return !request.requiresContinuousMovie || media.covers(request: request)
     }

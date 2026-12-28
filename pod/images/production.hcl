@@ -56,3 +56,9 @@ target "cockpit-serverless" {
   contexts = { render-serverless = "target:render-serverless" }
   tags = ["concept-studio-cockpit-serverless:dev"]
 }
+
+target "solar-serverless" {
+  dockerfile = "pod/images/Dockerfile.serverless-solar"
+  contexts = { render-serverless = "target:render-serverless" }
+  tags = ["concept-studio-solar-serverless:dev"]
+}

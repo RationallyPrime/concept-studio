@@ -179,6 +179,11 @@ extension StudioSession {
                 payload = try take.prepareHubPost(post.plan, pins: pins)
             }
             take.cost.serverlessQuote = post.price
+        } else if access.route.solarMode != nil {
+            let transfers = try await stageLocalTakeFiles(
+                take, directory: project.directory, pins: [:], hub: hub, account: access.account
+            )
+            payload = try take.solarPayload(directory: project.directory, transfers: transfers)
         } else if access.route == .ltx25 {
             let input = try take.ltxPayload(in: project.directory)
             payload = try await take.pinLTXIdentity(input, hub: hub)

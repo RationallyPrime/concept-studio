@@ -18,33 +18,30 @@ extension ProductionProject {
         guard scene.shots.contains(shot), plan.fixedSeed.map({ $0 >= 0 }) ?? true else {
             throw StudioError.message("Choose a planned shot and a nonnegative seed.")
         }
+        try plan.requireSolarBlocking(shot, in: scene)
         let plan = plan.resolvingBlocking(for: shot, in: scene)
         let prompt = try plan.renderPrompt(for: shot, sceneRevision: scene.revision)
         let issues = routeIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
         guard issues.isEmpty else { throw StudioError.message(issues.joined(separator: "\n")) }
         guard plan.hasValidDuration(for: shot) else { throw StudioError.message(ShotPlan.durationError(for: shot)) }
         let inputs = try freezeRoutes(plan.routes, model: shot.model, adapterFolder: adapterFolder)
-        let appearances = appearances(for: plan.routes)
         let context = try renderContext(
             scene: scene, shot: shot, plan: plan, videoLatentLimit: FrameGrid.videoLatents(for: shot.frameCount)
         )
         let cast = try castDigest(scene: scene, plan: plan, references: context.references)
-        var renderScene = context.scene
-        guard let index = renderScene.shots.firstIndex(where: { $0.id == shot.id }) else {
-            throw StudioError.message("Choose a shot in this scene.")
-        }
-        // The exporter supplies media only; the recipe resolves the exact selected reference versions
-        // and reviewed text. Never let the exporter's latest-by-slug catalog replace a frozen route.
-        renderScene.shots[index].prompt = nil
-        // This temporary package supplies visual guides only.
-        renderScene.shots[index].dialogue = []
-        renderScene.shots[index].scratchAudio = nil
+        let renderScene = try sceneForGuides(context.scene, shot: shot)
         let guides = try await freezeGuides(scene: renderScene, shot: shot, plan: plan, catalog: catalog)
         let id = UUID(), seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
         let request: TakeRequest
         let namingText: String
         var revisions: [String: String]?
-        if shot.model == .ltx25 {
+        if plan.usesSolar {
+            let text = plan.withCast(prompt.text, prompt: prompt, wardrobe: wardrobe(
+                for: plan, prompt: prompt, references: context.references
+            )).joined(separator: "\n")
+            request = try plan.solarRequest(shot, seed: seed, text: text)
+            namingText = text
+        } else if shot.model == .ltx25 {
             guard let row = ModelTable.shared.row(id: shot.model.rawValue), let revision = row.source.revision else {
                 throw StudioError.message("Check the LTX-2.5 model inventory.")
             }
@@ -86,7 +83,7 @@ extension ProductionProject {
         )
         take.setup = scene.pinnedBlocking(for: shot.id)
             .map { .init(shot: shot, blocking: $0, plan: plan, cast: cast) }
-        take.appearances = appearances
+        take.appearances = appearances(for: plan.routes)
         take.cues = try shot.cues(in: scene, sending: take.sentGuide, drawnFrom: renderScene, catalog: catalog)
         take.execution.modelRevisions = revisions
         if let name = plan.runName, !name.isEmpty {
@@ -97,6 +94,20 @@ extension ProductionProject {
         try Task.checkCancellation()
         take.runNumber = try plan.runNumber(after: takes(sceneID: scene.id, shotID: shot.id))
         return take
+    }
+
+    private func sceneForGuides(_ scene: PrevisScene, shot: Shot) throws -> PrevisScene {
+        var renderScene = scene
+        guard let index = renderScene.shots.firstIndex(where: { $0.id == shot.id }) else {
+            throw StudioError.message("Choose a shot in this scene.")
+        }
+        // The exporter supplies media only; the recipe resolves the exact selected reference versions
+        // and reviewed text. Never let the exporter's latest-by-slug catalog replace a frozen route.
+        renderScene.shots[index].prompt = nil
+        // This temporary package supplies visual guides only.
+        renderScene.shots[index].dialogue = []
+        renderScene.shots[index].scratchAudio = nil
+        return renderScene
     }
 
     @MainActor
@@ -112,7 +123,7 @@ extension ProductionProject {
             throw StudioError.message("Use H3 with the Restyle guide alone or remove that guide in Staging.")
         }
         let follow = shot.model == .h3 && plan.branches.contains(.controlVideo)
-        let layout = plan.blockingGuide == .layout
+        let layout = !plan.usesSolar && plan.blockingGuide == .layout
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temporary) }
 
@@ -126,7 +137,8 @@ extension ProductionProject {
         if renderKeys || follow {
             package = try await exportBlocking(
                 scene: scene, shot: shot, catalog: catalog, temporary: temporary,
-                passes: follow ? [layout ? .layout : .pose] : [], renderKeys: renderKeys, inputs: &inputs
+                passes: follow ? [plan.usesSolar ? .clean : layout ? .layout : .pose] : [],
+                renderKeys: renderKeys, inputs: &inputs
             )
         }
         func retainExport(_ file: PackageFile?, branch: H3CockpitGraph.Branch, socket: H3CockpitFieldAddress) throws {
@@ -165,7 +177,10 @@ extension ProductionProject {
                     .message("No actor is visible in the layout. Stage someone in view or turn Follow off.")
             }
             try retainExport(
-                files.first { $0.role == .control && $0.variant == (layout ? .layout : .pose) },
+                files.first {
+                    if plan.usesSolar { return $0.role == .reference && $0.variant == .clean }
+                    return $0.role == .control && $0.variant == (layout ? .layout : .pose)
+                },
                 branch: .controlVideo, socket: .init(node: "100", input: "video")
             )
         }
@@ -225,7 +240,7 @@ extension ProductionProject {
         var graph = H3CockpitGraph.Draft(request.graph)
         if request.renderModel == .ltx25 {
             graph.set("71", "filename_prefix", .string("ConceptStudio/" + id.uuidString))
-        } else {
+        } else if request.solar == nil {
             graph.set("15", "run_name", .string(id.uuidString))
         }
         request.graph = graph.nodes

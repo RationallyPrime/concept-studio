@@ -20,7 +20,8 @@ extension TakeRecord {
 
     /// The moving blocking guide this take was sent.
     var sentGuide: BlockingGuide? {
-        guard let input = controlInput, input.role != RestyleSource.edgeRole else { return nil }
+        guard request.solar == nil, let input = controlInput,
+              input.role != RestyleSource.edgeRole else { return nil }
         return input.sourceID?.hasSuffix("/control/layout.mp4") == true ? .layout : .pose
     }
 
@@ -75,6 +76,7 @@ extension TakeRecord {
     }
 
     private func reach(ofMovement cue: TakeCue) -> String {
+        if request.solar != nil { return "the full Blockout movie was sent." }
         if controlInput?.role == RestyleSource.edgeRole {
             return "the guide follows edges in the chosen take."
         }

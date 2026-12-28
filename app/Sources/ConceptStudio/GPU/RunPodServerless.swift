@@ -173,7 +173,7 @@ struct RunPodServerless {
                 "H3_VAE_REVISION": .string(Self.vaeRevision),
             ]),
         ]
-        if render?.isNative == true {
+        if render?.isNative == true || render?.solarMode != nil {
             body["public"] = .bool(false)
             body["startSsh"] = .bool(false)
             body["startJupyter"] = .bool(false)
@@ -206,7 +206,7 @@ struct RunPodServerless {
             "flashBootType": .string("FLASHBOOT"),
             "modelReferences": .array([.string(reference)]),
         ]
-        if render?.isNative == true {
+        if render?.isNative == true || render?.solarMode != nil {
             input["locations"] = .string(NativeH3Shot.locations.joined(separator: ","))
         }
         let reply = try await call(graphql, method: "POST", body: [
@@ -253,7 +253,8 @@ struct RunPodServerless {
               workers?["min"]?.intValue == 0, workers?["max"]?.intValue == 1,
               workers?["idleTimeout"]?.intValue == 5, gpu?["count"]?.intValue == 1,
               gpu?["pools"]?.arrayValue == [.string(route.pool)],
-              !route.isNative || Set(config?["dataCenterIds"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+              (!route.isNative && route.solarMode == nil) ||
+              Set(config?["dataCenterIds"]?.arrayValue?.compactMap(\.stringValue) ?? [])
               == Set(NativeH3Shot.locations) else {
             throw StudioError
                 .message("The render endpoint settings changed. Check this queue in RunPod before rendering.")
@@ -309,7 +310,9 @@ struct RunPodServerless {
 
     func submission(_ input: JSONObject) throws -> JSONObject {
         var body: JSONObject = ["input": .object(input)]
-        if render == .h3Image {
+        if let mode = render?.solarMode {
+            try mode.validate(input)
+        } else if render == .h3Image {
             try H3ImageGraph.validateSubmission(input)
         } else if let render, render != .ltx25, let graph = input["graph"]?.objectValue {
             let native = H3CockpitGraph.Draft(graph).input("41", "unet_name") == .string(NativeH3Shot.checkpoint)

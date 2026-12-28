@@ -70,6 +70,7 @@ struct ShotFrame {
 
     /// The dimensions frozen at submission, even after Setup has moved on to another canvas.
     static func resolution(for request: TakeRequest) -> ShotCanvas? {
+        if let canvas = request.solar?.canvas { return canvas }
         let controls = request.controls
         if request.renderModel == .ltx25 {
             let scale = request.graph["upscale"] == nil ? 1 : 2
