@@ -1,10 +1,11 @@
 # ConceptStudio app status
 
-**27 December 2026** · The [source version](../Sources/ConceptStudio/Resources/Version.txt) is **1.1**.
-The [published installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.1.0) is **1.1**.
-It is notarised and carries the updater and beta reporting. Its feed, signature and download were
-checked from the public address. An update between two notarised builds of ConceptStudio is still
-untested. The December checks below used source builds, app components or cloud workers. A clean
+**28 December 2026** · The [source version](../Sources/ConceptStudio/Resources/Version.txt) is **1.2**.
+[Published installers](https://github.com/RationallyPrime/concept-studio/releases) list their own
+versions. 1.1 is notarised and carries the updater and beta reporting. Its feed, signature and download were
+checked from the public address. An update through Sparkle has been
+[rehearsed with a separate test copy](#upgrade-rehearsal-2026-12-28). An update between two
+notarised builds of ConceptStudio is still untested. The December checks below used source builds, app components or cloud workers. A clean
 installation still needs verification.
 
 The installed private build checked on 16 December was **0.9 (202612151318)**. Its bundled
@@ -131,6 +132,40 @@ This checks an immediate stop after delivery. The [beta checks](BETA-PLAN.md#b4-
 still require crossing a future cap, idle shutdown and recovery after app quit, network loss
 or sleep, discovery of an untracked rental and an idle extension. Both the training and
 production images need those checks. On Community Cloud the Mac must stay available to stop the rental.
+
+## Upgrade rehearsal (2026-12-28)
+
+A test copy of 1.1 updated itself to a build of `main` through Sparkle's own window: check,
+download, signature check, **Install and Relaunch**.
+
+| | Source | Destination |
+| --- | --- | --- |
+| Code | `v1.1.0` (`c1b68054`) | `main` at `7fea2ea3` |
+| Version | 1.1 (202612271524) | 1.1 (202612280014) |
+
+- **Feed:** `http://localhost:8799/appcast.xml`, signed with a throwaway update key.
+- **Signing:** both apps used `build-app.sh release --with-sparkle` with an Apple Development
+  certificate and the hardened runtime. Neither was notarised.
+- **Isolation:** the copies had their own bundle identifier, Keychain service and settings. The
+  installed app, the public feed and the real update key were not touched.
+
+**What survived.** City Lights was edited in the old build first: Arrival's chosen take changed to
+take 3 and trimmed to frames 12–90. After the update, `production inspect` gave the same output for
+City Lights and for a copy of a real five-scene film with 46 placed takes, and all 266 project files
+kept their checksums. Both films reopened from **Open Recent**. Advanced user, Voice casting, daily
+update checks and report sharing had all been moved off their defaults, and all four stayed put.
+The installed app was the one in the feed, its signature verified, and a second check said it was up
+to date. The new Help and **Blind A/B** were there.
+
+**What failed.** Sending Studio a project folder with `open -a` while it is already running makes it
+quit. Finder's **Open With** and a drop on the Dock icon use the same route, but were not tried.
+Both builds do it, so the update is not the cause. macOS replaces the window when a folder arrives,
+and Studio takes that for the last window closing. Quitting only when the user closes the window
+kept Studio running in a trial, but the window stayed hidden, so 1.2 ships with this open. Use
+**File → Open project…** meanwhile.
+
+**Not covered.** Two notarised builds, the public feed, saved keys in the Keychain, and quitting to
+update while a rental is running.
 
 ## Private beta B1 — Developer ID updates (2026-12-09)
 
