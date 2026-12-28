@@ -1,8 +1,8 @@
 # Native H3 runtime size
 
-The three [build targets](Dockerfile) repackage the screened Linux amd64 workers without downloading models. The app still uses the original [route pins](../../../app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift). The proposed workers share the system and Python layers. Changing the final role does not rebuild those files.
+The three [build targets](Dockerfile) repackage the screened Linux amd64 workers without downloading models. Each role has its own [production image pin](../../../app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift). The three workers share the system and Python layers. Changing the final role does not rebuild those files.
 
-## What ships today
+## Original layers
 
 The [native image assembly](../../render/NATIVE-H3-IMAGE.md) starts with a ComfyUI serverless image. Its 3,755,056,302-byte system Python layer and 939,133,032-byte render environment occur once per image. Registry layer digests match across the native encoder, renderer and combined worker, the H3 PRO image and the LTX image. A shared host can cache identical blobs. Do not multiply these numbers by the number of endpoints to infer network traffic.
 
@@ -49,4 +49,27 @@ docker buildx build --platform linux/amd64 --target encoder --progress plain --l
 
 Each build [checks](check.py) the role’s files, imports the packaged handler and SDK, verifies the tokenizer and exercises FFmpeg and ffprobe with networking disabled. The input images remain necessary on the build host. A clean final stage keeps removed files out of the deployment.
 
-Before replacing the app pins, compare each candidate against its original on the intended GPU. Keep the approved request, weights, reference tokens, steps and seed fixed. Check prepared conditioning, a seed-only reroll, both DeCo head layouts, Sol, decoded video and sound, and memory headroom. Measure a fresh host, a repeat and a return after idle. Record host assignment, cache availability, extraction, handler startup and time to playable separately. Image bytes alone cannot predict queue delay, GPU memory or render speed.
+## RunPod Serverless screening
+
+The [published Linux build](https://github.com/RationallyPrime/concept-studio/actions/runs/52198824915) reduced compressed layers from about 5.612 GB per image to 3,640,563,477 bytes for preparation, 3,775,000,984 for rendering from prepared inputs and 3,775,001,249 for standalone rendering. Each registry manifest was checked anonymously by digest. These figures exclude model weights.
+
+Use the same private six-picture RefPack input (4,200 reference tokens), seed, 640 × 1120 canvas and 124 frames at 24 fps. Keep 30 ER SDE steps with seven DeCo and 23 Sol steps, unsplit attention and retained latents. Use the [same model pins and pools](../../render/NATIVE-H3-IMAGE.md#separate-model-caches) on both arms. Submit once from idle and immediately again. Match RunPod worker IDs and check the in-process cache independently. The renderer receives an existing preparation, so its time excludes encoding.
+
+Seconds in each cell are **provider delay / execution / observed total**. Start at the first submission attempt. Stop at the checked upload receipt for the encoder, before Hub registration, or the first playable local movie for the 5090. Retrieval overlaps execution. Endpoint creation is excluded.
+
+| Role | Image | First | Immediate follow-up | Same worker |
+| --- | --- | ---: | ---: | --- |
+| 4090 encoder | original | 69.2 / 35.4 / 107.5 | 0.2 / 5.6 / 9.0 | yes |
+| 4090 encoder | smaller | 169.3 / 26.9 / 244.0 | 2.9 / 5.2 / 11.8 | yes |
+| 5090 prepared | original | 30.4 / 167.8 / 200.6 | 2.2 / 154.6 / 158.3 | yes |
+| 5090 prepared | smaller | 132.3 / 168.2 / 302.6 | 33.3 / 175.3 / 209.0 | no |
+| 5090 standalone | original | 75.2 / 239.2 / 315.4 | 2.7 / 183.2 / 188.9 | yes |
+| 5090 standalone | smaller | 175.3 / 212.7 / 425.8 | 2.3 / 199.8 / 205.6 | yes |
+
+The originals had idle workers. The new endpoints had no ready workers. Two HTTP 409 refusals each preceded the first accepted encoder and standalone jobs. The harness reconciled an empty queue before resubmitting. This added 43.4 and 39.6 seconds respectively, included in the observed totals. Never automatically repeat a submission of uncertain status. RunPod can assign a different host even on the next job. RunPod reported the model as deployed while each new worker was still initializing. These are observations from one pair per role. They do not establish how much delay came from pulling the image or how long another user will wait.
+
+An additional standalone control on a newly created queue with the original image took 248.1 s, including two refusals, 14.5 s of provider delay and 190.4 s of execution. A new endpoint can use a host that already has the image. The standalone follow-ups spent 139.60 and 139.55 s sampling. Model loading and saving took longer on the worker with the smaller image.
+
+All four encoder results in the table had the same SHA-256 and size (45,281,552 bytes). Check all 124 frames, stereo sound and the movie checksum in the retained archive. For the first movie from each arm, average absolute RGB change on 160 × 280 area reductions was 1.00/255 for prepared input and 0.94/255 for standalone. The original workers varied by 1.02 and 0.96 on their own repeats. Stereo waveform correlations at 24 kHz were 0.9953 and 0.9941 across images, compared with 0.9942 and 0.9956 on original repeats. This is a numerical check on one shot. It does not establish perceptual equivalence. The first smaller standalone worker peaked at 24.70 GiB during sampling and 3.95 GiB during video decode.
+
+The smaller images remove unused runtime files. Keep the existing cost and time estimates until there are enough measurements across hosts to change them. Test new image revisions after idle as well, with both DeCo head layouts and a seed-only reroll from an earlier preparation.

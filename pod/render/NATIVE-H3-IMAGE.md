@@ -2,6 +2,8 @@
 
 Build on Linux amd64 from a clean ConceptStudio revision. The [handler](h3_serverless.py) runs in the render interpreter with the queue SDK on its import path. The pinned parent supplies Python 3.12, PyTorch 2.10.0+cu130, Triton 3.6.0, FFmpeg and ffprobe. Keep weights, credentials and jobs outside the build context.
 
+For the current production images start with the [three final build targets and live screening](../images/native-h3/README.md). The original image assembly below documents their inputs.
+
 ## Inputs
 
 Set `COMFY` to a local ComfyUI checkout and `ARTIFACTS` to an absolute directory containing the two DeCo archives and a `wheels/` directory. The archives and wheels are external release inputs. Use exactly these 23 Linux x86-64 CPython 3.12 wheels, including compatible universal and stable ABI wheels. The assembly checks the sorted list of wheel filenames and SHA-256 digests before extraction.
@@ -79,11 +81,13 @@ For the optional direct handoff, the encoder image `ghcr.io/rationallyprime/conc
 
 ### Studio sequence worker
 
-The public image for each role is pinned in [ServerlessRenderRoute.swift](../../app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift). Its source overlay updates the cache binding and lets an ordinary render return a private preparation receipt alongside the movie. Keep the standalone image stable because its digest is part of the private preparation key. The private template sets the role. Keep the short upload ticket in the request alone. Run the offline round trip and combined upload failure tests with `python -m pytest -q pod/render/tests/test_h3_split.py`.
+The public image for each role is pinned in [ServerlessRenderRoute.swift](../../app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift). Its source overlay updates the cache binding and lets an ordinary render return a private preparation receipt alongside the movie. The [preparation key](../../app/Sources/ConceptStudio/Compute/NativeH3Cache.swift) preserves the original standalone identifier across packaging changes. Change the conditioning version if the computation changes. The private template sets the role. Keep the short upload ticket in the request alone. Run the offline round trip and combined upload failure tests with `python -m pytest -q pod/render/tests/test_h3_split.py`.
 
 ### Separate model caches
 
-The two new queues have a `-v2` suffix. Both use the split image in Studio and the cache for their own role. Earlier queues use the complete snapshot. Preserve their templates for clients running the previous version. The private templates set `H3_ROLE` to `encoder` or `renderer`. An inventory mismatch fails before sampling. Check the account’s maximum worker quota before enabling new routes. A stopped queue with a maximum of zero can be woken by an older Studio client.
+Studio uses a separate `-lean` queue for each native role. Keep the private template and the role’s pinned model reference together. The split templates set `H3_ROLE` to `encoder` and `renderer`. Studio can recover earlier jobs through their saved account and role, including the earlier `-v2` split queues. New jobs use the screened images. A model inventory mismatch fails before sampling.
+
+RunPod counts maximum workers across the account, even at zero minimum. If the account is full, first confirm older queues have no pending or running jobs. Set an unused queue’s maximum to zero in RunPod to free a slot. Keep its template and endpoint for outstanding receipts. Studio can wake a parked queue when a slot is available. Running older and newer clients together can require extra slots.
 
 | Worker role | Pinned snapshot | Weight files | Bytes |
 | --- | --- | --- | ---: |
