@@ -318,6 +318,7 @@ final class ComputeJobList {
         guard var job = records.first(where: { $0.id == id }), job.state == .waiting,
               podID != nil || external != nil, permitsDispatch(podID, external),
               scheduledOn == nil || scheduledOn == ComputeDispatchGrant(jobID: id, podID: podID, external: external)
+              || (external?.host == "api.runpod.ai" && scheduledOn?.podID != nil)
         else {
             throw StudioError.message("This job is waiting for a compatible GPU in Compute.")
         }

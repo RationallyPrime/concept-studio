@@ -229,9 +229,17 @@ extension StudioSession {
                 work.serverlessNotice = "No job ID. RunPod may still bill you. Check the queue before retrying. "
                     + "Leaving keeps the submission record but cannot recover an unidentified result."
             } else if saved != nil {
-                work.serverlessNotice = "RunPod may keep billing until the job stops. If you leave it rendering, "
-                    + "open ConceptStudio again soon and it collects the result. "
-                    + "Results expire 30 minutes after completion."
+                let jobs = compute.jobs.records.filter { $0.isServerlessRender && $0.state.occupiesGPU }
+                let preparing = jobs.filter {
+                    $0.state == .preparing || gpu.receiptEndpoint($0.externalEndpoint, route: .h3Encoder) != nil
+                }
+                var notice = "RunPod may keep billing. Reopen soon. Results expire 30 minutes after completion."
+                if preparing.count < jobs.count { notice += " Studio will collect submitted movies." }
+                if !preparing.isEmpty {
+                    notice += " Preparation alone produces no movie. Studio checks for saved inputs on reopening. "
+                        + "Review the shot again to start rendering."
+                }
+                work.serverlessNotice = notice
             } else {
                 work.serverlessNotice = "RunPod may still be billing. Check the job in the original account."
             }
