@@ -176,7 +176,10 @@ extension StudioSession {
         let initialAssetDescription = production?.directory == destination
             ? production?.assets.first(where: { $0.slug == request.slug })?.description
             : nil
-        let started = perform("Building reference asset for \(request.name)…") {
+        let started = perform(
+            "Building reference asset for \(request.name)…",
+            usesPod: !gpu.refPackBuildUsesServerless
+        ) {
             var settled = false
             defer { if !settled { onCancelled() } }
             do {

@@ -121,7 +121,7 @@ struct ComputeJobsView: View {
                 if let reason = job.preparationFailure { Text(reason).textSelection(.enabled) }
                 if job.state == .waiting {
                     Button("Run job") { session.runWaitingComputeJob(job) }
-                        .disabled(session.busy || session.compute.isStarting)
+                        .disabled(!session.canStartWaitingJob(job) || session.compute.isStarting)
                     Button("Remove from queue") {
                         do { try session.compute.jobs.cancelWaiting(job.id) } catch {
                             session.errorMessage = error.localizedDescription

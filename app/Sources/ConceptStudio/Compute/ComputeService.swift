@@ -47,22 +47,6 @@ final class ComputeService {
     @ObservationIgnored var automaticCollections: [UUID: Int] = [:]
     @ObservationIgnored var lostRenderConnection: String?
     var leaveServerlessRendering = false
-    /// Keep an unanswered submission in the queue across quit, without suggesting it can be collected.
-    var savedRendersForClose: [UUID: String?]? {
-        guard !buildingServerless, unconfirmedBuildStop == nil else { return nil }
-        var ids: [UUID: String?] = [:]
-        for row in jobs.records where row.isServerlessRender && row.state.occupiesGPU {
-            guard row.canRequestHubStop ||
-                (row.state == .unknown && row.remoteID == nil && row.serverlessExpiry != nil) else { return nil }
-            ids.updateValue(row.remoteID, forKey: row.id)
-        }
-        return ids
-    }
-
-    var hasServerlessWork: Bool {
-        buildingServerless || unconfirmedBuildStop != nil || jobs.records
-            .contains { $0.isServerlessRender && $0.state.occupiesGPU }
-    }
 
     @ObservationIgnored private var admission: Task<Void, Never>?
     @ObservationIgnored let awake = SleepAssertion.system()
@@ -95,8 +79,11 @@ final class ComputeService {
     }
 
     private func canDispatch(to id: String?, external: URL?) -> Bool {
-        guard !isStarting, !stoppingAll, !hasRecoveryWork, !gpu.isStopping, !rental.stopRequested,
+        let serverless = external?.host == "api.runpod.ai"
+        guard !stoppingAll, !hasRecoveryWork, !rental.stopRequested,
               store.records.recovery.isEmpty, store.records.awaitingStop == nil else { return false }
+        if serverless { return id == nil }
+        guard !isStarting, !gpu.isStopping else { return false }
         if external != nil { return id == nil }
         guard let id else { return false }
         let owner: String?
@@ -456,5 +443,30 @@ final class ComputeService {
             $0.replacementSpendFloor = max(expected.spent, trainingSpend ?? renderSpend ?? 0)
             $0.awaitingStop = nil
         }
+    }
+}
+
+extension ComputeService {
+    var hasUnidentifiedServerlessRender: Bool {
+        jobs.records.contains { $0.isServerlessRender && $0.state == .unknown && $0.remoteID == nil }
+    }
+
+    /// Keep an unanswered submission in the queue across quit, without suggesting it can be collected.
+    var savedRendersForClose: [UUID: String?]? {
+        guard !buildingServerless, unconfirmedBuildStop == nil else { return nil }
+        var ids: [UUID: String?] = [:]
+        for row in jobs.records where row.isServerlessRender && row.state.occupiesGPU {
+            let canKeep = row.remoteID?.isEmpty == false
+                || (row.state == .unknown && row.remoteID == nil && row.serverlessExpiry != nil)
+                || (row.state == .preparing && row.remoteID == nil)
+            guard canKeep else { return nil }
+            ids.updateValue(row.remoteID, forKey: row.id)
+        }
+        return ids
+    }
+
+    var hasServerlessWork: Bool {
+        buildingServerless || unconfirmedBuildStop != nil || jobs.records
+            .contains { $0.isServerlessRender && $0.state.occupiesGPU }
     }
 }

@@ -201,6 +201,7 @@ final class StudioSession {
     var completed = 0
     var partialCaptions: [String: String] = [:]
     var task: Task<Void, Never>?
+    @ObservationIgnored var taskUsesPod = true
     var editTask: Task<Void, Never>?
     @ObservationIgnored var runTitle = ""
     @ObservationIgnored var editTitle = ""
@@ -434,6 +435,7 @@ final class StudioSession {
         case .run:
             guard !busy else { refuse(title, waitingFor: runTitle); return false }
             busy = true
+            taskUsesPod = usesPod
             runTitle = title
             completed = 0
         case .edit:
@@ -451,7 +453,7 @@ final class StudioSession {
             defer {
                 activityWorkspace?.endAppWork()
                 switch gate {
-                case .run: busy = false; task = nil
+                case .run: busy = false; task = nil; taskUsesPod = true
                 case .edit: editing = false; editTask = nil
                 }
                 // Keep active progress visible across navigation, but do not leave its result

@@ -1,7 +1,8 @@
 import Foundation
 
 /// Collects paid serverless takes that nothing in the app is following: after a relaunch, or when a connection
-/// dropped. It only reads and downloads. It never submits a job or starts a second paid stage.
+/// dropped. It collects movies and saves encoder uploads to the reviewed private cache.
+/// It never submits a job or starts a second paid stage.
 extension StudioSession {
     func collectServerlessRenders(every pause: Duration = .seconds(30)) async {
         while !Task.isCancelled {
@@ -13,13 +14,9 @@ extension StudioSession {
 
     func collectFinishedServerlessRenders() async {
         for id in compute.jobs.records.filter(\.awaitsAutomaticCollection).map(\.id) {
-            guard canCollectAutomatically, let row = uncollectedRender(id), let job = row.remoteID ?? savedJobID(row),
-                  let provider = gpu.provider as? RunPodProvider,
-                  let endpoint = gpu.receiptEndpoint(row.externalEndpoint) else { continue }
-            // Ask without taking over the app. A render can still have many minutes left.
-            let client = RunPodServerless(key: provider.key, transport: provider.transport)
-            guard let status = try? await client.status(of: job, on: endpoint, expiry: row.serverlessExpiry),
-                  status.isTerminal, canCollectAutomatically, let current = uncollectedRender(id) else { continue }
+            guard canCollectAutomatically, let row = uncollectedRender(id),
+                  await isReadyToReconcileServerless(row),
+                  canCollectAutomatically, let current = uncollectedRender(id) else { continue }
             compute.automaticCollections[id, default: 0] += 1
             // Nobody may be there to dismiss an error, so it can't hold up a result that expires. It comes back
             // afterwards, unless it only said that this connection was lost.
@@ -30,18 +27,55 @@ extension StudioSession {
         }
     }
 
+    private func isReadyToReconcileServerless(_ row: ComputeJob) async -> Bool {
+        if row.state == .preparing, row.remoteID == nil {
+            guard let saved = savedTake(row) else { return false }
+            if saved.execution.preparingNativeInput == true,
+               let encoderJob = saved.execution.promptID, !encoderJob.isEmpty,
+               let encoderURL = saved.execution.renderEndpoint?.queueURL {
+                return await isTerminalServerlessJob(
+                    encoderJob, endpointURL: encoderURL, route: .h3Encoder, expiry: row.serverlessExpiry
+                )
+            }
+            // Interrupted before beginServerlessSubmission armed the POST. Safe to settle without resubmitting.
+            return saved.execution.promptID == nil
+        }
+        let job: String? = row.remoteID ?? savedTake(row)?.execution.promptID
+        guard let job, !job.isEmpty else {
+            // An ambiguous POST without a saved job ID is never repeated; settle only once expired.
+            return row.state == .unknown && row.serverlessExpiry.map { $0 <= Date() } == true
+        }
+        return await isTerminalServerlessJob(
+            job, endpointURL: row.externalEndpoint, route: nil, expiry: row.serverlessExpiry
+        )
+    }
+
+    private func isTerminalServerlessJob(
+        _ job: String,
+        endpointURL: URL?,
+        route: ServerlessRenderRoute?,
+        expiry: Date?
+    ) async -> Bool {
+        guard let provider = gpu.provider as? RunPodProvider,
+              let endpoint = gpu.receiptEndpoint(endpointURL, route: route) else { return false }
+        // Ask without taking over the app. A render can still have many minutes left.
+        let client = RunPodServerless(key: provider.key, transport: provider.transport)
+        guard let status = try? await client.status(of: job, on: endpoint, expiry: expiry) else { return false }
+        return status.isTerminal
+    }
+
     /// Studio can quit after the take has saved its job ID and before Compute has. Checking the job then restores it.
-    private func savedJobID(_ row: ComputeJob) -> String? {
+    private func savedTake(_ row: ComputeJob) -> TakeRecord? {
         guard let bookmark = row.bookmark, let origin = try? compute.jobs.resolveBookmark(bookmark) else { return nil }
         let scoped = origin.startAccessingSecurityScopedResource()
         defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
         guard let project = try? ProductionProject.open(at: origin) else { return nil }
-        return try? row.request?.productionAttempt(row.id, in: project).execution.promptID
+        return try? row.request?.productionAttempt(row.id, in: project)
     }
 
-    /// A question on screen is answered first.
+    /// A question on screen is answered first. Serverless collection never touches a training pod.
     private var canCollectAutomatically: Bool {
-        !demoMode && !busy && !editing && !gpu.isBusy && !compute.stoppingAll && !compute
+        !demoMode && !busy && !editing && !compute.stoppingAll && !compute
             .leaveServerlessRendering && pendingPrompt == nil
     }
 
@@ -55,7 +89,8 @@ extension StudioSession {
 extension ComputeJob {
     /// RunPod keeps a finished result for 30 minutes. An older one is left for Collect in Compute.
     var awaitsAutomaticCollection: Bool {
-        guard isServerlessRender, remoteID?.isEmpty == false || state == .unknown else { return false }
+        guard isServerlessRender,
+              remoteID?.isEmpty == false || state == .unknown || state == .preparing else { return false }
         return state.occupiesGPU || state == .retained && finishedAt.map { $0.timeIntervalSinceNow > -1800 } == true
     }
 

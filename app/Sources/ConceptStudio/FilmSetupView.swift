@@ -151,18 +151,18 @@ struct FilmSetupView: View {
             if case let .unknown(reason) = state {
                 Text(reason).font(.callout).foregroundStyle(.secondary)
             }
-            if expanded == item { controls(item) }
+            if expanded == item { controls(item, setup: setup) }
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
     }
 
-    @ViewBuilder private func controls(_ item: FilmSetup.Requirement) -> some View {
+    @ViewBuilder private func controls(_ item: FilmSetup.Requirement, setup: FilmSetup) -> some View {
         switch item {
         case .runPod:
             Text("You pay RunPod directly for GPU use. "
                 + "We may earn a referral fee at no extra cost to you.")
-            let offersSignUp = !forTraining || training.states[.runPod] != .met
+            let offersSignUp = setup.states[.runPod] != .met
             if offersSignUp { Text(RunPodProvider.signUpBonus) }
             HStack {
                 if offersSignUp { RunPodSignUpLink() }

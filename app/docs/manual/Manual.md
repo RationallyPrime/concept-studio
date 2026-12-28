@@ -774,7 +774,7 @@ This differs from [exporting one scene](#write-and-check-the-files). There, Stud
 
 Studio keeps your Mac awake while a serverless take renders. Closing the lid can still put it to sleep. If you need to quit, read [Before you close Studio](#before-you-close-studio).
 
-You can render while an adapter trains on its own rented GPU. Studio follows one take at a time.
+You can render while an adapter trains on its own rented GPU. You can also choose **Start training** while a Serverless sequence runs. Studio renders one shot at a time and can prepare the next shot in parallel.
 
 A **pod** is a rented cloud computer. Adapters train on one. A few tools also need one, such as **Render with Ingredients**, **Pixel 2×** and a guide timed to a frame. While a render pod is rented, **Render** queues takes on it. In **Compute**, open the render GPU controls, choose a profile and refresh the offers. Check the hourly price, spending limit and idle interval before selecting **Rent GPU**. Startup and downloads use rental time.
 
@@ -804,7 +804,8 @@ Studio asks what to do when you quit with work running. The right answer depends
 
 | What is running | What to do |
 |---|---|
-| A serverless take with a job ID | You can choose **Leave and check RunPod**. Open Studio again soon, with the same RunPod account and the project folder in place. It collects the movie by itself. RunPod keeps a result for only 30 minutes after it finishes. If the take isn’t there, open **Compute** and choose **Check job** or **Collect**. |
+| A submitted movie render with a job ID | You can choose **Leave and check RunPod**. Open Studio again soon, with the same RunPod account and the project folder in place. It collects the movie by itself. RunPod keeps a result for only 30 minutes after it finishes. If the take isn’t there, open **Compute** and choose **Check job** or **Collect**. |
+| H3 preparation before the movie starts | Reopen promptly with the same RunPod and Hugging Face accounts. Studio checks for the completed preparation and saves it in the private cache for reuse. Preparation alone produces no movie. Review the shot again to start the paid render. |
 | A render with no job ID | Don’t send it again yet. RunPod may have accepted the job and may still charge for it, even though the reply never reached you. Check the queue in the RunPod account you used. Studio can’t collect a job it can’t identify. |
 | A RefPack build | Keep Studio open until the pack is saved. Closing asks RunPod to stop, and the build can’t be collected later. You may still be charged for the time it ran. |
 | A rented GPU | Read [Before stopping a rental](#before-stopping-a-rental). Check that the movie and anything else you need are on your Mac first. Then check that RunPod shows the machine as stopped. |
@@ -828,7 +829,7 @@ The render review names the dataset before anything is uploaded. Your worker’s
 
 1. Check **Compute** for running work and pending downloads. For a render, open the take on your Mac and confirm the movie plays. Save any work you produced outside Studio separately.
 2. Read the storage description on the rental. New render rentals use temporary disk space. Stopping erases anything left only on that machine. If you trained an adapter, [check the saved checkpoint](#bring-the-result-home) first. Retained storage can still cost money after a stop.
-3. Choose **Stop pod…** in the rental controls and confirm. Check that the provider shows the machine as stopped. In **Compute**, **Stop pod now** and **Stop everything** also cancel waiting work. Review the full list before confirming.
+3. Choose **Stop pod…** in the rental controls and confirm. Check that the provider shows the machine as stopped. In **Compute**, **Stop pod now** and **Stop everything** also cancel waiting work. When a training pod runs beside serverless renders, **Stop training pod** stops only the pod and leaves the renders running. Review the full list before confirming.
 
 **Production costs…** tracks spending by shot, including failed attempts. The rental limit applies to the current machine. Check the provider’s bill for the final amount, including startup and idle time.
 

@@ -89,6 +89,7 @@ struct TakeExecution: Codable {
     var renderEndpoint: RunPodServerless.Endpoint?
     var retainLatent: Bool?
     var preparingNativeInput: Bool?
+    var pendingEncoding: NativeH3Cache.Pending?
     var conditioning: RenderHubFile?
     var encoderJob: String?
     var encoderEndpoint: RunPodServerless.Endpoint?

@@ -13,8 +13,7 @@ struct ServerlessPostButton: View {
 
     var body: some View {
         Button(title) { reviewing = true }
-            .disabled(session.busy || session.demoMode || session.compute.rental.mayBeBilling || session.gpu
-                .hasRunningPod)
+            .disabled(session.busy || session.demoMode || session.compute.rental.mayBeBilling)
             .sheet(isPresented: $reviewing) {
                 ServerlessPostSheet(
                     session: session,
