@@ -68,16 +68,32 @@ extension StudioSession {
             let scene = try project.createScene(
                 named: ScreenplayShotDraft.sceneName(screenplay.script.passages[index].text)
             )
-            let above = screenplay.script.passages[..<index].indices.reversed().lazy
-                .filter { screenplay.script.passages[$0].kind == .heading }
-                .compactMap { heading in screenplay.scenes(at: heading).last { $0 != scene.id } }
-                .compactMap { id in project.scenes.firstIndex { $0.id == id } }.first
-            if let above, project.scenes[above + 1].id != scene.id {
-                try project.moveScene(scene.id, before: project.scenes[above + 1].id)
+            if let next = sceneToPrecede(index, in: screenplay, of: project, new: scene.id) {
+                try project.moveScene(scene.id, before: next)
             }
             production = project
             editScreenplay { $0.link(index, to: $0.targets(at: index) + [.init(sceneID: scene.id)]) }
         } catch { errorMessage = Self.describe(error) }
+    }
+
+    /// The scene that comes right after the nearest linked heading above, or belongs to the nearest one below. Nil
+    /// leaves the new scene where it is, at the end.
+    private func sceneToPrecede(
+        _ heading: Int, in screenplay: ProductionScreenplay, of project: ProductionProject, new: SceneID
+    ) -> SceneID? {
+        let script = screenplay.script
+        func places(_ index: Int) -> [Int] {
+            guard script.passages[index].kind == .heading else { return [] }
+            let linked = Set(screenplay.scenes(at: index))
+            return project.scenes.indices.filter { linked.contains(project.scenes[$0].id) }
+        }
+        let next: Int
+        if let above = script.passages.indices[..<heading].reversed().lazy.compactMap({ places($0).last }).first {
+            next = above + 1
+        } else if let below = script.passages.indices[(heading + 1)...].lazy.compactMap({ places($0).first }).first {
+            next = below
+        } else { return nil }
+        return project.scenes[next].id == new ? nil : project.scenes[next].id
     }
 
     /// Adds a shot that starts from these words, links them to it and opens it.
@@ -140,7 +156,7 @@ extension StudioSession {
     /// A new scene comes with one empty shot. The first planned shot takes its place.
     private func isUntouched(_ shot: Shot, in scene: PrevisScene, _ screenplay: ProductionScreenplay) -> Bool {
         guard shot.name == "1A", scene.entities.isEmpty, shot.prompt == nil, shot.dialogue.isEmpty,
-              shot.notes.description.isEmpty, shot.notes.sound.isEmpty, shot.plateID == nil,
+              shot.notes == ShotNotes(description: "", sound: "", music: ""), shot.plateID == nil,
               screenplay.passages(for: scene.id, shot: shot.id).isEmpty, let project = production,
               let plan = try? project.plan(sceneID: scene.id, shot: shot, scene: scene),
               let edit = try? project.edit(for: scene.id) else { return false }

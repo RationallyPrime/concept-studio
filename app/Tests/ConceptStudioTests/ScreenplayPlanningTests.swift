@@ -68,6 +68,31 @@ import Testing
         #expect(session.sceneShots?.currentScene?.shots.count == 2)
     }
 
+    @Test func aSceneMadeLaterStillComesBeforeTheOnesBelowIt() async throws {
+        let film = try await ScreenplayLinkTests.Film()
+        defer { film.remove() }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = try opened(film, preferences)
+        let script = try #require(session.screenplay.screenplay).script
+        let headings = script.passages.indices.filter { script.passages[$0].kind == .heading }
+        for heading in headings.reversed() {
+            session.createScene(forHeading: heading)
+        }
+        let made = try #require(session.production).scenes.map(\.name).filter { $0 != "Repeated take" }
+        #expect(made == ["Lighthouse Kitchen - Night", "Lighthouse Stairs - Night", "Lighthouse Kitchen - Night"])
+
+        // Music the director wrote on the empty first shot is theirs, so the new shot goes beside it.
+        let scene = try #require(session.screenplay.screenplay?.scenes(at: headings[1]).first)
+        session.openScene(scene)
+        let first = try #require(session.sceneShots?.currentShot)
+        session.sceneShots?.run(.setNotes(first.id, ShotNotes(description: "", sound: "", music: "A low organ")))
+        session.selectScreenplay()
+        let candle = script.search("candle")[0]
+        session.planShot(from: candle ... candle, in: scene, blocking: false)
+        #expect(session.sceneShots?.currentScene?.shots.map(\.notes.music) == ["A low organ", ""])
+    }
+
     @Test func aSpeechGetsRoomForEveryLine() throws {
         let words = Array(repeating: "I have counted every step of this stair and it is one short.", count: 4)
         let text = "INT. STAIRS - NIGHT\n\n" + words.map { "BRYNJA\n(flat)\n\($0)" }.joined(separator: "\n\n")

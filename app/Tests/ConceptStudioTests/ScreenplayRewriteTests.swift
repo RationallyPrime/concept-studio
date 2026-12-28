@@ -90,6 +90,21 @@ import Testing
         #expect(old.search("KNOCK").compactMap { rewrite.places[$0] }.count >= 2)
     }
 
+    @Test func aFileWithoutTheScriptsKeepsItsLinksUntilARewrite() async throws {
+        let film = try await ScreenplayLinkTests.Film()
+        defer { film.remove() }
+        try film.link(3, to: [film.shot])
+        let url = film.folder.appendingPathComponent("screenplay.json")
+        var saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        for key in saved.keys where !["version", "source", "links"].contains(key) {
+            saved[key] = nil
+        }
+        try JSONSerialization.data(withJSONObject: saved).write(to: url)
+        #expect(try film.script.targets(at: 3) == [film.shot])
+        try film.rewrite { "Title: Another\n\n" + $0 }
+        #expect(try film.script.needingReview.count == 1)
+    }
+
     @Test func aRewriteKeepsTheLinksItCanAndTheDirectorSettlesTheRest() async throws {
         let film = try await ScreenplayLinkTests.Film()
         defer { film.remove() }
