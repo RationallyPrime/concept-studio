@@ -672,6 +672,18 @@ Press Command-Z or choose **Undo**. **Redo** restores the change. The undo histo
 
 For a finished movie, choose a delivered take for every placement.
 
+### Edit with an AI app
+
+Ask Claude or ChatGPT to look through your takes, choose one, trim the cut or export the scene. It works on films you have opened in Studio. It can’t start a render or spend money.
+
+1. Open **Settings** and scroll to **Connect an AI app**.
+2. For Claude, choose **Add to Claude…** and approve the installation there.
+3. For another app, open its settings for local MCP servers. Add a server of type *STDIO* with the **Command** and **Argument** Studio shows.
+
+Try “In *City Lights*, look at the takes of *Arrival* and tell me which one you’d use.” Then ask for a trim. With **Edit** open, the cut changes while you watch, and **Undo** takes it back. Undo is offered only while **Edit** is showing that scene, so ask for a dry run first when it isn’t.
+
+The AI app sees still frames without sound. Watch a take yourself before trusting its opinion of a movement or a line. The names and frames it reads are sent to the company behind that app.
+
 [Contents](#contents)
 
 ---
@@ -1311,7 +1323,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 ### Inspect a saved cut
 
-Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Choose File → **Open project…** in Studio and select the folder once to grant access. Close the project before running these commands. Replace the example path with your production folder.
+Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Choose File → **Open project…** in Studio and select the folder once to grant access. If the project stays open, Studio reloads the cut after a change. Replace the example path with your production folder.
 
 ```
 APP="/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio"

@@ -53,6 +53,9 @@ struct StudioRootView: View {
         .onChange(of: session.project?.directory) { _, _ in
             mediaViewer = nil
         }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: OutsideEdit.saved)) {
+            session.followOutsideEdit($0)
+        }
         .sheet(isPresented: $session.showingNewScene) { NewSceneSheet(session: session) }
         .alert("Locate adapter folder?", isPresented: Binding(
             get: { session.adapterToRelink != nil }, set: { if !$0 { session.adapterToRelink = nil } }

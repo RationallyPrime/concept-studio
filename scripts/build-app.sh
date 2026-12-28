@@ -71,6 +71,15 @@ xcrun actool "$repo_dir/app/Packaging/ConceptStudio.icon" --compile "$icon_build
 cp "$icon_build/Assets.car" "$bundle/Contents/Resources/Assets.car"
 cp "$repo_dir/app/Packaging/ConceptStudio.icns" "$bundle/Contents/Resources/ConceptStudio.icns"
 app_version="$(cat Sources/ConceptStudio/Resources/Version.txt)"
+# Claude installs the connector from this file. It is a zip whose launcher has to stay executable.
+connector="$stage/connector"
+ditto "$repo_dir/app/Connector" "$connector"
+python3 - "$connector/manifest.json" "$app_version" <<'PYTHON'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+path.write_text(json.dumps(json.loads(path.read_text()) | {"version": sys.argv[2]}, ensure_ascii=False, indent=2) + "\n")
+PYTHON
+(cd "$connector" && zip -q -X -r "$bundle/Contents/Resources/ConceptStudio.mcpb" .)
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

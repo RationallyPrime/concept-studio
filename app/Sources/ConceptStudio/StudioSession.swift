@@ -156,6 +156,8 @@ final class StudioSession {
     let filmAccounts = FilmAccounts()
     var showingNewScene = false
     var adapterShots: ShotsStore?
+    /// Counts the cuts saved by Terminal or a connected AI app while this production is open.
+    var outsideEdits = 0
     @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]
     @ObservationIgnored var editHistories: [String: SceneEditHistory] = [:]
     var shotStep = ShotStep.setup

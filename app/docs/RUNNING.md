@@ -629,7 +629,7 @@ was approved for it: `approvedHourlyRate`, `appliedJobCap` and
 
 These two commands change the saved cut. They use the same checks and the same
 save as the Take review and Edit screens. Neither renders a take or spends
-anything. Close the project in Studio first.
+anything. If Studio has the project open, its window reloads the cut.
 
 ```bash
 swift run --package-path app ConceptStudio production choose "$PROJECT" --scene "$SCENE_ID" --shot "$SHOT_ID" --take "$TAKE_ID"
@@ -650,6 +650,31 @@ Both print the scene as it is after the change, with `saved`, the
 `previousRevision` and, for `choose`, `movedTrims`. Add `--dry-run` to see the
 result without saving. Changing a take or a trim leaves an existing finish out
 of date; the placement's `finish` says so, and export then uses the source take.
+
+### Connect an AI app
+
+`ConceptStudio mcp` serves the same operations to an AI app over the
+[Model Context Protocol](https://modelcontextprotocol.io) on standard input and
+output. The AI app starts it. It answers the 2026-07-28 protocol and the older
+versions that begin with `initialize`.
+
+| Tool | What it does |
+| --- | --- |
+| `list_films` | The productions in Recent projects that can be opened |
+| `inspect_film`, `inspect_scene` | Scenes, then one scene's shots, takes and cut |
+| `view_take` | Up to eight still frames from a take |
+| `render_costs` | The same report as `production spend` |
+| `choose_take`, `trim_placement` | The same change as `choose` and `trim`, with a required revision |
+| `export_movie` | A scene or the whole film into the project's `Exports` folder |
+
+It reaches only productions opened in Studio, names them by an ID instead of a
+path, and has no tool that renders or spends. The frames and names it returns
+go to the company behind the AI app.
+
+The installed app adds itself to Claude from Accounts & settings. For another
+app, or a development build, add a local STDIO server with the app's executable
+as the command and `mcp` as its argument. The file Claude installs is made from
+[`app/Connector`](../Connector) by `scripts/build-app.sh`.
 
 ## Building and distribution
 

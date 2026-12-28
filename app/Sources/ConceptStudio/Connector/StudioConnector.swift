@@ -1,0 +1,231 @@
+import CryptoKit
+import Foundation
+import MCP
+
+/// Lets an AI app on this Mac work on saved films over the Model Context Protocol. The app starts
+/// `ConceptStudio mcp` and talks to it through standard input and output. Every change goes through
+/// `ProductionCommand`, so an agent meets the same checks as Terminal and the window. Nothing here renders or spends.
+@MainActor struct StudioConnector {
+    let recents: RecentProjects
+
+    nonisolated static let instructions = """
+    ConceptStudio is a Mac app for directing generative films. These tools read and edit the saved cut of films the \
+    director has opened in Studio. Nothing here renders a take or spends money.
+
+    Start with list_films, then inspect_film, then inspect_scene for the scene you need. A shot has one or more takes, \
+    and one of them is chosen. A placement is one use of a shot in the cut, with its own trim. Frames count from zero \
+    and an out frame is excluded. A take's own frames differ from timeline frames, which are always 24 per second.
+
+    Look at takes with view_take before comparing them. It returns still frames without sound, so do not judge \
+    movement or performance from it as if you had watched the take.
+
+    choose_take and trim_placement save at once and need the revision from inspect_scene. Use dry_run to show the \
+    director the result first. If a call says the cut has changed, inspect the scene again before retrying.
+    """
+
+    func serve() async throws {
+        let server = await makeServer()
+        try await server.start(transport: StdioTransport())
+        try await server.waitUntilFinished()
+    }
+
+    func makeServer() async -> Server {
+        let server = Server(
+            info: Implementation(name: "conceptstudio", version: StudioVersion.marketing, title: "ConceptStudio"),
+            instructions: Self.instructions
+        )
+        await addReading(to: server)
+        await addEditing(to: server)
+        return server
+    }
+
+    private func addReading(to server: Server) async {
+        await server.addTool(Tool(
+            name: "list_films",
+            description: "Lists the films this connector can open: productions recently opened in ConceptStudio.",
+            title: "List films", annotations: [.readOnly, .closedWorld]
+        )) { _, _ in try await .text(films()) }
+        await server.addTool(Tool(
+            name: "inspect_film",
+            description: "Lists a film's scenes in story order, with how many shots have a chosen take.",
+            inputSchema: Self.schema(["film": Self.film]),
+            title: "Inspect film", annotations: [.readOnly, .closedWorld]
+        ), arguments: ConnectorFilmArguments.self) { arguments, _ in
+            try await .text(ProductionCommand.withProject(at: path(arguments.film)) {
+                try ProductionInspection.json(ProductionInspection.overview($0))
+            })
+        }
+        await server.addTool(Tool(
+            name: "inspect_scene",
+            description: "Shows a scene's shots, their takes and the cut in playback order, with the scene's revision.",
+            inputSchema: Self.schema(["film": Self.film, "scene": Self.scene]),
+            title: "Inspect scene", annotations: [.readOnly, .closedWorld]
+        ), arguments: ConnectorSceneArguments.self) { arguments, _ in
+            try await .text(run(["inspect", path(arguments.film), "--scene", arguments.scene]))
+        }
+        await server.addTool(Tool(
+            name: "view_take",
+            description: "Returns still frames from a delivered take: evenly spaced ones, or the frames you ask for.",
+            inputSchema: Self.schema([
+                "film": Self.film, "scene": Self.scene, "shot": Self.shot, "take": Self.take,
+                "frames": [
+                    "type": "array", "items": ["type": "integer", "minimum": 0],
+                    "maxItems": .int(TakeStills.limit),
+                    "description": "Frame numbers in the take, counted from zero. Leave out for evenly spaced frames.",
+                ],
+            ], optional: ["frames"]),
+            title: "View take", annotations: [.readOnly, .closedWorld]
+        ), arguments: ConnectorViewArguments.self) { arguments, _ in try await view(arguments) }
+        await server.addTool(Tool(
+            name: "render_costs",
+            description: "Lists the saved cost estimate of every render attempt in a film, in US dollars.",
+            inputSchema: Self.schema(["film": Self.film]),
+            title: "Render costs", annotations: [.readOnly, .closedWorld]
+        ), arguments: ConnectorFilmArguments.self) { arguments, _ in
+            try await .text(run(["spend", path(arguments.film)]))
+        }
+    }
+
+    private func addEditing(to server: Server) async {
+        await server.addTool(Tool(
+            name: "choose_take",
+            description: "Chooses a delivered take for a shot. Every placement of that shot then plays it. "
+                + "When existing trims would move, it lists them and saves nothing until accept_moved_trims is true.",
+            inputSchema: Self.schema([
+                "film": Self.film, "scene": Self.scene, "shot": Self.shot, "take": Self.take,
+                "revision": Self.revision, "dry_run": Self.dryRun,
+                "accept_moved_trims": ["type": "boolean", "description": "Let existing trims move to the new take."],
+            ], optional: ["dry_run", "accept_moved_trims"]),
+            title: "Choose take", annotations: [.destructive, .idempotent, .closedWorld]
+        ), arguments: ConnectorChooseArguments.self) { arguments, _ in
+            try await .text(run(
+                ["choose", path(arguments.film), "--scene", arguments.scene, "--shot", arguments.shot]
+                    + ["--take", arguments.take, "--revision", arguments.revision],
+                flags: ["--dry-run": arguments.dryRun, "--accept-moved-trims": arguments.acceptMovedTrims]
+            ))
+        }
+        await server.addTool(Tool(
+            name: "trim_placement",
+            description: "Sets which of its take's frames one placement plays.",
+            inputSchema: Self.schema([
+                "film": Self.film, "scene": Self.scene,
+                "placement": ["type": "string", "description": "A placement ID from inspect_scene."],
+                "in_frame": ["type": "integer", "minimum": 0, "description": "First frame played."],
+                "out_frame_exclusive": ["type": "integer", "description": "The frame after the last one played."],
+                "revision": Self.revision, "dry_run": Self.dryRun,
+            ], optional: ["dry_run"]),
+            title: "Trim placement", annotations: [.destructive, .idempotent, .closedWorld]
+        ), arguments: ConnectorTrimArguments.self) { arguments, _ in
+            try await .text(run(
+                ["trim", path(arguments.film), "--scene", arguments.scene, "--placement", arguments.placement]
+                    + ["--in-frame", String(arguments.inFrame), "--out-frame-exclusive", String(arguments.outFrame)]
+                    + ["--revision", arguments.revision],
+                flags: ["--dry-run": arguments.dryRun]
+            ))
+        }
+        await server.addTool(Tool(
+            name: "export_movie",
+            description: "Writes a scene, or the whole film when scene is left out, as a new movie in the film's "
+                + "Exports folder. Long films can take several minutes.",
+            inputSchema: Self.schema([
+                "film": Self.film, "scene": Self.scene,
+                "codec": ["type": "string", "enum": ["h264", "prores"], "description": "h264 unless you say prores."],
+                "subtitles": ["type": "boolean", "description": "Also write the spoken lines as an .srt file."],
+            ], optional: ["scene", "codec", "subtitles"]),
+            title: "Export movie", annotations: [.nonDestructive, .closedWorld]
+        ), arguments: ConnectorExportArguments.self) { arguments, _ in try await export(arguments) }
+    }
+}
+
+// MARK: - What the tools do
+
+private extension StudioConnector {
+    func path(_ film: String) throws -> String {
+        guard let entry = recents.entries.first(where: { Self.id(for: $0.path) == film }) else {
+            throw StudioError.message(
+                "Use a film ID from list_films. If it is missing there, ask the director to open it in ConceptStudio."
+            )
+        }
+        return entry.path
+    }
+
+    func films() async throws -> String {
+        var list = ConnectorFilmList()
+        for entry in recents.entries {
+            do {
+                let name = try await ProductionCommand.withProject(at: entry.path) { $0.name }
+                list.films.append(.init(film: Self.id(for: entry.path), name: name, lastOpened: entry.lastOpened))
+            } catch {
+                // Adapters share the recent list with films, so this is not always a problem worth reporting.
+                list.otherRecentProjects += 1
+            }
+        }
+        return try ProductionInspection.json(list)
+    }
+
+    /// Error messages name Terminal's options. The tool arguments have the same names with underscores.
+    func run(_ arguments: [String], flags: [String: Bool?] = [:]) async throws -> String {
+        let chosen = flags.filter { $0.value == true }.keys.sorted()
+        do {
+            return try await ProductionCommand.run(arguments + chosen)
+        } catch let StudioError.message(text) {
+            throw StudioError.message(text.replacing(/--([a-z]+(?:-[a-z]+)*)/) {
+                $0.output.1.replacing("-", with: "_")
+            })
+        }
+    }
+
+    func view(_ arguments: ConnectorViewArguments) async throws -> CallTool.Result {
+        guard let take = UUID(uuidString: arguments.take) else {
+            throw StudioError.message("Use a take ID from inspect_scene.")
+        }
+        let stills = try await ProductionCommand.withProject(at: path(arguments.film)) { project in
+            try await TakeStills.read(
+                project, sceneID: arguments.scene, shotID: arguments.shot, takeID: take, frames: arguments.frames
+            )
+        }
+        var content: [ContentBlock] = [.text("The take has \(stills.frameCount) frames, numbered from 0.")]
+        for still in stills.stills {
+            content.append(.text("Frame \(still.frame)"))
+            content.append(.image(still.jpeg, mimeType: "image/jpeg"))
+        }
+        return CallTool.Result(content: content)
+    }
+
+    func export(_ arguments: ConnectorExportArguments) async throws -> CallTool.Result {
+        let film = try path(arguments.film)
+        let folder = try await ProductionCommand.withProject(at: film) { project in
+            try project.requireWritable()
+            let folder = project.directory.appendingPathComponent("Exports", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder.path
+        }
+        let scene = arguments.scene.map { ["--scene", $0] } ?? []
+        let written = try await run(
+            ["export", film, "--out", folder, "--codec", arguments.codec ?? "h264"] + scene,
+            flags: ["--subtitles": arguments.subtitles]
+        )
+        let names = written.split(separator: "\n")
+            .map { "Exports/" + URL(fileURLWithPath: String($0)).lastPathComponent }
+        return .text("Written in the film's folder:\n" + names.joined(separator: "\n"))
+    }
+}
+
+private struct ConnectorFilmList: Encodable {
+    struct Film: Encodable {
+        let film: String
+        let name: String
+        let lastOpened: Date?
+    }
+
+    var films: [Film] = []
+    /// Recent adapters, and films whose folder has moved or can no longer be opened.
+    var otherRecentProjects = 0
+}
+
+extension StudioConnector {
+    /// Names a film without giving away where it is on the Mac.
+    nonisolated static func id(for path: String) -> String {
+        "film-" + SHA256.hash(data: Data(path.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
+}

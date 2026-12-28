@@ -5,7 +5,7 @@ import ShotsMedia
 /// Headless access to the saved edit. Uses the same cut, gap checks, mix and delivery as the window.
 @MainActor enum ProductionCommand {
     nonisolated static let usage = """
-    ConceptStudio production inspect PROJECT
+    ConceptStudio production inspect PROJECT [--scene ID]
     ConceptStudio production choose PROJECT --scene ID --shot ID --take ID [--accept-moved-trims]
     ConceptStudio production trim PROJECT --scene ID --placement ID --in-frame N --out-frame-exclusive M
     ConceptStudio production export PROJECT --out FOLDER [--scene ID] [--codec prores|h264] [--subtitles]
@@ -31,12 +31,19 @@ import ShotsMedia
     static func run(_ arguments: [String]) async throws -> String {
         if arguments == ["--help"] { return usage }
         guard arguments.count >= 2, !arguments[1].isEmpty else { throw StudioError.message(usage) }
-        let folder = URL(fileURLWithPath: arguments[1], isDirectory: true).standardizedFileURL
+        return try await withProject(at: arguments[1]) { try await execute(arguments, in: $0) }
+    }
+
+    /// Opens the production at `path` with the folder access Studio saved for it, and keeps that access for `body`.
+    static func withProject<Result>(
+        at path: String, _ body: (ProductionProject) async throws -> Result
+    ) async throws -> Result {
+        let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
         let url = projectURL(folder, recents: RecentProjects(preferences: .standard))
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         do {
-            return try await execute(arguments, at: url)
+            return try await body(ProductionProject.open(at: url))
         } catch let error as CocoaError
             where error.code == .fileReadNoPermission || error.code == .fileWriteNoPermission {
             throw StudioError.message(
@@ -54,13 +61,18 @@ import ShotsMedia
         return grant.url
     }
 
-    private static func execute(_ arguments: [String], at url: URL) async throws -> String {
-        let project = try ProductionProject.open(at: url)
+    private static func execute(_ arguments: [String], in project: ProductionProject) async throws -> String {
         let rest = arguments.dropFirst(2)
         switch arguments[0] {
         case "inspect":
-            guard rest.isEmpty else { throw StudioError.message(usage) }
-            return try await ProductionInspection.json(ProductionInspection.project(project))
+            let options = try Options(rest, values: ["--scene"])
+            guard let id = options["--scene"] else {
+                return try await ProductionInspection.json(ProductionInspection.project(project))
+            }
+            let scene = try scene(id, in: project)
+            return try await ProductionInspection.json(
+                ProductionInspection.scene(scene, edit: project.edit(for: id), in: project)
+            )
         case "spend":
             guard rest.isEmpty else { throw StudioError.message(usage) }
             return try ProductionInspection.json(ProductionInspection.spend(project))
@@ -102,6 +114,7 @@ import ShotsMedia
             }
             try project.requireWritableScene(scene.id)
             try project.commitChoice(choice)
+            OutsideEdit.announce(project.id)
         }
         return try await report(
             scene, from: choice.original, to: choice.proposed, movedTrims: choice.affected, saved: save, in: project
@@ -133,6 +146,7 @@ import ShotsMedia
         if save {
             try project.requireWritableScene(scene.id)
             try project.saveEdit(updated, replacing: edit, for: scene.id)
+            OutsideEdit.announce(project.id)
         }
         return try await report(scene, from: edit, to: updated, movedTrims: [], saved: save, in: project)
     }

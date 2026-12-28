@@ -19,8 +19,8 @@ hard-wired:
    `app/Examples/skill-example/`).
 3. **The data source.** Images or video clips from a local folder or a Hugging Face dataset.
 4. **The output destination.** Captions to local sidecars (`SidecarSink`), or back into a Hugging
-   Face dataset (`HubFolderSink`, defaulted to private, retained in `ConceptCore` and not yet
-   surfaced in the app UI or a native CLI).
+   Face dataset (`HubFolderSink`, defaulted to private; from Terminal with
+   `ConceptStudio caption`, not yet in the app UI).
 
 The *shape* of the caption (MiniMax H3 fields, FLUX prose, LTX prose, plain prose, or a user's
 own) changes to fit the model being trained; that is the **profile**, a Markdown file in the
@@ -45,9 +45,9 @@ record any owner-approved supersession explicitly.
 
 - **Swift `ConceptCore` is the single captioning implementation** (ADR-0008, 2026-12-14). The job
   file (`app/Examples/job.example.yaml`), skill directory (`SKILL.md`, named references,
-  `references/profiles/*.md`) and response record are its contract. Terminal captioning (`run`,
-  `hf`, `show-prompt`, `validate`) and Hub caption write-back were retired with the Python CLI at
-  `0a39d662` and wait on a future native CLI or UI surface.
+  `references/profiles/*.md`) and response record are its contract. The Python CLI was retired at
+  `0a39d662`. Its commands (`run`, `hf`, `show-prompt`, `validate`) and Hub caption write-back
+  returned natively as `ConceptStudio caption` (#324); see [docs/CLI.md](docs/CLI.md).
 - **Local inference is a vLLM server**, addressed as `vllm:<model>` with a `base_url`. There
   is no in-process transformers path.
 - **Instructions follow the Agent Skills spec** and are loaded **eagerly** into the model's
