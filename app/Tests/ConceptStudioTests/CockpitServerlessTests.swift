@@ -36,6 +36,7 @@ import Testing
         let client = RunPodServerless(key: "offline", transport: RefPackTestHub(), render: request.route)
         let body = try JSONValue.object(client.submission(request.payload())).pythonDumpsData()
         let file = root.appendingPathComponent("cockpit.json")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try body.write(to: file)
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

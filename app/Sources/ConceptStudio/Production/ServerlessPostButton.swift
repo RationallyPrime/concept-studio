@@ -158,6 +158,19 @@ struct ServerlessPostSheet: View {
         .onDisappear { readToken = "" }
     }
 
+    /// The second movie does not exist at review time. Freeze its upstream job and the private destination now.
+    static func followUp(
+        for take: TakeRecord, smoothAfterUpscale: Bool, project: ProductionProject, sceneID: String,
+        owner: () async throws -> String?
+    ) async throws -> (second: TakeRecord?, owner: String?) {
+        guard smoothAfterUpscale else { return (nil, nil) }
+        let second = try project.interpolation(after: take, sceneID: sceneID)
+        guard let owner = try await owner(), !owner.isEmpty else {
+            throw StudioError.message("Sign in to Hugging Face before sending a two-pass finish.")
+        }
+        return (second, owner)
+    }
+
     private func prepare(account: String) async {
         func current() -> Bool {
             !Task.isCancelled && !submitted && !session.demoMode && session.gpu.runpodKeyFingerprint == account
@@ -178,6 +191,13 @@ struct ServerlessPostSheet: View {
                 return try await session.huggingFace.loadPublishingProfile()
             }
             guard current() else { return }
+            let followUp = try await Self.followUp(
+                for: take, smoothAfterUpscale: smoothAfterUpscale, project: project, sceneID: sceneID
+            ) {
+                if let owner = plan.destination?.namespace { return owner }
+                return try await session.huggingFace.loadPublishingProfile()
+            }
+            guard current() else { return }
             let runpod = try RunPodServerless(
                 key: provider.key, transport: provider.transport, render: take.serverlessVariant
             )
@@ -185,6 +205,8 @@ struct ServerlessPostSheet: View {
                 hourlyRate: runpod.renderRate(), seconds: H3VideoVariant.timeout, account: account
             )
             guard current() else { return }
+            secondPass = followUp.second
+            transferOwner = followUp.owner
             review = (take, ServerlessPost.Approval(plan: plan, price: price))
         } catch {
             if current() { failure = StudioSession.describe(error) }
@@ -194,6 +216,8 @@ struct ServerlessPostSheet: View {
     private func start(_ take: TakeRecord, _ approval: ServerlessPost.Approval) {
         guard !submitted, review?.take.id == take.id, approval.price.account == session.gpu.runpodKeyFingerprint
         else { return }
+        let secondPass = secondPass
+        let transferOwner = transferOwner
         let token = readToken.trimmingCharacters(in: .whitespacesAndNewlines)
         let started = session.perform("Preparing the serverless operation…", usesPod: false) {
             do {

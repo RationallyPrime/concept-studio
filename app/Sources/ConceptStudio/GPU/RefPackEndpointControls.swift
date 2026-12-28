@@ -99,7 +99,7 @@ private struct RenderEndpointControl: View {
 
     private func canRemove(_ endpoint: RunPodServerless.Endpoint) -> Bool {
         !removing && !session.busy && !session.compute.jobs.records.contains {
-            $0.externalEndpoint == endpoint.queueURL && ($0.state.occupiesGPU || $0.awaitsAutomaticCollection)
+            $0.externalEndpoint == endpoint.queueURL && ($0.state.occupiesGPU || $0.state == .retained)
         }
     }
 

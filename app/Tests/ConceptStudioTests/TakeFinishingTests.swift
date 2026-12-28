@@ -220,6 +220,37 @@ extension CockpitComfyClientTests {
         #expect(jobs.records.last?.state == .preparing)
     }
 
+    @Test func serverlessFinishReviewsBothPassesBeforeItStarts() async throws {
+        let f = try await OperationFixture()
+        defer { f.clean() }
+        let original = try await f.chooseSource()
+        let passes = try await f.project.freezeTakeFinishes(
+            sceneID: f.scene, shotID: original.shotID, takeID: original.id, upscale: true, interpolate: false
+        )
+        let first = try #require(passes.first)
+        let single = try await ServerlessPostSheet.followUp(
+            for: first, smoothAfterUpscale: false, project: f.project, sceneID: f.scene
+        ) {
+            Issue.record("A single finish should not request storage for a second movie.")
+            return nil
+        }
+        #expect(single.second == nil && single.owner == nil)
+        let pair = try await ServerlessPostSheet.followUp(
+            for: first, smoothAfterUpscale: true, project: f.project, sceneID: f.scene
+        ) { "artist" }
+        let next = try #require(pair.second)
+        #expect(pair.owner == "artist")
+        #expect(next.finish?.upstreamFinishID == first.id)
+        #expect(next.finish?.settings == .interpolate)
+        #expect(next.inputs.isEmpty)
+        await #expect(throws: StudioError.self) {
+            try await ServerlessPostSheet.followUp(
+                for: first, smoothAfterUpscale: true, project: f.project, sceneID: f.scene
+            ) { nil }
+        }
+        #expect(f.studio.compute.jobs.records.isEmpty)
+    }
+
     @Test func readOnlyChosenTakeSendsNoFinishingRequests() async throws {
         let f = try await OperationFixture()
         defer { f.clean() }
