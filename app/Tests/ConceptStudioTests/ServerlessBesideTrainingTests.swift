@@ -54,6 +54,68 @@ import Testing
         #expect(throws: StudioError.self) { try session.requireServerlessComputeReady() }
     }
 
+    enum Start: CaseIterable { case button, manual, automatic }
+
+    @Test(arguments: Start.allCases)
+    func startTrainingCapturesLocalInputsDuringAnActiveSequence(_ start: Start) async throws {
+        let prefs = IsolatedDefaults()
+        let root = temporaryTestDirectory("train-beside-sequence")
+        defer {
+            prefs.remove()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let session = makeTestSession(preferences: prefs.defaults, computeURL: root.appendingPathComponent("jobs.json"))
+        _ = try await connectComputePod(to: session)
+        let project = try await captionedUploadProject(at: root.appendingPathComponent("adapter"))
+        session.project = project
+        session.gpu.projectFolder = project.directory
+        let view = GPUJourneyView(session: session, step: .training)
+        let jobs = session.compute.jobs
+        var shot = ComputeJob(kind: .render, origin: root, state: .running)
+        shot.request = .productionTake(sceneID: "scene", shotID: "one")
+        shot.externalEndpoint = URL(string: "https://api.runpod.ai/v2/renderer")
+        shot.remoteID = "render-1"
+        jobs.restore([shot])
+        if start != .button {
+            let local = try await LocalTrainingDataset.prepare(projectFolder: project.directory)
+            defer { local.remove() }
+            let permits = jobs.permitsDispatch
+            jobs.permitsDispatch = { _, _ in false }
+            defer { jobs.permitsDispatch = permits }
+            await #expect(throws: StudioError.self) {
+                _ = try await session.gpu.admitComputeTraining(
+                    session.repoID, output: session.trainingOutput, local: local, id: "queued-training"
+                )
+            }
+        }
+        let next = AsyncStream<Void>.makeStream()
+        let id = shot.id
+        session.perform("Rendering sequence", usesPod: false) {
+            for await _ in next.stream {
+                try Task.checkCancellation()
+                try jobs.update(id, state: .done)
+            }
+        }
+        defer { next.continuation.finish() }
+        #expect(session.busy && view.canStartTraining)
+        switch start {
+        case .button: await view.startTraining()
+        case .manual, .automatic:
+            let waiting = try #require(jobs.records.first { $0.kind == .training && $0.state == .waiting })
+            #expect(session.canStartWaitingJob(waiting))
+            if start == .automatic { session.dispatchReadyComputeJob() } else { session.runWaitingComputeJob(waiting) }
+            await session.editTask?.value
+        }
+        #expect(jobs.records.contains { $0.kind == .training && $0.state == .running })
+        #expect(session.busy && !session.taskUsesPod)
+        next.continuation.yield(())
+        next.continuation.finish()
+        await session.task?.value
+        #expect(jobs.records.first { $0.id == id }?.state == .done)
+        #expect(session.gpu.isTraining)
+        await session.gpu.stopEverything()
+    }
+
     @Test func quittingCanLeaveBothRunningAndStoppingNeverStrandsThePod() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }

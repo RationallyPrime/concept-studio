@@ -2,9 +2,18 @@ import ConceptCore
 import Foundation
 
 extension StudioSession {
+    /// A serverless sequence owns the run task but doesn't use the training pod or edit its dataset.
+    var canPrepareTraining: Bool {
+        !editing && (!busy || !taskUsesPod)
+    }
+
+    func canStartWaitingJob(_ job: ComputeJob) -> Bool {
+        job.kind == .training ? canPrepareTraining : !busy
+    }
+
     func dispatchReadyComputeJob() {
         let jobs = compute.jobs
-        guard !busy, !editing, !demoMode, !gpu.isBusy, compute.swap == nil, jobs.scheduledOn == nil else { return }
+        guard !editing, !demoMode, !gpu.isBusy, compute.swap == nil, jobs.scheduledOn == nil else { return }
         let hasPodWork = jobs.records.contains { $0.state.occupiesGPU && !$0.isServerlessRender }
         let hasServerlessWork = jobs.records.contains { $0.state.occupiesGPU && $0.isServerlessRender }
         let candidate: ComputeJob? = if !hasPodWork, !hasServerlessWork {
@@ -14,7 +23,8 @@ extension StudioSession {
         } else {
             nil
         }
-        guard let job = candidate, job.preparationFailure == nil, let request = job.request else { return }
+        guard let job = candidate, canStartWaitingJob(job),
+              job.preparationFailure == nil, let request = job.request else { return }
         let grant: ComputeDispatchGrant
         switch request {
         case let .render(_, _, external, _):
@@ -44,7 +54,8 @@ extension StudioSession {
             errorMessage = "Run the first waiting job, or remove it from the queue."
             return
         }
-        perform("Preparing " + next.title, reporting: next.telemetryOperation) {
+        guard canStartWaitingJob(next) else { return }
+        perform("Preparing " + next.title, gate: busy ? .edit : .run, reporting: next.telemetryOperation) {
             self.compute.jobs.scheduledOn = approved
             defer { self.compute.jobs.scheduledOn = nil }
             let origin = try self.compute.jobs.resolveBookmark(grant)
@@ -63,10 +74,11 @@ extension StudioSession {
             guard project?.directory.standardizedFileURL == origin.standardizedFileURL else {
                 throw StudioError.message("Open this adapter to confirm the original recipe and dataset.")
             }
+            // The queued job already holds a session work slot. Do not reacquire it during capture.
             await gpu.train(
                 datasetRepo: dataset,
                 output: output,
-                captureLocal: captureTrainingInputs,
+                captureLocal: { try await LocalTrainingDataset.prepare(projectFolder: origin) },
                 regularizationCaptioning: regularizationCaptioning
             )
         case let .reference(request):

@@ -6,152 +6,6 @@ import PrevisCore
 import SwiftUI
 import Testing
 
-/// Multi-endpoint RunPod wire that records which endpoint each status/cancel/run request hit.
-actor MultiEndpointServerlessWire: HTTPTransport {
-    private(set) var runPaths: [String] = []
-    private(set) var statusPaths: [String] = []
-    private(set) var cancelPaths: [String] = []
-    private var statusByEndpoint: [String: (state: String, executionTime: Int?)] = [:]
-    private var holdStreams = false
-    private var streamEntered: AsyncStream<Void>.Continuation?
-
-    func setStatus(_ state: String, executionTime: Int? = nil, forEndpoint endpointID: String) {
-        statusByEndpoint[endpointID] = (state, executionTime)
-    }
-
-    func holdStream(notifying continuation: AsyncStream<Void>.Continuation) {
-        holdStreams = true
-        streamEntered = continuation
-    }
-
-    private var runCounter = 0
-
-    func send(_ request: URLRequest) async throws -> HTTPResponse {
-        let method = request.httpMethod ?? "GET"
-        let host = request.url?.host ?? ""
-        let path = request.url?.path ?? ""
-        if host == "huggingface.co" { return handleHuggingFace(method: method, path: path) }
-        if let response = handleRunPodControl(method: method, path: path) { return response }
-        return try await handleRunPodQueue(method: method, path: path)
-    }
-
-    private func handleHuggingFace(method: String, path: String) -> HTTPResponse {
-        if method == "GET", path.hasSuffix("/xet-write-token/main") {
-            return HTTPResponse(
-                status: 200,
-                headers: [
-                    "x-xet-cas-url": "https://cas-server.xethub.hf.co",
-                    "x-xet-access-token": "xet-ticket-1",
-                    "x-xet-token-expiration": "\(Int(Date().timeIntervalSince1970) + 3600)",
-                ],
-                body: Data("{}".utf8)
-            )
-        }
-        if method == "GET", path.contains("/revision/") {
-            return HTTPResponse(
-                status: 200,
-                body: Data(#"{"sha":"0123456789abcdef0123456789abcdef01234567"}"#.utf8)
-            )
-        }
-        if method == "POST", path.contains("/paths-info/") {
-            return HTTPResponse(status: 200, body: Data("[]".utf8))
-        }
-        if method == "GET", path.hasPrefix("/api/datasets/") {
-            return HTTPResponse(
-                status: 200,
-                body: Data(#"{"private":true,"sha":"0123456789abcdef0123456789abcdef01234567"}"#.utf8)
-            )
-        }
-        if method == "HEAD" { return HTTPResponse(status: 404, body: Data()) }
-        if method == "POST", path.contains("/preupload/") {
-            return HTTPResponse(
-                status: 200,
-                body: Data(#"{"files":[{"path":"c.bin","uploadMode":"lfs","shouldIgnore":false}]}"#.utf8)
-            )
-        }
-        if method == "POST", path.contains("/info/lfs/objects/batch") {
-            let body = #"{"objects":[{"oid":"abc","size":1,"actions":{"upload":"#
-                + #"{"href":"https://example.invalid/upload"}}}]}"#
-            return HTTPResponse(status: 200, body: Data(body.utf8))
-        }
-        return HTTPResponse(status: 200, body: Data("{}".utf8))
-    }
-
-    private func handleRunPodControl(method: String, path: String) -> HTTPResponse? {
-        if path.hasSuffix("/catalog/gpus") {
-            let body = #"""
-            {"gpus":[
-                {"id":"rtx4090","pool":"ADA_24","price":{"serverless":1.34}},
-                {"id":"rtx5090","pool":"ADA_32_PRO","price":{"serverless":1.89}}
-            ]}
-            """#
-            return HTTPResponse(status: 200, body: Data(body.utf8))
-        }
-        if method == "POST", path.hasSuffix("/graphql") {
-            func row(_ id: String, _ templateID: String, _ route: ServerlessRenderRoute) -> JSONValue {
-                let image = (try? route.image()) ?? "img-\(id)"
-                return .object([
-                    "id": .string(id), "name": .string(route.name), "templateId": .string(templateID),
-                    "modelReferences": .array([.string(route.reference)]),
-                    "template": .object([
-                        "id": .string(templateID), "isPublic": .bool(false), "imageName": .string(image),
-                    ]),
-                ])
-            }
-            let endpoints = [row("ep-h3-encoder", "tpl-enc", .h3Encoder), row("ep-h3-renderer", "tpl-ren", .h3Renderer)]
-            let body: JSONValue = .object(["data": .object(["myself": .object(["endpoints": .array(endpoints)])])])
-            return HTTPResponse(status: 200, body: body.pythonDumpsData())
-        }
-        if method == "GET", path.hasSuffix("/serverless/ep-h3-encoder")
-            || path.hasSuffix("/serverless/ep-h3-renderer") {
-            let route: ServerlessRenderRoute = path.hasSuffix("ep-h3-encoder") ? .h3Encoder : .h3Renderer
-            let img = (try? route.image()) ?? "img"
-            let config: JSONValue = .object([
-                "image": .string(img),
-                "env": .object(route.environment),
-                "timeout": .int(Int(route.timeout * 1000)),
-                "gpu": .object(["count": .int(1), "pools": .array([.string(route.pool)])]),
-                "workers": .object(["min": .int(0), "max": .int(1), "idleTimeout": .int(5)]),
-                "dataCenterIds": .array(NativeH3Shot.locations.map(JSONValue.string)),
-            ])
-            return HTTPResponse(status: 200, body: config.pythonDumpsData())
-        }
-        return nil
-    }
-
-    private func handleRunPodQueue(method: String, path: String) async throws -> HTTPResponse {
-        if method == "POST", path.hasSuffix("/run") {
-            runPaths.append(path)
-            runCounter += 1
-            return HTTPResponse(status: 200, body: Data(#"{"id":"rp-run-\#(runCounter)"}"#.utf8))
-        }
-        if method == "POST", path.contains("/cancel/") {
-            cancelPaths.append(path)
-            return HTTPResponse(status: 200, body: Data(#"{"status":"CANCELLED"}"#.utf8))
-        }
-        if method == "GET", path.contains("/stream/") {
-            if holdStreams {
-                let held = AsyncStream<Void>.makeStream()
-                streamEntered?.yield(())
-                var events = held.stream.makeAsyncIterator()
-                _ = await events.next()
-                try Task.checkCancellation()
-            }
-            return HTTPResponse(status: 200, body: Data(#"{"status":"IN_PROGRESS","stream":[]}"#.utf8))
-        }
-        if method == "GET", path.contains("/status/") {
-            statusPaths.append(path)
-            let parts = path.split(separator: "/").map(String.init)
-            let endpointID = parts.count >= 3 ? parts[1] : ""
-            let reply = statusByEndpoint[endpointID] ?? ("IN_PROGRESS", nil)
-            var payload: JSONObject = ["status": .string(reply.state)]
-            if let executionTime = reply.executionTime { payload["executionTime"] = .int(executionTime) }
-            return HTTPResponse(status: 200, body: JSONValue.object(payload).pythonDumpsData())
-        }
-        return HTTPResponse(status: 200, body: Data("{}".utf8))
-    }
-}
-
 @MainActor
 @Suite("Serverless recovery and concurrency", .serialized)
 struct ServerlessRecoveryAndConcurrencyTests {
@@ -465,6 +319,8 @@ struct ServerlessRecoveryAndConcurrencyTests {
         let work = session.runningWork(for: .quit)
         #expect(work.offerKeepRunning)
         #expect(work.serverlessNotice?.contains("No job ID") == false)
+        #expect(work.serverlessNotice?.contains("Preparation alone produces no movie") == true)
+        #expect(work.serverlessNotice?.contains("collect submitted movies") == true)
     }
 
     @Test func independentTrainingPodStopAndCascadingSequenceStopAndLeaveRunningEncode() async throws {
@@ -532,11 +388,14 @@ struct ServerlessRecoveryAndConcurrencyTests {
         #expect(cancels.contains("/v2/ep-h3-encoder/cancel/enc-2"))
         #expect(f.session.compute.jobs.records.first { $0.id == shot2.id }?.stopRequested == true)
     }
+}
 
-    @Test func leaveRunningQuitPreservesInFlightNativeEncoderWithoutCancelling() async throws {
+extension ServerlessRecoveryAndConcurrencyTests {
+    @Test(arguments: [true, false])
+    func leaveRunningQuitRecoversTheEncoderWithoutStartingTheRenderer(receiptSent: Bool) async throws {
         let wire = MultiEndpointServerlessWire()
         let entered = AsyncStream<Void>.makeStream()
-        await wire.holdStream(notifying: entered.continuation)
+        await wire.holdStream(notifying: entered.continuation, afterReceipt: receiptSent)
         let f = try await makeEncoderAndRendererSession(wire: wire, connectPublisher: true)
         defer { f.cleanup() }
         let owner = try #require(f.session.huggingFace.username)
@@ -587,10 +446,34 @@ struct ServerlessRecoveryAndConcurrencyTests {
         }
         var signal = entered.stream.makeAsyncIterator()
         try #require(await signal.next() != nil)
+        let notice = try #require(f.session.runningWork(for: .quit).serverlessNotice)
+        #expect(notice.contains("Preparation alone produces no movie") && !notice.contains("collect submitted movies"))
         #expect(await f.session.carryOut(.keepRunning))
         #expect(await wire.cancelPaths.isEmpty)
         #expect(f.session.errorMessage == nil)
         let row = try #require(f.session.compute.jobs.records.first { $0.id == inputs[0].take.id })
         #expect(row.remoteID == "rp-run-1" && row.state.occupiesGPU)
+        await wire.finishEncoder(receiptSent: receiptSent)
+        let reopened = StudioSession(
+            preferences: f.session.preferences, huggingFace: f.session.huggingFace,
+            secrets: f.session.secrets, computeURL: project.directory.appendingPathComponent("compute.json")
+        )
+        reopened.gpu.provider = RunPodProvider(key: "rp_handoff_key", transport: wire)
+        reopened.compute.jobs.resolveBookmark = f.session.compute.jobs.resolveBookmark
+        // A failed Hub check must leave the consumed receipt available to the next collection.
+        await reopened.collectFinishedServerlessRenders()
+        let waiting = try project.take(sceneID: f.sceneID, shotID: f.shotID, id: row.id)
+        #expect(waiting.execution.pendingEncoding?.receipt != nil)
+        #expect(await wire.committedPaths.isEmpty)
+        try reopened.keyStore.save("read-only", account: reopened.gpu.renderTokenKey)
+        await reopened.collectFinishedServerlessRenders()
+        let recovered = try project.take(sceneID: f.sceneID, shotID: f.shotID, id: row.id)
+        #expect(recovered.execution.encoderJob == "rp-run-1" && recovered.execution.encoderEndpoint == f.encoder)
+        #expect(recovered.execution.conditioning != nil && recovered.execution.pendingEncoding == nil)
+        #expect(recovered.cost.encoderCost == recovered.cost.gpuCost && (recovered.cost.gpuCost ?? 0) > 0)
+        #expect(await wire.committedPaths == [inputs[0].path])
+        #expect(try await cache.lookup(inputs[1].path) == recovered.execution.conditioning)
+        #expect(await wire.runPaths == ["/v2/ep-h3-encoder/run"])
+        #expect(!reopened.compute.hasServerlessWork)
     }
 }

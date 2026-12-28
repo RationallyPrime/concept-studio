@@ -1,7 +1,8 @@
 import Foundation
 
 /// Collects paid serverless takes that nothing in the app is following: after a relaunch, or when a connection
-/// dropped. It only reads and downloads. It never submits a job or starts a second paid stage.
+/// dropped. It collects movies and saves encoder uploads to the reviewed private cache.
+/// It never submits a job or starts a second paid stage.
 extension StudioSession {
     func collectServerlessRenders(every pause: Duration = .seconds(30)) async {
         while !Task.isCancelled {

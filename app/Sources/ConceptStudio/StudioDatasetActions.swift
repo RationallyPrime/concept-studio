@@ -13,9 +13,15 @@ extension StudioSession {
     /// Holds both existing project work slots only while the immutable input files are copied.
     /// The GPU operation continues after these slots settle, so captioning can run during training.
     func captureTrainingInputs() async throws -> LocalTrainingDataset {
-        guard !busy, !editing, let folder = project?.directory else {
+        guard canPrepareTraining, let folder = project?.directory else {
             throw StudioError
                 .message("Finish the current project edit or caption run before preparing training inputs.")
+        }
+        if busy {
+            editing = true
+            editTitle = "Capturing saved training inputs"
+            defer { editing = false }
+            return try await LocalTrainingDataset.prepare(projectFolder: folder)
         }
         var captured: LocalTrainingDataset?
         let started = perform("Capturing saved training inputs…") {
