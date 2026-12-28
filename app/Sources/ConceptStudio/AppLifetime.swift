@@ -420,6 +420,7 @@ struct StudioPromptPresenter: ViewModifier {
 final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private weak var session: StudioSession?
     private var pendingOpenURLs: [URL] = []
+    var showStudioWindow: (() -> Void)?
 
     func attach(_ session: StudioSession) {
         // A cold file-open event can arrive before the window. Recover billing state before
@@ -431,6 +432,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        // The window may be hidden or minimised, or closed while Help is open.
+        showStudioWindow?()
         pendingOpenURLs.append(contentsOf: urls)
         openPendingProject()
     }
