@@ -53,6 +53,7 @@ struct ScreenplayInspector: View {
         Button(targets.isEmpty ? "Link to the film…" : "Change links…") { linking = true }
             .buttonStyle(PrintButtonStyle(kind: targets.isEmpty ? .primary : .secondary))
             .disabled(!project.isWritable || project.scenes.isEmpty)
+        ScreenplayPlanSection(session: session, project: project, screenplay: screenplay, selection: selection)
         if session.showsVoiceCasting, let speaker = screenplay.script.speaker(of: selection) {
             ScreenplayVoiceSection(
                 session: session, project: project, screenplay: screenplay, speaker: speaker,
@@ -126,6 +127,10 @@ struct ScreenplayInspector: View {
                     Button("Open shot") {
                         session.openShotFromScript(scene.scene.id, shot.id, showingTakes: row.takeID != nil)
                     }
+                    Button("Blockout") {
+                        session.openScene(scene.scene.id, shotID: shot.id)
+                        session.editingBlockout = true
+                    }.help("Open this shot’s staging")
                 }
                 ForEach(scene.placements(of: [shot.id])) { placement in
                     Button { session.openCut(scene.scene.id, on: placement.id) } label: {

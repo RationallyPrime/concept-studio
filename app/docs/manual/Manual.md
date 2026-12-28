@@ -700,6 +700,8 @@ A filled mark beside a passage means that a linked shot plays in the cut. A half
 
 Select a line of dialogue to hear the voice it should have. The first time, choose who the speaker is in Cast & World, and every line of theirs finds the same character. **Play approved performance** plays what you approved in **Voice casting…**, and Studio tells you when that recording says another line.
 
+A passage without a shot can start one. When its heading has no scene yet, choose **Create scene** first. The new scene takes its place in script order. Then choose **Plan shot** to open the shot’s Setup, or **Block shot** to stage it in Blockout. The shot starts with the action and sounds in its notes, the spoken lines on its timeline and room to say them. The passage is linked to it. The prompt and the cut stay yours to make.
+
 If you rewrite the script, export it over the copy in the film’s *Screenplay* folder. Studio compares the two scripts and keeps each link whose passage is still in no doubt, also when its scene has moved. The rest wait in the column beside the script, each with what happened: its words changed, they are gone, or the same words are in several places. **Show** goes to where a passage may be now. Select the right one and choose **Link to selected**, or choose **Remove**. A rewrite never changes the cut.
 
 ### Edit with an AI app
