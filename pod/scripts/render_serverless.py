@@ -314,6 +314,51 @@ def is_post(graph: dict) -> bool:
     return "71" in graph and graph["71"]["class_type"] in POST
 
 
+GUIDE_MEDIA = {
+    "anchor-still": ("LoadImage", "image", "png|jpe?g|webp"),
+    "anchor-motion": ("LoadVideo", "file", "mp4"),
+    "anchor-sound": ("LoadAudio", "audio", "wav"),
+}
+
+
+def check_timed_guide(graph: dict) -> None:
+    """Match ShotAnchor.connect. ClipLoops checks the decoded frame and sample counts."""
+    take = graph.get("71", {}).get("inputs", {})
+    still = "anchor-still" in graph
+    motion = "anchor-motion" in graph
+    sound = "anchor-sound" in graph
+    fields = {"anchor_images", "anchor_audio", "anchor_frame", "anchor_frames"}
+    if not (still or motion or sound or "anchor-frames" in graph or fields.intersection(take)):
+        return
+    images = "anchor-still" if still else "anchor-frames" if motion else None
+    if (
+        "81" in graph
+        or (still and motion)
+        or not (images or sound)
+        or motion != ("anchor-frames" in graph)
+        or (motion and graph["anchor-frames"]["inputs"] != {"video": ["anchor-motion", 0]})
+        or take.get("anchor_images") != ([images, 0] if images else None)
+        or take.get("anchor_audio") != (["anchor-sound", 0] if sound else None)
+    ):
+        raise ValueError("Unexpected timed guide wiring.")
+    # Studio writes the exact duration of the single beat, overriding frames_per_shot.
+    beats = json.loads(graph["35"]["inputs"]["shots_json"])
+    if graph["27"]["inputs"]["shot_count"] != 1 or len(beats) != 1:
+        raise ValueError("A timed guide requires a single H3 window.")
+    frames = round(beats[0]["seconds"] * 24)
+    start, length = take.get("anchor_frame"), take.get("anchor_frames")
+    if (
+        type(start) is not int
+        or type(length) is not int
+        or not 0 < start < frames - 1
+        or not 0 < length <= frames - start
+        or (motion and length % 17 != 5)
+        or (still and length != 1)
+        or (images and "90" in graph and start + length == frames)
+    ):
+        raise ValueError("Invalid timed guide span.")
+
+
 def check_graph(graph: dict, template: dict) -> Path | None:
     if is_post(graph):
         try:
@@ -321,11 +366,14 @@ def check_graph(graph: dict, template: dict) -> Path | None:
         except (KeyError, TypeError) as error:
             raise ValueError("Incomplete repair or finishing graph.") from error
     allowed = template["base"] | template["optional"]
+    allowed.update({key: {"class_type": kind} for key, (kind, _, _) in GUIDE_MEDIA.items()})
+    allowed["anchor-frames"] = {"class_type": "GetVideoComponents"}
     for key, node in graph.items():
         if key not in allowed or node["class_type"] != allowed[key]["class_type"]:
             raise ValueError(f"Unexpected render node {key}.")
     if {"86", "87", "111", "112", "127"} & graph.keys():
         raise ValueError("Send only the app's generate-only graph with prepared prompts.")
+    check_timed_guide(graph)
     if "81" in graph:
         check_refinement(graph, template)
     elif (
@@ -353,23 +401,26 @@ def inputs_for(graph: dict) -> dict[str, Path]:
     if "81" in graph:
         name = refinement_name(graph)
         paths[name] = Path("input") / name
+
+    def stage(key, field, extension):
+        name = graph[key]["inputs"].get(field)
+        if not isinstance(name, str) or not re.fullmatch(
+            r"[0-9a-f]{64}\.(" + extension + ")", name
+        ):
+            raise ValueError(f"Expected a digest-named {field} file.")
+        paths[name] = Path("input") / name
+
     if is_post(graph):
         operation = graph["71"]["class_type"]
-
-        def stage(key, field, extension):
-            name = graph[key]["inputs"][field]
-            if not isinstance(name, str) or not re.fullmatch(
-                r"[0-9a-f]{64}\.(" + extension + ")", name
-            ):
-                raise ValueError(f"Expected a digest-named {field} file.")
-            paths[name] = Path("input") / name
-
         stage("10" if operation == "StudioSaveRepair" else "71", "source", "mov|mp4")
         if "11" in graph:
             stage("11", "image", "png")
         if operation == "StudioRepairDialogue":
             stage("71", "audio", "wav")
         return paths
+    for key, (_, field, extension) in GUIDE_MEDIA.items():
+        if key in graph:
+            stage(key, field, extension)
     for key in ("88", "90", "92", "94", "96", "98", "100"):
         if key in graph:
             name = graph[key]["inputs"]["video" if key == "100" else "image"]

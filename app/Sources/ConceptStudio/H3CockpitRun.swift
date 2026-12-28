@@ -19,14 +19,17 @@ final class H3CockpitRun {
     private var serverChoices = CockpitPodCatalog()
     let liveFeed = H3CockpitLiveFeed()
     var availableLoRAs: [String] {
-        connectedServer == server ? serverChoices.loras : []
+        if usesCockpitQueue {
+            return savedCockpitFiles(matching: /[0-9a-f]{64}\.safetensors/).map { "conceptstudio/" + $0 }
+        }
+        return connectedServer == server ? serverChoices.loras : []
     }
 
     var status = ""
     var problem = ""
     private(set) var working = false
     var graph: H3CockpitGraph?
-    private var receipt: CockpitReceipt?
+    var receipt: CockpitReceipt?
     @ObservationIgnored private(set) var task: Task<Void, Never>?
     private var detached = false
     private let preferences: UserDefaults
@@ -75,7 +78,10 @@ final class H3CockpitRun {
         } catch { problem = error.localizedDescription }
         do {
             receipt = try readReceipt()
-            if hasPending { status = "Check the pending take on its original ComfyUI server." }
+            if hasPending {
+                status = receipt?.queue != nil ? "Check this Cockpit job in Compute."
+                    : "Check the pending take on its original ComfyUI server."
+            }
         } catch { problem = "The saved Cockpit receipt could not be read. \(error.localizedDescription)" }
     }
 
@@ -96,7 +102,7 @@ final class H3CockpitRun {
     }
 
     var pendingServer: String? {
-        hasPending ? receipt?.server.absoluteString : nil
+        hasPending && receipt?.queue == nil ? receipt?.server.absoluteString : nil
     }
 
     var outputs: [URL] {
@@ -124,10 +130,14 @@ final class H3CockpitRun {
         CockpitReceipt.fileURL(in: project)
     }
 
-    private func movieURL(id: UUID, ext: String, index: Int = 0) -> URL {
+    nonisolated static func movieName(id: UUID, ext: String, index: Int) -> String {
         let basename = index == 0 ? id.uuidString : "\(id.uuidString)-\(index + 1)"
-        return project.appendingPathComponent("renders/cockpit").appendingPathComponent(basename)
-            .appendingPathExtension(ext)
+        return basename + "." + ext
+    }
+
+    func movieURL(id: UUID, ext: String, index: Int = 0) -> URL {
+        project.appendingPathComponent("renders/cockpit")
+            .appendingPathComponent(Self.movieName(id: id, ext: ext, index: index))
     }
 
     private func setGraph(_ graph: H3CockpitGraph) {
@@ -217,7 +227,7 @@ final class H3CockpitRun {
     }
 
     func resume() {
-        guard !demo, !working, hasPending else { return }
+        guard !demo, !working, hasPending, receipt?.queue == nil else { return }
         do {
             receipt = try readReceipt()
             guard let job = receipt, hasPending else { status = ""; return }
@@ -243,7 +253,7 @@ final class H3CockpitRun {
         } catch { problem = error.localizedDescription }
     }
 
-    private func rememberSubmission(
+    func rememberSubmission(
         _ submission: CockpitSubmission,
         for attempt: CockpitReceipt
     ) throws -> CockpitReceipt {
@@ -377,7 +387,7 @@ final class H3CockpitRun {
         try CockpitReceipt.read(in: project)
     }
 
-    private func save(_ receipt: CockpitReceipt) throws {
+    func save(_ receipt: CockpitReceipt) throws {
         try AtomicFile.write(JSONEncoder().encode(receipt), to: receiptURL)
     }
 
@@ -393,7 +403,7 @@ final class H3CockpitRun {
     }
 
     func forget() {
-        guard !working, hasPending, let job = receipt else { return }
+        guard !working, hasPending, let job = receipt, job.queue == nil else { return }
         do {
             try requireCurrent(job)
             // Close the take's Compute job first: without the receipt nothing could reconcile it, and an open job
@@ -541,7 +551,41 @@ extension H3CockpitRun {
         }
     }
 
+    func selectServerless() {
+        managedRental?.selectExistingServer("", for: self)
+        server = ""
+        connectedServer = nil
+        preferences.removeObject(forKey: Self.serverKey)
+        problem = ""
+    }
+
+    private func savedCockpitFiles(matching regex: Regex<Substring>) -> [String] {
+        guard let folder = ReferenceAssetPaths.confinedURL(
+            relativePath: ".conceptstudio/cockpit/inputs", in: project
+        ), let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
+        return names.filter { $0.wholeMatch(of: regex) != nil }.sorted()
+    }
+
     func choices(for field: H3CockpitField) -> [String] {
+        if usesCockpitQueue, let address = field.address {
+            if field.id == "41.unet_name" {
+                let name = try? H3CockpitGraph.bundled().value(at: address)?.stringValue
+                return [name, ShotPlan.referenceCheckpoint].compactMap { $0 }
+            }
+            if address.node == "192", address.input.hasPrefix("item_") {
+                let packs = savedCockpitFiles(matching: /[0-9a-f]{64}\.references\.safetensors/)
+                return ["(none)"] + packs.map { "refpack: conceptstudio/" + $0 }
+            }
+            if [.image, .audio, .video].contains(field.kind) {
+                let extensions = CockpitServerlessRequest.mediaExtensions(address.input)
+                return savedCockpitFiles(matching: /[0-9a-f]{64}\.[a-z0-9]+/).filter {
+                    extensions.contains(($0 as NSString).pathExtension)
+                }
+            }
+            if field.kind == .modelFile, let value = try? H3CockpitGraph.bundled().value(at: address)?.stringValue {
+                return [value]
+            }
+        }
         if connectedServer == server, let address = field.address,
            let name = H3CockpitGraph.stationNodeClasses[address.node] {
             if let choices = serverChoices.options[name]?[address.input], !choices.isEmpty { return choices }

@@ -240,10 +240,7 @@ private struct SceneEditView: View {
 
     private func finishNote(_ setting: SceneFinish.Settings) -> String {
         let method = setting == .upscale ? "RTX VSR" : "RIFE · never across a cut"
-        guard let lease = ProductionOperationQuote(rental: session.compute.rental) else {
-            return method + " · priced in Compute"
-        }
-        return method + " · " + StudioMoney.perHour(lease.hourlyRate)
+        return method + " · Review the Serverless price for each placement"
     }
 
     private func strip(_ cut: SceneCut) -> some View {

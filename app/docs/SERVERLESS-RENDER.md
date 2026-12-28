@@ -3,7 +3,7 @@
 Generation and H3 latent refinement return MP4 takes. Repairs and pixel or frame-rate finishes return MOV files.
 Each job runs one frozen graph. Cut assembly stays in the project.
 
-In a shot choose **Render…**. A shot queues on a pod only when a render pod is already rented, or when it needs a guide or model option the workers don’t support. The app checks the current
+In a shot choose **Render…**. A new take goes to Serverless. A previously submitted rental job can still be collected. An unsent rental job needs a fresh price review in its project. The app checks the current
 rate, the configured RunPod account and read access before submitting a paid
 job. Supply a Hugging Face read token with access to the gated model and your
 selected files. The app stores it in Keychain and as a separate RunPod account
@@ -29,7 +29,11 @@ project uploads nothing. A pinned source the read token cannot reach stops the r
 with the repo's name before any rental. If a RefPack had already been uploaded by then
 (a fine-grained token without the new repo), the message says which RefPacks went to
 which repo and that they stay there; otherwise it says nothing was uploaded.
-Generation publishes no other files.
+When a local adapter has no matching pin, or an input is too large for a direct
+request, Studio lists the files and asks before staging them in the signed-in
+owner’s private `conceptstudio-takes` dataset. Declining stops the submission.
+The account must still match when staging starts. The worker gets a read-only
+reference to each exact file. Uploaded files stay in that account.
 
 ## Keep a take for H3 refinement
 
@@ -53,11 +57,12 @@ The current choice and edit stay in place until you change them.
 
 ## Repair or finish an existing movie
 
-With the rental stopped, choose **Review serverless…** from a repair, the
+Choose **Review serverless…** from a repair, the
 chosen take’s finishing controls or an individual cut placement. Review the
 marked frames, replacement line or region, input sizes, destination and price.
-**Send and run** submits one job. A repair uses the original timing. Choose
-either a 2× upscale or 48 fps interpolation per finishing job. A placement
+A repair uses the original timing. You can request a 2× upscale and
+48 fps interpolation together. Studio shows the combined ceiling and
+verifies the first result before submitting the next operation. A placement
 is trimmed before finishing, so interpolation cannot cross the next cut.
 
 Small inputs travel directly in the request. Larger files, including any
@@ -70,6 +75,37 @@ Collection saves each consumed stream page locally. After a disconnect, check
 the original job in Compute. Recovery never submits a second job. A complete
 stream with a missing part, wrong checksum or wrong timing fails without
 changing the original. The execution quote excludes startup and idle time.
+
+## Screening the render queues
+
+The 28 December screening used isolated RTX PRO 6000 Serverless endpoints with
+zero minimum workers, one maximum and five seconds of idle time. Swift tests
+exported frozen requests. A separate client submitted them, collected stream
+pages, matched sizes and SHA-256s, tested archives and decoded the media.
+These are single observations of worker execution. They exclude queue time,
+the Mac’s uploads and playback. They do not establish visual quality.
+
+| Request | Execution (s) | Observed result |
+| --- | ---: | --- |
+| H3 timed guide | 208.2 | 209 frames with stereo sound, guide starts at frame 96 |
+| H3 moving repair | 23.7 | On a small lossless fixture, pixels changed in the marked interval and all frames outside it were identical |
+| H3 Pika with retained state | 45.9 | Movie and readable latent archive |
+| Refinement from that archive | 97.7 / 43.9 | Clean and retained settings both returned movies |
+| LTX clip / draft | 32.0 / 31.4 | Both returned 121 frames |
+| LTX Ingredients INT8 / BF16 | 48.7 / 41.6 | 512 × 960, 121 frames, 48 kHz audio |
+| LTX Pixel 2× from the audible draft | 89.4 | 1024 × 1920, 121 frames, audio correlation 0.995, zero measured lag |
+| Interpolation / video super resolution | 8.2 / 18.6 | Separate deliveries from an LTX source |
+
+The worker images use the public 18ed170419 render and LTX parents. Keep the
+parent digest fixed. Overlay the corresponding scripts in `/opt/render`,
+the bundled graph, weight and runtime lists, startup script and the tracked
+ClipLoops and H3Forge Python sources in their existing custom node folders.
+Use the entry point for the job type. The exact pull references belong in
+[ServerlessRenderRoute](../Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift).
+Keep credentials, models, inputs, run state and rendered output outside the
+image. Run the [H3](../../pod/scripts/tests/test_render_serverless.py) and
+[LTX](../../pod/scripts/tests/test_ltx_serverless.py) worker tests before
+repeating the screening. No existing user endpoint was changed for this test.
 
 ## Which cache?
 

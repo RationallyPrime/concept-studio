@@ -55,11 +55,7 @@ struct ShotPage: View {
         if let draft {
             reasons += requirements(for: draft).problems
         }
-        let rental = session.compute.rental
-        if rental.mayBeBilling, let receipt = rental.receipt, let policy = receipt.protection, let id = receipt.id,
-           let spent = receipt.observedSpendUSD, spent >= rental.effectiveSpendingLimit(for: id, policy: policy) {
-            reasons.append("The render pod has reached its approved cap. Review the limit in Compute.")
-        }
+        if let serverlessIssue, !session.demoMode { reasons.append(serverlessIssue) }
         return reasons
     }
 
@@ -114,21 +110,29 @@ struct ShotPage: View {
             status
         }
         .sheet(isPresented: $showingServerless) {
-            ServerlessRenderSheet(
-                session: session,
-                project: project, draft: draft, model: shot.model, keys: preparedKeys,
-                priorTakes: playable, nativeShot: nativeShot, sequence: sequence,
-                submitNative: submitNative, renderRepos: $renderRepos,
-                longTake: draft?.recipe(for: shot) == .longTake,
-                onCancel: { showingServerless = false },
-                onSubmit: { token, retainLatent, publication in
-                    showingServerless = false
-                    enqueue(
-                        serverlessToken: token, retainLatent: retainLatent, publication: publication,
-                        prepared: preparedKeys, native: retainLatent ? nil : nativeShot
-                    )
-                }
-            )
+            if let preparedKeys, preparedKeys.needsTransferReview, let draft {
+                ServerlessPostSheet(
+                    session: session, project: project, sceneID: scene.id,
+                    freeze: { try preparedKeys.reviewedTake(shot: shot, scene: scene, plan: draft) },
+                    collected: { _ in refreshTakes() }, ltxKeys: preparedKeys
+                )
+            } else {
+                ServerlessRenderSheet(
+                    session: session,
+                    project: project, draft: draft, model: shot.model, keys: preparedKeys,
+                    priorTakes: playable, nativeShot: nativeShot, sequence: sequence,
+                    submitNative: submitNative, renderRepos: $renderRepos,
+                    longTake: draft?.recipe(for: shot) == .longTake,
+                    onCancel: { showingServerless = false },
+                    onSubmit: { token, retainLatent, publication in
+                        showingServerless = false
+                        enqueue(
+                            serverlessToken: token, retainLatent: retainLatent, publication: publication,
+                            prepared: preparedKeys, native: retainLatent ? nil : nativeShot
+                        )
+                    }
+                )
+            }
         }
         .instantPrintGround()
         .preference(key: ShotPrimaryAction.self, value: footer)
@@ -282,7 +286,7 @@ struct ShotPage: View {
                         } else if let failed, failed.repair != nil {
                             Button("Retry repair…") { reviewTake(failed.id) }.disabled(store.isReadOnly)
                         } else {
-                            Button(rendersOnPod ? "Retry" : "Retry…", action: render).disabled(renderDisabled)
+                            Button(usesPracticeQueue ? "Retry" : "Retry…", action: render).disabled(renderDisabled)
                         }
                     }
                 }
@@ -295,7 +299,7 @@ struct ShotPage: View {
     }
 
     private var footer: ShotPrimaryAction.Action {
-        guard rendersOnPod else {
+        guard usesPracticeQueue else {
             return .init(
                 title: "Render…",
                 context: shot.name,
@@ -307,19 +311,14 @@ struct ShotPage: View {
                 run: render
             )
         }
-        var title = "Render"
-        if let draft, let estimate = ShotRenderEstimate.current(
-            takes: takes, plan: draft, shot: shot, scene: scene, project: project, rental: session.compute.rental
-        ) {
-            title += " · ~" + estimate.price
-        }
+        let title = "Render"
         return .init(
             title: title,
             context: shot.name,
             detail: session.shotStep.title,
             disabled: renderDisabled,
             disabledReason: renderBlockedReason,
-            help: "Queues this take for a paid RunPod GPU.",
+            help: "Rehearse the render in the practice project.",
             run: render
         )
     }
@@ -429,12 +428,9 @@ extension ShotPage {
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
-    func enqueue() {
-        enqueue(serverlessToken: nil)
-    }
 
     private func render() {
-        if rendersOnPod { enqueue() } else { reviewServerless() }
+        if usesPracticeQueue { enqueue(serverlessToken: nil) } else { reviewServerless() }
     }
 
     private func submitNative(_ review: NativeH3Review, token: String) {
@@ -460,12 +456,15 @@ extension ShotPage {
                 adapterFolder: session.adapterLibrary.resolve
             )
         }
-        guard shot.model == .ltx25, let draft, draft.ltxKeyframeMode != .none else {
+        guard shot.model == .ltx25, let draft,
+              draft.ltxKeyframeMode != .none || draft.routes.contains(where: {
+                  $0.method == .adapter && $0.importedAdapterID == nil
+              }) else {
             showingServerless = true
             return
         }
         guard canRender, session.flushShots() else { return }
-        session.perform("Preparing the LTX keys for review…") {
+        session.perform("Preparing the LTX inputs for review…", usesPod: false) {
             let take = try await project.freezeTake(
                 scene: scene, shot: shot, plan: draft, catalog: store.catalog,
                 adapterFolder: session.adapterLibrary.resolve
@@ -499,6 +498,7 @@ extension ShotPage {
                         publication: publication, repositories: renderRepos, token: serverlessToken
                     )
                 } else {
+                    guard session.demoMode else { throw CancellationError() }
                     access = nil
                 }
                 var frozen: TakeRecord
@@ -556,24 +556,20 @@ extension ShotPage {
 
 private extension ShotPage {
     var serverlessIssue: String? {
-        if shot.model == .h3, draft?.timedGuide != nil { return ShotAnchor.podOnly }
         guard shot.model == .ltx25 else { return nil }
         if let draft, !draft.supportsLTXQueue { return ServerlessRenderRoute.unsupportedLTX }
         return ServerlessRenderRoute.ltxImage == nil ? ServerlessRenderRoute.unavailable : nil
     }
 
-    /// Serverless is the way to render. A pod is used only when one is already rented, or when the shot has
-    /// something the serverless workers can't do yet.
-    var rendersOnPod: Bool {
-        session.demoMode || session.compute.rental.mayBeBilling || serverlessIssue != nil
-    }
+    // The practice project keeps its local, simulated queue.
+    var usesPracticeQueue: Bool { session.demoMode }
 
     var canRender: Bool {
         renderBlockedReason == nil
     }
 
     var renderDisabled: Bool {
-        !canRender || (!rendersOnPod && session.busy)
+        !canRender || (!usesPracticeQueue && session.busy)
     }
 
     /// Why Render is unavailable, shown on the disabled buttons.

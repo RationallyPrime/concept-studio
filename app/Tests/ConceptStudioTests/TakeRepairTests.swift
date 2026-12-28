@@ -351,7 +351,7 @@ extension CockpitComfyClientTests {
         let sheet = ShotControls(content: TakeRepairSheet(
             session: session, project: project, sceneID: scene.id, parent: parent,
             frames: 2 ..< 5, retry: nil, operation: .constant(.region), attempts: [],
-            queued: { _ in }, openCompute: {}, region: box
+            queued: { _ in }, region: box
         ))
         defer { sheet.close() }
         try await sheet.requireText("Feather 4 px inside the box")

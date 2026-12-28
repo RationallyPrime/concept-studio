@@ -29,7 +29,7 @@ struct LTXIngredientsRecipe: Codable, Equatable, Sendable {
         }
 
         var note: String {
-            self == .bf16 ? "The files the Ingredients test recipe asks for. A pod needs about 68 GB extra for them."
+            self == .bf16 ? "The original Ingredients recipe uses BF16 files."
                 : "The files ordinary LTX clips use. Ingredients has not been compared on them. Treat it as a trial."
         }
     }
@@ -353,9 +353,9 @@ extension ProductionProject {
         let approved = try ingredientsSheet(scene: scene, shot: shot, plan: plan)
         let canvas = try ShotFrame(shot: shot, plan: plan).resolution()
         guard let sheetURL = ReferenceAssetPaths.confinedURL(
-                  relativePath: approved.imagePath, in: directory, requireExisting: true
-              ),
-              try RunArtifacts.sha256(of: sheetURL) == approved.imageDigest else {
+            relativePath: approved.imagePath, in: directory, requireExisting: true
+        ),
+            try RunArtifacts.sha256(of: sheetURL) == approved.imageDigest else {
             throw StudioError.message(
                 "The approved reference sheet image is missing or changed on disk. Approve a fresh sheet."
             )
@@ -446,7 +446,7 @@ extension ProductionProject {
         take.setup = ctx.scene.pinnedBlocking(for: ctx.shot.id)
             .map { .init(shot: ctx.shot, blocking: $0, plan: ctx.plan) }
         take.appearances = appearances(in: ctx.approved.panels)
-        take.execution.modelRevisions = [LTXIngredientsRecipe.adapterRepo: LTXIngredientsRecipe.adapterRevision]
+        take.execution.modelRevisions = take.ltxModelRevisions
         take.runName = ctx.plan.runName
         take.runNumber = try ctx.plan.runNumber(after: takes(sceneID: ctx.scene.id, shotID: ctx.shot.id))
         return take

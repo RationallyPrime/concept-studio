@@ -9,19 +9,19 @@ struct ServerlessPostButton: View {
     let freeze: @MainActor () async throws -> TakeRecord
     var collected: (UUID) -> Void = { _ in }
     var title = "Review serverless…"
+    var smoothAfterUpscale = false
     @State private var reviewing = false
 
     var body: some View {
         Button(title) { reviewing = true }
-            .disabled(session.busy || session.demoMode || session.compute.rental.mayBeBilling || session.gpu
-                .hasRunningPod)
+            .disabled(session.busy || session.demoMode)
             .sheet(isPresented: $reviewing) {
                 ServerlessPostSheet(
                     session: session,
                     project: project,
                     sceneID: sceneID,
                     freeze: freeze,
-                    collected: collected
+                    collected: collected, smoothAfterUpscale: smoothAfterUpscale
                 )
             }
     }
@@ -33,6 +33,10 @@ struct ServerlessPostSheet: View {
     let sceneID: String
     let freeze: @MainActor () async throws -> TakeRecord
     let collected: (UUID) -> Void
+    var ltxKeys: LTXKeyReview?
+    var smoothAfterUpscale = false
+    @State private var secondPass: TakeRecord?
+    @State private var transferOwner: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var review: (take: TakeRecord, approval: ServerlessPost.Approval)?
@@ -50,7 +54,7 @@ struct ServerlessPostSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("RunPod Serverless").font(.title2.bold())
             if let (take, approval) = visible {
-                Text(take.operationTitle ?? "").font(.headline)
+                Text(take.operationTitle ?? take.displayRecipe).font(.headline)
                 if let repair = take.repair {
                     Text("Frames \(repair.frames.lowerBound)–\(repair.frames.upperBound - 1) · \(repair.change)")
                     if let region = repair.region {
@@ -73,7 +77,9 @@ struct ServerlessPostSheet: View {
                     Text("Large inputs stay in the private Hugging Face dataset \(destination.id). "
                         + "This can include recognisable people and voices. Unchanged files are reused.")
                 }
-                if take.isRefinement {
+                if take.isLTXTransfer {
+                    LTXTransferSummary(take: take, keys: ltxKeys)
+                } else if take.isRefinement {
                     Text("The worker receives the saved video and sound latents, prompt and guide frames. "
                         + "The refined result is a new take.")
                     if take.refineWithoutSpeed == true {
@@ -93,13 +99,30 @@ struct ServerlessPostSheet: View {
                     + "The replacement movie returns to this project and leaves the original intact.")
                 SecureField("Hugging Face read token", text: $readToken).disabled(submitted)
                 HStack(spacing: 16) {
-                    Link("Render model access", destination: H3VideoVariant.modelPageURL)
+                    Link(
+                        "Render model access",
+                        destination: take.isLTXTransfer ? ServerlessRenderRoute.ltx25.modelPageURL : H3VideoVariant
+                            .modelPageURL
+                    )
+                    if let ic = take.ltxICAdapter, let url = URL(string: "https://huggingface.co/" + ic.repo) {
+                        Link("Adapter access", destination: url)
+                    }
                     Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
                 }
                 .font(.caption)
+                if let second = secondPass?.finish {
+                    Text("Then smooth the delivered upscale to \(second.targetRate) fps. "
+                        + "Studio starts that job only after it verifies the first movie.")
+                    if let transferOwner {
+                        Text("A large intermediate movie stays in the private Hugging Face dataset "
+                            + "\(transferOwner)/conceptstudio-takes.")
+                    }
+                }
                 let price = approval.price
-                Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) s of execution. "
-                    + "Maximum execution charge \(StudioMoney.format(price.maximumExecutionCost)) for this job. "
+                let multiplier = secondPass == nil ? 1 : 2
+                let ceiling = StudioMoney.format(price.maximumExecutionCost * Double(multiplier))
+                Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds) * multiplier) s of execution. "
+                    + "Maximum execution charge \(ceiling) for \(multiplier == 1 ? "one job" : "both jobs"). "
                     + ComputePresentation.serverlessExtras)
                 if submitted, session.busy { ProgressView(session.message).controlSize(.small) }
             } else if account.isEmpty {
@@ -139,6 +162,8 @@ struct ServerlessPostSheet: View {
         }
         guard current() else { return }
         review = nil
+        secondPass = nil
+        transferOwner = nil
         failure = nil
         readToken = ""
         guard !account.isEmpty, let provider = session.gpu.provider as? RunPodProvider else { return }
@@ -174,8 +199,23 @@ struct ServerlessPostSheet: View {
                 try await session.submitHubRender(
                     take, project: project, sceneID: sceneID, repositories: "", token: token, post: approval
                 )
+                var delivered = take.id
+                if var second = secondPass {
+                    try Task.checkCancellation()
+                    guard !session.compute.leaveServerlessRendering, !session.compute.stoppingAll,
+                          session.huggingFace.username == transferOwner else { throw CancellationError() }
+                    try session.requireServerlessAccount(approval.price.account)
+                    try project.resolveFinishInput(&second, sceneID: sceneID)
+                    let plan = try await ServerlessPost(take: second, project: project) { transferOwner }
+                    submittedID = second.id
+                    try await session.submitHubRender(
+                        second, project: project, sceneID: sceneID, repositories: "", token: token,
+                        post: .init(plan: plan, price: approval.price)
+                    )
+                    delivered = second.id
+                }
                 dismiss()
-                collected(take.id)
+                collected(delivered)
             } catch {
                 failure = StudioSession.describe(error)
                 throw error

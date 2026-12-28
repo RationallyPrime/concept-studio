@@ -15,6 +15,11 @@ struct CockpitReceipt: Codable {
     var chime: Bool?
     var summary: String?
     var submissionWarning: String?
+    var queue: RunPodServerless.Endpoint?
+    var stateKey: String?
+    var priorState: String?
+    var executionRate: Double?
+    var partial: Bool?
     var imageDigest: String?
     var componentVersions: [String: String]?
 

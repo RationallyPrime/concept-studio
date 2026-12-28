@@ -22,6 +22,7 @@ struct StudioPrompt: Identifiable {
     enum Kind {
         case discardCaptionDrafts(warning: String)
         case checkRefPackStop(String)
+        case stageRenderFiles(String)
         case stopWork(RunningWork)
         case stopCockpitPod(purpose: StudioClosePurpose, hourlyRate: Double?, protection: String)
         /// Stop everything while a trained result has been neither pushed nor saved.
@@ -39,6 +40,7 @@ struct StudioPrompt: Identifiable {
 
     var title: String {
         switch kind {
+        case .stageRenderFiles: "Upload these files privately for this render?"
         case .checkRefPackStop: "Have you checked the RefPack job in RunPod?"
         case .discardCaptionDrafts: "Discard unsaved caption edits?"
         case let .stopWork(work):
@@ -56,7 +58,7 @@ struct StudioPrompt: Identifiable {
 
     var message: String {
         switch kind {
-        case let .checkRefPackStop(warning), let .discardCaptionDrafts(warning),
+        case let .stageRenderFiles(warning), let .checkRefPackStop(warning), let .discardCaptionDrafts(warning),
              let .stopWithPendingRenders(warning, _): return warning
         case let .stopWork(work): return Self.stopMessage(work)
         case let .stopCockpitPod(_, rate, protection):
@@ -80,6 +82,7 @@ struct StudioPrompt: Identifiable {
 
     var confirmTitle: String {
         switch kind {
+        case .stageRenderFiles: "Upload and render"
         case .checkRefPackStop: "I checked RunPod"
         case .discardCaptionDrafts: "Discard edits"
         case let .stopWork(work):
@@ -103,7 +106,7 @@ struct StudioPrompt: Identifiable {
     var confirmIsDefault: Bool {
         switch kind {
         case .stopWork, .stopCockpitPod, .stopWithPendingResult: true
-        case .checkRefPackStop, .discardCaptionDrafts, .raiseBudget, .stopWithPendingRenders: false
+        case .stageRenderFiles, .checkRefPackStop, .discardCaptionDrafts, .raiseBudget, .stopWithPendingRenders: false
         }
     }
 

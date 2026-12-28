@@ -315,19 +315,37 @@ struct TakeRefinementTests {
         #expect(try f.freeze().request.graph == original.request.graph)
         let restored = try JSONDecoder().decode(TakeRecord.self, from: JSONEncoder().encode(clean))
         #expect(restored.refineWithoutSpeed == true)
-        // Use the same latent and pinned cast as the standard sibling to exercise the worker without a live image.
-        let plan = try await ServerlessPost(take: original, project: f.project) { nil }
-        var sibling = original
-        var payload = try sibling.prepareHubPost(plan, pins: plan.retainedPins)
-        payload["graph"] = .object(restored.request.graph)
-        payload["refine_without_speed"] = .bool(true)
+        let plan = try await ServerlessPost(take: restored, project: f.project) { nil }
+        var sibling = restored
+        let payload = try sibling.prepareHubPost(plan, pins: plan.retainedPins)
+        #expect(payload["refine_without_speed"] == .bool(true))
         try checkWorkerRequests(generation: f.generation, refinement: payload)
-        if TakeRecord.cleanRefinementImage != H3VideoVariant.renderImage {
-            await #expect(throws: StudioError.self) {
-                try await ServerlessPost(take: restored, project: f.project) {
-                    Issue.record("An unsupported image must stop before any upload.")
-                    return nil
-                }
+    }
+
+    @Test func matchedSpeedRefinementUsesTheSameArchiveAndKeepsTheBase() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root, withCast: false, retainLatent: true, pika: true)
+        try await f.choose()
+        let parent = f.generation
+        #expect(parent["retain_latent"] == .bool(true))
+        let directory = ProcessInfo.processInfo.environment["CONCEPTSTUDIO_REFINEMENT_OUTPUT"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if let directory {
+            try JSONValue.object(parent).pythonDumpsData().write(to: directory.appendingPathComponent("pika.json"))
+        }
+        for clean in [false, true] {
+            var record = try f.project.freezeRefinement(
+                sceneID: f.sceneID, shotID: f.parent.shotID, takeID: f.parent.id, withoutSpeed: clean
+            )
+            let plan = try await ServerlessPost(take: record, project: f.project) { nil }
+            let child = try record.prepareHubPost(plan, pins: plan.retainedPins)
+            #expect(child["refine_without_speed"] == (clean ? .bool(true) : nil))
+            #expect(record.hasSpeedAdapter != clean)
+            try checkWorkerRequests(generation: parent, refinement: child)
+            if let directory {
+                let name = clean ? "clean.json" : "kept.json"
+                try JSONValue.object(child).pythonDumpsData().write(to: directory.appendingPathComponent(name))
             }
         }
     }

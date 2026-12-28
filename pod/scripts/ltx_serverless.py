@@ -1,4 +1,4 @@
-"""One app-frozen LTX clip on an isolated RunPod queue. No runtime weight downloads."""
+"""One frozen LTX clip. Mounted backbone, with only explicitly pinned job adapters."""
 
 from __future__ import annotations
 
@@ -289,27 +289,80 @@ def _validate_ingredients_prompt(text: str) -> None:
         raise ValueError("Ingredients prompt sections must both be non-empty.")
 
 
-def _stage_png_assets(
-    keys: dict, expected: dict, input_dir: Path | None, label: str
-) -> dict[str, bytes]:
+def _check_pin(asset: dict, *, adapter: bool = False) -> None:
+    if not (
+        isinstance(asset, dict)
+        and set(asset) == {"url", "sha256", "bytes"}
+        and type(asset["bytes"]) is int
+        and asset["bytes"] > 0
+        and isinstance(asset["sha256"], str)
+        and worker.SHA256.fullmatch(asset["sha256"])
+        and isinstance(asset["url"], str)
+    ):
+        raise ValueError("Supply one pinned LTX file with its digest and byte count.")
+    parsed = worker.urlsplit(asset["url"])
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.port
+    ):
+        raise ValueError("Expected an HTTPS asset URL.")
+    if parsed.hostname == "huggingface.co":
+        if (
+            parsed.query
+            or parsed.fragment
+            or not re.fullmatch(
+                r"/(?:datasets/)?[\w.-]+/[\w.-]+/resolve/[0-9a-f]{40}/.+", parsed.path
+            )
+            or (adapter and not parsed.path.lower().endswith(".safetensors"))
+        ):
+            raise ValueError("Pin the LTX file to its Hub commit.")
+    elif adapter or parsed.hostname != os.getenv("RENDER_ASSET_HOST"):
+        raise ValueError("Expected a pinned Hub URL or an approved media host.")
+
+
+def _media_bytes(asset: dict, label: str) -> bytes | None:
+    if not isinstance(asset, dict):
+        raise ValueError(f"Invalid {label}.")
+    if "url" in asset:
+        _check_pin(asset)
+        return None
+    if set(asset) not in ({"data", "sha256"}, {"data", "sha256", "bytes"}) or not isinstance(
+        asset["data"], str
+    ):
+        raise ValueError(f"Expected a base64-encoded {label}.")
+    data = base64.b64decode(asset["data"], validate=True)
+    if (
+        not data
+        or hashlib.sha256(data).hexdigest() != asset["sha256"]
+        or ("bytes" in asset and (type(asset["bytes"]) is not int or asset["bytes"] != len(data)))
+    ):
+        raise ValueError(f"Invalid or changed {label}.")
+    return data
+
+
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def _validate_png_assets(keys: dict, expected: dict, label: str) -> dict[str, bytes]:
     pictures: dict[str, bytes] = {}
     for node, item in keys.items():
-        if not isinstance(item, dict) or set(item) != {"data", "sha256"}:
-            raise ValueError(f"The LTX worker takes only inline {label}.")
-        if not isinstance(item["data"], str):
-            raise ValueError(f"Expected a base64-encoded {label}.")
-        data = base64.b64decode(item["data"], validate=True)
-        digest = hashlib.sha256(data).hexdigest()
-        if not data.startswith(b"\x89PNG\r\n\x1a\n") or digest != item["sha256"]:
-            raise ValueError(f"Invalid or changed {label}.")
-        name = digest + ".png"
+        data = _media_bytes(item, label)
+        name = item["sha256"] + ".png"
         expected[node]["inputs"]["image"] = name
-        pictures[name] = data
+        if data is not None:
+            if not data.startswith(PNG):
+                raise ValueError(f"Expected a PNG {label}.")
+            pictures[name] = data
+    return pictures
+
+
+def _save_pictures(pictures: dict[str, bytes], input_dir: Path | None) -> None:
     if pictures and input_dir is not None:
         input_dir.mkdir(parents=True, exist_ok=True)
         for name, data in pictures.items():
             (input_dir / name).write_bytes(data)
-    return pictures
 
 
 def ingredients_backbone(graph: dict) -> str:
@@ -325,8 +378,6 @@ def ingredients_backbone(graph: dict) -> str:
 
 
 def _validate_ingredients(payload: dict, input_dir: Path | None = None) -> dict:
-    if set(payload) != {"graph", "assets"} or not isinstance(payload["assets"], dict):
-        raise ValueError("Ingredients expects one inline approved reference sheet and no adapter.")
     graph, assets = payload["graph"], payload["assets"]
     if set(assets) != {"portrait"}:
         raise ValueError("Ingredients expects exactly the approved portrait sheet asset.")
@@ -366,8 +417,8 @@ def _validate_ingredients(payload: dict, input_dir: Path | None = None) -> dict:
         ref_strength = _check_positive_number(
             graph["baseReference"]["inputs"]["strength"], "baseReference.strength"
         )
-        if float(ic_strength) != float(ref_strength):
-            raise ValueError("Ingredients adapter and guide strengths must match.")
+        if ic_strength != ref_strength or ref_strength > 1:
+            raise ValueError("Ingredients adapter and guide strengths must match and be at most 1.")
         downscale = _check_unit_number(
             graph["baseReference"]["inputs"]["latent_downscale_factor"],
             "baseReference.latent_downscale_factor",
@@ -388,17 +439,14 @@ def _validate_ingredients(payload: dict, input_dir: Path | None = None) -> dict:
         r"ConceptStudio/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", prefix
     ):
         raise ValueError("Invalid take prefix.")
-    _stage_png_assets(assets, expected, None, "Ingredients reference sheet")
+    pictures = _validate_png_assets(assets, expected, "Ingredients reference sheet")
     if json.dumps(graph, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise ValueError("The frozen LTX Ingredients graph differs from the approved recipe.")
-    if input_dir is not None:
-        _stage_png_assets(assets, expected, input_dir, "Ingredients reference sheet")
+    _save_pictures(pictures, input_dir)
     return graph
 
 
 def _validate_pixel_upscale(payload: dict, input_dir: Path | None = None) -> dict:
-    if set(payload) != {"graph", "assets"} or not isinstance(payload["assets"], dict):
-        raise ValueError("Pixel 2x promotion expects one decoded draft source and no adapter.")
     graph, assets = payload["graph"], payload["assets"]
     if set(assets) != {"source"}:
         raise ValueError("Pixel 2x promotion expects exactly the decoded draft source asset.")
@@ -464,53 +512,9 @@ def _validate_pixel_upscale(payload: dict, input_dir: Path | None = None) -> dic
     if not re.fullmatch(r"[0-9a-f]{64}\.(mp4|mov)", source_name):
         raise ValueError("Expected a digest-named draft movie (.mp4 or .mov).")
     asset = assets["source"]
-    if not isinstance(asset, dict):
-        raise ValueError("Invalid draft source asset.")
-    digest = asset.get("sha256")
-    if not isinstance(digest, str) or not worker.SHA256.fullmatch(digest):
-        raise ValueError("Invalid draft source digest.")
-    if source_name.split(".", 1)[0] != digest:
+    inline_bytes = _media_bytes(asset, "draft movie")
+    if source_name.split(".", 1)[0] != asset["sha256"]:
         raise ValueError("Draft source filename does not match its digest.")
-    has_data, has_url = "data" in asset, "url" in asset
-    if has_data == has_url:
-        raise ValueError("Supply inline draft movie bytes or one pinned source URL.")
-    inline_bytes: bytes | None = None
-    if has_data:
-        if set(asset) not in ({"data", "sha256"}, {"data", "sha256", "bytes"}):
-            raise ValueError("Unexpected fields in inline draft source.")
-        if not isinstance(asset["data"], str):
-            raise ValueError("Expected base64-encoded draft movie bytes.")
-        inline_bytes = base64.b64decode(asset["data"], validate=True)
-        if not inline_bytes or hashlib.sha256(inline_bytes).hexdigest() != digest:
-            raise ValueError("Invalid or changed inline draft movie.")
-        if "bytes" in asset and (
-            type(asset["bytes"]) is not int or asset["bytes"] != len(inline_bytes)
-        ):
-            raise ValueError("Draft movie byte count mismatch.")
-    else:
-        if (
-            set(asset) != {"url", "sha256", "bytes"}
-            or type(asset["bytes"]) is not int
-            or asset["bytes"] <= 0
-        ):
-            raise ValueError("Pinned draft movie URL requires a positive byte count.")
-        url = asset["url"]
-        if not isinstance(url, str):
-            raise ValueError("Expected an HTTPS draft movie URL.")
-        parsed = worker.urlsplit(url)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.port:
-            raise ValueError("Expected an HTTPS draft movie URL.")
-        if parsed.hostname == "huggingface.co":
-            if (
-                parsed.query
-                or parsed.fragment
-                or not re.fullmatch(
-                    r"/(?:datasets/)?[\w.-]+/[\w.-]+/resolve/[0-9a-f]{40}/.+", parsed.path
-                )
-            ):
-                raise ValueError("Pin the Hub draft movie to its commit.")
-        elif parsed.hostname != os.getenv("RENDER_ASSET_HOST"):
-            raise ValueError("Configure RENDER_ASSET_HOST for signed object URLs.")
     if json.dumps(graph, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise ValueError("The frozen LTX Pixel 2x graph differs from the approved recipe.")
     if inline_bytes is not None and input_dir is not None:
@@ -519,16 +523,35 @@ def _validate_pixel_upscale(payload: dict, input_dir: Path | None = None) -> dic
     return graph
 
 
+def _identities(payload: dict) -> list[dict]:
+    if "adapter" in payload:
+        return [payload["adapter"]]
+    if "adapters" not in payload:
+        return []
+    adapters = payload["adapters"]
+    if not isinstance(adapters, list) or not adapters:
+        raise ValueError("Expected an ordered list of LTX identities.")
+    return adapters
+
+
 def validate(payload: dict, input_dir: Path | None = None) -> dict:
-    if isinstance(payload, dict) and is_ingredients(payload.get("graph", {})):
-        return _validate_ingredients(payload, input_dir)
-    if isinstance(payload, dict) and is_pixel_upscale(payload.get("graph", {})):
-        return _validate_pixel_upscale(payload, input_dir)
-    if set(payload) not in ({"graph", "assets"}, {"graph", "assets", "adapter"}) or not isinstance(
-        payload["assets"], dict
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("graph"), dict)
+        or not isinstance(payload.get("assets"), dict)
     ):
-        raise ValueError("Expected a frozen LTX clip with inline keys and at most one adapter.")
+        raise ValueError("Expected a frozen LTX clip and its inputs.")
     graph, keys = payload["graph"], payload["assets"]
+    if is_ingredients(graph) or is_pixel_upscale(graph):
+        if set(payload) - {"graph", "assets", "ic_adapter"}:
+            raise ValueError("Only the selected IC adapter can accompany this LTX take.")
+        if "ic_adapter" in payload:
+            _check_ic_adapter(payload["ic_adapter"], graph)
+        if is_ingredients(graph):
+            return _validate_ingredients(payload, input_dir)
+        return _validate_pixel_upscale(payload, input_dir)
+    if set(payload) - {"graph", "assets"} not in (set(), {"adapter"}, {"adapters"}):
+        raise ValueError("Unexpected LTX clip inputs.")
     single_stage = is_single_stage_draft(graph)
     if single_stage:
         if set(keys) not in (set(), {"88"}):
@@ -538,38 +561,26 @@ def validate(payload: dict, input_dir: Path | None = None) -> dict:
         if set(keys) not in (set(), {"88"}, {"88", "90"}):
             raise ValueError("Only first or first and last LTX keys are supported.")
         expected = recipe(len(keys))
-    if "adapter" in payload:
-        asset = payload["adapter"]
-        if not (
-            isinstance(asset, dict)
-            and set(asset) == {"url", "sha256", "bytes"}
-            and type(asset["bytes"]) is int
-            and asset["bytes"] > 0
-            and isinstance(asset["sha256"], str)
-            and worker.SHA256.fullmatch(asset["sha256"])
-            and isinstance(asset["url"], str)
-            and re.fullmatch(
-                r"https://huggingface[.]co/[\w.-]+/[\w.-]+/resolve/[0-9a-f]{40}/[^?#]+[.]safetensors",
-                asset["url"],
-                re.IGNORECASE,
-            )
-        ):
-            raise ValueError("Expected one digest-pinned LTX model from a Hub commit.")
+    prior = "model"
+    for index, asset in enumerate(_identities(payload)):
+        _check_pin(asset, adapter=True)
+        node = f"adapter{index}"
         try:
-            strength = graph["adapter0"]["inputs"]["strength_model"]
+            strength = graph[node]["inputs"]["strength_model"]
         except (KeyError, TypeError) as error:
             raise ValueError("Missing LTX identity adapter.") from error
-        if type(strength) not in (int, float) or not math.isfinite(strength) or strength < 0:
+        if type(strength) not in (int, float) or not 0 <= strength <= 100:
             raise ValueError("Invalid LTX identity strength.")
-        expected["adapter0"] = {
+        expected[node] = {
             "class_type": "LoraLoaderModelOnly",
             "inputs": {
-                "model": ["model", 0],
+                "model": [prior, 0],
                 "lora_name": "conceptstudio/" + asset["sha256"] + ".safetensors",
                 "strength_model": strength,
             },
         }
-        expected["guider"]["inputs"]["model"] = ["adapter0", 0]
+        prior = node
+    expected["guider"]["inputs"]["model"] = [prior, 0]
     if not isinstance(graph, dict) or set(graph) != set(expected):
         raise ValueError("Unexpected nodes in the frozen LTX clip.")
 
@@ -595,7 +606,7 @@ def validate(payload: dict, input_dir: Path | None = None) -> dict:
         if len(keys) == 2:
             for node in ("resizeFirst", "resizeLast"):
                 expected[node]["inputs"]["resize_type." + axis] = pixels
-    pictures = _stage_png_assets(keys, expected, None, "LTX key")
+    pictures = _validate_png_assets(keys, expected, "LTX key")
     if (
         not field("prompt", "text", str).strip()
         or not 0 <= field("noise", "noise_seed", int) < 2**63
@@ -609,10 +620,7 @@ def validate(payload: dict, input_dir: Path | None = None) -> dict:
     # Exact JSON comparison also separates boolean flags from integer socket indices.
     if json.dumps(graph, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise ValueError("The frozen LTX graph differs from the approved recipe.")
-    if pictures and input_dir is not None:
-        input_dir.mkdir(parents=True, exist_ok=True)
-        for name, data in pictures.items():
-            (input_dir / name).write_bytes(data)
+    _save_pictures(pictures, input_dir)
     return graph
 
 
@@ -668,6 +676,21 @@ def inventory() -> tuple[Path, dict[str, str]]:
     if os.environ.get("RENDER_REVISION", revision) != revision:
         raise ValueError("Wrong LTX revision for this worker.")
     return worker.CACHE / ("models--" + repo.replace("/", "--")) / "snapshots" / revision, files
+
+
+def _check_ic_adapter(asset: dict, graph: dict) -> None:
+    """The endpoint mounts LTX-2.5. Each optional IC adapter has its own gated repository."""
+    _check_pin(asset, adapter=True)
+    group = "ltx-ingredients" if is_ingredients(graph) else "ltx-pixel-upscale"
+    rows = _parse_weight_rows({group})
+    if len(rows) != 1:
+        raise ValueError("Expected one IC adapter in the LTX inventory.")
+    _, repo, revision, remote, digest = rows[0]
+    if (
+        asset["url"] != f"https://huggingface.co/{repo}/resolve/{revision}/{remote}"
+        or asset["sha256"] != digest
+    ):
+        raise ValueError("The requested IC adapter does not match the LTX inventory.")
 
 
 def _ic_inventory(
@@ -755,6 +778,8 @@ def link_weights(
     ingredients: str | None = None,
     pixel_upscale: str | None = None,
     draft: bool = False,
+    ic_adapter: dict | None = None,
+    ic_cache: Path | None = None,
 ) -> None:
     if ingredients is not None:
         entries = ingredients_inventory(ingredients)
@@ -765,8 +790,19 @@ def link_weights(
     else:
         snapshot, files = inventory()
         entries = [(snapshot / name, name, digest) for name, digest in files.items()]
-    for source, name, digest in entries:
-        worker.link_weight(source, root / "models" / name, digest)
+    # Check every mounted backbone file before starting a separate adapter transfer.
+    for source, name, digest in sorted(entries, key=lambda entry: entry[1].startswith("loras/")):
+        size = None
+        if ic_adapter is not None and name.startswith("loras/"):
+            size = ic_adapter["bytes"]
+            if not source.exists():
+                cache = ic_cache or root / "ic"
+                cache.mkdir(exist_ok=True)
+                source = cache / digest
+                # Only verified, release-pinned IC files survive in this process-private cache.
+                if not source.exists():
+                    source = worker.download(ic_adapter, cache)
+        worker.link_weight(source, root / "models" / name, digest, size)
 
 
 def check_movie(movie: Path, root: Path, graph: dict, deadline: float) -> str | None:
@@ -827,33 +863,60 @@ def probe_movie(
     return None
 
 
-def handler(job: dict) -> Iterator[dict]:
+def _stage_pins(payload: dict, root: Path) -> None:
+    graph = payload["graph"]
+
+    def stage(asset: dict, target: Path) -> None:
+        # A take can reuse a key or bind the same identity at different strengths.
+        if target.exists():
+            if target.stat().st_size != asset["bytes"]:
+                raise ValueError("Conflicting sizes for the same LTX file.")
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        worker.fetch(asset, target)
+        worker.verify(target, asset["sha256"], asset["bytes"])
+
+    for node, asset in payload["assets"].items():
+        if "url" in asset:
+            field = "file" if node == "source" else "image"
+            target = root / "input" / graph[node]["inputs"][field]
+            stage(asset, target)
+            if field == "image":
+                with target.open("rb") as file:
+                    if file.read(len(PNG)) != PNG:
+                        raise ValueError("Expected a pinned LTX picture in PNG format.")
+    for index, asset in enumerate(_identities(payload)):
+        stage(asset, root / "models/loras" / graph[f"adapter{index}"]["inputs"]["lora_name"])
+
+
+def handler(job: dict, *, ic_cache: Path | None = None) -> Iterator[dict]:
     start = time.monotonic()
     deadline = start + int(os.environ["RENDER_TIMEOUT_SECONDS"])
     with tempfile.TemporaryDirectory(prefix="ltx-") as scratch:
         root = Path(scratch)
-        graph = validate(job["input"], root / "input")
+        payload = job["input"]
+        graph = validate(payload, root / "input")
         yield {"phase": "staging"}
-        if is_ingredients(graph):
-            link_weights(root, ingredients=ingredients_backbone(graph))
-        elif is_pixel_upscale(graph):
-            link_weights(root, pixel_upscale=ingredients_backbone(graph))
-            source_asset = job["input"]["assets"]["source"]
-            if "url" in source_asset:
-                target = root / "input" / graph["source"]["inputs"]["file"]
-                target.parent.mkdir(parents=True, exist_ok=True)
-                worker.fetch(source_asset, target)
-                worker.verify(target, source_asset["sha256"], source_asset["bytes"])
-        elif is_single_stage_draft(graph):
-            link_weights(root, draft=True)
-        else:
-            link_weights(root)
-        if "adapter" in job["input"]:
-            asset = job["input"]["adapter"]
-            target = root / "models/loras" / graph["adapter0"]["inputs"]["lora_name"]
-            target.parent.mkdir(parents=True, exist_ok=True)
-            worker.fetch(asset, target)
-            worker.verify(target, asset["sha256"], asset["bytes"])
+        _stage_pins(payload, root)
+        if is_pixel_upscale(graph):
+            # A changed draft must never be silently resized, retimed or stripped of its sound.
+            source = root / "input" / graph["source"]["inputs"]["file"]
+            size = graph["video"]["inputs"]
+            draft = dict(size, width=size["width"] // 2, height=size["height"] // 2)
+            if probe_movie(
+                source, draft, 1, deadline, expect_audio="audio" in graph["movie"]["inputs"]
+            ):
+                raise ValueError(
+                    "The Pixel 2x source does not match the draft size, clock or audio."
+                )
+        link_weights(
+            root,
+            ingredients=ingredients_backbone(graph) if is_ingredients(graph) else None,
+            pixel_upscale=ingredients_backbone(graph) if is_pixel_upscale(graph) else None,
+            draft=is_single_stage_draft(graph),
+            ic_adapter=payload.get("ic_adapter"),
+            ic_cache=ic_cache,
+        )
         staged = time.monotonic()
         if staged >= deadline:
             raise TimeoutError("LTX staging timed out.")
@@ -890,4 +953,9 @@ if __name__ == "__main__":
         assert pixel_upscale_recipe("int8")["source"]["class_type"] == "LoadVideo"
         print("LTX worker ready", runpod.__version__)
     else:
-        runpod.serverless.start({"handler": handler, "return_aggregate_stream": False})
+        with tempfile.TemporaryDirectory(prefix="ltx-ic-") as directory:
+
+            def serve(job: dict):
+                yield from handler(job, ic_cache=Path(directory))
+
+            runpod.serverless.start({"handler": serve, "return_aggregate_stream": False})

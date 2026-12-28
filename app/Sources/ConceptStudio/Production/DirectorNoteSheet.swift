@@ -102,7 +102,6 @@ struct DirectorNoteSheet: View {
                     session: session, project: project, sceneID: scene.id, parent: context.current.take,
                     frames: marked, retry: nil, operation: $operation, attempts: context.attempts,
                     queued: { _ in queued.insert(action.id) },
-                    openCompute: { dismiss(); session.workspace = .compute },
                     checkSource: { try context.requireCurrent(marked, in: project) },
                     next: applied ? nil : actions.first { $0.kind == .pause }?.change,
                     change: action.change, region: action.region(in: context.current.media)
@@ -246,10 +245,7 @@ struct DirectorNoteSheet: View {
                 RevisionScopeView(
                     scope: .repair(.region, frames: marked, media: source.media), keep: proposal.keep
                 )
-                Text(TakeRepair.priceBasis(
-                    attempts: context.attempts, parent: source.take, operation: .region, frames: marked,
-                    quote: ProductionOperationQuote(rental: session.compute.rental)
-                )).font(.caption)
+                Text(TakeRepair.priceBasis).font(.caption)
                 if queued.contains(action.id) {
                     Text("Queued separately in Compute").font(.callout.bold())
                 } else if !hand, context.previous == nil {

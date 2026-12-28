@@ -405,7 +405,7 @@ extension HubArtifactImportTests {
         }
     }
 
-    private static func ltx25AdapterBytes(headerMetadata: [String: String]) throws -> Data {
+    static func ltx25AdapterBytes(headerMetadata: [String: String]) throws -> Data {
         var tensors = Self.loraPair("transformer.transformer_blocks.0.attn1.to_q", input: 4096, output: 4096)
         tensors.merge(
             Self.loraPair("diffusion_model.transformer_blocks.0.ff.net.0.proj", input: 4096, output: 16384)

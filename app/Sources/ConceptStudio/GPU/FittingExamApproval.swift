@@ -3,9 +3,17 @@ import CryptoKit
 import Foundation
 
 extension FittingExam {
+    struct ServerlessQuote: Codable, Equatable, Sendable {
+        let price: ServerlessPost.Price
+        let image: String
+        let revision: String
+        let destination: String?
+        let privateDigests: Set<String>
+    }
+
     /// Immutable approval snapshot bound to a `ComputeJobRequest.fittingExamPair` job.
     /// Locks the reviewed subset of blind take codes, frozen Ref2VA graph digests, checkpoint/reference
-    /// digests, settings, and rental quote so neither enqueue nor recovery can widen a one-take
+    /// digests, settings, and serverless quote so neither enqueue nor recovery can widen a one-take
     /// approval or re-POST an already collected take whose saved movie vanished.
     struct ApprovedPairRender: Codable, Equatable, Sendable {
         let examID: UUID
@@ -24,7 +32,9 @@ extension FittingExam {
         let referenceSections: String
         let prompt: String
         let graphDigestsByCode: [String: String]
-        let quote: ProductionOperationQuote
+        // Older saved requests retain their original lease for collection only.
+        var quote: ProductionOperationQuote?
+        var serverless: ServerlessQuote?
     }
 
     /// Explicit, blind-preserving review of the matched off/on Ref2VA requests and GPU quote for one pair.
@@ -54,7 +64,7 @@ extension FittingExam {
         let prompt: String
         let graphDigestsByCode: [String: String]
         let targetExcludedFromModel: Bool
-        let quote: ProductionOperationQuote?
+        var quote: ServerlessQuote?
         let offRequestSummary: String
         let onRequestSummary: String
 
@@ -73,13 +83,13 @@ extension FittingExam {
                 personReferenceDigest: personReferenceDigest,
                 secondaryReferenceDigest: secondaryReferenceDigest,
                 referenceSections: referenceSections, prompt: prompt,
-                graphDigestsByCode: graphDigestsByCode, quote: quote
+                graphDigestsByCode: graphDigestsByCode, serverless: quote
             )
         }
 
         func requireApprovedRender() throws -> ApprovedPairRender {
             guard quote != nil else {
-                throw StudioError.message("Approve an H3 render pod in Compute before queueing matched Ref2VA takes.")
+                throw StudioError.message("Review the current serverless rate and transfers before queueing this pair.")
             }
             guard let approval = approvedRender() else {
                 throw StudioError.message("Both outputs for pair #\(pair) are already saved.")
@@ -129,8 +139,7 @@ extension FittingExam {
 
     func renderReview(
         for pairNumber: Int,
-        in projectFolder: URL,
-        quote: ProductionOperationQuote?
+        in projectFolder: URL
     ) throws -> PairRenderReview {
         try verifyControlAlignment()
         guard let pair = blindPairs.first(where: { $0.pair == pairNumber }) else {
@@ -181,7 +190,7 @@ extension FittingExam {
             prompt: off.ref2vaRequest.prompt, graphDigestsByCode: digests,
             targetExcludedFromModel: off.ref2vaRequest.targetExcludedFromModel
                 && on.ref2vaRequest.targetExcludedFromModel,
-            quote: quote, offRequestSummary: offSummary, onRequestSummary: onSummary
+            quote: nil, offRequestSummary: offSummary, onRequestSummary: onSummary
         )
     }
 

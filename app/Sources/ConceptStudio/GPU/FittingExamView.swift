@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// End-to-end blind fitting exam sheet for a saved pruned Ref2VA fitting adapter (`KRA-1594 · F51`).
 /// Starts cleanly from the empty state: plans exams with verified training evidence, reviews and
-/// quotes matched off/on Ref2VA requests on the approved H3 pod path, retains partial progress,
+/// quotes matched off/on Ref2VA requests on RunPod Serverless, retains partial progress,
 /// enforces media-before-scoring and identical-output inconclusive guards, records separate blind
 /// criteria, and displays held-out vs seen tallies without ever auto-running or auto-publishing.
 struct FittingExamSheet: View {
@@ -46,12 +46,13 @@ struct FittingExamSheet: View {
         .padding(22)
         .frame(width: 820, height: 680)
         .instantPrintGround()
-        .task { model.load() }
+        .task {
+            if model.session.gpu.provider == nil { model.session.configureGPU() }
+            model.load()
+        }
         .sheet(item: $model.activeReview) { review in
-            FittingExamPairReviewSheet(review: review, busy: model.mutating) {
+            FittingExamPairReviewSheet(review: review, model: model) {
                 model.activeReview = nil
-            } onQueue: {
-                Task { await model.queueReviewedPair(review) }
             }
         }
     }
@@ -222,9 +223,10 @@ struct FittingExamSheet: View {
                 Text("Pair \(pair.pair)").font(.subheadline.bold())
                 Spacer()
                 if exam.revealedAt == nil {
-                    Button("Review & quote Ref2VA pair…") { model.openPairReview(pair: pair.pair) }
+                    Button("Review & quote Ref2VA pair…") { Task { await model.openPairReview(pair: pair.pair) } }
                         .controlSize(.small)
-                        .disabled(model.mutating || pendingGPU)
+                        .disabled(model.mutating || pendingGPU || bothReady || model.session.busy
+                            || model.session.demoMode)
                 }
             }
             if pendingGPU {
@@ -400,9 +402,20 @@ struct FittingExamSheet: View {
 
 private struct FittingExamPairReviewSheet: View {
     let review: FittingExam.PairRenderReview
-    let busy: Bool
+    let model: FittingExamModel
     let onCancel: () -> Void
-    let onQueue: () -> Void
+    @State private var readToken = ""
+
+    var session: StudioSession {
+        model.session
+    }
+
+    var activeJob: ComputeJob? {
+        session.compute.jobs.records.first { job in
+            guard case let .fittingExamPair(approval) = job.request else { return false }
+            return job.state.occupiesGPU && approval.examID == review.examID && approval.pair == review.pair
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -420,30 +433,49 @@ private struct FittingExamPairReviewSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let quote = review.quote {
-                StudioNotice(
-                    "\(review.pendingTakeCount) Ref2VA take(s) remaining on pod \(quote.podID). " + quote.description,
-                    symbol: "dollarsign.circle"
-                )
-            } else {
-                StudioNotice(
-                    "No approved H3 ComfyUI render pod is active. Open Compute to approve one first. "
-                        + FittingExam.routeLimitsNotice,
-                    symbol: "exclamationmark.triangle"
-                )
+                let price = quote.price
+                let count = review.pendingTakeCount
+                let cost = StudioMoney.format(price.maximumExecutionCost * Double(count))
+                Text(FittingExam.routeLimitsNotice)
+                Text("\(StudioMoney.perHour(price.hourlyRate)) for \(count) take\(count == 1 ? "" : "s"), "
+                    + "up to \(Int(price.seconds)) seconds each. Maximum execution charge \(cost). "
+                    + ComputePresentation.serverlessExtras)
+                if let target = quote.destination {
+                    Text("Large inputs, including any required checkpoint or photos, stay in your private "
+                        + "Hugging Face dataset \(target). Other files go directly to the worker.")
+                } else {
+                    Text("The pictures and any required checkpoint go straight to the worker.")
+                }
+                SecureField("Hugging Face read token", text: $readToken).disabled(model.mutating)
+                Text("RunPod stores this read token as a secret. Publishing credentials stay on this Mac.")
+                    .font(.caption)
             }
             HStack {
+                Button("Close", action: onCancel).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
-                Button(
-                    "Queue matched pair (\(review.pendingTakeCount) take\(review.pendingTakeCount == 1 ? "" : "s"))"
-                ) {
-                    onQueue()
+                if model.mutating {
+                    ProgressView(session.message).controlSize(.small)
+                    if let job = activeJob, job.canRequestHubStop {
+                        HubStopButton(session: session, jobID: job.id)
+                    } else if activeJob?.stopRequested == true {
+                        Text("Waiting for stop confirmation.")
+                    }
+                } else {
+                    Button("Send and run") {
+                        let token = readToken
+                        session.perform("Preparing the blind exam…", usesPod: false) {
+                            await model.queueReviewedPair(review, token: token)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                    .disabled(session.busy || review.quote?.price.account != session.gpu.runpodKeyFingerprint
+                        || readToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                .disabled(busy || review.quote == nil || review.pendingTakeCount == 0)
             }
         }
         .padding(22)
         .frame(width: 560)
+        .onAppear { readToken = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? "" }
+        .onDisappear { readToken = "" }
     }
 }

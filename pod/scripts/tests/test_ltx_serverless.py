@@ -846,13 +846,14 @@ def test_f26_pixel_upscale_links_exact_backbone_adapter_and_verifies_source_and_
         }
 
     def probe(args, **kwargs):
+        is_draft = Path(args[-1]).parent.name == "input"
         streams = [
             {
                 "codec_type": "video",
                 "avg_frame_rate": "24/1",
                 "nb_frames": "121",
-                "width": 1024,
-                "height": 576,
+                "width": 512 if is_draft else 1024,
+                "height": 288 if is_draft else 576,
             }
         ]
         if reuses_audio:
@@ -938,6 +939,7 @@ def test_f26_pixel_upscale_refusals_fail_before_comfy(ltx, job, monkeypatch, fau
         for source, name, _ in ltx.pixel_upscale_inventory("bf16"):
             if name.endswith("ltx-2.5-22b-distilled-transformer-bf16.safetensors"):
                 source.unlink()
+    monkeypatch.setattr(ltx, "probe_movie", lambda *a, **k: None)
     monkeypatch.setattr(ltx.worker, "render", lambda *args, **kwargs: pytest.fail("started Comfy"))
     with pytest.raises(ValueError):
         list(ltx.handler(request))
@@ -959,3 +961,317 @@ def test_render_lengths_share_the_shot_clock(ltx, job, frames):
             graph = ltx.validate(payload)
             assert graph["video"]["inputs"]["length"] == frames
             assert graph["audio"]["inputs"]["frames_number"] == frames
+
+
+def _ic_request(ltx, job, kind):
+    if kind == "ingredients":
+        request = ingredients_job(ltx, job, backbone="bf16")
+        asset = {
+            "url": "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients/"
+            "resolve/e7ab724d46630b9f8b974c7ed807826ab040f4e6/"
+            "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
+            "sha256": "ff873a5beada3c579a8137c7c53343916f78bcc9a529ba910143073fe8715e95",
+            "bytes": 1308787472,
+        }
+    else:
+        request, _ = pixel_upscale_job(ltx, job, backbone="int8")
+        asset = {
+            "url": "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler/"
+            "resolve/0d85601add8298d431507144d370c9aa00ac7863/"
+            "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors",
+            "sha256": "984851b769ea2bcb4c9e0a239a7676239e42c6a6001ddc69943b41ff0b283c1d",
+            "bytes": 327322640,
+        }
+    request["input"]["ic_adapter"] = asset
+    return request
+
+
+@pytest.mark.parametrize("kind", ["ingredients", "pixel"])
+def test_one_real_ltx_snapshot_and_explicit_ic_pin_reused_across_jobs(
+    ltx, job, monkeypatch, tmp_path, kind
+):
+    request = _ic_request(ltx, job, kind)
+    graph = ltx.validate(request["input"])
+    asset = request["input"]["ic_adapter"]
+    # RunPod mounts only the backbone repo. The exact release pins must validate above.
+    # Replace only the adapter body and its digest with a tiny stand-in for offline transfer.
+    snapshot, _ = ltx.inventory()
+    assert snapshot.relative_to(ltx.worker.CACHE).as_posix() == (
+        "models--Lightricks--LTX-2.5/snapshots/49b093a39c19169a8a81721dcc541e07e945232f"
+    )
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    (mount / "models--Lightricks--LTX-2.5").symlink_to(snapshot.parents[1])
+    monkeypatch.setattr(ltx.worker, "CACHE", mount)
+    body = b"pinned adapter bytes"
+    digest = hashlib.sha256(body).hexdigest()
+    ltx.WEIGHTS.write_text(ltx.WEIGHTS.read_text().replace(asset["sha256"], digest))
+    asset.update(sha256=digest, bytes=len(body))
+    cache = tmp_path / "ic"
+    transfers = []
+    roots = []
+
+    def fetch(pin, target):
+        assert pin == asset
+        transfers.append(pin)
+        target.write_bytes(body)
+
+    def render(submitted, root, **kwargs):
+        assert submitted == graph
+        links = list((root / "models").rglob("*.safetensors"))
+        assert len(links) == 5
+        assert sum(link.resolve().is_relative_to(snapshot) for link in links) == 4
+        adapter = root / "models/loras" / graph["ic"]["inputs"]["lora_name"]
+        assert adapter.resolve() == cache / digest
+        roots.append(root)
+        movie = root / "output" / (graph["71"]["inputs"]["filename_prefix"] + "_00001_.mp4")
+        movie.parent.mkdir(parents=True)
+        movie.write_bytes(b"movie")
+        return movie.resolve()
+
+    monkeypatch.setattr(ltx.worker, "render", render)
+    monkeypatch.setattr(ltx.worker, "fetch", fetch)
+    monkeypatch.setattr(ltx, "probe_movie", lambda *a, **k: None)
+    original_open = Path.open
+
+    def no_reread(path, *args, **kwargs):
+        if path.suffix == ".safetensors" or path == cache / digest:
+            pytest.fail("Reopened a mounted or warm model during staging")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", no_reread)
+    for _ in range(2):
+        receipt = list(ltx.handler(request, ic_cache=cache))[-2]
+        assert "warning" not in receipt
+        assert receipt["files"][0]["sha256"] == hashlib.sha256(b"movie").hexdigest()
+        assert not roots[-1].exists()
+    assert len(transfers) == 1
+    assert [path.name for path in cache.iterdir()] == [digest]
+
+
+@pytest.mark.parametrize("kind", ["ingredients", "pixel"])
+@pytest.mark.parametrize("fault", ["sha", "revision", "path", "other_pin", "size", "corrupt"])
+def test_ic_refuses_wrong_pins_or_changed_adapter_before_comfy(
+    ltx, job, monkeypatch, tmp_path, kind, fault
+):
+    request = _ic_request(ltx, job, kind)
+    pin = request["input"]["ic_adapter"]
+    if fault == "sha":
+        pin["sha256"] = "0" * 64
+    elif fault == "revision":
+        pin["url"] = pin["url"].replace(pin["url"].split("/")[-2], "b" * 40)
+    elif fault == "path":
+        pin["url"] = pin["url"].replace(".safetensors", "-other.safetensors")
+    elif fault == "other_pin":
+        other = "pixel" if kind == "ingredients" else "ingredients"
+        request["input"]["ic_adapter"] = _ic_request(ltx, job, other)["input"]["ic_adapter"]
+    elif fault == "size":
+        pin["bytes"] = True
+    else:
+        for source, name, _ in ltx.ingredients_inventory() + ltx.pixel_upscale_inventory():
+            if name.startswith("loras/"):
+                source.unlink()
+
+    def fetch(asset, target):
+        assert fault == "corrupt"
+        target.write_bytes(b"changed adapter")
+
+    monkeypatch.setattr(ltx.worker, "fetch", fetch)
+    monkeypatch.setattr(ltx, "probe_movie", lambda *a, **k: None)
+    monkeypatch.setattr(ltx.worker, "render", lambda *a, **k: pytest.fail("started Comfy"))
+    cache = tmp_path / "ic"
+    with pytest.raises(ValueError):
+        list(ltx.handler(request, ic_cache=cache))
+    assert not cache.exists() or not list(cache.iterdir())
+
+
+def _dataset_file(data, ext):
+    digest = hashlib.sha256(data).hexdigest()
+    return {
+        "url": f"https://huggingface.co/datasets/artist/inputs/resolve/{'a' * 40}/{digest}.{ext}",
+        "bytes": len(data),
+        "sha256": digest,
+    }
+
+
+@pytest.mark.parametrize("kind", ["ingredients", "keys", "draft"])
+def test_pinned_pictures_use_only_frozen_graph_names(ltx, job, monkeypatch, kind):
+    if kind == "ingredients":
+        payload = ingredients_job(ltx, job)["input"]
+    elif kind == "keys":
+        payload = key_job(ltx, job, True)
+    else:
+        payload = draft_job(ltx, job, keys=1)["input"]
+    data = {}
+    for node, item in payload["assets"].items():
+        picture = base64.b64decode(item["data"])
+        data[item["sha256"]] = picture
+        payload["assets"][node] = _dataset_file(picture, "png")
+
+    def render(graph, root, **kwargs):
+        for node, item in payload["assets"].items():
+            path = root / "input" / graph[node]["inputs"]["image"]
+            assert path.read_bytes() == data[item["sha256"]]
+        movie = root / "output" / (graph["71"]["inputs"]["filename_prefix"] + "_001_.mp4")
+        movie.parent.mkdir(parents=True)
+        movie.write_bytes(b"movie")
+        return movie.resolve()
+
+    monkeypatch.setattr(
+        ltx.worker, "fetch", lambda pin, path: path.write_bytes(data[pin["sha256"]])
+    )
+    monkeypatch.setattr(ltx.worker, "render", render)
+    monkeypatch.setattr(ltx, "probe_movie", lambda *a, **k: None)
+    receipt = list(ltx.handler({"input": payload}))[-2]
+    assert "warning" not in receipt
+    assert receipt["files"][0]["size"] == 5
+
+
+@pytest.mark.parametrize("fault", ["unbound", "uncommitted", "changed", "not_png", "strength"])
+def test_missing_or_mismatched_ingredients_picture_refused_before_weights(
+    ltx, job, monkeypatch, fault
+):
+    request = ingredients_job(ltx, job, strength=1.1 if fault == "strength" else 1)
+    payload = request["input"]
+    data = base64.b64decode(payload["assets"]["portrait"]["data"])
+    if fault == "not_png":
+        data = b"changed image"
+        payload["graph"]["portrait"]["inputs"]["image"] = hashlib.sha256(data).hexdigest() + ".png"
+    pin = _dataset_file(data, "png")
+    if fault == "unbound":
+        pin["sha256"] = "0" * 64
+    if fault == "uncommitted":
+        pin["url"] = pin["url"].replace("a" * 40, "main")
+    if fault == "changed":
+        data += b"!"
+    payload["assets"]["portrait"] = pin
+
+    def fetch(asset, path):
+        assert fault in {"changed", "not_png"}
+        path.write_bytes(data)
+
+    monkeypatch.setattr(ltx.worker, "fetch", fetch)
+    monkeypatch.setattr(ltx, "link_weights", lambda *a, **k: pytest.fail("started staging"))
+    with pytest.raises(ValueError):
+        list(ltx.handler(request))
+
+
+def _stack_identities(payload, bodies):
+    pins = [_dataset_file(data, "safetensors") for data in bodies]
+    payload["adapters"] = pins
+    graph = payload["graph"]
+    prior = "model"
+    for index, pin in enumerate(pins):
+        node = f"adapter{index}"
+        graph[node] = {
+            "class_type": "LoraLoaderModelOnly",
+            "inputs": {
+                "model": [prior, 0],
+                "lora_name": f"conceptstudio/{pin['sha256']}.safetensors",
+                "strength_model": 0.5 + 0.25 * index,
+            },
+        }
+        prior = node
+    graph["guider"]["inputs"]["model"] = [prior, 0]
+
+
+@pytest.mark.parametrize("mode", ["draft", "two_stage", "paired"])
+def test_ordered_identities_preserve_strength_and_share_one_transfer_per_digest(
+    ltx, job, monkeypatch, mode
+):
+    payload = (
+        draft_job(ltx, job, keys=1)["input"]
+        if mode == "draft"
+        else key_job(ltx, job, mode == "paired")
+    )
+    bodies = [b"local", b"imported", b"local"]
+    _stack_identities(payload, bodies)
+    payload["adapters"][1]["url"] = payload["adapters"][1]["url"].replace("/datasets/", "/")
+    downloads = []
+
+    def fetch(asset, target):
+        body = bodies[payload["adapters"].index(asset)]
+        target.write_bytes(body)
+        downloads.append(body)
+
+    def render(graph, root, **kwargs):
+        assert graph["guider"]["inputs"]["model"] == ["adapter2", 0]
+        assert graph["sample"]["inputs"]["guider"] == ["guider", 0]
+        if mode == "two_stage":
+            assert graph["refine"]["inputs"]["guider"] == ["guider", 0]
+        for index, body in enumerate(bodies):
+            fields = graph[f"adapter{index}"]["inputs"]
+            assert fields["strength_model"] == 0.5 + index * 0.25
+            assert (root / "models/loras" / fields["lora_name"]).read_bytes() == body
+        movie = root / "output" / (graph["71"]["inputs"]["filename_prefix"] + "_001_.mp4")
+        movie.parent.mkdir(parents=True)
+        movie.write_bytes(b"movie")
+        return movie.resolve()
+
+    monkeypatch.setattr(ltx.worker, "fetch", fetch)
+    monkeypatch.setattr(ltx.worker, "render", render)
+    monkeypatch.setattr(ltx, "probe_movie", lambda *a, **k: None)
+    assert "warning" not in list(ltx.handler({"input": payload}))[-2]
+    assert downloads == bodies[:2]
+
+
+@pytest.mark.parametrize("fault", ["reordered", "disconnected", "both", "empty", "over", "file"])
+def test_identity_chain_is_bound_to_graph_before_staging(ltx, job, fault):
+    payload = job["input"]
+    _stack_identities(payload, [b"first", b"last"])
+    if fault == "reordered":
+        payload["adapters"].reverse()
+    elif fault == "disconnected":
+        payload["graph"]["adapter1"]["inputs"]["model"] = ["model", 0]
+    elif fault == "both":
+        payload["adapter"] = payload["adapters"][0]
+    elif fault == "empty":
+        payload["adapters"] = []
+    elif fault == "over":
+        payload["graph"]["adapter1"]["inputs"]["strength_model"] = 101
+    elif fault == "file":
+        payload["adapters"][0]["url"] += ".png"
+    with pytest.raises(ValueError):
+        next(ltx.handler(job))
+
+
+@pytest.mark.parametrize("fault", ["none", "size", "audio", "frames", "wrong_output"])
+def test_pixel_source_and_delivery_against_studio_fixtures(ltx, job, monkeypatch, fault):
+    import shutil
+
+    if not shutil.which("ffprobe"):
+        pytest.skip("ffprobe is required for the real Studio movie fixtures")
+    folder = ROOT / "app/Tests/Fixtures/Production"
+    source = (folder / "clip-121.mp4").read_bytes()
+    promoted = (folder / "clip-121-2x.mp4").read_bytes()
+    request, _ = pixel_upscale_job(
+        ltx,
+        job,
+        reuses_original_audio=fault != "audio",
+        width=960 if fault == "size" else 1024,
+        height=1920,
+        frames=129 if fault == "frames" else 121,
+    )
+    payload = request["input"]
+    digest = hashlib.sha256(source).hexdigest()
+    payload["assets"]["source"] = {"sha256": digest, "data": base64.b64encode(source).decode()}
+    payload["graph"]["source"]["inputs"]["file"] = digest + ".mp4"
+
+    def render(graph, root, **kwargs):
+        assert fault in {"none", "wrong_output"}
+        assert (root / "input" / (digest + ".mp4")).read_bytes() == source
+        movie = root / "output" / (graph["71"]["inputs"]["filename_prefix"] + "_001_.mp4")
+        movie.parent.mkdir(parents=True)
+        movie.write_bytes(source if fault == "wrong_output" else promoted)
+        return movie.resolve()
+
+    monkeypatch.setattr(ltx.worker, "render", render)
+    if fault in {"none", "wrong_output"}:
+        events = list(ltx.handler(request))
+        delivered = b"".join(base64.b64decode(item["data"]) for item in events if "chunk" in item)
+        assert delivered == (source if fault == "wrong_output" else promoted)
+        assert ("warning" in events[-2]) == (fault == "wrong_output")
+        assert hashlib.sha256(delivered).hexdigest() == events[-2]["files"][0]["sha256"]
+    else:
+        with pytest.raises(ValueError, match="source does not match"):
+            list(ltx.handler(request))

@@ -1,235 +1,187 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
-import Synchronization
+import Testing
 
-/// Wraps `CockpitRentalWire` to also acknowledge `PUT /watchdog` job budget approvals during
-/// managed H3 fitting-exam render tests.
-actor FittingExamRentalWire: HTTPTransport {
-    // The simulated rental and its watchdog share an instant, independent of time in the test runner.
-    let now = Date()
-    let inner = CockpitRentalWire()
-    private(set) var watchdogApprovals: [JSONObject] = []
-    private var policy: CockpitPodProtection?
-
-    func setPolicy(_ updated: CockpitPodProtection?) {
-        policy = updated
+/// Only RunPod Serverless and read-only Hub requests exist in this wire. A pod request fails.
+actor FittingQueueWire: HTTPTransport {
+    enum Fault {
+        case pause(AsyncStream<Void>.Continuation)
+        case lostID(Int), disconnect(Int), reject(Int), corrupt, rate, changedImage
     }
 
-    var requests: [URLRequest] {
-        get async { await inner.requests }
+    private let movies: [[JSONValue]]
+    private let route: ServerlessRenderRoute
+    private var fault: Fault?
+    private(set) var submissions: [Data] = []
+    private(set) var cancellations: [String] = []
+    private var delivered = Set<String>()
+
+    init(movies: [[JSONValue]], route: ServerlessRenderRoute = .ref2va) {
+        self.route = route
+        self.movies = movies
+    }
+
+    func setFault(_ fault: Fault?) {
+        self.fault = fault
+    }
+
+    private func ok(_ fields: JSONObject) -> HTTPResponse {
+        HTTPResponse(status: 200, body: JSONValue.object(fields).pythonDumpsData())
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
-        if request.httpMethod == "PUT", request.url?.path == "/watchdog",
-           let data = request.httpBody,
-           let body = try? JSONValue(parsing: data).objectValue {
-            watchdogApprovals.append(body)
-            let podID = body["pod_id"]?.stringValue ?? "exact123"
-            let startsAt = body["starts_at_ms"]?.intValue ?? Int(policy?.startsAtMilliseconds ?? 0)
-            let runBudgetID = body["run_budget_id"]?.stringValue ?? ""
-            let stopAt = body["run_stop_at_usd"]?.doubleValue ?? policy?.spendingLimitUSD ?? 20
-            let rentalCap = policy?.spendingLimitUSD ?? stopAt
-            let rate = policy?.hourlyRateUSD ?? 1.5
-            let idle = policy?.idleMinutes ?? 15
-            let spent = policy?.minimumSpentUSD ?? 0
-            let nowMs = Int(now.timeIntervalSince1970 * 1000)
-            let reply: JSONObject = [
-                "pod_id": .string(podID),
-                "starts_at_ms": .int(startsAt),
-                "observed_at_ms": .int(nowMs),
-                "state": .string("armed"),
-                "spent_usd": .double(spent),
-                "spending_limit_usd": .double(rentalCap),
-                "hourly_rate_usd": .double(rate),
-                "idle_minutes": .int(idle),
-                "watchdog": .object([
-                    "armed": .bool(true),
-                    "state": .string("armed"),
-                    "pod_id": .string(podID),
-                    "can_self_stop_pod": .bool(true),
-                    "budget_usd": .double(stopAt),
-                    "rental_budget_usd": .double(rentalCap),
-                    "run_stop_at_usd": .double(stopAt),
-                    "run_budget_id": .string(runBudgetID),
-                    "keep_running_when_idle": .bool(policy?.keepsRunningWhenIdle ?? false),
-                ]),
-            ]
-            return HTTPResponse(status: 200, body: JSONValue.object(reply).pythonDumpsData())
+        let path = request.url?.path ?? ""
+        if path.hasSuffix("/whoami-v2") {
+            return ok(["auth": .object(["accessToken": .object(["role": .string("read")])])])
         }
-        return try await inner.send(request)
+        if request.httpMethod == "HEAD" {
+            #expect(path == "/\(route.repo)/resolve/\(route.revision)/inventory.json")
+            return ok([:])
+        }
+        if path.hasSuffix("/account/secrets") { return ok(["secrets": .array([])]) }
+        if path.hasSuffix("/catalog/gpus") {
+            var rate = 2.5
+            if case .rate = fault { rate = 3.0 }
+            return ok(["gpus": .array([.object([
+                "pool": .string(route.pool), "price": .object(["serverless": .double(rate)]),
+            ])])])
+        }
+        if path.hasSuffix("/templates") { return ok(["id": .string("exam-template")]) }
+        if path.hasSuffix("/graphql") {
+            let body = try JSONValue(parsing: #require(request.httpBody)).objectValue
+            let input = body?["variables"]?.objectValue?["input"]?.objectValue
+            #expect(input?["modelReferences"] == .array([.string(route.reference)]))
+            return ok(["data": .object(["saveEndpoint": .object(["id": .string("exam-queue")])])])
+        }
+        if path.hasSuffix("/serverless/exam-queue") {
+            var image = try route.image()
+            if case .changedImage = fault { image = "changed" }
+            return ok([
+                "image": .string(image), "env": .object(route.environment), "timeout": .int(900_000),
+                "workers": .object(["min": .int(0), "max": .int(1), "idleTimeout": .int(5)]),
+                "gpu": .object(["count": .int(1), "pools": .array([.string(route.pool)])]),
+            ])
+        }
+        return try await ticket(request, path: path)
+    }
+
+    private func ticket(_ request: URLRequest, path: String) async throws -> HTTPResponse {
+        if path.hasSuffix("/exam-queue/run") {
+            let index = submissions.count
+            if case let .reject(i) = fault, i == index {
+                return HTTPResponse(status: 400, body: Data())
+            }
+            try submissions.append(#require(request.httpBody))
+            if case let .lostID(i) = fault, i == index { throw URLError(.networkConnectionLost) }
+            return ok(["id": .string("ticket-\(index)")])
+        }
+        let id = request.url?.lastPathComponent ?? ""
+        if path.contains("/cancel/") {
+            cancellations.append(id)
+            return ok(["status": .string("IN_PROGRESS")])
+        }
+        if path.contains("/status/") {
+            return ok([
+                "status": .string(cancellations.contains(id) ? "CANCELLED" : "COMPLETED"),
+                "executionTime": .int(7200),
+            ])
+        }
+        if path.contains("/stream/"), let index = Int(id.dropFirst(7)) {
+            if case let .pause(entered) = fault {
+                entered.yield(())
+                let waiting = AsyncStream<Void>.makeStream()
+                var events = waiting.stream.makeAsyncIterator()
+                _ = await events.next()
+                try Task.checkCancellation()
+            }
+            if case let .disconnect(i) = fault, i == index { throw URLError(.networkConnectionLost) }
+            if cancellations.contains(id) { return ok(["status": .string("CANCELLED")]) }
+            var stream: [JSONValue] = []
+            if delivered.insert(id).inserted {
+                var content = movies[index % movies.count]
+                if case .corrupt = fault { content.removeFirst() }
+                stream = content.map { .object(["output": $0]) }
+            }
+            return ok(["status": .string("COMPLETED"), "stream": .array(stream)])
+        }
+        Issue.record("Unexpected network route during fitting exam: \(path)")
+        throw URLError(.unsupportedURL)
     }
 }
 
-final class FittingExamMockComfy: Sendable {
-    struct SubmittedRecord {
-        let promptID: String
-        let clientID: String
-    }
+@MainActor
+extension FittingExamTests {
+    @MainActor struct QueueFixture {
+        let session: StudioSession
+        let backend: FittingQueueWire
+        let preferences: IsolatedDefaults
 
-    struct State {
-        var uploadedImages: [String] = []
-        var submittedGraphs: [JSONObject] = []
-        var submittedRecords: [SubmittedRecord] = []
-        var expectedLoRA: String
-        var outputFiles: [Data]
-        var failOnSubmitIndex: Int?
-        var dropReplyOnSubmitIndex: Int?
-        var blockRecoveryQueries = false
-        var failDownloadOnPromptID: String?
-        var completedPrompts: [String: Data] = [:]
-    }
-
-    let state: Mutex<State>
-    let id = UUID().uuidString
-    private static let registry = Mutex<[String: FittingExamMockComfy]>([:])
-
-    init(
-        expectedLoRA: String,
-        outputFiles: [Data],
-        failOnSubmitIndex: Int? = nil,
-        dropReplyOnSubmitIndex: Int? = nil,
-        blockRecoveryQueries: Bool = false,
-        failDownloadOnPromptID: String? = nil
-    ) {
-        state = Mutex(State(
-            expectedLoRA: expectedLoRA,
-            outputFiles: outputFiles,
-            failOnSubmitIndex: failOnSubmitIndex,
-            dropReplyOnSubmitIndex: dropReplyOnSubmitIndex,
-            blockRecoveryQueries: blockRecoveryQueries,
-            failDownloadOnPromptID: failDownloadOnPromptID
-        ))
-    }
-
-    deinit {
-        let key = id
-        Self.registry.withLock { _ = $0.removeValue(forKey: key) }
-    }
-
-    func makeSession() -> URLSession {
-        Self.registry.withLock { $0[id] = self }
-        let config = URLSessionConfiguration.ephemeral
-        config.httpAdditionalHeaders = ["X-Fitting-Mock-ID": id]
-        config.protocolClasses = [ProtocolHandler.self]
-        return URLSession(configuration: config)
-    }
-
-    private final class ProtocolHandler: URLProtocol {
-        override static func canInit(with _: URLRequest) -> Bool {
-            true
+        func reopen(_ project: URL) -> StudioSession {
+            FittingExamTests.openQueue(project: project, preferences: preferences, backend: backend)
         }
 
-        override static func canonicalRequest(for request: URLRequest) -> URLRequest {
-            request
-        }
-
-        override func stopLoading() {}
-
-        override func startLoading() {
-            let mockID = request.value(forHTTPHeaderField: "X-Fitting-Mock-ID") ?? ""
-            guard let mock = FittingExamMockComfy.registry.withLock({ $0[mockID] }), let url = request.url else {
-                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-                return
-            }
-            switch mock.handle(path: url.path, query: url.query, body: requestBody(request)) {
-            case let .error(code):
-                client?.urlProtocol(self, didFailWithError: URLError(code))
-            case let .reply(status, data):
-                let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
-                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-                client?.urlProtocol(self, didLoad: data)
-                client?.urlProtocolDidFinishLoading(self)
-            }
-        }
-
-        private func requestBody(_ req: URLRequest) -> Data {
-            if let data = req.httpBody { return data }
-            guard let stream = req.httpBodyStream else { return Data() }
-            stream.open(); defer { stream.close() }
-            var out = Data(), buf = [UInt8](repeating: 0, count: 65536)
-            while stream.hasBytesAvailable {
-                let count = stream.read(&buf, maxLength: buf.count)
-                if count > 0 { out.append(buf, count: count) } else { break }
-            }
-            return out
+        func cleanup() {
+            preferences.remove()
         }
     }
 
-    private enum Outcome {
-        case reply(Int, Data)
-        case error(URLError.Code)
+    static func openQueue(
+        project: URL, preferences: IsolatedDefaults, backend: FittingQueueWire
+    ) -> StudioSession {
+        let session = StudioSession(
+            preferences: preferences.defaults, secrets: MemorySecretStore(),
+            computeURL: project.appendingPathComponent("compute.json")
+        )
+        session.compute.jobs.makeBookmark = { Data($0.path.utf8) }
+        session.compute.jobs.resolveBookmark = { data in
+            let path = try #require(String(data: data, encoding: .utf8))
+            return URL(fileURLWithPath: path)
+        }
+        session.gpu.provider = RunPodProvider(key: "fixture-fitting", transport: backend)
+        return session
     }
 
-    private func handle(path: String, query: String?, body: Data) -> Outcome {
-        if path == "/upload/image" {
-            let text = String(data: body, encoding: .isoLatin1) ?? ""
-            let name = text.firstMatch(of: /filename="([^"]+)"/).map { String($0.output.1) } ?? "upload.png"
-            state.withLock { $0.uploadedImages.append(name) }
-            return .reply(200, Data(#"{"name":"\#(name)","subfolder":"","type":"input"}"#.utf8))
-        }
-        if path == "/object_info" { return .reply(200, Data(#"{"MMH3References":{"input":{"required":{}}}}"#.utf8)) }
-        if path == "/models/loras" {
-            let lora = state.withLock { $0.expectedLoRA }
-            return .reply(200, Data("[\"\(lora)\"]".utf8))
-        }
-        if path == "/queue" {
-            return state.withLock { s in
-                if s.blockRecoveryQueries { return .error(.networkConnectionLost) }
-                return .reply(200, Data(#"{"queue_running":[],"queue_pending":[]}"#.utf8))
-            }
-        }
-        if path == "/history" {
-            return state.withLock { s in
-                if s.blockRecoveryQueries { return .error(.networkConnectionLost) }
-                var entries: JSONObject = [:]
-                for (index, record) in s.submittedRecords.enumerated() {
-                    entries[record.promptID] = .object([
-                        "prompt": .array([
-                            .int(index), .string(record.promptID), .object([:]),
-                            .object(["client_id": .string(record.clientID)]), .array([]),
-                        ]),
-                    ])
-                }
-                return .reply(200, JSONValue.object(entries).pythonDumpsData())
-            }
-        }
-        if path == "/prompt" {
-            return state.withLock { s in
-                let index = s.submittedGraphs.count
-                if let failIndex = s.failOnSubmitIndex, index == failIndex {
-                    return .reply(400, Data(#"{"error":{"message":"Simulated GPU rejection on second take"}}"#.utf8))
-                }
-                let parsedBody = try? JSONValue(parsing: body).objectValue
-                if let parsed = parsedBody?["prompt"]?.objectValue {
-                    s.submittedGraphs.append(parsed)
-                }
-                let clientID = parsedBody?["client_id"]?.stringValue ?? ""
-                let id = "prompt-\(index + 1)"
-                s.submittedRecords.append(SubmittedRecord(promptID: id, clientID: clientID))
-                s.completedPrompts[id] = index < s.outputFiles.count ? s.outputFiles[index] : Data()
-                if let dropIndex = s.dropReplyOnSubmitIndex, index == dropIndex {
-                    return .error(.networkConnectionLost)
-                }
-                return .reply(200, Data(#"{"prompt_id":"\#(id)"}"#.utf8))
-            }
-        }
-        if path.hasPrefix("/history/") {
-            let id = String(path.dropFirst("/history/".count))
-            let reply = """
-            {"\(id)":{"status":{"completed":true,"messages":[["execution_success",{"timestamp":2000}]]},
-             "outputs":{"71":{"images":[{"filename":"\(id).png","subfolder":"","type":"output"}]}}}}
-            """
-            return .reply(200, Data(reply.utf8))
-        }
-        if path == "/view", let query {
-            let filename = query.firstMatch(of: /filename=([^&]+)/).map { String($0.output.1) } ?? ""
-            let id = filename.replacingOccurrences(of: ".png", with: "")
-            return state.withLock { s in
-                if s.failDownloadOnPromptID == id { return .error(.networkConnectionLost) }
-                return .reply(200, s.completedPrompts[id] ?? Data())
-            }
-        }
-        return .reply(404, Data())
+    static func makeQueue(project: URL) throws -> QueueFixture {
+        let preferences = IsolatedDefaults()
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Fixtures/Production/clip-124.mp4")
+        let clip = try Data(contentsOf: file)
+        // A second valid file with a harmless MP4 free box. The blind tally rejects duplicate bytes.
+        let other = clip + Data([0, 0, 0, 8, 102, 114, 101, 101])
+        let api = RunPodServerlessTests()
+        let backend = FittingQueueWire(movies: [api.movieStream(clip), api.movieStream(other)])
+        let session = openQueue(project: project, preferences: preferences, backend: backend)
+        return QueueFixture(session: session, backend: backend, preferences: preferences)
+    }
+
+    static func checkSubmission(_ body: Data, in project: URL, arm: FittingExam.Arm) throws {
+        let filename = "fitting-\(arm.rawValue).json"
+        let folder = ProcessInfo.processInfo.environment["CONCEPT_STUDIO_FITTING_FIXTURES"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? project
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(filename)
+        try body.write(to: file, options: .atomic)
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let process = Process()
+        process.currentDirectoryURL = repo.appendingPathComponent("pod/scripts")
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-c", """
+        import base64, hashlib, json, sys
+        from pathlib import Path
+        import render_serverless as worker
+        template = json.loads(Path('../../app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json').read_text())
+        payload = json.loads(Path(sys.argv[1]).read_bytes())['input']
+        graph = payload['graph']
+        assert worker.check_graph(graph, template).name == graph['41']['inputs']['unet_name']
+        assert worker.inputs_for(graph).keys() == payload['assets'].keys()
+        for name, entry in payload['assets'].items():
+            assert entry['sha256'] == hashlib.sha256(base64.b64decode(entry['data'])).hexdigest()
+            assert Path(name).stem == entry['sha256']
+        """, file.path]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
     }
 }

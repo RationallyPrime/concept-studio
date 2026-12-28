@@ -110,15 +110,10 @@ struct ShotRequirementsView: View {
                     if session.advancedUser, !(session.gpu.provider is RunPodProvider) {
                         SettingsLink { Text("Set up RunPod") }
                     }
-                    let rental = session.compute.rental
-                    if let policy = rental.receipt?.protection, rental.mayBeBilling {
-                        if !policy.resolvedProfile.includesLTX {
-                            Text("The current rental was started without LTX weights.")
-                        } else if rental.readyURL == nil {
-                            Text("Waiting for the rental to confirm readiness.")
-                        }
-                    } else if session.advancedUser {
-                        Text("Template access to LTX weights is unverified. Check the read secret before renting.")
+                    if plan.routes.contains(where: { $0.method == .adapter && $0.importedAdapterID == nil }) {
+                        Text(
+                            "Review how Studio will send each checkpoint. Local files need a private Hugging Face dataset."
+                        )
                     }
                     Button("Review Compute") { session.workspace = .compute }
                 } else {

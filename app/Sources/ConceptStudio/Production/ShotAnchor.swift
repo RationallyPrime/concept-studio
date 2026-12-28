@@ -11,7 +11,6 @@ extension TakeRecord {
 
 /// A retained Cast & World selection on the 24 fps shot clock. End frames stay separate.
 struct ShotAnchor: Codable, Equatable {
-    static let podOnly = "Use a managed H3 pod for a timed guide, or remove it in Staging."
     static let picture = H3CockpitFieldAddress(node: "anchor-still", input: "image")
     static let motion = H3CockpitFieldAddress(node: "anchor-motion", input: "file")
     static let sound = H3CockpitFieldAddress(node: "anchor-sound", input: "audio")

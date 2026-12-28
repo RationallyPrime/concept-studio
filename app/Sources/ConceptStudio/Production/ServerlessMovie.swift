@@ -48,7 +48,7 @@ struct ServerlessMovie {
     }
 
     static let latentName = "source.h3latent"
-    private typealias Parts = [Int: (page: String, offset: Int)]
+    typealias Parts = [Int: (page: String, offset: Int)]
     /// H3 and LTX workers send these wall durations after the manifest. They are not billed intervals.
     struct Timing: Codable, Equatable {
         let stage: Double
@@ -84,13 +84,20 @@ struct ServerlessMovie {
         if found { try finish() }
     }
 
-    private func index(for ext: String, retainLatent: Bool) throws -> Contents? {
+    struct FileIndex {
+        let files: [RunFile]
+        let parts: [String: Parts]
+        let manifest: JSONObject
+        let timing: Timing?
+    }
+
+    func indexedFiles(allowing accepts: (String) -> Bool) throws -> FileIndex? {
         let pages = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .filter { $0.hasSuffix(".json") }.sorted()
         var parts: [String: Parts] = [:]
         var counts: [String: Int] = [:]
         var files: [RunFile]?
-        var warning: String?
+        var metadata: JSONObject?
         var timing: Timing?
         for page in pages {
             try Task.checkCancellation()
@@ -98,12 +105,12 @@ struct ServerlessMovie {
                 guard let object = item.objectValue else { continue }
                 timing = timing ?? object["stats"]?.objectValue.flatMap(Timing.init)
                 if let manifest = object["files"] {
-                    guard files == nil, let listed = manifest.arrayValue, listed.count == (retainLatent ? 2 : 1)
+                    guard files == nil, let listed = manifest.arrayValue
                     else { throw StudioError.message("The worker did not list the requested take files.") }
-                    warning = object["warning"]?.stringValue
+                    metadata = object
                     files = try listed.map { entry in
                         guard let row = entry.objectValue, let path = row["path"]?.stringValue,
-                              !path.contains("/"), !path.contains("\\"),
+                              !path.contains("/"), !path.contains("\\"), accepts(path),
                               let size = row["size"]?.intValue, size > 0,
                               let digest = row["sha256"]?.stringValue, row["encoding"] == nil else {
                             throw StudioError.message("The worker returned an invalid file manifest.")
@@ -115,7 +122,7 @@ struct ServerlessMovie {
                 guard object["chunk"] != nil || object["path"] != nil || object["chunks"] != nil ||
                     object["data"] != nil else { continue }
                 guard files == nil, let path = object["path"]?.stringValue,
-                      path.hasSuffix("." + ext) || (retainLatent && path == Self.latentName),
+                      accepts(path),
                       let total = object["chunks"]?.intValue, total > 0, counts[path] ?? total == total,
                       let chunk = object["chunk"]?.intValue, (0 ..< total).contains(chunk),
                       object["encoding"] == nil, parts[path]?[chunk] == nil else {
@@ -125,13 +132,21 @@ struct ServerlessMovie {
                 parts[path, default: [:]][chunk] = (page, offset)
             }
         }
-        guard let files, let movie = files.first(where: { $0.path.hasSuffix("." + ext) }) else { return nil }
-        let latent = files.first { $0.path == Self.latentName }
-        guard !retainLatent || (ext == "mp4" && latent != nil), parts.count == files.count,
+        guard let files, let metadata, parts.count == files.count, Set(files.map(\.path)).count == files.count,
               files.allSatisfy({ counts[$0.path] != nil && counts[$0.path] == parts[$0.path]?.count }) else {
             return nil
         }
-        return Contents(movie: movie, latent: latent, parts: parts, warning: warning, timing: timing)
+        return FileIndex(files: files, parts: parts, manifest: metadata, timing: timing)
+    }
+
+    private func index(for ext: String, retainLatent: Bool) throws -> Contents? {
+        let contents = try indexedFiles { $0.hasSuffix("." + ext) || (retainLatent && $0 == Self.latentName) }
+        guard let contents, contents.files.count == (retainLatent ? 2 : 1),
+              let movie = contents.files.first(where: { $0.path.hasSuffix("." + ext) }) else { return nil }
+        let latent = contents.files.first { $0.path == Self.latentName }
+        guard !retainLatent || (ext == "mp4" && latent != nil) else { return nil }
+        return Contents(movie: movie, latent: latent, parts: contents.parts,
+                        warning: contents.manifest["warning"]?.stringValue, timing: contents.timing)
     }
 
     /// Build each file in chunk order even when pages arrive out of order or share a chunk number.
@@ -148,7 +163,7 @@ struct ServerlessMovie {
         return contents
     }
 
-    private func write(_ file: RunFile, parts: [String: Parts], to temporary: URL) throws {
+    func write(_ file: RunFile, parts: [String: Parts], to temporary: URL) throws {
         try Data().write(to: temporary, options: .withoutOverwriting)
         let handle = try FileHandle(forWritingTo: temporary)
         defer { try? handle.close() }

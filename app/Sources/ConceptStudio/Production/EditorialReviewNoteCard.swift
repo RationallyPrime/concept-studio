@@ -199,16 +199,9 @@ struct EditorialReviewNoteCard: View {
             .font(.caption)
             .foregroundStyle(InstantPrint.ink)
             if let take = try? project.take(sceneID: scene.id, shotID: repair.shotID, id: repair.takeID) {
-                let attempts = (try? project.readableTakes(sceneID: scene.id, shotID: repair.shotID).takes) ?? []
-                Text(TakeRepair.priceBasis(
-                    attempts: attempts,
-                    parent: take,
-                    operation: repair.operation,
-                    frames: repair.sourceRange,
-                    quote: ProductionOperationQuote(rental: session.compute.rental)
-                ))
-                .font(.caption)
-                .foregroundStyle(InstantPrint.inkSecondary)
+                Text(TakeRepair.priceBasis)
+                    .font(.caption)
+                    .foregroundStyle(InstantPrint.inkSecondary)
                 if let media = take.completedMovie?.media {
                     RevisionScopeView(scope: .repair(repair.operation, frames: repair.sourceRange, media: media))
                 }

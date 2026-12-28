@@ -140,7 +140,7 @@ struct TakeExcerptTests {
             ].compactMap { $0 })
             let copy = try project.replay(frozen)
             #expect(copy.inputs == frozen.inputs)
-            #expect(throws: StudioError.self) { try copy.serverlessVariant }
+            try checkGuideSubmission(copy, export: visual && audible)
             try checkAnchorSupport(copy)
             let graph = H3CockpitGraph.Draft(copy.request.graph)
             #expect(graph.input("71", "anchor_frame") == .int(96))
@@ -148,6 +148,70 @@ struct TakeExcerptTests {
             #expect((graph.input("71", "anchor_images") != nil) == visual)
             #expect((graph.input("71", "anchor_audio") != nil) == audible)
         }
+    }
+
+    private func checkGuideSubmission(_ original: TakeRecord, export: Bool = false) throws {
+        var take = original
+        let route = try take.serverlessVariant
+        #expect(route == .fl2va)
+        take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition").nodes
+        let input = try take.prepareHubTake(files: [:], directory: root)
+        let assets = try #require(input["assets"]?.objectValue)
+        #expect(assets.keys.count == original.inputs.count)
+        for item in original.inputs {
+            let socket = try #require(item.socket)
+            let name = try #require(H3CockpitGraph.Draft(take.request.graph).value(socket)?.stringValue)
+            let asset = try #require(assets[name]?.objectValue)
+            #expect(asset["sha256"] == .string(item.digest))
+            let retained = try Data(contentsOf: root.appendingPathComponent(item.retainedPath))
+            #expect(asset["data"] == .string(retained.base64EncodedString()))
+        }
+        let queue = RunPodServerless(key: "fixture", transport: RunPodWire([:]), render: route)
+        let body = try JSONValue.object(queue.submission(input)).pythonDumpsData()
+        let file = root.appendingPathComponent("guide.json")
+        try body.write(to: file)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        process.currentDirectoryURL = repo.appendingPathComponent("pod/scripts")
+        process.arguments = ["python3", "-c", """
+        import json, sys, tempfile
+        from pathlib import Path
+        import render_serverless as worker
+        template = Path('../../app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json')
+        payload = json.loads(Path(sys.argv[1]).read_bytes())['input']
+        worker.check_graph(payload['graph'], json.loads(template.read_text()))
+        with tempfile.TemporaryDirectory() as folder:
+            worker.stage_inputs(payload['graph'], payload['assets'], Path(folder))
+        """, file.path]
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+        if export, let path = ProcessInfo.processInfo.environment["CONCEPTSTUDIO_TIMED_GUIDE_OUTPUT"] {
+            try body.write(to: URL(fileURLWithPath: path), options: .atomic)
+        }
+    }
+
+    @Test func timedStillReachesTheServerlessWorkerAtItsApprovedFrame() async throws {
+        defer { clean() }
+        var (project, sceneID, take) = try await take()
+        let scene = try project.createScene(named: "The same kitchen")
+        let shot = scene.shots[0]
+        let (file, excerpt) = try await project.extract(
+            .still, from: take, sceneID: sceneID, frames: 9 ... 9, into: scratch
+        )
+        let asset = try project.saveExcerpt(file, excerpt, name: "Spoon", role: .character)
+        var plan = ShotPlan(writtenShot: "The spoon strikes the cup.", fixedSeed: 78)
+        let picture = try #require(asset.pictures.first)
+        plan.timedGuide = try project.timedGuide(shot: shot, start: 18, visual: picture.id, sound: nil)
+        let frozen = try await project.freezeTake(
+            scene: scene, shot: shot, plan: plan, catalog: .bundled()
+        ) { _ in throw CancellationError() }
+        let graph = H3CockpitGraph.Draft(frozen.request.graph)
+        #expect(graph.input("71", "anchor_frame") == .int(18))
+        #expect(graph.input("71", "anchor_frames") == .int(1))
+        try checkGuideSubmission(frozen)
     }
 
     private func checkAnchorSupport(_ take: TakeRecord) throws {

@@ -11,13 +11,10 @@ extension StudioSession {
         let grant: ComputeDispatchGrant
         switch request {
         case let .render(_, _, external, _):
-            if let external { grant = ComputeDispatchGrant(jobID: job.id, podID: nil, external: external) } else {
-                guard let id = compute.rental.renderLease?.id else { return }
-                grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
-            }
-        case .productionTake, .productionFinish, .stills, .fittingExamPair:
-            guard let id = compute.rental.renderLease?.id else { return }
-            grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
+            guard let external, external.host != "api.runpod.ai" else { return }
+            grant = ComputeDispatchGrant(jobID: job.id, podID: nil, external: external)
+        case .fittingExamPair, .productionTake, .productionFinish, .stills:
+            return // A waiting record has no permission to start a new paid stage.
         case .training, .upscale, .reference:
             if job.kind != .referenceBuild, job.originPath != project?.directory.standardizedFileURL.path { return }
             guard gpu.hasRunningPod, let id = gpu.pod?.id, gpu.agentReadyAt != nil,
@@ -76,16 +73,20 @@ extension StudioSession {
                 record: { try self.recordUpscale($0, in: origin, runFolder: folder, model: model, target: target) },
                 progress: { self.message = $0 }
             )
-        case .stills:
-            try await runStills(job, in: ProductionProject.open(at: origin))
-        case .fittingExamPair:
-            try await runFittingExamPair(job, in: origin)
+        case .stills, .fittingExamPair:
+            throw StudioError.message(ComputeJob.reviewRenderAgain)
         case let .productionTake(sceneID, _), let .productionFinish(sceneID, _):
-            try await runProductionTake(job, sceneID: sceneID, origin: origin)
+            let project = try ProductionProject.open(at: origin)
+            guard let request = job.request else { throw CancellationError() }
+            let take = try request.productionAttempt(job.id, in: project)
+            try H3CockpitGraph.checkStockSampling(in: take.request.graph)
+            throw StudioError.message(ComputeJob.reviewRenderAgain)
         case let .render(_, _, external, _):
             try job.request?.checkManagedSampling()
             let rental = compute.rental
-            guard let endpoint = try await renderEndpoint(external: external) else { return }
+            guard let endpoint = external, endpoint.host != "api.runpod.ai" else {
+                throw StudioError.message(ComputeJob.reviewRenderAgain)
+            }
             let run: H3CockpitRun
             if let cockpit, cockpit.project.standardizedFileURL == origin.standardizedFileURL { run = cockpit } else {
                 run = H3CockpitRun(project: origin, preferences: preferences)
@@ -98,58 +99,6 @@ extension StudioSession {
         case nil:
             throw StudioError.message("Open the job’s original screen to confirm its settings.")
         }
-    }
-
-    private func runProductionTake(_ job: ComputeJob, sceneID: String, origin: URL) async throws {
-        let project = try ProductionProject.open(at: origin)
-        try project.requireWritableScene(sceneID)
-        guard let request = job.request else { throw CancellationError() }
-        let take = try request.productionAttempt(job.id, in: project)
-        if take.execution.state == .failed {
-            try compute.jobs.update(job.id, state: .failed, detail: take.execution.failure ?? "")
-            return
-        }
-        try H3CockpitGraph.checkStockSampling(in: take.request.graph)
-        try project.checkPendingCockpitTake()
-        try take.requireQuotedLease(compute.rental)
-        if compute.rental.renderLease == nil, !compute.gpu.hasRunningPod {
-            guard compute.jobs.scheduledOn == nil else { throw ComputeJobWaiting() }
-            workspace = .compute
-            if take.request.renderModel == .ltx25 {
-                compute.rental.rentalProfile = compute.rental.ltxTemplate?.isValid == true ? .ltxOnly : .h3AndLTX
-            }
-            showRenderQuote = true
-            return
-        }
-        guard let endpoint = try await renderEndpoint(external: nil) else { return }
-        let guardRun = H3CockpitRun(project: origin, preferences: preferences)
-        guardRun.computeJobs = compute.jobs
-        guardRun.managedRental = compute.rental
-        try guardRun.admitRender(job.id, at: endpoint, totalCeiling: take.cost.operationQuote?.budget)
-        try await guardRun.prepareRender(job.id, at: endpoint)
-        let execution = try TakeRenderer(
-            project: project,
-            sceneID: sceneID,
-            endpoint: endpoint,
-            jobs: compute.jobs,
-            compute: compute, telemetry: telemetry
-        )
-        try await execution.submit(take, rental: compute.rental, approve: {
-            try await guardRun.approveRender(job.id, at: endpoint)
-        })
-    }
-
-    private func renderEndpoint(external: URL?) async throws -> URL? {
-        let rental = compute.rental
-        if let endpoint = external ?? rental.renderLease?.endpoint { return endpoint }
-        if compute.jobs.scheduledOn != nil { throw ComputeJobWaiting() }
-        if rental.inventory == nil { await rental.refreshOffers() }
-        let resume = rental.receipt?.stopped == true
-        guard let offer = resume ? rental.resumeOffer : rental.inventory?.offers.first else {
-            throw StudioError.message("Choose and approve an H3 render GPU in Compute.")
-        }
-        await compute.renderStart(rental.quote(offer), resume: resume, confirmSwapOnly: true)
-        return nil
     }
 
     func recordReferenceBuild(

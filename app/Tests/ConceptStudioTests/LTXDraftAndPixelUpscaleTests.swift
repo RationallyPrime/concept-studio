@@ -228,7 +228,7 @@ extension SceneFinishingTests {
         #expect(graph.input("video", "width") == .int(1024) && graph.input("video", "height") == .int(1920)
             && graph.input("baseReference", "latent_downscale_factor") == .double(2.0)
             && graph.input("movie", "audio") == .array([.string("sourceFrames"), .int(1)]))
-        #expect(throws: StudioError.self) { _ = try child.serverlessVariant }
+        #expect(try child.serverlessVariant == .ltx25)
 
         // An enlargement cannot enter the queue under another price than the one reviewed.
         await MainActor.run {
@@ -325,7 +325,7 @@ extension SceneFinishingTests {
         #expect(try project.takes(sceneID: scene.id, shotID: shot.id).count == 2)
     }
 
-    private func deliverLTXDraftTake(
+    func deliverLTXDraftTake(
         in project: ProductionProject,
         sceneID: String,
         shotID: String,

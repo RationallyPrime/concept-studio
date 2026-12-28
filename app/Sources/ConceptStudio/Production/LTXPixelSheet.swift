@@ -25,7 +25,7 @@ struct LTXDraftSwitch: View {
         }
         return "One pass at \(String(size.width)) × \(String(size.height)). Choose a draft in Takes to enlarge it to "
             + "\(String(size.width * LTXPixelPromotion.scale)) × \(String(size.height * LTXPixelPromotion.scale)). "
-            + "Only enlargement needs a render pod."
+            + "Review the separate serverless price before enlarging."
     }
 }
 
@@ -35,16 +35,7 @@ struct LTXPixelSheet: View {
     let project: ProductionProject
     let sceneID: SceneID
     let draft: TakeRecord
-    var transport: URLSession = .shared
     @Environment(\.dismiss) private var dismiss
-    @State private var installed: JSONObject?
-    @State private var earlier: [TakeRecord] = []
-    @State private var submitting = false
-    @State private var failure: String?
-
-    private var missing: [String]? {
-        installed.map(LTXPixelUpscale.missing)
-    }
 
     private struct Change {
         let source: ShotCanvas
@@ -61,7 +52,6 @@ struct LTXPixelSheet: View {
     }
 
     var body: some View {
-        let quote = ProductionOperationQuote(rental: session.compute.rental)
         VStack(alignment: .leading, spacing: 14) {
             Text("Pixel 2×").font(.title2.bold())
             if let sizes {
@@ -74,66 +64,51 @@ struct LTXPixelSheet: View {
                 }
             }
             Divider()
-            LTXPodCheck(
-                session: session, quote: quote, work: "Pixel 2×", missing: missing,
-                files: [
-                    LTXPixelPromotion.adapterFile, LTXPixelUpscale.transformerFile, LTXPixelUpscale.encoderFile,
-                ],
-                price: price(quote), transport: transport, installed: $installed
-            )
-            if let failure {
-                Text(failure).foregroundStyle(InstantPrint.attentionText).textSelection(.enabled)
-            }
-            Spacer(minLength: 0)
+            Link("Review Pixel 2× adapter access", destination: URL(
+                string: "https://huggingface.co/" + LTXPixelPromotion.adapterRepo
+            )!)
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if let quote {
-                    Button(submitting ? "Checking…" : "Enlarge 1 take") { submit(quote) }
-                        .buttonStyle(PrintButtonStyle(kind: .primary))
-                        .disabled(submitting || missing?.isEmpty != true || sizes == nil)
-                } else {
-                    Button("Open Compute") { dismiss(); session.workspace = .compute }
-                }
+                ServerlessPostButton(
+                    session: session, project: project, sceneID: sceneID, freeze: {
+                        try project.requireWritableScene(sceneID)
+                        return try await project.freezeLTXPixelPromotion(
+                            sceneID: sceneID, shotID: draft.shotID, takeID: draft.id
+                        )
+                    }, collected: { _ in dismiss() }, title: "Review Pixel 2× on RunPod…"
+                )
+                .buttonStyle(PrintButtonStyle(kind: .primary))
+                .disabled(sizes == nil)
             }
         }
-        .padding(22).frame(width: 600, height: 480)
+        .padding(22).frame(width: 540)
         .environment(\.colorScheme, .light)
-        .disabled(submitting)
-        .interactiveDismissDisabled(submitting)
-        .task { earlier = (try? project.takes(sceneID: sceneID, shotID: draft.shotID)) ?? [] }
     }
 
     private func size(_ canvas: ShotCanvas) -> String {
         String(canvas.width) + " × " + String(canvas.height)
     }
+}
 
-    private func price(_ quote: ProductionOperationQuote?) -> String {
-        guard let quote, let sizes else { return "Nothing renders until you review the price here." }
-        return quote.description(estimate: LTXPixelPromotion.estimate(
-            attempts: earlier, quote: quote, targetSize: sizes.target, frames: sizes.frames
-        ), forTakes: true)
-    }
+/// Keep the transfer summary separate from the editable setup and the selected draft.
+struct LTXTransferSummary: View {
+    let take: TakeRecord
+    let keys: LTXKeyReview?
 
-    private func submit(_ quote: ProductionOperationQuote) {
-        submitting = true
-        failure = nil
-        Task { @MainActor in
-            defer { submitting = false }
-            do {
-                try project.requireWritableScene(sceneID)
-                let take = try await project.freezeLTXPixelPromotion(
-                    sceneID: sceneID, shotID: draft.shotID, takeID: draft.id, quote: quote, attempts: earlier
-                )
-                try await session.queueOperations(
-                    [take], sceneID: sceneID, in: project, quote: quote, transport: transport
-                ) {
-                    try project.requireWritableScene(sceneID)
-                    try project.requireChosenTake(draft.id, shotID: draft.shotID, sceneID: sceneID)
-                }
-                session.message = "Queued 1 Pixel 2× take."
-                dismiss()
-            } catch { failure = StudioSession.describe(error) }
+    var body: some View {
+        if let sheet = take.ingredients {
+            Text("LTX-2.5 · \(sheet.backbone.title) · \(sheet.sheetWidth) × \(sheet.sheetHeight)")
+            Text("The worker receives the approved sheet and both parts of the prompt.")
+        } else if let pixel = take.pixelPromotion {
+            Text("LTX-2.5 · INT8 · \(pixel.targetWidth) × \(pixel.targetHeight) · \(pixel.frameCount) frames")
+            Text("The worker receives the complete draft and its prompt. The original stays chosen.")
+        } else {
+            if let keys, !keys.images.isEmpty { keys.preview }
+            ForEach(take.request.routes.filter { $0.method == .adapter }) { route in
+                Text("Use \(route.slug) at \(route.strength.formatted()).")
+            }
+            Text("The LTX worker receives the shot text and any selected pictures and adapters.")
         }
     }
 }

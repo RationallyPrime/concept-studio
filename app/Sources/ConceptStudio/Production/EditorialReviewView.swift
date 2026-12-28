@@ -139,12 +139,6 @@ struct EditorialReviewSheet: View {
             queued: { _ in
                 if let engine { try? engine.reopen(noteID: context.noteID) }
             },
-            openCompute: {
-                repairRequest = nil
-                dismiss()
-                onClose()
-                session.workspace = .compute
-            },
             checkSource: {
                 guard let engine else { return }
                 try context.repair.requireCurrent(in: project, sceneID: scene.id)

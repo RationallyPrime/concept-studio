@@ -6,18 +6,20 @@ import PrevisCore
 /// LTX uses a separate worker. Each queue pins its tested worker by digest.
 enum ServerlessRenderRoute: Hashable, CaseIterable {
     case h3(H3VideoVariant)
+    case cockpit(H3VideoVariant)
     case nativeH3, h3Encoder, h3Renderer
     case ltx25
 
     static let fl2va = Self.h3(.fl2va)
     static let ref2va = Self.h3(.ref2va)
     static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.nativeH3, .h3Encoder, .h3Renderer, .ltx25]
+        + H3VideoVariant.allCases.map(Self.cockpit)
+    static let cockpitImage: String? = nil
     static let ltxImage: String? =
-        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:ltx-serverless-20261216-18ed170419"
-            + "@sha256:7f84c4b529c48f1c64075ed0b0b2032f580c6af960dfbcac0a5b05d47d612834"
-    static let unsupportedLTX = "Use one LTX clip or draft without a latent "
-        + "and with at most one Hub identity adapter."
-    static let unavailable = "This build has no verified LTX-2.5 worker. Use an LTX pod."
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-ltx-8bdd1eb9c9e5"
+            + "@sha256:8bdd1eb9c9e556fd523491e207ecc350e52a3b8c440c1cad8a2be94849e74cd1"
+    static let unsupportedLTX = "Check the LTX recipe, references and adapter files. LTX cannot save a latent."
+    static let unavailable = "This build has no verified LTX-2.5 worker."
     private static let ltx = ModelTable.shared.row(id: ShotRenderModel.ltx25.rawValue)
 
     var isNative: Bool {
@@ -31,13 +33,14 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         case .h3Encoder: "native-h3-encoder-4090-v2"
         case .h3Renderer: "native-h3-renderer-5090-v2"
         case .nativeH3: "native-h3-ref2va-v2-5090"
-        case .h3, .ltx25: nil
+        case .h3, .cockpit, .ltx25: nil
         }
     }
 
     var rawValue: String {
         if let previousNativeQueue { return previousNativeQueue + "-lean" }
         if case let .h3(variant) = self { return variant.rawValue }
+        if case let .cockpit(variant) = self { return "cockpit-" + variant.rawValue }
         return ShotRenderModel.ltx25.rawValue
     }
 
@@ -47,6 +50,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         case .h3Renderer: "Render Ref2VA · RTX 5090"
         case .nativeH3: "Native Ref2VA · RTX 5090"
         case let .h3(variant): variant.title
+        case let .cockpit(variant): "Cockpit · " + variant.title
         case .ltx25: ShotRenderModel.ltx25.title
         }
     }
@@ -57,7 +61,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         case .h3Encoder: "RationallyPrime/h3-native-qwen-encoder-nvfp4"
         case .h3Renderer: "RationallyPrime/h3-native-ref2va-v2-renderer-int8"
         case .ltx25: Self.ltx?.modelRef ?? ""
-        case .h3: H3VideoVariant.repo
+        case .h3, .cockpit: H3VideoVariant.repo
         }
     }
 
@@ -70,7 +74,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         case .nativeH3: "7d5c0838587ae55d44e61c91244103015f81550e"
         case .h3Encoder: "af6abeda1bd54b2711925ac7585406d89c3965f1"
         case .h3Renderer: "d877fbd39f3897c3f05aa0f573a7913358cc2ce6"
-        case let .h3(variant): variant.revision
+        case let .h3(variant), let .cockpit(variant): variant.revision
         case .ltx25: Self.ltx?.source.revision ?? ""
         }
     }
@@ -96,6 +100,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     var environment: JSONObject {
+        if case let .cockpit(variant) = self { return Self.h3(variant).environment }
         if isNative {
             var env: JSONObject = [
                 "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
@@ -131,6 +136,12 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
             return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-combined-7146b7b29507"
                 + "@sha256:7146b7b29507bc37c9ee825802a5ef7a154077f7d0fcec9de0ca136c18860fc2"
         }
+        if case .cockpit = self {
+            guard let image = Self.cockpitImage, image.wholeMatch(of: /[^@]+@sha256:[a-f0-9]{64}/) != nil else {
+                throw StudioError.message("This build has no verified Cockpit worker. Connect your own ComfyUI server.")
+            }
+            return image
+        }
         guard self == .ltx25 else { return H3VideoVariant.renderImage }
         guard let ltxImage, ltxImage.wholeMatch(of: /[^@]+@sha256:[a-f0-9]{64}/) != nil,
               !repo.isEmpty, revision.wholeMatch(of: /[a-f0-9]{40}/) != nil else {
@@ -142,8 +153,8 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
 extension H3VideoVariant {
     static let renderImage =
-        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261216-18ed170419"
-            + "@sha256:980291324d9d57987491cc7233eea7a5278b900f6a6f47ce47f71264619d465d"
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-h3-2323a0be27d8"
+            + "@sha256:2323a0be27d8c96218a644c271d70c1cdf07054926c3d6276d5012782fec3261"
     static let repo = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
     static let modelPageURL = URL(string: "https://huggingface.co/" + repo)!
     static let tokenSettingsURL = URL(string: "https://huggingface.co/settings/tokens")!
@@ -349,7 +360,7 @@ struct RenderHub {
         if !allowMissing, let missing = digests.subtracting(found.keys).sorted().first {
             throw StudioError
                 .message("No matching Hub file for \(missing.prefix(12)). Check the selected builds and repositories, "
-                    + "or rent a render GPU in Compute to use files that are only on this Mac.")
+                    + "or check that the original file still exists on this Mac.")
         }
         return found
     }

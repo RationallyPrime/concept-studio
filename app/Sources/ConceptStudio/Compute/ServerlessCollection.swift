@@ -35,6 +35,14 @@ extension StudioSession {
         guard let bookmark = row.bookmark, let origin = try? compute.jobs.resolveBookmark(bookmark) else { return nil }
         let scoped = origin.startAccessingSecurityScopedResource()
         defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
+        if row.isServerlessCockpit {
+            guard let receipt = try? CockpitReceipt.read(in: origin), receipt.takeID == row.id,
+                  receipt.queue?.queueURL == row.externalEndpoint else { return nil }
+            return receipt.promptID
+        }
+        if case let .fittingExamPair(approval) = row.request {
+            return try? approval.pendingFittingTake(for: row, in: origin)?.promptID
+        }
         guard let project = try? ProductionProject.open(at: origin) else { return nil }
         return try? row.request?.productionAttempt(row.id, in: project).execution.promptID
     }

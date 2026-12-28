@@ -21,7 +21,8 @@ struct H3CockpitView: View {
     @Bindable var run: H3CockpitRun
     @AppStorage("ConceptStudio.cockpitAdvanced") private var advanced = false
     @State private var connectionShown = false
-    @State private var showsRental = false
+    @State private var reviewServerless = false
+    @State private var reviewPrompts = false
     @State private var compactBar = true
     @State private var confirmingForget = false
     @State private var confirmingPlate = false
@@ -94,20 +95,22 @@ struct H3CockpitView: View {
             controls
         }
         .instantPrintGround()
+        .sheet(isPresented: $reviewServerless) { CockpitServerlessReview(session: session, run: run) }
+        .sheet(isPresented: $reviewPrompts) { CockpitPromptReview(session: session, run: run) }
         .alert("Forget this pending take?", isPresented: $confirmingForget) {
             Button("Forget", role: .destructive) { run.forget() }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("This clears local tracking. The job can still finish on the pod.") }
+        } message: { Text("This clears local tracking. The job can still finish on your server.") }
         .alert("Restore the built-in controls for this project?", isPresented: $confirmingReset) {
             Button("Restore Defaults") { run.restoreBuiltIn() }
             Button("Cancel", role: .cancel) {}
         } message: { Text("This replaces your station settings. Saved renders stay in the project.") }
         .alert("Send the plate request?", isPresented: $confirmingPlate) {
-            Button("Generate Plate") { submitOrRent() }
+            Button("Generate Plate") { submit() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "The pod sends your prompt to its image provider. A new plate can incur a generation charge."
+                "Your ComfyUI server sends your prompt to its image provider. A new plate can incur a generation charge."
             )
         }
     }
@@ -168,7 +171,9 @@ struct H3CockpitView: View {
                         .disabled(run.working)
                 }
             }
-            if !run.status.isEmpty {
+            if run.receipt?.queue != nil, run.hasPending, session.busy {
+                ProgressView(session.message).controlSize(.small)
+            } else if !run.status.isEmpty {
                 HStack {
                     if run.working { ProgressView().controlSize(.small) }
                     Text(run.liveFeed.progress ?? run.status).font(.callout)
@@ -183,12 +188,12 @@ struct H3CockpitView: View {
                 : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 HStack {
-                    CockpitPodRentalButton(session: session, run: run, showsRental: $showsRental)
+                    if run.usesCockpitQueue { Text("RunPod Serverless").font(.callout.bold()) }
                     Button {
                         connectionShown.toggle()
                     } label: {
                         Label(
-                            run.server.isEmpty ? "Connect existing pod…" : "Connection",
+                            run.usesCockpitQueue ? "Use my ComfyUI…" : "Connection",
                             systemImage: run.connectedServer == run.server ? "checkmark.circle" : "server.rack"
                         )
                     }
@@ -200,18 +205,28 @@ struct H3CockpitView: View {
                 }
                 HStack {
                     Spacer(minLength: 0)
-                    if run.hasPending {
+                    if run.hasPending, let receipt = run.receipt, receipt.queue != nil {
+                        if let job = session.compute.jobs.records.first(where: { $0.id == receipt.takeID }) {
+                            if job.canRequestHubStop { HubStopButton(session: session, jobID: job.id) }
+                            if job.stopRequested == true { Text("Waiting for stop confirmation.") }
+                            if !session.busy {
+                                Button("Check Take", systemImage: "arrow.clockwise") { session.checkComputeJob(job) }
+                            }
+                        } else {
+                            Text("Restore the original project and Compute receipt.").font(.caption)
+                        }
+                    } else if run.hasPending {
                         if !run.working {
                             Button("Forget…") { confirmingForget = true }
                             Button("Check Take", systemImage: "arrow.clockwise") { run.resume() }
                         } else if run.promptID != nil {
-                            Button("Pause Tracking") { run.pause() }.help("The job keeps running on the pod.")
+                            Button("Pause Tracking") { run.pause() }.help("The job keeps running on your server.")
                         }
                     } else {
-                        if run.server.isEmpty || run.managedRental?.readyURL?.absoluteString == run.server {
-                            Text("Take cap")
+                        if run.usesCockpitQueue {
+                            Text("Execution cap")
                             TextField("USD", value: $run.renderBudget, format: .currency(code: "USD"))
-                                .frame(width: 70).accessibilityLabel("Maximum GPU cost for this take")
+                                .frame(width: 70).accessibilityLabel("Maximum execution cost for this take")
                         }
                         Menu(run.stage.title) {
                             ForEach(H3CockpitGraph.Stage.allCases, id: \.self) { stage in
@@ -219,16 +234,16 @@ struct H3CockpitView: View {
                             }
                         }
                         .fixedSize().disabled(run.working)
-                        Button(run.stage == .gptImageOnly ? "Make Plate" : "Render", systemImage: "play.fill") {
-                            if run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
+                        Button(actionTitle, systemImage: "play.fill") {
+                            if !run.usesCockpitQueue && (run.stage == .gptImageOnly || run.branches.contains(.gptImage)) {
                                 confirmingPlate = true
-                            } else { submitOrRent() }
+                            } else { submit() }
                         }
                         .buttonStyle(.borderedProminent).tint(InstantPrint.developerButton)
-                        .disabled(run.demo || run.working || run.loadingServer || run.inputs == nil)
+                        .disabled(run.demo || run.working || run.loadingServer || run.inputs == nil || (run.usesCockpitQueue && session.busy))
                         .help(run
                             .demo ? "Open a production project to render on a GPU." :
-                            "Queue the selected stages on the configured ComfyUI pod.")
+                            "Review the selected stages and send them to the chosen worker.")
                     }
                 }
             }
@@ -238,19 +253,29 @@ struct H3CockpitView: View {
         .background(.bar)
     }
 
-    private func submitOrRent() {
-        if run.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || session.cockpitPodRental?.waitsForPod(at: run.server) == true {
-            do {
-                try run.queueRender()
-                if session.compute.combinedRenderPod != nil { session.compute.jobs.ready() } else { showsRental = true }
-            } catch { run.problem = error.localizedDescription }
-        } else { run.render() }
+    private var actionTitle: String {
+        if run.stage == .gptImageOnly { return "Make Plate" }
+        if run.usesCockpitQueue && run.stage.generates && !run.branches.contains(.manualPrompts) {
+            return "Prepare prompts…"
+        }
+        return run.usesCockpitQueue ? "Review render…" : "Render"
+    }
+
+    private func submit() {
+        guard run.usesCockpitQueue else { run.render(); return }
+        if run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
+            run.problem = "For GPT Image plates, connect your own ComfyUI server with image access."
+        } else if run.stage.generates && !run.branches.contains(.manualPrompts) {
+            reviewPrompts = true
+        } else {
+            run.problem = ""
+            reviewServerless = true
+        }
     }
 
     private var connection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Render pod").font(.headline)
+            Text("Render connection").font(.headline)
             Text("Enter the URL of your running H3 ComfyUI server or local SSH tunnel.")
                 .font(.callout).foregroundStyle(.secondary)
             TextField("ComfyUI URL", text: Binding(
@@ -260,6 +285,10 @@ struct H3CockpitView: View {
             HStack {
                 if run.loadingServer { ProgressView().controlSize(.small) }
                 Spacer()
+                Button("Use Serverless") {
+                    run.selectServerless()
+                    connectionShown = false
+                }.disabled(run.loadingServer || run.working)
                 Button("Connect") {
                     Task { await run.connect(); if run.connectedServer == run.server { connectionShown = false } }
                 }
@@ -278,7 +307,7 @@ struct H3CockpitView: View {
             Text("Queued job " + id).font(.caption.monospaced()).textSelection(.enabled)
         }
         if let report = run.lastReport {
-            DisclosureGroup("Pod report") { Text(report).font(.callout).textSelection(.enabled) }
+            DisclosureGroup("Run report") { Text(report).font(.callout).textSelection(.enabled) }
         }
         ForEach(run.outputs, id: \.self) { output in
             CockpitOutputView(output: output)

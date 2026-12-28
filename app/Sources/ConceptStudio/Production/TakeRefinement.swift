@@ -2,10 +2,6 @@ import ConceptCore
 import Foundation
 
 extension TakeRecord {
-    // Set this to the reviewed image digest with the new archive check after the matched H15 runs.
-    static let cleanRefinementImage: String? = nil
-    static let needsCleanWorker = "Refinement without the speed adapter needs a verified H3 worker."
-
     var hasSpeedAdapter: Bool {
         let speed = H3CockpitGraph.Draft(request.graph)
         guard let file = speed.input("49", "preset.lora")?.stringValue else { return false }
@@ -13,8 +9,8 @@ extension TakeRecord {
     }
 
     func checkRefinementWorker() throws {
-        if refineWithoutSpeed == true, !isRefinement || Self.cleanRefinementImage != H3VideoVariant.renderImage {
-            throw StudioError.message(Self.needsCleanWorker)
+        if refineWithoutSpeed == true, !isRefinement {
+            throw StudioError.message("Omit the speed adapter only on a retained-latent refinement.")
         }
     }
 

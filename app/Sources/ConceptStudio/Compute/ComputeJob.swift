@@ -53,12 +53,29 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var stopRequested: Bool?
     var serverlessExpiry: Date?
 
+    static let reviewRenderAgain = "Remove this unsent job, then open its project to review the current Serverless price."
+
+    var needsRenderReview: Bool {
+        guard state == .waiting, kind == .render else { return false }
+        if case let .render(_, _, external?, _) = request { return external.host == "api.runpod.ai" }
+        return true
+    }
+
     var isPendingRefPack: Bool {
         kind == .referenceBuild && externalEndpoint?.host == "api.runpod.ai" && state.occupiesGPU
     }
 
+    var isServerlessCockpit: Bool {
+        guard kind == .render, externalEndpoint?.host == "api.runpod.ai",
+              case .render(_, _, nil, _) = request else { return false }
+        return true
+    }
+
     var isServerlessRender: Bool {
-        kind == .render && request?.productionScene != nil && externalEndpoint?.host == "api.runpod.ai"
+        if isServerlessCockpit { return true }
+        guard kind == .render, externalEndpoint?.host == "api.runpod.ai" else { return false }
+        if case let .fittingExamPair(approval) = request { return approval.serverless != nil }
+        return request?.productionScene != nil
     }
 
     /// Training, RefPack builds and upscales keep to their own pod, so a serverless take can run beside them.
@@ -410,7 +427,7 @@ final class ComputeJobList {
         if job.finishedAt != nil { ready() }
     }
 
-    /// Swap a completed encoder ticket for a fresh submission on the same take.
+    /// Advance to the next paid stage only after the previous ticket has been collected.
     func advanceToRenderer(_ id: UUID, encoderJob: String, endpoint: URL) throws {
         guard var job = records.first(where: { $0.id == id }), job.isServerlessRender,
               job.remoteID == encoderJob, job.state.occupiesGPU, job.stopRequested != true, !nativeStops.contains(id),
@@ -420,7 +437,7 @@ final class ComputeJobList {
         job.remoteID = nil
         // Keep the encoder expiry until beginServerlessSubmission arms the new ticket.
         job.state = .preparing
-        job.detail = "Prepared. Starting the render."
+        job.detail = "Preparing the next render."
         try store(job)
     }
 

@@ -4,7 +4,6 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import ShotsMedia
-import Synchronization
 import Testing
 import UniformTypeIdentifiers
 
@@ -18,16 +17,10 @@ import UniformTypeIdentifiers
         let actorID: UUID
     }
 
-    struct RenderPodEnv {
-        let session: StudioSession
-        let backend: FittingExamRentalWire
-        let cleanup: () -> Void
-    }
-
-    @Test func emptyStatePlansQuotesAndRendersMatchedPairThroughManagedH3Pod() async throws {
+    @Test func emptyStatePlansQuotesAndRendersOnServerless() async throws {
         let fixture = try Self.makeFixture(role: .outfit)
         defer { try? FileManager.default.removeItem(at: fixture.project) }
-        let env = try await Self.makeSessionWithRenderPod(project: fixture.project)
+        let env = try Self.makeQueue(project: fixture.project)
         defer { env.cleanup() }
 
         let model = FittingExamModel(
@@ -44,12 +37,12 @@ import UniformTypeIdentifiers
         let unseenPerson = ext.appendingPathComponent("bram.png")
         let unseenOutfit = ext.appendingPathComponent("linen-suit.png")
         let unseenTarget = ext.appendingPathComponent("bram-dressed.png")
-        try Self.writePNG(red: 111, green: 12, blue: 13, to: unseenPerson)
-        try Self.writePNG(red: 14, green: 115, blue: 16, to: unseenOutfit)
+        try Self.writePNG(red: 111, green: 12, blue: 13, to: unseenPerson, side: 512)
+        try Self.writePNG(red: 14, green: 115, blue: 16, to: unseenOutfit, side: 512)
         try Self.writePNG(red: 17, green: 18, blue: 119, to: unseenTarget)
 
         model.seedText = "42"
-        model.frames = 5
+        model.frames = 124
         model.drafts[0].customer = "Ásta"
         model.drafts[0].wearer = "Sóra"
         model.drafts[0].thing = "Kápa"
@@ -68,32 +61,20 @@ import UniformTypeIdentifiers
         model.setCheck(code: pair.left, check: .shoulders, passed: true)
         #expect(model.errorMessage?.contains("Attach or render output") == true)
 
-        model.openPairReview(pair: pair.pair)
+        await model.openPairReview(pair: pair.pair)
         let review = try #require(model.activeReview)
         #expect(review.pendingTakeCount == 2 && review.targetExcludedFromModel && review.quote != nil)
         #expect(review.orderedRoles == ["character", "outfit"])
         #expect(review.offRequestSummary.contains(ShotPlan.referenceCheckpoint))
         #expect(review.onRequestSummary.contains(fixture.checkpoint))
 
-        let outOff = ext.appendingPathComponent("rendered-off.png")
-        let outOn = ext.appendingPathComponent("rendered-on.png")
-        try Self.writePNG(red: 200, green: 30, blue: 40, to: outOff)
-        try Self.writePNG(red: 30, green: 210, blue: 40, to: outOn)
-        let mock = try FittingExamMockComfy(
-            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
-            outputFiles: [Data(contentsOf: outOff), Data(contentsOf: outOn)]
-        )
-        let urlSession = mock.makeSession()
-        defer { urlSession.invalidateAndCancel() }
-
-        await model.queueReviewedPair(review, urlSession: urlSession, pollInterval: .milliseconds(1))
+        await model.queueReviewedPair(review, token: "fixture", hubTransport: env.backend)
         #expect(model.errorMessage == nil)
-        #expect(mock.state.withLock { $0.uploadedImages.count } == 2)
-        let takeInputs = await env.backend.requests.filter { $0.url?.path == "/take-input" }
-        #expect(takeInputs.count == 1)
-
-        let graphs = mock.state.withLock { $0.submittedGraphs }
-        #expect(graphs.count == 2)
+        let submissions = await env.backend.submissions
+        #expect(submissions.count == 2)
+        let graphs = try submissions.map {
+            try #require(JSONValue(parsing: $0).objectValue?["input"]?.objectValue?["graph"]?.objectValue)
+        }
         let leftArm = try #require(planned.take(forCode: pair.left)?.arm)
         let rightArm = try #require(planned.take(forCode: pair.right)?.arm)
         let expectedLoRA = "conceptstudio/\(fixture.checkpointDigest).safetensors"
@@ -109,74 +90,61 @@ import UniformTypeIdentifiers
         let job = try #require(env.session.compute.jobs.records.last)
         #expect(!job.detail.contains(pair.left) && !job.detail.contains(pair.right))
         #expect(!job.detail.lowercased().contains("off") && !job.detail.lowercased().contains("on"))
-        #expect(await !env.backend.watchdogApprovals.isEmpty)
+        #expect(job.isServerlessRender && job.podID == nil && job.state == .done)
+        #expect(job.cost == 0.01)
+        #expect(env.session.compute.rental.renderLease == nil)
+        for (body, arm) in zip(submissions, [leftArm, rightArm]) {
+            try Self.checkSubmission(body, in: fixture.project, arm: arm)
+            let input = try #require(JSONValue(parsing: body).objectValue?["input"]?.objectValue)
+            let assets = try #require(input["assets"]?.objectValue)
+            #expect(assets.count == (arm == .on ? 3 : 2))
+            let target = try Data(contentsOf: unseenTarget).base64EncodedString()
+            #expect(!String(decoding: body, as: UTF8.self).contains(target))
+        }
         let targetHash = try RunArtifacts.sha256(of: unseenTarget)
         #expect(graphs.allSatisfy { !JSONValue.object($0).pythonDumps().contains(targetHash) })
 
         try Self.scoreRevealAndVerifyParity(env: env, fixture: fixture, pair: pair)
     }
 
-    @Test func retainsPartialProgressAcrossInterruptedRenderAndSkipsCompletedTakeOnRetry() async throws {
-        let fixture = try Self.makeFixture(role: .outfit)
+    @Test func largeCheckpointRequiresAPrivatePinAndIsOnlyBoundToTheTreatment() throws {
+        let fixture = try Self.makeFixture(checkpointBytes: 7 * 1024 * 1024)
         defer { try? FileManager.default.removeItem(at: fixture.project) }
-        let env = try await Self.makeSessionWithRenderPod(project: fixture.project)
-        defer { env.cleanup() }
-
-        let ext = fixture.project.appendingPathComponent("partial-photos", isDirectory: true)
-        let person = ext.appendingPathComponent("cora.png")
-        let outfit = ext.appendingPathComponent("velvet-cape.png")
-        let outOff = ext.appendingPathComponent("off.png")
-        let outOn = ext.appendingPathComponent("on.png")
-        try Self.writePNG(red: 21, green: 22, blue: 23, to: person)
-        try Self.writePNG(red: 24, green: 25, blue: 26, to: outfit)
-        try Self.writePNG(red: 210, green: 10, blue: 10, to: outOff)
-        try Self.writePNG(red: 10, green: 210, blue: 10, to: outOn)
-
-        let exam = try FittingExam.plan(FittingExam.PlanSpec(
-            run: fixture.run, checkpointPath: fixture.checkpoint, kind: .outfit, seeds: [7], frames: 5,
-            cases: [FittingExam.CaseSpec(
-                customer: "Cora", wearer: "Ivo", thing: "Velvet Cape", pose: "turn",
-                isHeldOut: true, personPhoto: person, referencePhoto: outfit,
-                targetPhoto: nil, prompt: "FIT7 <Subject 1> wears the outfit in <Picture 2>."
+        let person = fixture.project.appendingPathComponent("person.png")
+        let outfit = fixture.project.appendingPathComponent("item.png")
+        let target = fixture.project.appendingPathComponent("judge.png")
+        try Self.writePNG(red: 12, green: 14, blue: 16, to: person)
+        try Self.writePNG(red: 10, green: 12, blue: 24, to: outfit)
+        try Self.writePNG(red: 28, green: 26, blue: 14, to: target)
+        let exam = try FittingExam.plan(.init(
+            run: fixture.run, checkpointPath: fixture.checkpoint, kind: .outfit, seeds: [11], frames: 124,
+            cases: [.init(
+                customer: "Even", wearer: "Nadia", thing: "Silk shirt", pose: "front",
+                isHeldOut: true, personPhoto: person, referencePhoto: outfit, targetPhoto: target,
+                prompt: "FIT7 <Subject 1> wears the outfit in <Picture 2>."
             )],
             projectFolder: fixture.project
         ))
-        try exam.save(in: fixture.project)
-
-        let failingMock = try FittingExamMockComfy(
-            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
-            outputFiles: [Data(contentsOf: outOff)], failOnSubmitIndex: 1
+        let (transfer, takes) = try exam.pairTakes(for: 1)
+        let files = try FittingExam.Inputs(exam: exam, transfer: transfer, takes: takes, in: fixture.project)
+        #expect(files.uploads == [files.adapter])
+        let key = fixture.checkpointDigest
+        let path = "conceptstudio/\(key).safetensors"
+        let pin = RenderHubFile(
+            url: "https://huggingface.co/datasets/artist/conceptstudio-takes/resolve/"
+                + String(repeating: "a", count: 40) + "/\(key).safetensors",
+            sha256: key, bytes: files.adapter.bytes
         )
-        let session1 = failingMock.makeSession()
-        defer { session1.invalidateAndCancel() }
-        let model = FittingExamModel(
-            session: env.session, run: fixture.run,
-            checkpointPath: fixture.checkpoint, projectFolder: fixture.project
-        )
-        model.load()
-        model.openPairReview(pair: 1)
-        let firstReview = try #require(model.activeReview)
-        await model.queueReviewedPair(firstReview, urlSession: session1, pollInterval: .milliseconds(1))
-        #expect(model.errorMessage != nil)
-
-        let reloaded = FittingExamModel(
-            session: env.session, run: fixture.run,
-            checkpointPath: fixture.checkpoint, projectFolder: fixture.project
-        )
-        reloaded.load()
-        reloaded.openPairReview(pair: 1)
-        let retryReview = try #require(reloaded.activeReview)
-        #expect(retryReview.pendingTakeCount == 1)
-
-        let retryMock = try FittingExamMockComfy(
-            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
-            outputFiles: [Data(contentsOf: outOn)]
-        )
-        let session2 = retryMock.makeSession()
-        defer { session2.invalidateAndCancel() }
-        await reloaded.queueReviewedPair(retryReview, urlSession: session2, pollInterval: .milliseconds(1))
-        #expect(reloaded.errorMessage == nil && retryMock.state.withLock { $0.submittedGraphs.count } == 1)
-        #expect(reloaded.evidenceStatus.isComplete)
+        for take in takes {
+            if take.arm == .on {
+                #expect(throws: StudioError.self) { try files.payload(for: take, pins: [:]) }
+            }
+            let payload = try files.payload(for: take, pins: [key: pin])
+            let assets = try #require(payload["assets"]?.objectValue)
+            #expect(assets[path] == (take.arm == .on ? pin.value : nil))
+            let targetDigest = try RunArtifacts.sha256(of: target)
+            #expect(!JSONValue.object(payload).pythonDumps().contains(targetDigest))
+        }
     }
 
     @Test func rejectsIdenticalPairOutputsAsInconclusiveAndInvalidatesDecisionsOnReplacement() async throws {
@@ -350,13 +318,14 @@ import UniformTypeIdentifiers
 
 @MainActor
 extension FittingExamTests {
-    static func writePNG(red: UInt8, green: UInt8, blue: UInt8, to url: URL) throws {
+    static func writePNG(red: UInt8, green: UInt8, blue: UInt8, to url: URL, side: Int = 1) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        var pixel: [UInt8] = [red, green, blue, 255]
         let ctx = try #require(CGContext(
-            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
+        ctx.setFillColor(red: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
         let image = try #require(ctx.makeImage())
         let dest = try #require(CGImageDestinationCreateWithURL(
             url as CFURL, UTType.png.identifier as CFString, 1, nil
@@ -367,7 +336,7 @@ extension FittingExamTests {
 
     static func makeFixture(
         role: ReferenceAssetRole = .outfit,
-        includeTrainingSet: Bool = true
+        includeTrainingSet: Bool = true, checkpointBytes: Int? = nil
     ) throws -> Fixture {
         let project = temporaryTestDirectory("fitting-exam-f51")
         let photos = project.appendingPathComponent("fixture-photos", isDirectory: true)
@@ -400,7 +369,9 @@ extension FittingExamTests {
         try FileManager.default.createDirectory(at: runFolder, withIntermediateDirectories: true)
         let checkpoint = "adapter_step_500.safetensors"
         let checkpointURL = runFolder.appendingPathComponent(checkpoint)
-        try Data("synthetic-pruned-ref2va-fitting-weights".utf8).write(to: checkpointURL)
+        let checkpointData = checkpointBytes.map { Data(repeating: 42, count: $0) }
+            ?? Data("synthetic-pruned-ref2va-fitting-weights".utf8)
+        try checkpointData.write(to: checkpointURL)
         let digest = try RunArtifacts.sha256(of: checkpointURL)
 
         let now = Date()
@@ -418,9 +389,9 @@ extension FittingExamTests {
             runID: runID, trainer: "aitoolkit", datasetRepo: "", datasetContainsVideo: false,
             localInputDigest: fittingDigest, paramsJSON: JSONValue.object(params).pythonDumpsData(),
             volumeID: "vol-fit", startedAt: now, updatedAt: now,
-            checkpoints: [RunFile(path: checkpoint, size: 39, sha256: digest)],
+            checkpoints: [RunFile(path: checkpoint, size: checkpointData.count, sha256: digest)],
             localFolder: runFolder.path,
-            retrievedCheckpoint: RunFile(path: checkpoint, size: 39, sha256: digest),
+            retrievedCheckpoint: RunFile(path: checkpoint, size: checkpointData.count, sha256: digest),
             podSpendAtStart: 0
         )
         var record = ProjectTrainingRecord.load(from: project)
@@ -432,40 +403,8 @@ extension FittingExamTests {
         )
     }
 
-    static func makeSessionWithRenderPod(project: URL) async throws -> RenderPodEnv {
-        let (prefs, suite) = try temporaryPreferences()
-        let session = makeTestSession(preferences: prefs)
-        let backend = FittingExamRentalWire()
-        let rental = CockpitPodRental(
-            preferences: prefs, credentials: { "configured-key" }, transport: backend, clock: { backend.now },
-            guardStatus: { _, policy in
-                CockpitPodGuardStatus(
-                    podID: "exact123", startsAtMilliseconds: policy.startsAtMilliseconds,
-                    observedAtMilliseconds: Int64(backend.now.timeIntervalSince1970 * 1000),
-                    state: "armed", reason: nil, spentUSD: policy.minimumSpentUSD,
-                    spendingLimitUSD: policy.spendingLimitUSD, hourlyRateUSD: policy.hourlyRateUSD,
-                    idleMinutes: policy.idleMinutes, acceptsRefPackProbe: nil
-                )
-            },
-            queuedWork: { _ in false },
-            isReady: { $0.host() == "exact123-8188.proxy.runpod.net" }
-        )
-        session.compute.rental = rental
-        session.compute.jobs.makeBookmark = { Data($0.path.utf8) }
-        session.compute.jobs.resolveBookmark = { _ in project }
-        session.compute.jobs.permitsDispatch = { id, external in id == "exact123" && external == nil }
-        session.compute.jobs.ready = {}
-        await rental.refreshOffers()
-        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
-        await backend.setPolicy(rental.receipt?.protection)
-        return RenderPodEnv(
-            session: session, backend: backend,
-            cleanup: { prefs.removePersistentDomain(forName: suite) }
-        )
-    }
-
     static func scoreRevealAndVerifyParity(
-        env: RenderPodEnv, fixture: Fixture, pair: FittingExam.BlindPair
+        env: QueueFixture, fixture: Fixture, pair: FittingExam.BlindPair
     ) throws {
         let reopened = FittingExamModel(
             session: env.session, run: fixture.run,
@@ -481,7 +420,7 @@ extension FittingExamTests {
         reopened.setCheck(code: offCode, check: .shoulders, passed: false)
         reopened.setRejectedReason(code: offCode, reason: "collar collapsed")
         reopened.setCheck(code: onCode, check: .motion, passed: true)
-        #expect(reopened.errorMessage?.contains("Stills cannot judge motion") == true)
+        #expect(reopened.errorMessage == nil)
 
         reopened.revealExam()
         let report = try #require(reopened.report)

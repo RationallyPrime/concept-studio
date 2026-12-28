@@ -66,12 +66,18 @@ extension TakeRepairTests {
         let reopened = try ProductionProject.open(at: root)
         let saved = try reopened.take(sceneID: scene.id, shotID: shot, id: child.id)
         #expect(saved.repair?.movingMask == approval)
-        #expect(throws: StudioError.self) { try saved.serverlessVariant }
-        await #expect(throws: StudioError.self) {
-            try await ServerlessPost(take: saved, project: reopened) {
-                Issue.record("Asked for upload credentials for a managed-only repair")
-                return nil
-            }
+        #expect(try saved.serverlessVariant == .fl2va)
+        let plan = try await ServerlessPost(take: saved, project: reopened) { nil }
+        var prepared = saved
+        let payload = try prepared.prepareHubPost(plan, pins: [:])
+        let assets = try #require(payload["assets"]?.objectValue)
+        let packed = try #require(assets[input.digest + ".png"]?.objectValue?["data"]?.stringValue)
+        #expect(try Data(base64Encoded: packed) == Data(contentsOf: url))
+        let frozen = H3CockpitGraph.Draft(prepared.request.graph)
+        #expect(frozen.input("20", "mask_sha256") == .string(approval.digest))
+        #expect(frozen.input("11", "image") == .string(input.digest + ".png"))
+        if let path = ProcessInfo.processInfo.environment["CONCEPTSTUDIO_MASK_OUTPUT"] {
+            try JSONValue.object(payload).pythonDumpsData().write(to: URL(fileURLWithPath: path))
         }
         mask.change.draw(nil, at: 100)
         try reopened.saveRepairMask(mask, for: parent, sceneID: scene.id)
