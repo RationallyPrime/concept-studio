@@ -40,6 +40,17 @@ struct ScreenplayLinks: Codable, Equatable {
     var speakers: [String: UUID] = [:]
 }
 
+extension ScreenplayLinks {
+    /// A file from before a field was added has nothing to say about it.
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        version = try box.decode(Int.self, forKey: .version)
+        source = try box.decodeIfPresent(String.self, forKey: .source)
+        links = try box.decode([Link].self, forKey: .links)
+        scripts = try box.decodeIfPresent([String: String].self, forKey: .scripts) ?? [:]
+    }
+}
+
 /// A film's script with its confirmed links. The window, Terminal and the connector all ask this one.
 struct ProductionScreenplay {
     static let folder = "Screenplay"
