@@ -5,6 +5,11 @@ import Foundation
 /// A private per-account dataset. A path identifies the computation, the pinned file identifies its result.
 struct NativeH3Cache: Sendable {
     static let name = "conceptstudio-h3-cache"
+    /// Existing preparations were keyed with this literal. Repackaging the same encoder
+    /// must preserve that namespace. Bump it when the conditioning computation changes.
+    private static let conditioningVersion =
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-ref2va-cf5bd98ab169"
+            + "@sha256:83bcf390b319dd7888fb1fc5dd05c42b99f52d572b8940804d6676c50feddddf"
     let repo: RepoID
     let writer: HubClient
     let reader: HubClient
@@ -39,8 +44,8 @@ struct NativeH3Cache: Sendable {
             return (name, .string(digest))
         })
         let route = ServerlessRenderRoute.nativeH3
-        let input: JSONValue = try .array([
-            .string(route.revision), .string(route.image()), .object(draft.nodes), .object(digests),
+        let input: JSONValue = .array([
+            .string(route.revision), .string(conditioningVersion), .object(draft.nodes), .object(digests),
         ])
         let hash = SHA256.hash(data: ordered(input).pythonDumpsData())
         return "encoded/" + hash.map { String(format: "%02x", $0) }.joined() + ".safetensors"

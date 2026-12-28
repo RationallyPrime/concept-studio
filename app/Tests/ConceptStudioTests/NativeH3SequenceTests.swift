@@ -6,6 +6,16 @@ import Testing
 
 @MainActor
 struct NativeH3SequenceTests {
+    @Test func repackagedWorkersFindPreviousPreparations() throws {
+        let inputs: JSONObject = ["shots_json": .string(#"[{"text":"Water","seed_offset":1}]"#)]
+        let path = try NativeH3Cache.path([
+            "graph": .object(["35": .object(["inputs": .object(inputs)])]),
+            "assets": .object(["boat": .object(["sha256": .string("one")])]),
+        ])
+        // The same input on the original standalone worker.
+        #expect(path == "encoded/ad26896563c28bf00487f08842a3826f6bcae0f6561a0f12b3f1d37c53ad4e88.safetensors")
+    }
+
     @Test func reuseOnlyChangesOutputIdentityAndRandomStreams() throws {
         let graph = try H3CockpitGraph.bundled()
         let nodes = try graph.prompt(
