@@ -38,7 +38,7 @@ A production holds scenes in story order. Each shot can have many takes. Use a s
 
 Planning, rehearsal, editing and export run on your Mac. Checking accounts is free. Studio shows an execution estimate before you submit a render or a RefPack build. Prompt drafts, stills, voice auditions and captions can incur separate provider charges.
 
-In 1.2, [RunPod Serverless](app/docs/SERVERLESS-RENDER.md) handles H3 takes, eligible sequences and rerolls, repairs, finishing, LTX-2.5 clips and drafts, and RefPack builds. Training and some specialised tools in 1.2 use an hourly rental. Check the price before starting it. Idle time costs money. Save your results before stopping the rental. [Accounts, recovery and spending limits](app/docs/RUNNING.md)
+In 1.2, [RunPod Serverless](app/docs/SERVERLESS-RENDER.md) handles H3 takes, eligible sequences and rerolls, repairs, finishing, LTX-2.5 clips and drafts, and RefPack builds. Training and some specialised tools in 1.2 use an hourly rental. Check the price before starting it. Idle time costs money. Save your results before stopping the rental. See [account setup](app/docs/manual/Manual.md#connect-accounts), [cost controls](app/docs/manual/Manual.md#manage-cost-and-storage) and [job recovery](app/docs/manual/Manual.md#recover-a-job-after-a-lost-connection).
 
 ### Train an adapter
 
@@ -71,12 +71,12 @@ scripts/build-app.sh debug
 open app/dist/ConceptStudio.app
 ```
 
-[Running ConceptStudio](app/docs/RUNNING.md) covers setup, accounts, cloud GPU costs, signing, notarisation, and `.dmg` packaging.
+[Building and releasing ConceptStudio](app/docs/RUNNING.md) covers signing, notarisation, updates and `.dmg` packaging.
 
 ## Explore the project
 
 - [Product](app/PRODUCT.md) · [Design](app/DESIGN.md) · [Engineering](docs/ENGINEERING.md) · [Contributing](AGENTS.md)
-- [Running guide](app/docs/RUNNING.md) · [Models and recipes](docs/model-table.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md) · [GPU services](pod/README.md)
+- [Release guide](app/docs/RUNNING.md) · [Models and recipes](docs/model-table.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md) · [GPU services](pod/README.md)
 - [Terms](TERMS.md) · [Privacy](PRIVACY.md) · [Third-party licences](THIRD-PARTY-LICENSES.md) · [Roadmap](ROADMAP.md)
 
 ## Licence

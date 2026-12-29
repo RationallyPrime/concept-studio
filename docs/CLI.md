@@ -41,16 +41,8 @@ as Take review and Edit. **No `production` subcommand renders a take or spends m
 
 Save your work before changing `scene.json`. Current source reloads an open cut after a saved edit. Close the project first on 1.2.
 
-### Commands at a glance
-
-| Subcommand | Purpose |
-| --- | --- |
-| `production inspect PROJECT [--scene ID]` | List scenes in story order or inspect one scene. The JSON includes revisions, shots, readable takes, verdicts, changes to appearances, timing, cost estimates and placements. |
-| `production script PROJECT` | [Read a screenplay and follow its links](#look-up-the-screenplay-in-terminal) in builds after 1.2. |
-| `production spend PROJECT` | Print the same Render costs report shown in **Compute → Production costs…** (`lines`, `estimatedCost`, `knownEstimate` and `perChosenTake` when all attempts have prices and a take is chosen). |
-| `production choose PROJECT --scene ID --shot ID --take ID [--revision R] [--accept-moved-trims] [--dry-run]` | Select a delivered take for a shot. Updates **every placement** of that shot in the scene while mapping trims by time. Stops and lists moved trims unless `--accept-moved-trims` is supplied. Changing a take or trim leaves any existing placement finish out of date so export falls back to the source take. |
-| `production trim PROJECT --scene ID --placement ID --in-frame N --out-frame-exclusive M [--revision R] [--dry-run]` | Set which source frames one placement plays. Frames are zero-based and `M` is exclusive (`12` to `47` inclusive in Edit is `--in-frame 12 --out-frame-exclusive 48`). |
-| `production export PROJECT --out FOLDER [--scene ID] [--codec prores\|h264] [--subtitles] [--revision R]` | Write one movie (`prores` default, or `h264`) using saved trims, finishes and loudness targets. Add `--subtitles` to write an `.srt` file beside the movie (stops if nobody speaks in the cut). |
+Use `"$studio" production --help` for the flags supported by your build. The following
+exercise uses a disposable copy and lets you compare a preview with the saved result.
 
 ### Example workflow (City Lights practice project)
 
@@ -143,29 +135,9 @@ confirmed in Studio. It changes neither and contacts nothing.
 "$studio" production script "$P" --scene "$SCENE_ID" --shot "$SHOT_ID"
 ```
 
-On its own it lists the scene headings, each with how many of its actions, sounds and spoken lines are in the cut,
-planned or without a shot. `--find` returns every place the words appear, `--passage` one passage,
-`--heading` everything under one heading, `--scene` the passages linked to a scene of the film, and `--all` the
-whole script. `--nearby N` sets how many neighbouring passages to include. Each passage has its text, kind,
-speaker, heading, line in the file and links. A link gives the shot, its chosen take and every placement with
-source and timeline frames, as `inspect` does. `voice` names the character the
-director chose for a speaker, their approved performance and whether it says this line. `coverage` is one of these,
-and is absent when nothing is linked:
-
-| `coverage` | Meaning |
-| --- | --- |
-| `in_cut` | A linked shot plays in the cut |
-| `no_movie` | It has a placement without a take to play |
-| `not_in_cut` | The shot is linked but has no placement |
-| `scene_only` | Only a scene is linked, to the passage or its heading |
-| `missing` | The linked scene or shot is gone or can't be read |
-
-A passage ID contains the start of the file's `revision` and stops working when the file changes. When a passage has one unambiguous match after a rewrite, its link follows it. `linksKeptThroughRewrite` counts these matches.
-The others are in `linksToReview` and point nowhere until the director settles them in Studio. Their `reason` is
-`changed`, `unclear` or `gone`, and `candidates` lists the passages they could be now. Links are saved in
-`screenplay.json` beside `production.json`, with the text of each script version they were confirmed in.
-
----
+The query returns the linked shots, chosen takes, placements and the approved performance
+for a line. If the script changes, query it again for current passage IDs. Check
+`linksToReview` for passages that need a decision in Studio.
 
 ## `caption` — validate, inspect and run training captions
 
@@ -197,38 +169,9 @@ The [example job](../app/Examples/job.example.yaml) has three samples (two mappe
 the exact assembled writer or critic instructions for a mapped sample. Neither inspects image
 pixels or contacts a model provider.
 
-### Choose instructions
-
-Choose the profile for the **model being trained**: `h3-image` for MiniMax-H3-Image, `h3-still`
-for still images training the H3 video model, `h3-video` for H3 moving clips, `flux-image`,
-`ltx-image`, `ltx-video`, `plain`, or `short-caption`. (T2VA, I2VA, FL2VA and L2VA describe
-render-time conditioning modes, not bundled training caption profile names.) See the
-[bundled profiles](../app/Sources/ConceptCore/Resources/Skills/diffusion-training-captioner/references/profiles).
-
-The job defines each trigger, concept category and per-sample locator (`null` holds a sample for
-review). Keep controllable attributes (clothing, lighting, pose, setting) explicit so the trigger
-stays separable from them.
-
-Job-defined relative `skill` and `.md` `profile` paths resolve against the job file's directory;
-CLI overrides `--skill DIR` and `--profile NAME_OR_PATH` resolve against the current working
-directory. Pass the same overrides to `validate`, `show-prompt` and `run`.
-
-### Shared adapter project folder
-
-The CLI and ConceptStudio share one layout:
-
-```text
-my-project/
-  job.yaml              concepts, per-sample mappings, skill/profile and endpoints
-  images/
-    0001.png
-    0001.txt            caption
-    0001.json           response record, including source: human for final edits
-  skill/<name>/         optional project-owned custom skill
-  references/           ConceptStudio only: reference images; never published
-  results/<run-id>/     ConceptStudio only: downloaded training result
-  .conceptstudio/       ConceptStudio only: local settings, caches and edit backups
-```
+Use the profile for the model you are training. The [bundled profiles](../app/Sources/ConceptCore/Resources/Skills/diffusion-training-captioner/references/profiles)
+define the expected output. See [ConceptCore invariants](../app/docs/CORE-SPEC.md) for
+portable paths, video evidence and human edits.
 
 ### Check selection and run
 
@@ -242,39 +185,13 @@ Confirm `sourceCount`, `selectedCount`, `needsMapping` and `destination`. `--dry
 Hugging Face to list a remote `--repo` source, but always stops before model inference. Use
 `--only SAMPLE_ID` to narrow a run.
 
-When ready to run inference, configure provider keys in the environment (or `VLLM_BASE_URL` /
-`VLLM_API_KEY` for a local server) and remove `--dry-run`. Available options include
-`--endpoint PROVIDER:MODEL`, `--critic-endpoint PROVIDER:MODEL`, `--concurrency N`, `--overwrite`
-(existing human-final records remain protected), `--to-repo OWNER/NAME`, `--revision REV`,
-`--caption-column COL`, `--message MSG` and `--no-push`. Inspect `_summary.json` alongside the
-written `.txt` and `.json` sidecars.
+Use `"$studio" caption --help` for supported options. A remote dry run can read a dataset.
+`--no-push` alone still allows paid captioning. For a local preview of which edits would be
+published, set `HF_TOKEN` or sign in with `hf auth login` and use your private dataset.
 
-### Hugging Face datasets
-
-Set `HF_TOKEN` or sign in with `hf auth login`. Hub uploads and write-backs require **private**
-datasets and verify visibility before committing.
-
-| Purpose | Command after `"$studio" caption` |
-| --- | --- |
-| Download a dataset | `hf pull --repo OWNER/NAME --to DIR [--revision REV] [--caption-column COL] [--overwrite]` |
-| Download a saved job | `hf fetch-job --repo OWNER/NAME --to JOB [--revision REV]` |
-| Publish a job to a private dataset | `hf push-job JOB --repo OWNER/NAME [--revision REV] [--message MSG]` |
-| Preview local caption write-back | `hf write-back --images DIR --repo OWNER/NAME --no-push` |
-| Inspect a remote selection | `run JOB --repo OWNER/NAME --out DIR --dry-run` |
-
-Remove `--no-push` only when you intend to commit to the Hub. Note that `caption run ... --no-push`
-still executes paid caption inference—only `--dry-run` skips inference.
-
-### Video evidence
-
-Supply the exact approved training clip. A sampled image sheet shows composition and motion across
-frames, not spoken audio or verified silence. Check provider video support (`google` inline at
-24 fps, `openrouter` and `vllm` `video_url`, below the 20 MiB encoded request limit) and the
-target model profile before captioning clips. See the
-[training policy](../app/Sources/ConceptCore/Resources/Skills/diffusion-training-captioner/SKILL.md)
-and [source notes](../app/Sources/ConceptCore/Resources/Skills/diffusion-training-captioner/references/sources.md).
-
----
+```sh
+"$studio" caption hf write-back --images images --repo OWNER/NAME --no-push
+```
 
 ## `shots-export` — headless Blockout package export
 

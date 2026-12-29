@@ -91,7 +91,15 @@ enum CaptionCommandParser {
     ConceptStudio caption hf write-back --images DIR --repo OWNER/NAME [--revision REV] [--caption-column COL]
         [--message MSG] [--no-push]
 
-    Native Swift captioning CLI powered by ConceptCore. Hub write-back and job uploads require private datasets.
+    Start with validate, then show-prompt for one mapped sample. Neither calls a model.
+    Example from a source checkout: ConceptStudio caption validate app/Examples/job.example.yaml
+    The installed app needs absolute paths it can read. Use the checkout build for repo fixtures.
+    Resolve job-relative skill and profile paths beside the job. CLI overrides use the current directory.
+
+    run --dry-run lists the selection without inference. A remote source can still contact the Hub.
+    run --no-push can spend inference credits. It suppresses publication only.
+    --overwrite leaves human-final captions intact. Hub write-back and job uploads require private datasets.
+    Preview changes with hf write-back --no-push before committing them.
     """
 
     static func parse(_ arguments: [String]) throws -> CaptionCommandAction {

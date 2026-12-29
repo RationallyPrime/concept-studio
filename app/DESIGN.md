@@ -2,7 +2,7 @@
 
 These are the interaction conventions for current source. See [Product](PRODUCT.md) for the
 audience, [decisions](../docs/ADR-LOG.md) for constraints and the [manual](docs/manual/Manual.md)
-for walkthroughs. The [original production brief](docs/PRODUCTION-DESIGN.md) records the canvas rationale.
+for walkthroughs.
 
 ## Direction and Instant Print language
 

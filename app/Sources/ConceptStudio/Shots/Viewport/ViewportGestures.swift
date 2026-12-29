@@ -7,7 +7,7 @@ import SwiftUI
 /// Reference: Blockout `src/renderer/viewport/SceneManager.ts:194-198` (`THREE.OrbitControls` on `freeCam`).
 /// Intentional Swift/RealityKit deviation: instead of imperative `OrbitControls` with frame-rate-dependent damping
 /// (`dampingFactor = 0.12`), gestures mutate the pure value `EditorCamera` directly so camera state and CPU picking
-/// rays remain deterministic and testable without a live window (`LANE-D-VIEWPORT.md` lines 28-34, 77-80).
+/// rays remain deterministic and testable without a live window.
 enum ViewportCameraGestures {
     static let orbitRadiansPerPoint: Double = 0.0075
     static let scrollDollyMetersPerPoint: Double = 0.04

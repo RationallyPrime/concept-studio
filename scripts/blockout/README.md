@@ -11,7 +11,7 @@ Tools for the Shots port (`app/docs/shots/`). Nothing here ships in the app.
 ```bash
 export BLOCKOUT_DIR=$(scripts/blockout/fetch.sh)
 bun run scripts/blockout/extract.ts "$TMPDIR/shots-content"
-# parts.v1.json, for the starter static assets listed in app/docs/shots/README.md:
+# parts.v1.json, for the starter static assets:
 bun run scripts/blockout/parts.ts "$TMPDIR/parts.v1.json" vehicle.sedan vehicle.bus furniture.bed furniture.couch \
   furniture.chair furniture.diningTable furniture.desk furniture.door furniture.window prim.cube prim.cylinder \
   prim.wall prim.stairs prim.ramp prop.tree

@@ -2,12 +2,12 @@ import AppKit
 import Foundation
 import PrevisCore
 
-/// Pure CPU picking and tool-action helpers for the 3D blocking viewport (`LANE-D-VIEWPORT.md` D3).
+/// Pure CPU picking and tool-action helpers for the 3D blocking viewport.
 ///
 /// Reference: Blockout `src/renderer/viewport/SceneManager.ts:828-958` and `src/renderer/store.ts:498-586`.
 /// Intentional Swift/RealityKit deviations:
 /// - Entity picking intersects `EditorCamera.ray(through:size:)` against `SceneFrame.entities` (`PosedPart`) on the
-///   CPU rather than Three.js `Raycaster.intersectObjects` (`LANE-D-VIEWPORT.md` lines 35-37, 107).
+///   CPU rather than Three.js `Raycaster.intersectObjects`.
 enum ViewportPicking {
     struct RayHit: Sendable, Equatable {
         var entityID: EntityID
@@ -149,7 +149,7 @@ extension ViewportPicking {
         return (Point2(x: px, y: py), PixelSize(width: width, height: height))
     }
 
-    /// Updates `store.selection` for a primary or Shift-modified entity click (`LANE-D-VIEWPORT.md` line 108).
+    /// Updates `store.selection` for a primary or Shift-modified entity click.
     /// Primary click selects `[hitID]` (or `.none` on empty space). Shift-click adds `hitID` to `.entities`
     /// without duplicates and preserves existing selection on empty space.
     @MainActor
@@ -234,7 +234,7 @@ extension ViewportPicking {
         applyEntityClick(hitEntityID: hitID, shiftPressed: shiftPressed, to: store)
     }
 
-    /// Places `assetID` at the ray-ground (`y = 0`) intersection and selects it (`LANE-D-VIEWPORT.md` lines 109-110).
+    /// Places `assetID` at the ray-ground (`y = 0`) intersection and selects it.
     /// Holding `⌥` (`optionPressed == true`) keeps `store.tool == .place(assetID:)`; otherwise resets to `.select`.
     @MainActor
     @discardableResult
@@ -274,7 +274,7 @@ extension ViewportPicking {
     }
 
     /// Drops an `ActorMark` (when an entity or actor mark is selected) or a `CameraMark` aimed at the subject
-    /// (when `.camera` or `.cameraMark` is selected) at the playhead time (`LANE-D-VIEWPORT.md` lines 111-112, 117).
+    /// (when `.camera` or `.cameraMark` is selected) at the playhead time.
     @MainActor
     @discardableResult
     static func dropMark(

@@ -230,7 +230,7 @@ the partial v0.3.13 publication with the integrated credential-capability contra
 The signed native app used this AI Toolkit image to download gated FLUX.1-dev weights, train
 one step on three synthetic 512 px images, and privately publish a 171,969,360-byte LoRA through
 its Hugging Face browser connection. All eight published files were retrieved and hash-verified
-before the task pod and its secrets were removed. [Native acceptance](../../app/docs/APP-STATUS.md#hugging-face-browser-sign-in-2026-10-24)
+before the task pod and its secrets were removed. [Native acceptance](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/APP-STATUS.md#hugging-face-browser-sign-in-2026-10-24)
 records the checkpoint hash and credential lifecycle.
 
 Previous release: `ghcr.io/rationallyprime/concept-captioner-pod-{base,aitoolkit,ltx,musubi}:v0.3.12-20261024`

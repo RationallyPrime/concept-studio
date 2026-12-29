@@ -699,7 +699,7 @@ For a finished movie, choose a delivered take for every placement.
 Studio reads screenplays in *Fountain*, a plain-text format most screenwriting apps can export. On **Production**, choose **Add screenplay…** and pick the file. The film gets an exact copy and Studio never writes to it.
 
 To follow the example, choose *City Lights.fountain* in the unpacked *City Lights* folder.
-Link the rooftop heading to *Rooftop scene*. There are two *CLICK* cues. Link the second one to *Railing*.
+Link *EXT. ROOFTOP - DUSK* to *Rooftop scene*. Find the three *CLICK* cues in the script. Link the second, just after Nora feels the cold metal, to *Railing*. Leave the first and the library cue unlinked.
 
 1. Open **Screenplay**. Select a scene heading, choose **Link to the film…** and tick **The whole scene**. Everything under that heading now knows its scene.
 2. Select a line and choose **Link to the film…** again. Tick each shot that covers it. A click on a character’s name selects what they say, and Shift-click selects several passages. The `Up` and `Down` arrows move through the script, a whole speech at a time.
@@ -901,6 +901,10 @@ The render review names the dataset before anything is uploaded. Your worker’s
 
 ### Before stopping a rental
 
+The spending clock starts when the rental begins, including startup. The idle clock starts when the computer first answers Studio. Keeping a computer running while idle does not cancel its spending limit.
+
+On Secure Cloud, check that the computer’s own spending guard is active before closing your Mac. On Community Cloud, leave Studio open and your Mac awake and online so it can request a stop. If the connection drops, check the rental directly in RunPod.
+
 1. Check **Compute** for running work and pending downloads. For a render, open the take on your Mac and confirm the movie plays. Save any work you produced outside Studio separately.
 2. Read the storage description on the rental. Older render rentals can have temporary disk space. Stopping erases anything left only on that machine. If you trained an adapter, [check the saved checkpoint](#bring-the-result-home) first. Retained storage can still cost money after a stop.
 3. Choose **Stop pod…** in the rental controls and confirm. Check that the provider shows the machine as stopped. In **Compute**, **Stop pod now** and **Stop everything** also cancel waiting work. When a training pod runs beside serverless renders, **Stop training pod** stops only the pod and leaves the renders running. Review the full list before confirming.
@@ -1089,6 +1093,14 @@ In **Review**, check each caption, edit the wording and click **Save caption**. 
 On a training rental with temporary storage, Studio saves checkpoints to your Mac or publishes them to your chosen Hub repository as training progresses. Keep Studio open and the original project available. Check the name of the latest saved checkpoint before stopping the rental.
 
 For the finished adapter, choose **Save trained model to this Mac** or publish to your intended Hub repository. Check the saved files before stopping. Saving a copy lets you start on a different machine next time.
+
+If publication is still waiting when you reopen Studio, reconnect the account used for the run and check the destination. A run keeps the repository and privacy setting you chose when you started it. Keep a local copy until you can see the model in that repository.
+
+### Repeat a run or resume training
+
+In **Saved runs**, choose **Use these settings for a new run** to start a new run from the recorded settings and dataset revision. If you edited the examples since then, choose **Use this project's current dataset instead** to include those changes.
+
+To carry on from a saved training state, start with **Find saved checkpoints** on the original storage. Under **Continue this run**, set **Continue to total steps** to the new total, including the steps already completed. Check the budget before you choose **Continue training this run**. A downloaded adapter lets you use what the model learned. Resuming also needs the trainer’s saved state.
 
 ### Put the character in your film
 

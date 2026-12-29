@@ -22,7 +22,6 @@ enum PersonRig {
     // a knee bends it. Z follows the same rule: a positive `shoulderLZ`, `shoulderRZ`, `hipLZ` or `hipRZ` abducts the
     // limb outward on both sides (Blockout's table moves it toward the body), and a positive `torsoZ` or `headZ` tilts
     // right, as the table gives. The data's signs are mapped to that in `angles(...)` only; nothing else flips a sign.
-    // LANE-A-CORE.md states the convention beside the override table.
 
     /// Rig angles in radians and metres, in the convention above.
     struct Angles {

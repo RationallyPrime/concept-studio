@@ -73,49 +73,16 @@ computer stopped.
 
 ## Operating Context
 
-- One person, often across several evenings: rehearse one night, render the next, train when a
-  concept is worth the rental. A serverless take is a job. A training run is tens of minutes to
-  hours on a computer billed by the hour.
-- A film is a folder: scenes, takes, the edit, cast and voice recordings. A training project is a
-  folder: media, captions, a job file and run records. Linked originals and adapter files have to
-  move with the folder. Credentials stay in Keychain on that Mac.
-- Hugging Face holds private RefPacks (`conceptstudio-refpacks`), private prepared shots
-  (`conceptstudio-h3-cache`) and a World the user chooses to publish. Those three are not
-  interchangeable. Deleting the preparation cache does not delete the cast.
-- A paid job can be collected after a quit when Studio saved its id, on the same account, inside
-  the provider's retention window. A RefPack build that was quit cannot be collected later. A
-  submission that never received an id has to be found on the provider before anyone retries it.
-- Welcome offers a new scene, a recent film or training project, and an offline demo with practice
-  photos and simulated training. The City Lights project is downloaded from Help.
+A director may return to the film days later. Local editing must work offline.
+Account checks, provider requests and paid jobs have distinct consequences.
+When a connection fails, show what was saved and what can still be collected.
 
 ## Capabilities and Constraints
 
-- **Film.** New scene asks for a project, a shape and a style. Later scenes can copy a cast.
-  Setup writes the action. Blockout rehearses it. **Render…** reviews the cost, then submits.
-  Takes can be compared, including blind, approved or rejected with a reason, repaired, or restyled
-  into a new shot. Edit trims, splits and exports a scene or the whole film. Play film skips a
-  scene whose cut is empty. A whole-film export from Terminal stops and names any scene left out.
-- **Cast.** People, outfits, props and places are separate. Scene cast sets who wears what for the
-  scene. One shot can override appearance and clothing. A RefPack is rebuilt when its pictures
-  change. Older takes keep the pack they were made with and say so.
-- **Training.** Import from a folder, Hugging Face or Apple Photos. One concept is the default:
-  category, description, trigger and class noun. Identity, object and character concepts need a
-  locator. Style and motion apply to the whole image. Captioning arrives per image. An optional
-  second model can send a caption back once. The only mechanical check is that every mapped
-  trigger appears exactly. Captions marked final are kept. The nine training screens stay in order:
-  Images, Concepts, Mapping, Captioning, Review, Publish, Cloud GPU, Training, Monitor. Mapping
-  appears only when a concept needs a locator.
-- **Accounts and machines.** RunPod starts the workers and the training rental. Hugging Face
-  supplies models, datasets and gated licences. Captioning uses a ChatGPT plan, OpenRouter, a
-  provider key or the user's own vLLM server. The app is sandboxed and keeps secrets in Keychain.
-  Its own code starts no subprocesses.
-- **Disclosure.** Advanced is off for a first scene. It reveals the render model, speed and the
-  deeper training controls. Hiding it keeps the saved settings. Confirmations are window alerts
-  whose default is the safe choice. Quitting with a rented computer offers to keep it running and
-  shows the price. Stop remains the default.
-- **Owner decisions.** Accepted decisions in `docs/ADR-LOG.md` stay in force until the owner
-  supersedes them. The nine training-screen names, the concept boundary, private dataset
-  publication and the spending rules are among them. Propose changes to these decisions for owner review.
+Keep the shot and its alternatives editable. Show the cost before a paid action and the
+saving destination before an upload. Keep expert model and training settings available
+without requiring a beginner to choose them. Follow [owner decisions](../docs/ADR-LOG.md)
+for training steps, disclosure and publication.
 
 ## Brand Commitments
 
@@ -134,23 +101,10 @@ computer stopped.
 
 ## Evidence on Hand
 
-- **City Lights and the manual.** The practice project and the illustrated manual ship in Help.
-  The rooftop edit can be compared and cut with no account. Figures are captured from the app's
-  own views.
-- **Offline training demo.** Synthetic practice photos
-  (`app/Sources/ConceptStudio/Resources/Demo/images/`) with the trigger NORA7, and simulated GPU
-  services.
-- **Offscreen renders.** Renders of training screens, light and dark, at both window sizes, come
-  from `scripts/render-app-preview.sh`. The sidebar column does not render faithfully offscreen.
-- **First training run through a signed, notarised build (14 October 2026).** The app published
-  the dataset, rented one RTX PRO 6000, drew 40 regularisation images and trained Qwen-Image-2.1
-  for 10,004 steps in 1 h 19 min, for US$3.99 of GPU against a US$10 run budget. The adapter was
-  pushed to Hugging Face and the idle computer stopped by itself.
-- **Likeness adapter on the project's GPU images (15 October 2026).** On Qwen-Image-2.1, face match
-  to held-out photos went from 0.05 to 0.34 after 2,500 steps.
-- **Help and release evidence.** Check the [manual](docs/manual/Manual.md) against the app’s
-  glossary and read [app status](docs/APP-STATUS.md) for installation and upgrade evidence.
-  Use measured results for public claims. Keep hypothetical examples distinct from testimonials.
+Use the City Lights practice edit, [verified releases](docs/APP-STATUS.md) and
+[worker screenings](docs/SERVERLESS-RENDER.md#screening-the-render-queues) to evaluate claims.
+A first-time filmmaker should be able to choose a performance, explain its effect on the
+edit and export the scene without a paid job.
 
 ## Product Principles
 
