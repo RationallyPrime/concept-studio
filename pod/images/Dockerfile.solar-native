@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1.19
+# Reference implementation and one-off transformer conversion. Neither includes project assets.
+FROM ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit@sha256:7146b7b29507bc37c9ee825802a5ef7a154077f7d0fcec9de0ca136c18860fc2 AS base
+
+FROM base AS fusion
+COPY pod/render/h3_conditioning.py pod/render/h3_quant.py pod/render/solar_fusion.py /opt/native/pod/render/
+ENTRYPOINT ["/usr/bin/python3.12", "-m", "pod.render.solar_fusion"]
+
+FROM python:3.12-slim AS media
+RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --target /deps \
+    av==16.1.0 imageio==2.37.2 imageio-ffmpeg==0.6.0
+ADD https://github.com/Enderfga/SolarRenderer.git#fa8e6f18695552c9d9a999996b7d44db2cf11d69 /source/
+# The Studio image provides PyTorch SDPA instead of the upstream external flash-attn wheel.
+RUN grep -q '"attention_backend": "flash"' /source/scripts/render.py \
+ && sed -i 's/"attention_backend": "flash"/"attention_backend": "native"/' /source/scripts/render.py
+
+FROM base AS native
+COPY --from=media --exclude=bin --exclude=imageio_ffmpeg/binaries /deps/ /opt/native/deps/
+COPY --from=media /source/src/ /opt/solar/src/
+COPY --from=media /source/LICENSE /opt/solar/
+COPY --from=media /source/scripts/render.py /opt/solar/scripts/
+COPY --from=media /source/tools/omni_preencode.py /opt/solar/tools/
+COPY --from=media /source/skills/solarrenderer-caption/conditions.py /opt/solar/skills/solarrenderer-caption/
+COPY pod/scripts/render_serverless.py pod/scripts/solar_serverless.py pod/scripts/solar_native.py /opt/solar/
+ENTRYPOINT ["/usr/bin/python3.12", "/opt/solar/solar_native.py"]

@@ -490,7 +490,10 @@ extension ShotPage {
                     if let native, native != NativeH3Shot(shot: shot, plan: draft, project: project) {
                         throw StudioError.message("The shot changed. Review its render quality again.")
                     }
-                    let variant = native == nil ? ServerlessRenderRoute(model: shot.model, plan: draft) : .nativeH3
+                    let variant = native == nil ? ServerlessRenderRoute(
+                        model: shot.model,
+                        plan: draft
+                    ) : .nativeH3
                     access = try await session.preflightHubRender(
                         for: variant,
                         hasPendingRefPacks: !project.refPacksPendingPublication(for: draft.routes).isEmpty,

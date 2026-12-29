@@ -8,6 +8,8 @@ extension ServerlessRenderRoute {
     init(model: ShotRenderModel, plan: ShotPlan?) {
         if model == .ltx25 {
             self = .ltx25
+        } else if let plan, plan.usesSolar {
+            self = .solar(plan.solarMode)
         } else {
             self = .h3(plan?.h3Variant ?? .fl2va)
         }
@@ -174,6 +176,12 @@ struct ServerlessRenderSheet: View {
                 Text("A similar shot took about \(seconds) seconds. That’s \(estimate) at the rate limit. "
                     + "A first render can take several extra minutes.")
                     .font(.callout).foregroundStyle(.secondary)
+            } else if let mode = variant.solarMode {
+                Text(variant.title + " · SolarRenderer INT8")
+                Text(mode == .economy
+                    ? "A 158-frame shot at 1344 × 768 took 393 seconds, plus 396 seconds to start the worker."
+                    : "A 158-frame shot at 1344 × 768 took 247–251 seconds, plus 259 seconds on the first start.")
+                    .font(.callout).foregroundStyle(.secondary)
             } else if variant == .ref2va {
                 Text("RTX PRO 6000 · Singularity V2 BF16")
                 if nativeShot != nil, retainLatent {
@@ -214,7 +222,11 @@ struct ServerlessRenderSheet: View {
             if !pending.isEmpty {
                 localRefPackNotice(pending, owner: publication?.owner)
             }
-            if variant != .ltx25 {
+            if variant.solarMode != nil {
+                Text("Full scene sends the clean Blockout movie, shot text and any chosen first frame. "
+                    + "It makes picture only. Voice, effects and music stay separate. "
+                    + "This uses four steps and replaces the usual H3 sampling settings.")
+            } else if variant != .ltx25 {
                 let h3 = draft?.h3Variant ?? .fl2va
                 if let draft {
                     ShotSpeedAdvice(plan: draft)

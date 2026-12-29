@@ -39,7 +39,7 @@ struct ShotStagingStep: View {
                     frameWell(endpoint)
                 }
             }
-            let guide = followBlocking.wrappedValue ? (plan.blockingGuide ?? .pose) : nil
+            let guide = followBlocking.wrappedValue && !plan.usesSolar ? (plan.blockingGuide ?? .pose) : nil
             ShotBlockingStrip(store: store, scene: scene, shot: shot, guide: guide)
                 .id(guide)
                 .padding(.top, 8)
@@ -68,14 +68,20 @@ struct ShotStagingStep: View {
             }.disabled(plan.restyle != nil || shot.model == .ltx25 || !hasBlocking || store.isReadOnly)
             if followBlocking.wrappedValue {
                 Picker("Guide", selection: Binding(
-                    get: { plan.blockingGuide ?? .pose },
-                    set: { plan.blockingGuide = $0 }
+                    get: { plan.usesSolar ? nil : (plan.blockingGuide ?? .pose) },
+                    set: { (choice: BlockingGuide?) in
+                        plan.fullScene = choice == nil ? true : nil
+                        if let choice { plan.blockingGuide = choice }
+                    }
                 )) {
                     Text("Pose").tag(BlockingGuide.pose)
                     Text("Layout boxes").tag(BlockingGuide.layout)
+                    Text("Full scene").tag(nil as BlockingGuide?)
                 }
                 .disabled(store.isReadOnly)
-                Text(plan.blockingGuide == .layout
+                Text(plan.usesSolar
+                    ? "Follow the set and camera. Keep a first frame to set the look. Add sound in Take review."
+                    : plan.blockingGuide == .layout
                     ? "Boxes guide where each actor is in frame."
                     : "Pose guides how each actor moves.")
                     .font(.callout).foregroundStyle(.secondary)
