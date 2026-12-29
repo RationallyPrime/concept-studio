@@ -676,6 +676,12 @@ A close-up can look perfect on its own and still feel too early after the skylin
 
 If you edit the scene elsewhere, choose **Refresh cut**. Check each note labelled **Cut changed**, then choose **Acknowledge changes and re-anchor notes**. A note follows the part of the moment that survives a trim. If you cut the whole moment, the note stays marked **Cut changed**. Choose **Dismiss** when you no longer need it.
 
+If the film has a screenplay, **Script coverage** shows how much of the scene’s script the cut plays. Passages in the cut come first, then those whose shot is planned but not in the cut, then those without a shot. Select one in the cut to play from there, or one of the others to go to it in **Screenplay**.
+
+![Script coverage beside the Rooftop scene’s cut. Three passages play in the cut and the other lines of the scene have no shot yet.](Images/script-coverage.png)
+
+*What the scene still needs, passage by passage.*
+
 For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends opening frames, trims, prompts and the list of unused takes to your writing service. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
 
 ### Give a note at the cut
@@ -693,7 +699,7 @@ For a finished movie, choose a delivered take for every placement.
 Studio reads screenplays in *Fountain*, a plain-text format most screenwriting apps can export. On **Production**, choose **Add screenplay…** and pick the file. The film gets an exact copy and Studio never writes to it.
 
 1. Open **Screenplay**. Select a scene heading, choose **Link to the film…** and tick **The whole scene**. Everything under that heading now knows its scene.
-2. Select a line and choose **Link to the film…** again. Tick each shot that covers it. A click on a character’s name selects what they say, and Shift-click selects several passages.
+2. Select a line and choose **Link to the film…** again. Tick each shot that covers it. A click on a character’s name selects what they say, and Shift-click selects several passages. The `Up` and `Down` arrows move through the script, a whole speech at a time.
 3. Choose **Play what’s in the cut** to watch only those shots, trimmed as they are in the edit. The times under a shot open **Edit** at that placement.
 
 ![City Lights in Screenplay. The second CLICK is selected and the column beside it shows Railing, its chosen take and its time in the cut. The first CLICK has no mark.](Images/screenplay.png)
@@ -1157,6 +1163,7 @@ Choose **Help → Report a problem on GitHub…** to write it up where others ca
 - `Command-N` opens New scene. `Command-O` opens a project folder. `Command-S` saves the project or the caption you are editing.
 - `Command-Option-1` opens Production. `Command-Option-2` opens Cast & World. With a scene selected, `Command-Option-3` opens Scene Shots and `Command-Option-4` opens Scene Edit. `Command-Option-5` opens Screenplay when the film has one.
 - `Command-[` goes back. `Command-]` goes forward. `Command-?` opens ConceptStudio Help.
+- In **Screenplay**, select a passage and press the `Up` or `Down` arrow for the one before or after. `Command-F` finds words in the script.
 - In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, and `I` and `O` to mark the range.
 - In **Edit**, `J` plays backwards, `K` pauses and `L` plays forwards. Repeat `J` or `L` to increase speed up to 4×. If the clip cannot play in reverse, `J` steps back one frame. `Command-B` splits and `Command-Z` undoes the edit.
 - `Command-Shift-W` closes the project. Check unfinished work first.

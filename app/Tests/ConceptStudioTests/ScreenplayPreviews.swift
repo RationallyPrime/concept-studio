@@ -28,6 +28,10 @@ extension PreviewRenderTests {
         session.screenplay.select(clicks[1] ... clicks[1])
         session.selectScreenplay()
         try await captureWindow(output, "screenplay", StudioRootView(session: session))
+        try await captureWindow(
+            output, "script-coverage",
+            EditorialReviewSheet(session: session, project: project, scene: scene, onClose: {})
+        )
     }
 
     /// The script page on City Lights: a line with a shot, one with none, and links waiting after a rewrite.

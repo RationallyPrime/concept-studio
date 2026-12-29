@@ -662,7 +662,8 @@ swift run --package-path app ConceptStudio production script "$PROJECT" --find "
 swift run --package-path app ConceptStudio production script "$PROJECT" --scene "$SCENE_ID" --shot "$SHOT_ID"
 ```
 
-On its own it lists the scene headings. `--find` returns every place the words appear, `--passage` one passage,
+On its own it lists the scene headings, each with how many of its actions, sounds and spoken lines are in the cut,
+planned or without a shot. `--find` returns every place the words appear, `--passage` one passage,
 `--heading` everything under one heading, `--scene` the passages linked to a scene of the film, and `--all` the
 whole script. `--nearby N` sets how many neighbouring passages to include. Each passage has its text, kind,
 speaker, heading, line in the file and links. A link gives the shot, its chosen take and every placement with

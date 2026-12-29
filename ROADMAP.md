@@ -23,7 +23,7 @@ This is the roadmap. Each film starts with something a director should be able t
 
 **28 December · H3 Image stills beside training.** In [Cast & World](app/docs/manual/Manual.md#make-a-starting-picture-with-h3-image), review the inputs and price for one or four pictures, edit a result and choose a first frame. The [stills queue](app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift) runs separately from training. It uses the existing 15.68 GB Qwen snapshot. The [worker](pod/scripts/still_serverless.py) verifies the two public image weights and keeps them separate from temporary shot files. The same public image (`40b8a3b7348a`) delivered one 640 × 1120 picture from a private RefPack, one 768 × 1344 picture from text and four 768 × 1344 edits. All six PNGs decoded. [Worker tests](pod/scripts/tests/test_still_serverless.py) cover reuse after input eviction. [Swift tests](app/Tests/ConceptStudioTests/H3StillServerlessTests.swift) exercise delivery and recovery with simulated accounts and training. Settings keeps the queue while pictures await collection. After expiry, Collect recovers a complete local batch or closes an incomplete one without submitting again. A real submission from the app beside active training and a signed release remain separate checks.
 
-**28 December · Which knock?** A film can now carry its [screenplay](#11--which-knock-was-that). Select a line to see the shots that cover it and play them, or go from a shot back to its words. Rewrite the script and each link [follows its passage](#11--which-knock-was-that) or asks where it went. It isn’t in 1.2.
+**28 December · Which knock?** A film can now carry its [screenplay](#11--which-knock-was-that). Select a line to see the shots that cover it and play them, or go from a shot back to its words. Rewrite the script and each link [follows its passage](#11--which-knock-was-that) or asks where it went. Hear a line’s approved performance, start a shot from a passage, and see in **Review cut…** what the script still needs. It isn’t in 1.2.
 
 **28 December · Serverless recovery beside training and Multiple views.** When Studio reopens during an [H3 sequence](app/Sources/ConceptStudio/Compute/StudioSession+NativeH3.swift), it checks the original encoder job, saves the upload receipt and verifies the preparation in the owner's private cache. Preparation alone leaves the movie unrendered. The next matching shot can reuse it after another review. The quit prompt distinguishes preparation, submitted movies and submissions that never returned an ID. [Offline tests](app/Tests/ConceptStudioTests/ServerlessRecoveryAndConcurrencyTests.swift) exercise leaving before and after a receipt arrives, reopening with the same accounts and retrying cache verification. No second paid stage starts on reopening. Unidentified submissions stay held until expiry. An uncollected movie blocks a duplicate submission.
 
@@ -292,7 +292,7 @@ Ship the finished short beside an editable production. Start with a script, stor
 **Screening test** · On a clean Mac, watch the short without an account. Open one board, change the reveal, compare saved takes and export a different edit without renting a GPU. A new generation shows its requirements and cost first.
 
 ### 11 · Which Knock Was That?
-*Screenplay in production · Links, rewrites, voices and planning on main · Coverage in Review next*
+*Screenplay in production · All parts on main · A director hasn’t used it on a whole film yet*
 
 > “She knocks three times in this script. Show me the second one, and tell me whether we filmed it.”
 
@@ -308,7 +308,7 @@ A disposable copy of *Lanternfall* was read too: 514 passages and 13 headings, w
 
 **From the page to the stage.** A heading [becomes a scene](app/Sources/ConceptStudio/Screenplay/ScreenplayPlanning.swift) in script order, and a passage becomes a shot in Setup or Blockout. The shot starts with the action and sounds in its notes, the spoken lines on its timeline with room to say them, and a link to the passage. [Nothing is put in the cut](app/Tests/ConceptStudioTests/ScreenplayPlanningTests.swift) and no prompt is written.
 
-**Next.** Review separates planned coverage from what is in the cut.
+**What is still to film.** [Review](app/Sources/ConceptStudio/Screenplay/ScreenplaySceneCoverage.swift) sets the scene’s part of the script beside its cut: the passages that play, the ones with a shot that isn’t in the cut, the ones with no shot, and the shots no passage asked for. A passage in the cut plays from its place. The others open in the script. Terminal and the connector give the same counts for each heading.
 
 **Screening test** · Search for a sound that appears three times and open the middle one. See its shots, its chosen takes and the part of the cut that plays it, or the gap where it is missing. Ask an agent the same question and get the same answer. Then revise a line, insert a scene, repeat a heading and remove a passage. Every surviving link is right, every doubtful one is flagged, and the cut hasn’t changed.
 

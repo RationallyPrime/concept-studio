@@ -346,6 +346,11 @@ private extension EditorialReviewSheet {
                 if engine.drift.isStale {
                     staleCutBanner(engine)
                 }
+                ScreenplaySceneCoverage(session: session, project: project, scene: scene, engine: engine) {
+                    engine.tearDown()
+                    dismiss()
+                    onClose()
+                }
                 ForEach(engine.session.notes) { note in
                     EditorialReviewNoteCard(
                         session: session,
