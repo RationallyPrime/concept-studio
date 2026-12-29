@@ -176,7 +176,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     func image(ltxImage: String? = Self.ltxImage) throws -> String {
         if self == .performance {
             return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-speech-0483afd34330"
-                + "@sha256:6c860cd548da4115190257cbfb95d77e4972fc941d96228f4a6453d6162628e2"
+                + "@sha256:0483afd34330b7412b19cad485cf9fc2a9a508eb561ae828774697e60714b2f1"
         }
         if self == .reframe {
             return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-reframe-f03dbeb6446e"

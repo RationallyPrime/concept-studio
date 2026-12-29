@@ -7,6 +7,14 @@ import Testing
 
 @Suite("Full scene") @MainActor
 struct SolarRendererTests {
+    @Test func workerTagsIdentifyPinnedImages() throws {
+        for route in [ServerlessRenderRoute.performance, .reframe, .solar(.economy), .solar(.faster)] {
+            let parts = try route.image().components(separatedBy: "@sha256:")
+            try #require(parts.count == 2 && parts[1].count == 64)
+            #expect(parts[0].hasSuffix("-" + parts[1].prefix(12)))
+        }
+    }
+
     @Test(arguments: [124, 158, 362, 719, 1433])
     func request(frames: Int) throws {
         var shot = PrevisScene.make(
