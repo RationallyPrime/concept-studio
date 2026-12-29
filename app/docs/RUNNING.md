@@ -741,6 +741,18 @@ copy instead, set `CONCEPTSTUDIO_PREVIOUS_APP` to the absolute path of its app
 bundle. A release without figures has no comparison baseline. After any
 correction, rebuild before making the disk image or update archive.
 
+### Illustrated manual on GitHub Pages
+
+The [manual workflow](../../.github/workflows/manual-pages.yml) uses the **latest public release**.
+It takes only the Help directory from the published ConceptStudio.zip, including its illustrations
+and practice project. Source changes reach the site with the next release.
+
+To enable the site, choose **Settings → Pages → GitHub Actions** in the repository.
+Run **Illustrated manual** from Actions to publish the current release. Open the deployment
+URL, check the figures and download City Lights before linking the site from the README.
+Subsequent full releases trigger the same job. A manual run can refresh the site after
+a release asset correction.
+
 ### Build with or without beta reporting
 
 The commands above work without either telemetry variable. To explicitly build with

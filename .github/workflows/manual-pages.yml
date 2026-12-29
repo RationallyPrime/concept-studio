@@ -1,0 +1,41 @@
+name: Illustrated manual
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: manual-pages
+
+jobs:
+  manual:
+    if: github.event.repository.has_pages && (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Collect Help from the latest public installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern ConceptStudio.zip
+          unzip -q ConceptStudio.zip 'ConceptStudio.app/Contents/Resources/Manual/*'
+          cd ConceptStudio.app/Contents/Resources/Manual
+          test -s index.html
+          test -s 'City Lights.zip'
+          test -n "$(find Images -name '*.png' -print -quit)"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ConceptStudio.app/Contents/Resources/Manual
+  publish:
+    needs: manual
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

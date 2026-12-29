@@ -15,6 +15,10 @@ This is the roadmap. Each film starts with something a director should be able t
 
 **Which print have I got?** [Latest installer and release notes](https://github.com/RationallyPrime/concept-studio/releases/latest) · [Older builds](https://github.com/RationallyPrime/concept-studio/releases). “On main” means the source is there. A screening records what somebody actually tried.
 
+**29 December · The same manual online.** The [Pages workflow](.github/workflows/manual-pages.yml)
+takes Help from the latest public release. Local extraction of the 1.2 archive included
+the illustrations and City Lights. Pages still needs enabling and a live check before the README links to it.
+
 **29 December · Choose the close-up.** The [first cut](README.md#make-your-first-cut) leads
 to [a Terminal exercise](docs/CLI.md#example-workflow-city-lights-practice-project) and the
 [engineering map](docs/ENGINEERING.md#code-and-test-map). The [illustrated guide](app/docs/manual/Manual.md)
