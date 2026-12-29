@@ -115,6 +115,7 @@ struct ShotPlan: Codable, Equatable {
     var requestedSeconds: Double?
     /// Follow uses pose unless the director chose projected boxes.
     var restyle: RestyleSource?
+    var fullScene: Bool?
     var blockingGuide: BlockingGuide?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]
     // Absent sources mean None.

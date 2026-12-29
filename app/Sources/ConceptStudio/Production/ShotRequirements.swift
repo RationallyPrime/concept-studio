@@ -28,6 +28,7 @@ extension ShotPlan {
     }
 
     func recipeDescription(for shot: Shot) -> String {
+        if shot.model == .h3, usesSolar { return solarMode.title }
         if shot.model == .h3 { return "\(h3Variant.title) · \(recipe(for: shot).title)" }
         if source(for: .last) != .none,
            source(for: .first) == .none { return "LTX-2.5 distilled · Last frame only (unsupported)" }
@@ -48,6 +49,9 @@ extension ProductionProject {
         adapterFolder: (UUID) throws -> URL
     ) -> ShotRequirements {
         var result = ShotRequirements()
+        if shot.model == .h3, plan.usesSolar, let problem = plan.solarIssue(for: shot) {
+            result.staging.append(problem)
+        }
         if !plan.hasValidDuration(for: shot) { result.setup.append(ShotPlan.durationError(for: shot)) }
         do { _ = try ShotFrame(shot: shot, plan: plan).resolution() } catch {
             result.setup.append(error.localizedDescription)
@@ -151,7 +155,7 @@ struct ShotAccountSummary: View {
         let operation = FilmSetup.Operation.take(publish: publish, long: plan.recipe(for: shot) == .longTake)
         let setup = session.filmSetup(for: route)
         let remaining = setup.outstanding(for: operation)
-        if session.advancedUser, !details, shot.model == .h3 { ShotSpeedAdvice(plan: plan) }
+        if session.advancedUser, !details, shot.model == .h3, !plan.usesSolar { ShotSpeedAdvice(plan: plan) }
         if details, session.advancedUser {
             ForEach(remaining, id: \.self) { item in
                 let state = setup.states[item]

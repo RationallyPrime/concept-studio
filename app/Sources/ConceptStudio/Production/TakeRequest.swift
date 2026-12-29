@@ -15,6 +15,7 @@ struct TakeRequest: Codable {
     var seed: Int
     let expectedFrameCount: Int
     var graph: JSONObject
+    var solar: SolarShot?
     var renderModel: ShotRenderModel?
     var ltxSingleStageDraft: Bool?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts]

@@ -83,16 +83,18 @@ struct ShotSetupStep: View {
             } else if shot.model != .h3 {
                 Text(shot.model.title).help("Turn on Advanced to change the model for this shot.")
             }
-            if shot.model == .h3, plan.h3Variant == .ref2va {
-                Picker("Serverless quality", selection: Binding(
+            if shot.model == .h3, plan.usesSolar || plan.h3Variant == .ref2va {
+                Picker(plan.usesSolar ? "Full scene" : "Serverless quality", selection: Binding(
                     get: { plan.serverlessQuality ?? .automatic },
                     set: { plan.serverlessQuality = $0 }
                 )) {
-                    Text("Automatic").tag(ShotPlan.ServerlessQuality.automatic)
-                    Text("Maximum quality").tag(ShotPlan.ServerlessQuality.maximum)
+                    Text(plan.usesSolar ? "Lower cost" : "Automatic").tag(ShotPlan.ServerlessQuality.automatic)
+                    Text(plan.usesSolar ? "Faster" : "Maximum quality").tag(ShotPlan.ServerlessQuality.maximum)
                 }
                 .disabled(store.isReadOnly)
-                Text(plan.serverlessQuality == .maximum
+                Text(plan.usesSolar
+                    ? "Both use the same model. The RTX 5090 costs less. The RTX PRO 6000 renders faster."
+                    : plan.serverlessQuality == .maximum
                     ? "Use the RTX PRO 6000 with higher precision."
                     : "Use the lower-cost RTX 5090 when the shot fits. Other shots use the RTX PRO 6000.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

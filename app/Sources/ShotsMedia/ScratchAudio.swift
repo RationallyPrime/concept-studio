@@ -85,7 +85,7 @@ public enum ScratchAudio {
     }
 }
 
-@MainActor enum ScratchAudioMix {
+@MainActor package enum ScratchAudioMix {
     /// Insert each recording on its own track so overlapping lines mix instead of pushing the next clip later.
     static func write(
         shots: [(shot: Shot, startFrame: Int, endFrame: Int)],
@@ -111,17 +111,25 @@ public enum ScratchAudio {
         }
         guard !clips.isEmpty else { return nil }
         guard let sourceDirectory else { throw ShotsMediaError("Open the project folder to export its scratch audio.") }
+        return try await composition(clips: clips.map { recording, start, end in
+            guard recording.isValid else { throw ShotsMediaError("A scratch recording reference is invalid.") }
+            return (sourceDirectory.appendingPathComponent(recording.fileName), start, end)
+        })
+    }
+
+    private static func composition(clips: [(URL, Int, Int)]) async throws
+        -> (AVMutableComposition, [AVMutableCompositionTrack]) {
         let composition = AVMutableComposition()
         var audioTracks: [AVMutableCompositionTrack] = []
-        for (recording, start, end) in clips {
-            guard recording.isValid else { throw ShotsMediaError("A scratch recording reference is invalid.") }
-            let asset = AVURLAsset(url: sourceDirectory.appendingPathComponent(recording.fileName))
+        for (url, start, end) in clips {
+            guard start >= 0, start < end else { throw ShotsMediaError("Place the sound within the shot.") }
+            let asset = AVURLAsset(url: url)
             guard let source = try await asset.loadTracks(withMediaType: .audio).first,
                   let track = composition.addMutableTrack(
                       withMediaType: .audio,
                       preferredTrackID: kCMPersistentTrackID_Invalid
                   )
-            else { throw ShotsMediaError("Scratch recording \(recording.fileName) has no audio track.") }
+            else { throw ShotsMediaError("The recording has no audio track.") }
             audioTracks.append(track)
             let range = try await source.load(.timeRange)
             let length = CMTime(value: CMTimeValue(end - start), timescale: CMTimeScale(FrameGrid.fps))
@@ -143,6 +151,27 @@ public enum ScratchAudio {
         defer { try? FileManager.default.removeItem(at: mix) }
         guard try await write(shots: shots, sourceDirectory: sourceDirectory, to: mix) else { return false }
 
+        try await attach(mix, to: videoURL, output: output)
+        return true
+    }
+
+    package static func attach(
+        sounds: [(url: URL, frame: Int, gain: Float)], frames: Int, to videoURL: URL, output: URL
+    ) async throws {
+        guard !sounds.isEmpty, sounds.allSatisfy({ (0 ... 1).contains($0.gain) }) else {
+            throw ShotsMediaError("Choose sound and set its level.")
+        }
+        let mix = output.deletingLastPathComponent().appendingPathComponent("mix-\(UUID()).m4a")
+        defer { try? FileManager.default.removeItem(at: mix) }
+        let (audio, tracks) = try await composition(clips: sounds.map { ($0.url, $0.frame, frames) })
+        try await export(
+            audio, audioTracks: tracks, preset: AVAssetExportPresetAppleM4A, to: mix, as: .m4a,
+            levels: sounds.map(\.gain)
+        )
+        try await attach(mix, to: videoURL, output: output)
+    }
+
+    private static func attach(_ mix: URL, to videoURL: URL, output: URL) async throws {
         let composition = AVMutableComposition()
         for (url, type) in [(videoURL, AVMediaType.video), (mix, AVMediaType.audio)] {
             let asset = AVURLAsset(url: url)
@@ -156,21 +185,20 @@ public enum ScratchAudio {
             try track.insertTimeRange(range, of: source, at: range.start)
         }
         try await export(composition, audioTracks: [], preset: AVAssetExportPresetPassthrough, to: output, as: .mp4)
-        return true
     }
 
     private static func export(
         _ composition: AVComposition, audioTracks: [AVMutableCompositionTrack], preset: String, to url: URL,
-        as type: AVFileType
+        as type: AVFileType, levels: [Float]? = nil
     ) async throws {
         guard let session = AVAssetExportSession(asset: composition, presetName: preset) else {
             throw ShotsMediaError("Shots couldn't prepare the scratch audio export.")
         }
         if !audioTracks.isEmpty {
             let mix = AVMutableAudioMix()
-            mix.inputParameters = audioTracks.map {
-                let parameters = AVMutableAudioMixInputParameters(track: $0)
-                parameters.setVolume(1, at: .zero)
+            mix.inputParameters = audioTracks.enumerated().map { index, track in
+                let parameters = AVMutableAudioMixInputParameters(track: track)
+                parameters.setVolume(levels?[index] ?? 1, at: .zero)
                 return parameters
             }
             session.audioMix = mix
