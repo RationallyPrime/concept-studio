@@ -143,6 +143,10 @@ extension TakeRecord {
             }
             // The repair graph binds the bundled image-to-video transformer. Finishes need only its shared toolkit.
             if isServerlessPost, !isRefinement { return .fl2va }
+            if let solar = request.solar {
+                guard !isRefinement, execution.retainLatent != true else { throw SolarMode.invalid }
+                return .solar(solar.mode)
+            }
             if request.controls["41.unet_name"] == .string(NativeH3Shot.checkpoint) {
                 if execution.preparingNativeInput == true { return .h3Encoder }
                 return execution.conditioning == nil ? .nativeH3 : .h3Renderer

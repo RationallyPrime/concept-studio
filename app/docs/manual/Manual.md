@@ -545,6 +545,12 @@ If you lose the connection, reopen the same project with the same RunPod account
 
 For this portrait, leave **Follow the blocking** off. To try a guided move, use **Open Blockout** to place Nora, return to **Staging** and turn on **Follow the blocking**. Preview **Pose** to check the gesture or **Layout boxes** to check position and scale.
 
+For a camera move through a set, try **Full scene** in your own H3 project. First make a picture in the first-frame well with Sunburst or Nano Banana 3, or use a picture you already have. Check the faces, costumes and light before paying for motion. Set the cast to **Text only** for the move. Leave the last frame empty.
+
+In **Staging**, choose **Follow the blocking → Full scene**. A five-second shot at 16:9 and 1 MP is a good first try. The render uses the whole rehearsal, your shot description and the opening picture you kept. Full scene supports up to 158 frames, about six and a half seconds. For longer shots choose **Pose** or **Layout boxes**. In **Setup**, **Lower cost** and **Faster** use the same picture settings. Check the price and proposed uploads before starting.
+
+Full scene makes silent pictures. In **Take review**, stop where a sound should start and choose **Add sound…**. Pick an approved voice recording, bring in your timed Blockout recordings, add your own effects or score, or place the sound of a cup touching a table. Adjust the frame and level, then **Save as new take**. You can compare the mix with the original without another GPU render. Placing a voice here leaves the actor’s mouth movement unchanged.
+
 To continue with the practice project, go straight to **Takes**. To make a new clip in your own project, return to **Setup**, choose **Render…** and check the cost and any proposed uploads before choosing **Render one take**.
 
 [Contents](#contents)

@@ -146,7 +146,7 @@ extension StudioSession {
                 $0.role == "adapter"
             }) else { throw StudioError.message("Review the LTX inputs and price before sending this take.") }
             try original.checkLTXRecipe(in: project.directory)
-        } else {
+        } else if route.solarMode == nil {
             try H3CockpitGraph.checkStockSampling(in: original.request.graph)
         }
         let jobs = compute.jobs
