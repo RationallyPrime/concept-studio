@@ -704,6 +704,8 @@ A filled mark beside a passage means that a linked shot plays in the cut. A half
 
 **Find in the script** steps through every match. Studio never links anything by itself, and a link changes nothing in the scene, the takes or the cut.
 
+Select a line of dialogue to hear the voice it should have. The first time, choose who the speaker is in Cast & World, and every line of theirs finds the same character. **Play approved performance** plays what you approved in **Voice casting…**, and Studio tells you when that recording says another line.
+
 If you rewrite the script, export it over the copy in the film’s *Screenplay* folder. Studio compares the two scripts and keeps each link whose passage is still in no doubt, also when its scene has moved. The rest wait in the column beside the script, each with what happened: its words changed, they are gone, or the same words are in several places. **Show** goes to where a passage may be now. Select the right one and choose **Link to selected**, or choose **Remove**. A rewrite never changes the cut.
 
 ### Edit with an AI app

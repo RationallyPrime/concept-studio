@@ -158,6 +158,9 @@ struct CastWorldView: View {
             .sheet(isPresented: $importing) {
                 CastAssetCopySheet(session: session) { asset in session.castSelection = asset.id; revision += 1 }
             }
+            .onAppear {
+                if session.screenplay.takeVoices() { openVoiceCasting(in: project) }
+            }
             .onChange(of: session.showsVoiceCasting) { _, visible in
                 if !visible { showingVoiceCasting = false }
             }

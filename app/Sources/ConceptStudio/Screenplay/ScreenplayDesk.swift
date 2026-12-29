@@ -17,6 +17,7 @@ import SwiftUI
     private(set) var reveals = 0
     var shotInEdit: ShotID?
     private var placement: UUID?
+    private var showsVoices = false
 
     /// A film without a script doesn't get the page at all.
     var isPresent: Bool {
@@ -51,6 +52,16 @@ import SwiftUI
     /// Edit opens on this placement once.
     func openEdit(on id: UUID?) {
         placement = id
+    }
+
+    /// Cast & World opens on Voice casting once.
+    func openVoices() {
+        showsVoices = true
+    }
+
+    func takeVoices() -> Bool {
+        defer { showsVoices = false }
+        return showsVoices
     }
 
     func takePlacement() -> UUID? {

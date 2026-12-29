@@ -36,6 +36,8 @@ struct ScreenplayLinks: Codable, Equatable {
     /// The words of every script a link was confirmed in, by revision. A rewrite replaces the file, and a passage
     /// can only be told from others like it by comparing the two scripts whole.
     var scripts: [String: String] = [:]
+    /// The character in Cast & World for a name in the script, as the director said.
+    var speakers: [String: UUID] = [:]
 }
 
 extension ScreenplayLinks {
@@ -46,6 +48,7 @@ extension ScreenplayLinks {
         source = try box.decodeIfPresent(String.self, forKey: .source)
         links = try box.decode([Link].self, forKey: .links)
         scripts = try box.decodeIfPresent([String: String].self, forKey: .scripts) ?? [:]
+        speakers = try box.decodeIfPresent([String: UUID].self, forKey: .speakers) ?? [:]
     }
 }
 
@@ -185,6 +188,13 @@ struct ProductionScreenplay {
         for index in passages {
             link(index, to: targets(at: index).filter { !removed.contains($0) } + new)
         }
+    }
+
+    mutating func cast(_ speaker: String, as character: UUID) {
+        var updated = record
+        updated.source = source
+        updated.speakers[speaker] = character
+        record = updated
     }
 
     mutating func removeLink(_ id: UUID) {

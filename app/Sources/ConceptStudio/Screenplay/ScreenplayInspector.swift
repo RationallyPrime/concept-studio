@@ -53,6 +53,12 @@ struct ScreenplayInspector: View {
         Button(targets.isEmpty ? "Link to the film…" : "Change links…") { linking = true }
             .buttonStyle(PrintButtonStyle(kind: targets.isEmpty ? .primary : .secondary))
             .disabled(!project.isWritable || project.scenes.isEmpty)
+        if session.showsVoiceCasting, let speaker = screenplay.script.speaker(of: selection) {
+            ScreenplayVoiceSection(
+                session: session, project: project, screenplay: screenplay, speaker: speaker,
+                words: screenplay.script.lines(in: selection)
+            ).id(speaker)
+        }
     }
 
     private func caption(_ passages: [Screenplay.Passage]) -> String {
