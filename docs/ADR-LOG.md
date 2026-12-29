@@ -14,8 +14,9 @@ The rewrite in [8c86061](https://github.com/RationallyPrime/concept-captioner/co
 removed the explicit records; it did not supersede the decisions. The owner reaffirmed their
 retention on the same date and asked for this durable log.
 
-Read this log alongside [APP-BRIEF](../app/docs/APP-BRIEF.md). The brief describes the current
-product; these records remain implementation constraints. [APP-STATUS](../app/docs/APP-STATUS.md)
+Read this log alongside [PRODUCT.md](../app/PRODUCT.md), [AGENTS.md](../AGENTS.md) and the
+historical [APP-BRIEF](../app/docs/APP-BRIEF.md). [PRODUCT.md](../app/PRODUCT.md) describes the
+current product; these records remain implementation constraints. [APP-STATUS](../app/docs/APP-STATUS.md)
 tracks verification. Other owner decisions already recorded in [CLAUDE.md](../CLAUDE.md),
 [the product plan](v0.2-plan.md), and [the overnight review decisions](process/overnight-review-2026-10-11.md#owner-decisions-on-the-items-above-2026-10-11-afternoon)
 remain in force; this restoration does not replace or reopen them.
@@ -363,6 +364,12 @@ implementation and contract.
   `private:` to `true` and verifying privacy before upload), but has no app screen or CLI caller
   yet.
 
+**16 December 2026.** [PR #324](https://github.com/RationallyPrime/concept-studio/pull/324)
+restored Terminal captioning and private Hub write-back through `ConceptStudio caption`.
+[PR #416](https://github.com/RationallyPrime/concept-studio/pull/416) later aligned the
+caption guidance and profile names. See the [native commands](CLI.md). Hub caption
+write-back remains a Terminal operation.
+
 ## ADR-0009 — Pods for adapter training, serverless for everything else
 
 **Status: Accepted. Decision date: 2026-12-27.**
@@ -377,6 +384,8 @@ owner then approved the part that needs no new workers with "Build it".
 
 ### Implementation snapshot
 
+**27 December 2026.** The following describes the original transition.
+
 - A shot's **Render…** opens the serverless review. It queues on a pod only when a render pod is
   already rented, or when the shot has a timed guide or an LTX setting the workers don't support.
   An adapter that is only on this Mac needs a render pod rented first; the refusal says so.
@@ -384,6 +393,11 @@ owner then approved the part that needs no new workers with "Build it".
 - The Cockpit and captioning on a rented GPU show with Advanced on, or while already in use.
 - Render rentals stay until each feature that depends on one has a serverless route. No feature
   was removed.
+
+**28 December 2026.** [The later queue screening](../app/docs/SERVERLESS-RENDER.md#screening-the-render-queues)
+covers the subsequently added render paths. Current source submits new takes and retries
+to Serverless even during training. Existing rental jobs can still be collected. See
+[the manual](../app/docs/manual/Manual.md#manage-cost-and-storage) for recovery and uploads.
 
 **Open:** whether to retire the Cockpit screen altogether. The 2026-12-14 decision not to lose
 capabilities still applies, so any control worth keeping moves to a shot's Advanced settings first.

@@ -1,5 +1,11 @@
 # Serverless RefPack builds: plan
 
+> **Historical design plan (December 2026; implemented).** Serverless RefPack builds shipped on
+> RunPod Serverless using the design below, and video rendering subsequently moved to serverless
+> by default ([ADR-0009](../../docs/ADR-LOG.md#adr-0009--pods-for-adapter-training-serverless-for-everything-else)).
+> For current user rules, timeouts and render queues see [Manual.md](manual/Manual.md#work-with-refpacks),
+> [RUNNING.md](RUNNING.md) and [SERVERLESS-RENDER.md](SERVERLESS-RENDER.md).
+
 ## Current behaviour on main · 13 December 2026
 
 **Build RefPack** uses your RunPod account. With a compatible pod running, the app can

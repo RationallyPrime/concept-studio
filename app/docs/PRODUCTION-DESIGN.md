@@ -1,5 +1,7 @@
 # Design brief: ConceptStudio as a production platform
 
+> **Design record, 5–9 December 2026.** The sidebar, four shot steps, dark take review and scene viewer are still the film workspace. [ADR-0009](../../docs/ADR-LOG.md) sent ordinary rendering to serverless and kept pods for adapter training. **Render…** now opens a review before a job starts. The [manual](manual/Manual.md) is the current path. The feature summary’s “one rented GPU at a time” is the design as written that week.
+
 The owner confirmed the original production brief on 2026-12-05. The four-step shot shell below records
 the redesign of 2026-12-09. The original canvas decisions are preserved at the end.
 

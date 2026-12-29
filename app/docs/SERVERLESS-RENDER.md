@@ -163,9 +163,11 @@ read-only Hub secret. No registry account is needed.
 
 | Route | Revision | Weight bytes |
 | --- | --- | ---: |
-| FL2VA | [runpod-render-fl2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/41cacf3a1e5d340a1d5a5667f1e5e72c1fbff0b9) | 70,595,511,559 |
-| Ref2VA | [runpod-render-ref2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/3c8cbd87412df3c81a6b46fd942b52e6279395d9) | 70,595,511,831 |
+| FL2VA (RTX PRO 6000) | [runpod-render-fl2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/41cacf3a1e5d340a1d5a5667f1e5e72c1fbff0b9) | 70,595,511,559 |
+| Ref2VA (RTX PRO 6000) | [runpod-render-ref2va](https://huggingface.co/RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned/tree/3c8cbd87412df3c81a6b46fd942b52e6279395d9) | 70,595,511,831 |
 | Standalone native Ref2VA · RTX 5090 | [Singularity V2 INT8](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/tree/7d5c0838587ae55d44e61c91244103015f81550e) | 40,427,703,523 |
+| Split native encoder · RTX 4090 | [Qwen NVFP4 encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4/tree/af6abeda1bd54b2711925ac7585406d89c3965f1) | — (see [separate model caches](../../pod/render/NATIVE-H3-IMAGE.md#separate-model-caches)) |
+| Split native renderer · RTX 5090 | [Singularity V2 INT8 renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8/tree/d877fbd39f3897c3f05aa0f573a7913358cc2ce6) | — (see [separate model caches](../../pod/render/NATIVE-H3-IMAGE.md#separate-model-caches)) |
 
 The Comfy worker reads the inventory pin from `RENDER_INVENTORY_SHA256`.
 The native worker embeds its inventory pin alongside the snapshot revision. It checks the small inventory against that pin, then file
@@ -178,7 +180,7 @@ take in flight for cost comparisons.
 
 ## Native sequences and rerolls
 
-[The render sheet](../Sources/ConceptStudio/Production/ServerlessRenderSheet.swift) offers a contiguous range starting at the current scene shot. It stops at the first incompatible or unready plan. Studio prices all render and preparation stages, checks the saved plans, freezes every approved shot, and resolves all required RefPacks before submitting. Maximum quality, keeping the latent for refinement and unsupported shots retain their existing routes.
+[The render sheet](../Sources/ConceptStudio/Production/ServerlessRenderSheet.swift) offers a contiguous range starting at the current scene shot and, when the last completed take matches the shot and settings except seed (with no retained latent), offers **Reroll last take with a new seed**. Eligibility, sequence grouping and seed-only reroll replay live in [NativeH3Shot.swift](../Sources/ConceptStudio/Production/NativeH3Shot.swift) and [NativeH3Sequence.swift](../Sources/ConceptStudio/Production/NativeH3Sequence.swift) (verified offline in [NativeH3ShotTests.swift](../Tests/ConceptStudioTests/NativeH3ShotTests.swift) and [NativeH3SequenceTests.swift](../Tests/ConceptStudioTests/NativeH3SequenceTests.swift)). The sequence stops at the first incompatible or unready plan. Studio prices all render and preparation stages, checks the saved plans, freezes every approved shot, and resolves all required RefPacks before submitting. Maximum quality, keeping the latent for refinement and unsupported shots retain their existing routes.
 
 [StudioSession](../Sources/ConceptStudio/Compute/StudioSession+NativeH3.swift) uses three native roles. Each pins a [separate container image](../../pod/images/native-h3/README.md#runpod-serverless-screening) and [model snapshot](../../pod/render/NATIVE-H3-IMAGE.md#separate-model-caches). All three share a preparation key so a repackaged worker can reuse a saved result. A first standalone take uses the combined 5090. A sequence uses the 4090 for missing inputs and a dedicated 5090 for the movie. The next preparation starts only after the previous renderer returns a ticket. A cache hit needs just the renderer. The encoder has a 330-second execution limit and a $1.34 hourly rate ceiling. Each role scales from zero to one. Startup and idle charges are additional. A fresh Studio installation checks the account for a matching private template and cached model before provisioning.
 

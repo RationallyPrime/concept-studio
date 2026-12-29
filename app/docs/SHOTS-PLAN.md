@@ -1,5 +1,7 @@
 # Shots: porting Blockout's previs into ConceptStudio to prepare H3 assets for ComfyUI
 
+> **Historical proposal, 25 October 2026.** Rehearsal now lives in the app as Blockout, and Studio renders takes itself. Current behaviour is the [user manual](manual/Manual.md). The text below is the proposal as written, including the claim that ConceptStudio does not run ComfyUI or H3.
+
 Status: **proposal, 2026-10-25.** Nothing here is built. Section 10 lists the decisions that belong to
 the owner, and section 11 lists the open questions. Everything else is engineering inside those
 decisions.

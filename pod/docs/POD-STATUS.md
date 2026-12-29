@@ -4,7 +4,12 @@ ConceptStudio's GPU services caption datasets, train adapters, restore images an
 render matched base/LoRA comparisons. The [image release ledger](../images/README.md) records
 the current tags, exact registry digests, compressed sizes and build source. The service
 contract is [POD-SPEC.md](POD-SPEC.md); [APP-STATUS](../../app/docs/APP-STATUS.md) records the
-native app's completed workflows.
+native app's completed workflows, including the 13 December 2026
+[live Secure Cloud watchdog self-stop](../../app/docs/APP-STATUS.md#secure-cloud-spending-guard).
+For serverless rendering workers (which handle video takes, repairs, finishing and RefPacks per
+[ADR-0009](../../docs/ADR-LOG.md#adr-0009--pods-for-adapter-training-serverless-for-everything-else)),
+see [SERVERLESS-RENDER.md](../../app/docs/SERVERLESS-RENDER.md) and
+[pod/images/native-h3/README.md](../images/native-h3/README.md).
 
 ## Pod-side spending-cap and idle watchdog (v0.6.0), 2026-11-30
 
@@ -61,7 +66,8 @@ native app's completed workflows.
   by that inventory. Credentialed services also advertise whether they accept a current Hugging
   Face access token for each start. TensorBoard uses the authenticated agent proxy.
 - **Training and generation:** AI Toolkit, LTX and musubi routes follow the shared model table.
-  Regularisation coverage is recorded for all 25 model rows. AI Toolkit supports sample-aware
+  Regularisation coverage is recorded for all 27 model/trainer pairings (26 models) in
+  [docs/model-table.md](../../docs/model-table.md#regularisation-coverage). AI Toolkit supports sample-aware
   flips and loss masks; unsupported trainers reject those requests explicitly.
 - **Post-training reports:** generation freezes checkpoint bytes and optional style references,
   then records matched outputs and real VGG19 Gram-feature style scores. Completed outputs

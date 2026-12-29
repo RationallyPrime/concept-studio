@@ -72,7 +72,7 @@ A *shot* describes the action you want to film. Each attempt to film it makes a 
 
 ### Help while you work
 
-Choose **Definitions** for the current screen or open Help → **ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
+Choose **Definitions** on a shot or training screen, or open Help → **ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
 
 [Contents](#contents)
 
@@ -110,7 +110,7 @@ Your new project starts with an empty cast. You can make the bus shot with words
 1. Select the first shot under *Night market*. In **Setup**, enter *The wait* under **Shot name**.
 2. Under **Production** on the left, check that **Aspect Ratio** is **16:9**. That leaves room for the bus to cross the frame. **Resolution** shows the picture size in pixels.
 3. Set **Duration** to five seconds. That gives Nora time to watch the lights fade before she looks down. Leave the other settings as they are.
-4. Check that **Style** is **Photorealistic**, as in Figure 03. Enter the description below in **Creative Direction → Shot**. Leave both frame sources set to **None** in **Staging** so the words guide the picture.
+4. Check that **Style** is **Photorealistic**, as shown below. Enter the description below in **Creative Direction → Shot**. Leave both frame sources set to **None** in **Staging** so the words guide the picture.
 
 > A passenger stands under a glass bus shelter at night. The camera stays across the road. Headlights sweep from left to right across the passenger’s face. The passenger watches them disappear, then looks down at the timetable. Rain taps the glass. We hear tyres on wet asphalt.
 
@@ -698,6 +698,9 @@ For a finished movie, choose a delivered take for every placement.
 
 Studio reads screenplays in *Fountain*, a plain-text format most screenwriting apps can export. On **Production**, choose **Add screenplay…** and pick the file. The film gets an exact copy and Studio never writes to it.
 
+To follow the example, choose *City Lights.fountain* in the unpacked *City Lights* folder.
+Link the rooftop heading to *Rooftop scene*. There are two *CLICK* cues. Link the second one to *Railing*.
+
 1. Open **Screenplay**. Select a scene heading, choose **Link to the film…** and tick **The whole scene**. Everything under that heading now knows its scene.
 2. Select a line and choose **Link to the film…** again. Tick each shot that covers it. A click on a character’s name selects what they say, and Shift-click selects several passages. The `Up` and `Down` arrows move through the script, a whole speech at a time.
 3. Choose **Play what’s in the cut** to watch only those shots, trimmed as they are in the edit. The times under a shot open **Edit** at that placement.
@@ -1184,10 +1187,10 @@ Choose **Help → Report a problem on GitHub…** to write it up where others ca
 
 - `Command-N` opens New scene. `Command-O` opens a project folder. `Command-S` saves the project or the caption you are editing.
 - `Command-Option-1` opens Production. `Command-Option-2` opens Cast & World. With a scene selected, `Command-Option-3` opens Scene Shots and `Command-Option-4` opens Scene Edit. `Command-Option-5` opens Screenplay when the film has one.
-- `Command-[` goes back. `Command-]` goes forward. `Command-?` opens ConceptStudio Help.
+- In adapter training, `Command-[` goes back and `Command-]` goes forward. `Command-?` opens ConceptStudio Help.
 - In **Screenplay**, select a passage and press the `Up` or `Down` arrow for the one before or after. `Command-F` finds words in the script.
-- In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, and `I` and `O` to mark the range.
-- In **Edit**, `J` plays backwards, `K` pauses and `L` plays forwards. Repeat `J` or `L` to increase speed up to 4×. If the clip cannot play in reverse, `J` steps back one frame. `Command-B` splits and `Command-Z` undoes the edit.
+- In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, `I` and `O` to mark the range, and `Command-Return` to choose the active take.
+- In **Edit**, `Space` plays or pauses, `J` plays backwards, `K` pauses and `L` plays forwards. Repeat `J` or `L` to increase speed up to 4×. If the clip cannot play in reverse, `J` steps back one frame. `Command-B` splits, `Command-Z` undoes and `Command-Shift-Z` redoes the edit.
 - `Command-Shift-W` closes the project. Check unfinished work first.
 
 ### Move a project
@@ -1202,7 +1205,7 @@ Save, close the project and copy the whole folder. Open the copy and play a chos
 
 ## Glossary
 
-Choose **Definitions** on any screen for terms used there. For more detail, open Help → **ConceptStudio Help → Glossary**.
+Choose **Definitions** on a shot or training screen for terms used there. For more detail, open Help → **ConceptStudio Help → Glossary**.
 
 ### Access token – Concept
 

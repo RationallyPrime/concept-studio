@@ -1,5 +1,7 @@
 # LTX-2.5 render plan (BETA-PLAN B5)
 
+> **Historical plan.** The rental instructions describe 13 December. See [current Serverless routes and evidence](SERVERLESS-RENDER.md#screening-the-render-queues) for LTX clips, drafts, Ingredients and Pixel 2×.
+
 ## Implementation status, 13 December 2026
 
 The owner chose a model per shot and a production default for new shots. Missing selections

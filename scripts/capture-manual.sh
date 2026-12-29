@@ -33,3 +33,6 @@ export DYLD_FRAMEWORK_PATH="$developer/Library/Frameworks:$products"
 export DYLD_LIBRARY_PATH="$developer/usr/lib:$products"
 "$helper" --test-bundle-path "$tests" -AppleLocale en_US -AppleLanguages '(en-US)' \
     --filter PreviewRenderTests/manualScreens "$tests" --testing-library swift-testing
+
+# Keep the example unlinked so the reader can practise Add screenplay… on the same script as the figures.
+cp "Tests/Fixtures/Screenplay/City Lights.fountain" "$work/screens/City Lights/"

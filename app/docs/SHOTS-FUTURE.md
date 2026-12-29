@@ -1,5 +1,7 @@
 # Shots, later: beyond the camera's trajectory
 
+> **Historical.** The “current Shots build” in the status line is the October 2026 plan. The shipped app is past it: rehearsal is Blockout inside Studio, and the [manual](manual/Manual.md) is the current path.
+
 Status: **future venture, proposal, 2026-10-27.** This is not part of the current Shots build. That build
 finishes as planned in [shots/README.md](shots/README.md), and nothing here changes a lane, a contract or
 a checkpoint. Every decision below belongs to the owner, to take if and when this venture starts.

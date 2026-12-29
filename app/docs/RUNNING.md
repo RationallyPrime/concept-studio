@@ -1,12 +1,17 @@
 # Running ConceptStudio
 
-**Open ConceptStudio and turn your photos and clips into a trained image or video model adapter.**
-Prepare your examples, generate captions, train on a cloud GPU and bring the LoRA home—all in
-one Mac app. ConceptStudio runs on **macOS 15 or newer**, with no terminal or local GPU required.
+**Operational guide for installing ConceptStudio, connecting accounts, managing serverless and
+cloud GPU costs, using the native CLI, and building signed releases.** ConceptStudio runs on
+**macOS 15 or newer (Apple silicon)**, with no terminal or local GPU required.
+
+For a step-by-step filmmaking and adapter-training walkthrough (including the free *City Lights*
+practice project), read the [User manual](manual/Manual.md) (also bundled offline inside **Help →
+ConceptStudio Help → User manual**).
 
 The release is signed and notarised for macOS. Open ConceptStudio from Finder and approve
-Keychain access when asked to connect your saved accounts. Choose **Open the demo** to explore
-the workflow, or **Train an adapter** / **Start a scene** to work with your own media.
+Keychain access when asked to connect your saved accounts. On Welcome, choose **Start a scene** to
+direct a film, **Train an adapter** to build a LoRA, or **Open the demo** to practise adapter
+training with simulated cloud services.
 
 ## App updates
 
@@ -165,7 +170,8 @@ Select an existing account to reuse it, **Sign in again** to renew authorization
 **Continue with ChatGPT** to add another account or workspace. **Sign out** clears local tokens
 and requests remote revocation. If remote revocation cannot be confirmed, disconnect the app
 in ChatGPT settings. Your sign-in stays on this Mac; shared project files contain no account
-tokens. The Python CLI uses its configured OpenAI API credentials.
+tokens. The native CLI (`ConceptStudio caption`) uses provider API credentials from the
+environment (`OPENAI_API_KEY`, etc.); see [the CLI guide](../../docs/CLI.md).
 
 See OpenAI's [sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
 and [API limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
@@ -276,8 +282,9 @@ Video preparation follows the chosen model's requirements:
   LTX derives its buckets from these targets; H3 groups clips by exact frame count and uses
   a resolution cap that retains the approved dimensions.
 - Gemini accepts inline video and samples it at 24 fps. OpenRouter and vLLM accept video when
-  the selected model supports it. OpenAI and Anthropic routes accept images only. The Python
-  CLI supports Gemini/OpenRouter video; its pydantic-ai route does not support vLLM video.
+  the selected model supports it. OpenAI API and Anthropic routes accept images only (ChatGPT plan
+  uses ordered clip frame sheets). The native Swift CLI (`ConceptStudio caption`) shares the same
+  `ConceptCore` video routes; see [the CLI guide](../../docs/CLI.md).
 - Encoded video requests must stay below 20 MiB, including prompts, schema and retry history.
   See the [CORE-SPEC route table](CORE-SPEC.md#video-route-contract-owner-decision-2026-10-11) for details.
 
@@ -292,8 +299,8 @@ The project remembers the choice, and each saved run shows and retains its own s
 **Upscale and restore…** on Images enlarges and repairs images or clips with SeedVR2 on your
 cloud GPU. Choose the media and model, then compare each returned result with its original
 before keeping it. Pay particular attention to faces: restoration can invent detail.
-**Put back original** restores the source even after reopening the project. The automatic
-`v0.3.10-20261022` pod images include SeedVR2. See [pod images](../../pod/images/README.md)
+**Put back original** restores the source even after reopening the project. The default vetted
+training pod images include SeedVR2. See [pod images](../../pod/images/README.md)
 for the installed models and services.
 
 Cloud GPU stays at the bottom of the sidebar and is available from Welcome. Choose captioning
@@ -431,11 +438,17 @@ GPU charges end when the worker stops. Container storage costs extra.
 RunPod sets an endpoint's maximum to zero after 14 days without a request. ConceptStudio sets it
 back to one before it sends the next job.
 
-RefPack builds have a ten-minute execution timeout. A rebuild that reuses every encoded
-input locally sends no job. A render, repair or finishing pass has a 15-minute execution
-timeout. ConceptStudio checks the cost of one full execution against the render spending
-limit before submission. That check and the execution estimate exclude startup, idle time
-and storage. The total bill can exceed the displayed amount.
+Keep Studio open while a RefPack builds. Closing requests a stop and you cannot collect
+the build later. If all encodes can be reused locally, Studio sends no job. The spending
+check covers one full [worker execution](SERVERLESS-RENDER.md#which-gpu-for-20-seconds).
+Startup, idle time and storage can raise the total.
+
+For serverless takes with a saved job ID, reopening Studio promptly on the same RunPod account
+with the project folder accessible lets Studio collect finished results automatically within
+RunPod's 30-minute post-completion expiry (or manually via **Compute → Check job** / **Collect**).
+Never retry an unidentified submission without checking the RunPod queue first. See
+[Before you close Studio](manual/Manual.md#before-you-close-studio) and
+[Serverless rendering on RunPod](SERVERLESS-RENDER.md).
 
 **Pod-side watchdog and Mac fallback.** Once a watchdog-capable cloud GPU's control agent first
 answers (`/health` advertises `"watchdog": true`), ConceptStudio asks the pod to arm its own spending-cap
@@ -561,129 +574,25 @@ GPU cost records cover compute; storage is billed separately.
 
 ## Inspect and export a saved cut in Terminal
 
-The installed app runs in a sandbox. Open the exact project in Studio once to grant folder access, then close the project. Use a destination under that folder, for example `mkdir -p "$PROJECT/Exports"` and `--out "$PROJECT/Exports"`. The command reuses the matching Recent Projects permission for the duration of the operation.
-
-Save the edit and close the project in Studio. From the repository root, set
-`PROJECT` to the production folder containing `production.json`. The first
-command lists scene IDs, shots, chosen takes and every placement in order.
-Use the scene ID, including its original capitalisation, for the export.
-
-```bash
-PROJECT="$HOME/Movies/My Production"
-swift run --package-path app ConceptStudio production inspect "$PROJECT"
-printf 'Scene ID from the inspection  '
-read -r SCENE_ID
-swift run --package-path app ConceptStudio production export "$PROJECT" --scene "$SCENE_ID" --out "$HOME/Movies" --codec h264
-```
-
-Each shot lists its readable `takes` once, including failed and unselected attempts.
-Repeating a placement does not repeat a take. Check `unreadableTakes` for damaged
-receipts. Each take shows its state, currency and cost basis. An absent
-`estimatedCost` means the amount is unknown. RunPod delay and execution appear
-separately as `serverlessDelayMS` and `serverlessExecutionMS` when recorded.
-Serverless execution estimates exclude startup and idle charges. This covers
-shot takes only. Separately billed finishing, training and asset jobs have
-their own records.
-
-Frame numbers start at zero and the out frame is excluded. The command
-uses the saved loudness target, trims and current finishes. Missing or
-unreadable media appears as an issue in the JSON and prevents export.
-The output folder must already exist. Omit `--codec h264` for ProRes 422.
-The command prints the new movie path. Add `--subtitles` to write the spoken
-lines beside the movie as an `.srt` file with the same name; its path is the
-second line printed. The command stops if nobody speaks in the cut. Errors go to standard error with a
-nonzero exit status. Neither command opens the studio window, requests a
-render, or changes a selection.
-
-Each placement reports two pairs of frames. `inFrame` and `outFrameExclusive`
-count the chosen take's own frames. `timelineStartFrame` and
-`timelineEndFrameExclusive` count the cut's 24 fps frames. `takeID` is the take
-the placement plays, and `sourceFrameCount` is that take's length. A take has
-one choice per shot, so two placements of a shot always play the same take.
-
-Each scene also has a `revision` that names its saved cut. Pass it back as
-`--revision` to `choose`, `trim` or `export`. The command then stops if the cut
-has changed since you inspected it, for example in Studio.
+Start with the [CLI guide](../../docs/CLI.md#locate-the-executable). It separates the installed
+app’s sandbox from a development build. Try the [City Lights exercise](../../docs/CLI.md#example-workflow-city-lights-practice-project)
+to preview a choice, save a trim and export a scene. The command and the window share the same
+cut. An open window reloads changes on current source.
 
 ### Render costs in Terminal
 
-```bash
-swift run --package-path app ConceptStudio production spend "$PROJECT"
-```
-
-This prints the Render costs report from Studio as JSON: one line per render
-attempt, repair or finish, with `estimatedCost`, `state` and whether it is the
-chosen take. `knownEstimate` is the sum of the amounts that are known.
-`perChosenTake` is absent while any amount is unknown. One job is one line,
-however often its take is placed and even if it was recorded twice. The amounts
-are estimates from execution time or observed rental spend. Startup, idle and
-storage costs are excluded; check the provider for confirmed charges. The report
-is read from the receipts in the project. An attempt that is still waiting in
-Studio's Compute queue and has no receipt yet is not listed.
-
-In `production inspect`, a take that ran on a dedicated rental also shows what
-was approved for it: `approvedHourlyRate`, `appliedJobCap` and
-`authorizedCeiling`. They are absent when none was recorded.
+Use [`production spend`](../../docs/CLI.md#interpreting-an-inspection) for saved receipts and
+**Compute** for jobs still in flight.
 
 ### Choose a take and trim a placement in Terminal
 
-These two commands change the saved cut. They use the same checks and the same
-save as the Take review and Edit screens. Neither renders a take or spends
-anything. If Studio has the project open, its window reloads the cut.
-
-```bash
-swift run --package-path app ConceptStudio production choose "$PROJECT" --scene "$SCENE_ID" --shot "$SHOT_ID" --take "$TAKE_ID"
-swift run --package-path app ConceptStudio production trim "$PROJECT" --scene "$SCENE_ID" --placement "$PLACEMENT_ID" --in-frame 12 --out-frame-exclusive 48
-```
-
-`choose` selects a delivered take from the shot's `takes`. Every placement of
-that shot then plays it. Existing trims move to the same moment in the new
-take. When that applies, the command lists the placements and stops, as Studio
-asks before replacing a take. Repeat it with `--accept-moved-trims` to go ahead.
-
-`trim` sets which source frames one placement plays, by placement ID. Frames
-count from zero and the out frame is excluded, as in the inspection. Studio's
-trim fields show the last frame included, so 12 to 47 there is 12 and 48 here.
-A placement whose movie is missing cannot be trimmed.
-
-Both print the scene as it is after the change, with `saved`, the
-`previousRevision` and, for `choose`, `movedTrims`. Add `--dry-run` to see the
-result without saving. Changing a take or a trim leaves an existing finish out
-of date; the placement's `finish` says so, and export then uses the source take.
+[Preview a choice](../../docs/CLI.md#example-workflow-city-lights-practice-project) with
+`--dry-run` before changing every placement. A trim affects only the placement you name.
 
 ### Look up the screenplay in Terminal
 
-`script` reads the [Fountain](https://fountain.io) file in the project's `Screenplay` folder with the links
-confirmed in Studio. It changes neither and contacts nothing.
-
-```bash
-swift run --package-path app ConceptStudio production script "$PROJECT"
-swift run --package-path app ConceptStudio production script "$PROJECT" --find "KNOCK"
-swift run --package-path app ConceptStudio production script "$PROJECT" --scene "$SCENE_ID" --shot "$SHOT_ID"
-```
-
-On its own it lists the scene headings, each with how many of its actions, sounds and spoken lines are in the cut,
-planned or without a shot. `--find` returns every place the words appear, `--passage` one passage,
-`--heading` everything under one heading, `--scene` the passages linked to a scene of the film, and `--all` the
-whole script. `--nearby N` sets how many neighbouring passages to include. Each passage has its text, kind,
-speaker, heading, line in the file and links. A link gives the shot, its chosen take and every placement with
-source and timeline frames, as `inspect` does. `voice` names the character the
-director chose for a speaker, their approved performance and whether it says this line. `coverage` is one of these,
-and is absent when nothing is linked:
-
-| `coverage` | Meaning |
-| --- | --- |
-| `in_cut` | A linked shot plays in the cut |
-| `no_movie` | It has a placement without a take to play |
-| `not_in_cut` | The shot is linked but has no placement |
-| `scene_only` | Only a scene is linked, to the passage or its heading |
-| `missing` | The linked scene or shot is gone or can't be read |
-
-A passage ID contains the start of the file's `revision` and stops working when the file changes. A link made in
-an earlier version follows its passage while there is only one it can be; `linksKeptThroughRewrite` counts those.
-The others are in `linksToReview` and point nowhere until the director settles them in Studio. Their `reason` is
-`changed`, `unclear` or `gone`, and `candidates` lists the passages they could be now. Links are saved in
-`screenplay.json` beside `production.json`, with the text of each script version they were confirmed in.
+[`production script`](../../docs/CLI.md#look-up-the-screenplay-in-terminal) lists headings,
+finds dialogue and shows linked shots, performances and coverage.
 
 ### Connect an AI app
 
@@ -822,7 +731,7 @@ exists on a different screen needs visual review.
 
 Both release variants run the staged executable’s `production inspect` on
 City Lights. SwiftPM’s preview host renders the native screens from the same
-checkout. The guide includes a ZIP of the inspected project, before the preview host links its test adapter library. Pandoc builds the illustrated guide before signing. In the release
+checkout. The practice ZIP includes the inspected project and the same `City Lights.fountain` used for the screenplay figures. The preview adapter library stays outside that ZIP. Pandoc builds the illustrated guide before signing. In the release
 app choose Help → ConceptStudio Help → User manual.
 
 Before publishing, open `app/dist/manual-comparison.html`. Compare new,

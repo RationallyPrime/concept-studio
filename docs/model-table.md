@@ -344,8 +344,9 @@ must be a musubi row's `model_ref`.
    `gpu.note`; `source.first_download_gb` from the Hub file sizes; `license` from the model page,
    with `show_notice` true when users should read it before training.
 3. **Choose caption profiles.** Reuse an existing profile when the model reads the same prose, or
-   add a profile file to the bundled caption skill (the Python package and the app both carry
-   it) and name it in `captions`. Give a `profile_prefix` only when projects should select the
+   add a profile file to the bundled caption skill in `ConceptCore`
+   (`app/Sources/ConceptCore/Resources/Skills/diffusion-training-captioner/references/profiles/`)
+   and name it in `captions`. Give a `profile_prefix` only when projects should select the
    model from their profile.
 4. **Comparison.** `aitoolkit_image` builds AI Toolkit's legacy `StableDiffusion` class, which
    serves only the legacy architectures (`LEGACY_ARCHS` in `toolkit/util/get_model.py`; FLUX is

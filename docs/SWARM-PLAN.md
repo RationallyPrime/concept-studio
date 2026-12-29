@@ -1,5 +1,10 @@
 # ConceptStudio implementation plan
 
+> **Historical implementation plan (2026-10-10; superseded).** This plan guided the initial
+> October 2026 nine-screen adapter-training build. For current onboarding, architecture and status
+> see [AGENTS.md](../AGENTS.md), [ENGINEERING.md](ENGINEERING.md) and
+> [APP-STATUS.md](../app/docs/APP-STATUS.md).
+
 This plan executes `CODEX-HANDOFF.md`, `app/docs/APP-BRIEF.md` and
 `pod/docs/POD-VERIFY-BRIEF.md`; those remain the product and delivery requirements.
 Prepared 2026-10-10. Current state lives in the status documents, not here.

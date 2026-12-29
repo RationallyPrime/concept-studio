@@ -1,5 +1,10 @@
 # Handoff, updated 2026-10-12
 
+> **Historical handoff (2026-10-12; superseded).** This note reflects the October 2026 state when
+> the retired Python captioner CLI still existed and ConceptStudio was an adapter-training-only
+> app. For current contributor and coding-agent onboarding see [AGENTS.md](../AGENTS.md),
+> [ENGINEERING.md](ENGINEERING.md) and [ADR-LOG.md](ADR-LOG.md).
+
 Read CLAUDE.md, docs/v0.2-plan.md and [ADR-LOG](ADR-LOG.md) first.
 Accepted decisions remain in force after implementation; preserve their text and record any
 owner-approved replacement as a dated superseding decision. Ordinary verified commits and pushes to main are

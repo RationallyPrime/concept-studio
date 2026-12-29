@@ -1,5 +1,13 @@
 # ConceptStudio private-beta plan
 
+> **Historical plan (December 2026; implemented through v1.1–v1.2).** Slices B1 (Sparkle Developer
+> ID updates), B2 (OTLP usage and crash reporting), B3 (offline terms, privacy, model licences and
+> non-guarantee spending notices) and B5 (LTX-2.5 rendering) landed on `main` and shipped in signed,
+> notarised releases `v1.1.0` and `v1.2.0` (including the first public Sparkle update). For current
+> operations, release steps and remaining live checks see [RUNNING.md](RUNNING.md),
+> [APP-STATUS.md](APP-STATUS.md) and [ROADMAP.md](../../ROADMAP.md). Owner rulings are preserved
+> verbatim as [ADR-0007](../../docs/ADR-LOG.md#adr-0007--sharing-the-app-licences-the-spending-guard-and-telemetry).
+
 ## Summary
 
 A handful of people the owner knows install ConceptStudio from a disk image and use it with

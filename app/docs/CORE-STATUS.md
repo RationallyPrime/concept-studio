@@ -1,5 +1,11 @@
 # CORE-STATUS
 
+> **Historical status snapshot (2026-10-24).** This record documents `ConceptCore`'s October 2026
+> implementation and live provider checks, when the Python reference CLI still existed. The Python
+> captioner package was retired on 2026-12-14 ([ADR-0008](../../docs/ADR-LOG.md#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery))
+> and replaced by the native Swift CLI (`ConceptStudio caption`, [CLI.md](../../docs/CLI.md)). For
+> current app and release status see [APP-STATUS.md](APP-STATUS.md).
+
 **ConceptCore powers captioning, review and dataset exchange in the Mac app**, with the same
 job, skill, profile and sidecar formats as the Python CLI. It captions images through vLLM,
 images and ordered clip frames through the app's ChatGPT connection, and native video through

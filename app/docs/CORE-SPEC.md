@@ -63,7 +63,7 @@ contract; CORE-STATUS and APP-STATUS record implementation, test results and liv
 
 ```
 app/
-  Package.swift                      swift-tools-version 6.0, Swift 6 language mode, macOS 15
+  Package.swift                      swift-tools-version 6.1, Swift 6 language mode, macOS 15
   docs/CORE-SPEC.md                  this file
   Sources/ConceptCore/               library target ConceptCore
     ConceptCore.swift                module doc, `ConceptCore.defaultSkillURL`
@@ -95,7 +95,7 @@ app/
     Hub/HubFolderSource.swift
     Hub/HubFolderSink.swift
     Resources/Skills/diffusion-training-captioner/   canonical bundled default skill (app-owned)
-  Sources/ConceptStudio/             the macOS app (APP-BRIEF.md); consumes ConceptCore, outside this spec
+  Sources/ConceptStudio/             the macOS app (PRODUCT.md); consumes ConceptCore, outside this spec
   Tests/ConceptCoreTests/
     Support/FakeModelClient.swift    scripted ModelClient that records requests
     Support/Fixtures.swift           synthetic PNGs (CoreGraphics), the NORA7/IVAN9 job, h3(), goodCaption()

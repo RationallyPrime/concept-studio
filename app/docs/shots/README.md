@@ -1,5 +1,11 @@
 # Shots: execution plan
 
+> **Historical execution plan (October 2026; implemented).** These four lanes built `PrevisCore`,
+> `ShotsMedia`, `shots-export` and the Blockout workspace before ConceptStudio added video
+> rendering. Blockout now runs inside the production workflow alongside H3 and LTX-2.5 rendering;
+> see [Manual.md](../manual/Manual.md#rehearse-in-blockout) and
+> [ENGINEERING.md](../../../docs/ENGINEERING.md) for current architecture and usage.
+
 Four lanes build Shots in five days. Shots prepares MiniMax H3 shot assets for ComfyUI: grey-box
 blocking, guide stills, pose and layout control videos, mattes and a structured prompt, packaged per
 shot. ConceptStudio doesn't generate video. The package format is the seam through which generation could

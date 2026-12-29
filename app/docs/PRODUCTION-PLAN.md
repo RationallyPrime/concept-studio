@@ -1,5 +1,7 @@
 # ConceptStudio production build plan
 
+> **Build plan, December 2026.** The phases below are largely what the app now does. Current behaviour is the [user manual](manual/Manual.md). Owner decisions remain in [ADR-0006](../../docs/ADR-LOG.md). This file stays the proposal, including names that were not adopted. Source references describe checkout `fffbd1a`.
+
 ## Summary
 
 Start a scene, pick the project whose cast and locations it uses, and plan its first shot.

@@ -1,21 +1,26 @@
 # ConceptStudio app status
 
-**28 December 2026** · The [source version](../Sources/ConceptStudio/Resources/Version.txt) is **1.2**.
-The [published installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.2.0) is **1.2**.
-It is notarised, and an installed 1.1 [updated itself to it](#the-first-public-update) from the public
-feed. The December checks below used source builds, app components or cloud workers. A clean
-installation still needs verification.
+**29 December 2026** · The [source version](../Sources/ConceptStudio/Resources/Version.txt) is **1.2**.
+The [published installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.2.0) is **1.2** (`73939d72`).
+It is signed and notarised, and an installed 1.1 [updated itself to it](#the-first-public-update) from the public
+feed. The first two changes after `v1.2.0` were keeping Studio open when a project folder
+is sent to a running app (#423, [see below](#upgrade-rehearsal-2026-12-28)), and pinning smaller,
+screened Serverless images for all three native H3 roles (#424,
+[native-h3 screening](../../pod/images/native-h3/README.md#runpod-serverless-screening)). See the [roadmap](../../ROADMAP.md) for later changes to the screenplay, connector, rendering and repair tools. The
+December checks below used source builds, app components or cloud workers; a fresh clean-Mac
+installation and a paid take from the released 1.2 app still need verification.
 
-The installed private build checked on 16 December was **0.9 (202612151318)**. Its bundled
-third-party notices matched the repository file byte for byte. Help links to the document,
-which covers Sparkle, Yams and ONNX Runtime. The SFace model downloads separately.
-Opening the notices on a clean Mac and testing the signed upgrade are still owed.
+An earlier private build checked on 16 December (**0.9**, `202612151318`) confirmed bundled
+third-party notices matched `THIRD-PARTY-LICENSES.md` byte for byte (Sparkle, Yams and ONNX
+Runtime; SFace downloads separately). Opening those notices on a clean Mac is still owed.
 
 For the next check, reopen the kitchen shot, switch H3 → LTX → H3, and verify the camera,
 text, trim and model-specific requirements. Compare the chosen take with the rehearsal on
 one clock. Choose **Use these settings** to make an editable draft and save a short movement
-from the take into Cast & World. These paths have fixture coverage. The LTX-only rental
-and serverless queue still require verified worker images before anyone can pay to use them.
+from the take into Cast & World. These paths have fixture coverage. The [LTX queue](SERVERLESS-RENDER.md#16-december-2026--worker-screening)
+returned two matching text-based clips. Later [screenings](SERVERLESS-RENDER.md#screening-the-render-queues)
+cover Ingredients and Pixel 2× on Serverless. These worker runs are separate from
+the kitchen walkthrough above.
 
 The shared model table lists **26 models and 27 model/trainer
 pairings**, including **seven verified recipes**. Krea 2 offers musubi-tuner and an unverified AI
@@ -65,8 +70,9 @@ caching, training and storage are separate. Other configurations show a picture 
 shot frame, plate or training set. Sunburst, Flare and Nano Banana 3 use your API key
 directly from the Mac. See [picture preparation](IMAGE-GENERATION-PLAN.md).
 
-**Start a scene.** In **Cast & World → H3 Image on rental…**, an H3 rental can use
-still-only RefPacks for a photograph. Animation is priced separately. A live comparison
+**Start a scene.** [H3 Image](manual/Manual.md#make-a-starting-picture-with-h3-image)
+runs on Serverless in current source. A saved visual RefPack can guide a still.
+Animation is priced separately. A live comparison
 confirmed that both video jobs received the exact chosen picture. In this one test, FL2VA
 with the first frame alone held the framing more closely than Ref2VA with the cast attached.
 The workflows used different checkpoints and prompts. See the [H3 queue guide](SERVERLESS-RENDER.md).
@@ -77,8 +83,7 @@ used the same first and last frames on an isolated GPU. One used an adapter trai
 24 fps with stereo sound. All 1,152 adapter pairs loaded and the pixels changed, but the
 gold chevrons from training never appeared. Human likeness remains untested.
 A separate test used the app’s editing code to reopen a mixed H3 and LTX cut and export
-FCPXML and a 602-frame H.264 movie with stereo audio. The standard managed LTX rental
-still needs a live check.
+FCPXML and a 602-frame H.264 movie with stereo audio. That experiment used a rental. For the current route see the [Serverless screening](SERVERLESS-RENDER.md#screening-the-render-queues).
 
 In **Take review**, pressing Play while two saved movies were still loading started both once
 ready. The offline check used muted playback. Both 175-frame reels stopped on frame 174,
@@ -613,8 +618,10 @@ LTX buckets and generation. See [the model-table guide](../../docs/model-table.m
 and extension points.
 
 The seven `verified` rows are **FLUX.1-dev, LTX-2.3, LTX-2.5, MiniMax H3, Z-Image,
-Qwen-Image-2.1 and Krea 2**. Eighteen `unverified` rows expose the pinned AI Toolkit defaults for
-architectures including FLUX.2, FLUX.2 klein, Chroma, SDXL, Lumina 2 and HiDream-O1. Advanced user
+Qwen-Image-2.1 and Krea 2** (on musubi-tuner). Nineteen additional models have `unverified`
+default recipes (plus Krea 2's second pairing on AI Toolkit, for 20 unverified pairings across
+26 models / 27 pairings total), exposing pinned AI Toolkit defaults for architectures including
+MiniMax H3 Image, FLUX.2, FLUX.2 klein, Chroma, SDXL, Lumina 2 and HiDream-O1. Advanced user
 shows these as **Unverified recipe**, with their licences, GPU requirements and training notices.
 
 LTX-2.3 and LTX-2.5 replaced LTX-2 on 2026-10-15. Both completed 100 steps at 512 on a 32 GB RTX
@@ -634,10 +641,10 @@ their values; each screen identifies active non-default settings and where to ed
 ## Regularisation images and REPA
 
 **Regularisation images** offers generated class sets for FLUX.1-dev, Z-Image,
-Qwen-Image-2.1 and H3. Eighteen additional AI Toolkit rows accept an existing class-image folder.
+Qwen-Image-2.1, H3 and Krea 2 (AI Toolkit). Nineteen additional AI Toolkit rows accept an existing class-image folder.
 Both LTX rows and Krea 2's musubi route explain that their pinned trainer lacks native prior
 preservation. The [per-row table](../../docs/model-table.md#regularisation-coverage) records the
-mode and reason for all 25 rows. Advanced controls expose the folder choice and regularisation
+mode and reason for all 27 model/trainer pairings (26 models). Advanced controls expose the folder choice and regularisation
 strength; the app captions supplied images through the project's captioner.
 
 H3 defaults to 16 reusable class stills; the three image-model defaults use 40. The app shows
@@ -660,7 +667,7 @@ steps with native prior preservation, saved a hash-verified checkpoint and compl
 automatic two-prompt report. Four matched renders received real GPU prompt-adherence scores;
 SFace recorded identity scores and explicit missing-face coverage. The same renders exercised
 the pretrained VGG19 style component. End-to-end time was 14 minutes 31 seconds on a 96 GB
-Blackwell. [GPU status](../../pod/docs/POD-STATUS.md#h3-regularisation-and-automatic-report)
+Blackwell. [GPU status](../../pod/docs/POD-STATUS.md#h3-regularisation-and-automatic-report--2026-10-22)
 records the exact scope, measurements and resource cleanup.
 
 ## Upscale and restore with SeedVR2, 2026-10-22

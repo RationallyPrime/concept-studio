@@ -1,4 +1,13 @@
-# ConceptStudio product brief
+# ConceptStudio product brief (October 2026 — adapter training)
+
+> **Historical brief.** The nine training steps remain in [their agreed order](../../docs/ADR-LOG.md). This document defined ConceptStudio's original nine-screen adapter-training
+> app in October 2026. The product has since expanded into a filmmaking and adapter-training studio
+> ([PRODUCT.md](../PRODUCT.md), [PRODUCTION-DESIGN.md](PRODUCTION-DESIGN.md)), the Python
+> captioner CLI was retired in favour of the native Swift CLI ([ADR-0008](../../docs/ADR-LOG.md#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery),
+> [CLI.md](../../docs/CLI.md)), and the app links Sparkle (behind the `SparkleUpdates` trait) and
+> ONNX Runtime alongside `Yams` (`ConceptCore` itself remains `Yams`-only). The verbatim
+> 2026-10-11 owner decisions and dated screen supersessions below are retained as historical record
+> alongside [docs/ADR-LOG.md](../../docs/ADR-LOG.md).
 
 **Turn your photos and clips into a trained image or video model adapter—all from your Mac.**
 
