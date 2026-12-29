@@ -121,7 +121,7 @@ struct TakeReview: View {
                             Text("Repair uses H3 nodes. LTX-2.5 takes can be finished and exported.")
                         }
                         repairPanel.disabled(readOnly || current?.request.renderModel == .ltx25)
-                        if let current, current.request.solar != nil, current.completedMovie != nil {
+                        if let current, current.canMixSound {
                             TakeSoundButton(
                                 project: project, sceneID: scene.id, shot: shot, take: current,
                                 frame: min(clock.frame, current.request.expectedFrameCount - 1), saved: showNewSet
@@ -224,8 +224,10 @@ struct TakeReview: View {
             Picker("What to repair", selection: $operation) {
                 Text("The whole span").tag(TakeRepair.Operation.span)
                 Text("Only the marked region").tag(TakeRepair.Operation.region)
-                Text("A line of dialogue").tag(TakeRepair.Operation.dialogue)
-            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Text("Audio only").tag(TakeRepair.Operation.dialogue)
+                Text("ReFrame").tag(TakeRepair.Operation.reframe)
+                Text("Perform line").tag(TakeRepair.Operation.performance)
+            }.pickerStyle(.menu).fixedSize()
             HStack {
                 Button(operation.rawValue + "…") {
                     retry = nil

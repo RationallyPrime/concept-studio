@@ -140,9 +140,14 @@ def sample(
     parity=None,
     progress=None,
     inference_dtype=torch.float32,
+    solar_silence=None,
 ):
     """One packed transformer call per step, with fixed image and voice rows."""
-    if (sampler, scheduler) == ("er_sde", "sgm_uniform"):
+    if solar_silence is not None:
+        if (sampler, scheduler, steps) != ("lcm", "solar", 4):
+            raise ValueError("SolarRenderer requires the four-step schedule")
+        sigmas = simple(steps, pipe.scheduler.shift)
+    elif (sampler, scheduler) == ("er_sde", "sgm_uniform"):
         sigmas = sgm_uniform(steps, pipe.scheduler.shift)
     elif (sampler, scheduler) == ("euler", "simple"):
         sigmas = simple(steps, pipe.scheduler.shift)
@@ -181,6 +186,24 @@ def sample(
         "condition_rows", picture_rows(pipe, state.condition_latents, seed, parity).to(device)
     )
     MiniMaxH3Ref2VAPrepareLatentsStep()(pipe, state)
+
+    if solar_silence is not None:
+        # Solar's guide and optional first picture are both keyframes at zero.
+        # References otherwise advance the rotary clock ahead of the target.
+        positions = state.position_ids
+        nv = state.num_condition_video_rows
+        target = state.video_indices[nv:]
+        origin = positions[target[0], 0].clone()
+        positions[state.audio_indices, 0] -= origin - len(state.text_indices)
+        positions[target, 0] -= origin - len(state.text_indices)
+        positions[state.video_indices[: len(target)]] = positions[target]
+        if nv > len(target):
+            positions[state.video_indices[len(target) : nv]] = positions[target[: nv - len(target)]]
+        clean = solar_silence[..., : state.num_audio_latents].float()
+        if clean.shape != audio_shape:
+            raise ValueError("Incomplete held audio")
+        noise = torch.randn(clean.shape, generator=torch.Generator().manual_seed(seed))
+        held, noise = pack_audio(clean).to(device), pack_audio(noise).to(device)
 
     video = state.latents[state.num_condition_video_rows :]
     audio = state.audio_latents[state.num_condition_audio_rows :]
@@ -236,6 +259,8 @@ def sample(
         # consume fp32 rows after that rounding, not the solver's fp32 values.
         video.copy_(v.view_as(video).to(inference_dtype))
         audio_input = a.view_as(audio).to(inference_dtype) * carry[i]
+        if solar_silence is not None:
+            audio_input = torch.lerp(held, noise, audio_sigma[i]).to(inference_dtype)
         audio.copy_(audio_input)
         if parity:
             parity.inputs(i + 1, sigma[i] * 1000, video, audio)

@@ -22,6 +22,7 @@ struct TakeRepairSheet: View {
     @State private var approved: RepairMask.Approval?
     @State private var followMask = false
     @State private var recording: URL?
+    @State private var approvedVoiceDigest: String?
     @State private var failure: String?
 
     var body: some View {
@@ -36,15 +37,15 @@ struct TakeRepairSheet: View {
             } else {
                 Picker("Repair", selection: $operation) {
                     ForEach(TakeRepair.Operation.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented)
-                if operation == .region, let output = parent.playableOutput, let media = output.media,
+                }.pickerStyle(.menu)
+                if operation.needsBox, let output = parent.playableOutput, let media = output.media,
                    let url = try? project.reviewMovieURL(
                        output,
                        sceneID: sceneID,
                        shotID: parent.shotID,
                        takeID: parent.id
                    ) {
-                    if let approved {
+                    if operation == .region, let approved {
                         if approved.frames == frames {
                             Toggle("Use the approved moving mask", isOn: $followMask)
                         } else {
@@ -54,25 +55,48 @@ struct TakeRepairSheet: View {
                             .font(.callout)
                         }
                     }
-                    if !followMask {
+                    if moving == nil {
+                        if operation.requiresFixedBox {
+                            Text(operation == .performance ?
+                                "Box both cheeks, mouth and chin. Leave the eyes above the box." :
+                                "Include the object and anything touching it.")
+                                .font(.callout)
+                        }
                         Text("Drag around the repair. Leave a little room inside the box for the edges to blend.")
                         maskEditor(url: url, media: media)
                         if let region { Text(regionDescription(region)).monospacedDigit() }
                     }
                 }
                 TextField(
-                    operation == .dialogue ? "Replacement dialogue line" : "Corrected scene prompt",
+                    operation.needsRecording ? "Replacement dialogue line" : "Corrected scene prompt",
                     text: $change,
                     axis: .vertical
                 )
                 .lineLimit(2 ... 4).textFieldStyle(.roundedBorder)
-                if operation == .dialogue {
+                if operation.needsRecording {
+                    if operation == .performance {
+                        Menu("Use an approved performance") {
+                            ForEach(project.assets) { asset in
+                                if let voice = asset.voiceCasting?.approvedRecording {
+                                    Button(asset.name) {
+                                        do {
+                                            recording = try voice.verifiedSource(in: project.directory)
+                                            approvedVoiceDigest = voice.sha256
+                                            change = voice.lines.joined(separator: " ")
+                                        } catch { failure = error.localizedDescription }
+                                    }
+                                }
+                            }
+                        }.disabled(!project.assets.contains { $0.voiceCasting?.approvedRecording != nil })
+                    }
                     Button(recording?.lastPathComponent ?? "Choose replacement WAV…") {
                         let panel = NSOpenPanel()
                         panel.allowedContentTypes = [.wav]
-                        if panel.runModal() == .OK { recording = panel.url }
+                        if panel.runModal() == .OK { recording = panel.url; approvedVoiceDigest = nil }
                     }
-                    Text("Mono or stereo PCM · \(frames.count) frames at \(FrameGrid.fps) fps.")
+                    Text(operation == .performance ?
+                        "PCM WAV · up to \(frames.count) frames. A shorter recording ends in silence." :
+                        "Mono or stereo PCM · \(frames.count) frames at \(FrameGrid.fps) fps.")
                         .font(.caption)
                 }
             }
@@ -113,8 +137,8 @@ struct TakeRepairSheet: View {
     private var canQueue: Bool {
         if retry != nil { return true }
         return !change.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !frames.isEmpty
-            && (operation != .region || (followMask ? moving != nil : region != nil)) &&
-            (operation != .dialogue || recording != nil)
+            && (!operation.needsBox || (operation == .region && followMask ? moving != nil : region != nil)) &&
+            (!operation.needsRecording || recording != nil)
     }
 
     private func regionDescription(_ region: RepairRegion) -> String {
@@ -158,8 +182,9 @@ struct TakeRepairSheet: View {
         return try await project.freezeRepair(
             parentID: parent.id, sceneID: sceneID, shotID: parent.shotID,
             operation: operation, frames: frames, change: change,
-            region: operation == .region && !followMask ? region : nil, recording: recording,
-            next: next, movingMask: moving
+            region: operation.needsBox && moving == nil ? region : nil,
+            recording: operation.needsRecording ? recording : nil,
+            next: next, approvedVoiceDigest: approvedVoiceDigest, movingMask: moving
         )
     }
 }

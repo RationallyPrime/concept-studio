@@ -1,5 +1,5 @@
 FROM render-serverless
-COPY pod/scripts/solar_serverless.py pod/scripts/reframe_serverless.py /opt/render/
+COPY pod/scripts/solar_serverless.py pod/scripts/reframe_serverless.py pod/scripts/reframe_media.py /opt/render/
 COPY pod/render/custom_nodes/StudioCellMask/__init__.py /opt/ComfyUI/custom_nodes/StudioCellMask/
 COPY pod/render/custom_nodes/StudioSolarOutput/__init__.py /opt/ComfyUI/custom_nodes/StudioSolarOutput/
 ENTRYPOINT ["/opt/worker/bin/python", "/opt/render/reframe_serverless.py"]

@@ -215,3 +215,28 @@ extension ProductionProject {
         return file
     }
 }
+
+extension SceneDeliveryProvenanceResolver {
+    func describeVariant(for take: TakeRecord, model: ShotRenderModel) -> String {
+        if model == .ltx25 {
+            let hasFirst = take.inputs.contains { $0.role == H3CockpitGraph.Branch.startFrame.rawValue }
+            let hasLast = take.inputs.contains { $0.role == H3CockpitGraph.Branch.endFrame.rawValue }
+            let hasAdapter = take.inputs.contains { $0.role == "adapter" }
+            let mode = if hasFirst, hasLast {
+                "First and last frames"
+            } else if hasFirst {
+                "First frame"
+            } else {
+                "Text to video"
+            }
+            return hasAdapter ? "Distilled · \(mode) · Adapter" : "Distilled · \(mode)"
+        }
+        if take.repair?.operation == .reframe { return "Ref2VA · ReFrame" }
+        if take.request.solar != nil { return "Ref2VA · SolarRenderer INT8" }
+        if take.request.controls["41.unet_name"] == .string(NativeH3Shot.checkpoint) {
+            return ServerlessRenderRoute.nativeH3.title
+        }
+        if let parsed = try? H3VideoVariant(graph: take.request.graph) { return parsed.title }
+        return take.inputs.contains { $0.role == "refpack" } ? H3VideoVariant.ref2va.title : H3VideoVariant.fl2va.title
+    }
+}

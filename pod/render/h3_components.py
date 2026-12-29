@@ -136,12 +136,15 @@ class PictureBlock(nn.Module):
     def forward(self, x, rotary):
         from comfy_kitchen import int8_attention
 
-        qkv = self.attn.to_qkv(
-            x,
-            input_act="rms_norm",
-            input_act_weight=self.norm1.weight,
-            input_act_eps=self.norm1.eps,
-        )
+        if isinstance(self.attn.to_qkv, nn.Linear):
+            qkv = self.attn.to_qkv(self.norm1(x))
+        else:
+            qkv = self.attn.to_qkv(
+                x,
+                input_act="rms_norm",
+                input_act_weight=self.norm1.weight,
+                input_act_eps=self.norm1.eps,
+            )
         q, k, v = qkv.view(*x.shape[:2], -1, 3 * self.head_size).chunk(3, dim=-1)
         kernel("rms_rope_split_half_", x.device)(
             q,
@@ -153,6 +156,10 @@ class PictureBlock(nn.Module):
         )
         out = int8_attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2))
         out = out.transpose(1, 2).reshape_as(x).nan_to_num()
+        if isinstance(self.attn.to_out, nn.Linear):
+            x = x + self.attn.to_out(out) * self.scale1
+            gate, up = self.ff.w1(self.norm2(x)).chunk(2, dim=-1)
+            return x + self.ff.w2(F.silu(gate) * up) * self.scale2
         x = self.attn.to_out(out, residual=x, residual_scale=self.scale1)
         h = self.ff.w1(
             x,
@@ -193,7 +200,7 @@ def _source_key(key):
     )
 
 
-def load_component(role, source, device):
+def load_component(role, source, device, *, solar=False):
     """Check the layout and available quantization data. device=None skips model allocation."""
     with torch.device("meta"):
         model = {"clip_name": _qwen, "video_vae": _video_vae, "audio_vae": _audio_vae}[role]()
@@ -203,7 +210,7 @@ def load_component(role, source, device):
                     name, next(model.parameters()).new_empty(model.config.latent_channels)
                 )
     names = {key: _source_key(key) for key in model.state_dict()}
-    install(model, source, device, names=names)
+    install(model, source, device, names=names, awq=solar and role == "clip_name")
     if device is None:
         return model
 
@@ -221,7 +228,7 @@ def load_component(role, source, device):
         if role == "video_vae":
             # The supported loose references are stills. Comfy's causal_zero
             # path omits temporal taps that multiply only front padding.
-            for layer in model.encoder.modules():
+            for layer in () if solar else model.encoder.modules():
                 if getattr(layer, "temporal_padding", 0):
                     layer.weight = nn.Parameter(
                         layer.weight[:, :, -1:].contiguous(), requires_grad=False

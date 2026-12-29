@@ -38,12 +38,20 @@ struct ServerlessPostTests {
         let scene = try project.createScene(named: "Room")
         let shot = scene.shots[0].id
         let parent = try await ProductionMovieFixture.deliver(
-            in: project, sceneID: scene.id, shotID: shot, frames: 9, dialogue: operation == .dialogue
+            in: project, sceneID: scene.id, shotID: shot, frames: operation == .performance ? 48 : 9,
+            dialogue: operation == .dialogue
         )
         let media = try #require(parent.completedMovie?.media)
-        let mask = RepairRegion(sourceWidth: media.width, sourceHeight: media.height, x: 1, y: 0, width: 8, height: 9)
+        let mask = RepairRegion(
+            sourceWidth: media.width,
+            sourceHeight: media.height,
+            x: 0,
+            y: operation == .performance ? 32 : 0,
+            width: 32,
+            height: 32
+        )
         let line = root.appendingPathComponent("replacement.wav")
-        if operation == .dialogue {
+        if operation.needsRecording {
             let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
             let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 3000))
             buffer.frameLength = 3000
@@ -52,7 +60,7 @@ struct ServerlessPostTests {
         var child = try await project.freezeRepair(
             parentID: parent.id, sceneID: scene.id, shotID: shot,
             operation: operation, frames: 2 ..< 5, change: "Raise her hand.",
-            region: operation == .region ? mask : nil, recording: operation == .dialogue ? line : nil
+            region: operation.needsBox ? mask : nil, recording: operation.needsRecording ? line : nil
         )
         let plan = try await ServerlessPost(take: child, project: project) {
             Issue.record("An inline repair should not look up a publishing account.")
@@ -60,12 +68,26 @@ struct ServerlessPostTests {
         }
         #expect(plan.destination == nil)
         #expect(child.parentTakeID == parent.id)
-        #expect(try child.serverlessVariant == .fl2va)
+        let route = try child.serverlessVariant
+        #expect(route == (operation == .performance ? .performance : operation == .reframe ? .reframe : .fl2va))
         #expect(child.serverlessFileExtension == "mov")
         let payload = try child.prepareHubPost(plan, pins: [:])
-        try assertSmallPayload(payload, expected: operation == .span ? 1 : 2)
+        try assertSmallPayload(payload, expected: child.inputs.count, route: route)
         let controls = child.request.controls
-        if operation == .dialogue {
+        if operation.requiresFixedBox {
+            #expect(controls["10.first_frame"] == .int(2) && controls["10.end_frame"] == .int(5))
+            #expect(controls["10.source"]?.stringValue?.hasPrefix(child.inputs[0].digest) == true)
+            #expect(child.inputs.count == (operation == .performance ? 2 : 1))
+            #expect((controls["10.audio"]?.stringValue?.hasSuffix(".wav") == true) == operation.needsRecording)
+            if operation == .performance {
+                #expect(route.repo == "TMElyralab/MuseTalk" && route.pool == "ADA_32_PRO")
+                #expect(try route.image().contains("studio-speech-"))
+            } else {
+                #expect(route.repo == "RationallyPrime/h3-reframe-int8" && route.pool == "BLACKWELL_96")
+                #expect(try route.image().contains("studio-reframe-"))
+            }
+            #expect(child.accepts(media) == (operation == .reframe))
+        } else if operation == .dialogue {
             #expect(controls["71.first_frame"] == .int(2) && controls["71.end_frame"] == .int(5))
             #expect(controls["71.audio"]?.stringValue?.hasSuffix(".wav") == true)
         } else {
@@ -75,7 +97,11 @@ struct ServerlessPostTests {
         #expect(try project.takes(sceneID: scene.id, shotID: shot).map(\.id) == [parent.id])
     }
 
-    private func assertSmallPayload(_ payload: JSONObject, expected: Int) throws {
+    private func assertSmallPayload(
+        _ payload: JSONObject,
+        expected: Int,
+        route: ServerlessRenderRoute = .fl2va
+    ) throws {
         let assets = try #require(payload["assets"]?.objectValue)
         #expect(assets.pairs.count == expected)
         for (key, value) in assets.pairs {
@@ -83,7 +109,7 @@ struct ServerlessPostTests {
             #expect(try key.hasPrefix(#require(item["sha256"]?.stringValue)))
             #expect(item["data"]?.stringValue?.isEmpty == false && item["url"] == nil)
         }
-        let runner = RunPodServerless(key: "", transport: RefPackTestHub(), render: .fl2va)
+        let runner = RunPodServerless(key: "", transport: RefPackTestHub(), render: route)
         _ = try runner.submission(payload)
     }
 

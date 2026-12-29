@@ -549,7 +549,7 @@ For a camera move through a set, try **Full scene** in your own H3 project. Firs
 
 In **Staging**, choose **Follow the blocking → Full scene**. A five-second shot at 16:9 and 1 MP is a good first try. The render uses the whole rehearsal, your shot description and the opening picture you kept. Full scene supports up to 158 frames, about six and a half seconds. For longer shots choose **Pose** or **Layout boxes**. In **Setup**, **Lower cost** and **Faster** use the same picture settings. Check the price and proposed uploads before starting.
 
-Full scene makes silent pictures. In **Take review**, stop where a sound should start and choose **Add sound…**. Pick an approved voice recording, bring in your timed Blockout recordings, add your own effects or score, or place the sound of a cup touching a table. Adjust the frame and level, then **Save as new take**. You can compare the mix with the original without another GPU render. Placing a voice here leaves the actor’s mouth movement unchanged.
+Full scene makes silent pictures. In **Take review**, stop where a sound should start and choose **Add sound…**. Pick an approved voice recording, bring in your timed Blockout recordings, add your own effects or score, or place the sound of a cup touching a table. Adjust the frame and level, then **Save as new take**. You can compare the mix with the original without another GPU render. Placing a voice here leaves the actor’s mouth movement unchanged. For a visible speaker, see [Give an actor a recorded line](#give-an-actor-a-recorded-line).
 
 To continue with the practice project, go straight to **Takes**. To make a new clip in your own project, return to **Setup**, choose **Render…** and check the cost and any proposed uploads before choosing **Render one take**.
 
@@ -735,6 +735,28 @@ Use a delivered 24 fps **MiniMax H3** take of *Arrival*. A repair creates anothe
 1. Open **Compare in Take review**. Select the take you want to change. Mark the first and last affected frames with `I` and `O`.
 2. Choose **Only the marked region → Repair region**. Draw around the area. Try *Keep the black leather lapel flat*. Feathering softens the boundary inside the rectangle.
 3. Choose **Review repair…**. Check the frame range, the files Studio will send and the maximum execution charge. Choose **Send and run**. Watch the result at normal speed and compare it with the original.
+
+### Rebuild a detail with ReFrame
+
+A mug floats between two hands. Keep the take, mark the handoff, then choose **What to repair → ReFrame** in **Take review**. Draw a box that covers the mug’s entire path, including the handle and both sets of fingers. Describe the action you want to see. Try *He cups the base of the mug, she releases the handle and he draws it toward him.*
+
+Choose **Review repair…** and check the price and files before sending. The worker receives the whole movie, redraws inside the box during the marked frames and returns a new movie with the original soundtrack. It re-encodes the picture. Check the first and last changed frames and watch the handoff in motion. A box that misses the handle can leave a second handle behind.
+
+Use this on a 24 fps H3 take up to 1 MP. Mark up to 158 frames. For a moving outline, choose **Repair region** with an approved mask instead.
+
+### Give an actor a recorded line
+
+| What you want | Choose in Take review | Where it runs |
+|---|---|---|
+| Lay voice, effects or a score over Full scene or a ReFrame edit | **Add sound…** | On your Mac |
+| Replace the soundtrack between two marks and keep every picture | **Audio only → Repair dialogue line** | RunPod |
+| Redraw the speaker’s mouth using a recorded performance | **Perform line → Perform recorded line** | RunPod |
+
+Mark one line on a 24 fps H3 take up to 1 MP. For **Perform line**, choose a clear, nearly still face looking toward the camera. Mark up to 158 frames. Draw from cheek to cheek, just below the nose to the chin. Keep the eyes above the box. Studio sends the whole take and recording, then returns a new take with the picture re-encoded. Choose **Use an approved performance** from Voice casting or choose a mono or stereo PCM WAV. Check the words and the sound together. The recording starts at the first mark. A performance can be shorter than the marked range. Audio only requires an exact fit.
+
+**Both line edits replace everything you hear between the marks**, including music and room tone. A shorter performance ends in silence. Add the background sounds after the repair. Keep the original take for comparison. Look for the lips closing between words, especially when the actor starts speaking immediately. These controls can guide a performance but cannot guarantee a match on every syllable.
+
+The 26-frame mug repair took about 40 seconds of execution, roughly four cents. A recorded line in a 90-frame test took 26 seconds on the first run and about five on a repeat, roughly a cent and a fraction of a cent respectively. Worker startup and idle time cost extra. Check the current quote before sending.
 
 ### Follow a moving edge
 

@@ -79,7 +79,8 @@ def test_media(solar, tmp_path, monkeypatch):
 
 def test_app_pins(solar):
     app = (ROOT / "app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift").read_text()
-    assert solar.PINS["short"][0] in app
+    assert solar.PINS["fused-int8"][0] in app
+    assert "h3-solar-short-fused-int8" in app
     assert solar.PINS["long"][0] not in app
     recipe = (ROOT / "pod/images/Dockerfile.serverless-solar").read_text()
     assert solar.UPSTREAM in recipe
@@ -132,3 +133,56 @@ def test_reframe_receipt_and_bounds(solar):
     ]:
         with pytest.raises(ValueError):
             repair.repair_graph(payload | {"rectangle": box})
+
+
+def test_reframe_only_changes_the_approved_interval_and_box(solar):
+    media = importlib.import_module("reframe_media")
+    request = dict(first_frame=126, end_frame=152, box=[352, 352, 224, 160], feather=18)
+    plan = media.Window.plan(request, 896, 512, 481)
+    assert (plan.start, plan.length, plan.lo, plan.hi) == (113, 39, 13, 39)
+    assert plan.redraw == (320, 320, 288, 192)
+    assert plan.box == (352, 352, 224, 160)
+    for first, end in [(0, 1), (1, 23), (2, 160), (390, 481), (480, 481)]:
+        selected = media.Window.plan(
+            request | dict(first_frame=first, end_frame=end), 896, 512, 481
+        )
+        assert selected.start + selected.lo == first and selected.start + selected.hi == end
+        assert 0 <= selected.lo < selected.hi <= selected.length <= 158
+        assert selected.length % 17 == 5
+    for change in [
+        dict(first_frame=-1),
+        dict(end_frame=285),
+        dict(box=[20, 2, 882, 1]),
+        dict(feather=81),
+    ]:
+        with pytest.raises(ValueError):
+            media.Window.plan(request | change, 896, 512, 481)
+
+
+def test_recorded_line_handler_streams_movie_and_closes_monitor(solar, monkeypatch):
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    import perform_line as speech
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(inference_mode=nullcontext))
+    monkeypatch.setattr(solar.shutil, "which", lambda _: None)
+    plan = SimpleNamespace(box=(10, 80, 128, 64))
+    edit = ("original", plan, 90, None, "line", None)
+    monkeypatch.setattr(
+        speech.media, "stage", lambda data, root, speech: (None, edit) if speech else None
+    )
+    monkeypatch.setattr(speech, "patches", lambda source, line, plan: iter([line]))
+    seen = []
+    monkeypatch.setattr(speech.media, "paste", lambda *args, patches: seen.extend(patches))
+    monkeypatch.setattr(speech.media, "soundtrack", lambda *args: "performed.mov")
+    monkeypatch.setattr(speech.worker, "stream", lambda movie: [{"movie": movie}])
+    events = list(speech.handler({"input": {}}))
+    assert seen == ["line"]
+    assert events[:-1] == [
+        {"phase": "staging"},
+        {"phase": "performing"},
+        {"movie": "performed.mov"},
+    ]
+    assert set(events[-1]["stats"]) == {"stage_s", "render_s", "stream_s"}

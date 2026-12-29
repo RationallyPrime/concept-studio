@@ -476,3 +476,79 @@ def test_head_groups_preserve_order_and_sol_history(monkeypatch):
     assert seen == [5, 3, 2] * 2
     with pytest.raises(ValueError, match="group"):
         Attention(dict(policy, attention_head_chunks=6), "flash", heads, 3, 5, rope)
+
+
+def test_solar_awq_scales_are_applied_to_the_right_axis(tmp_path):
+    table = torch.randint(-120, 120, (128, 64), dtype=torch.int8)
+    rows = torch.arange(1, 129, dtype=torch.float32)[:, None] / 128
+    pre = torch.linspace(0.3, 2, 64, dtype=torch.bfloat16)
+    scale = torch.tensor(0.125)
+    packed, blocks = kernel("quantize_nvfp4", CPU)(torch.randn(128, 64), scale.reshape(1))
+    path = tmp_path / "awq.safetensors"
+    save_file(
+        {
+            "0.weight": table,
+            "0.weight_scale": rows,
+            "0.comfy_quant": metadata(EMBEDDING),
+            "1.o_proj.weight": packed,
+            "1.o_proj.weight_scale": blocks,
+            "1.o_proj.weight_scale_2": scale,
+            "1.o_proj.pre_quant_scale": pre,
+            "1.o_proj.comfy_quant": metadata(dict(NVFP4, full_precision_matrix_mult=True)),
+        },
+        path,
+    )
+    with torch.device("meta"):
+        model = nn.Sequential(nn.Embedding(128, 64), nn.Module())
+        model[1].o_proj = nn.Linear(64, 128, bias=False)
+    with safe_open(path, framework="pt") as source:
+        install(model, source, CPU, awq=True)
+    ids = torch.tensor([[3, 10, 3]])
+    values = (table[ids].float() * rows[ids]).bfloat16().float()
+    torch.testing.assert_close(model[0](ids), values)
+    unpacked = kernel("dequantize_nvfp4", CPU)(packed, scale.reshape(1), blocks, torch.float32)
+    torch.testing.assert_close(model[1].o_proj(values), (values * pre) @ unpacked.T)
+
+
+def test_solar_blocks_and_shared_timeline():
+    from pod.render.solar_quant import MiniMaxH3VideoReference, presentation
+
+    guide = torch.zeros(25, 32, 32, 3, dtype=torch.uint8)
+    guide[12:] = 255
+    first = guide[:1].expand(13, -1, -1, -1)
+    blocks, times = presentation([guide, first])
+    assert blocks.shape == (12, 1536)
+    assert times == [[0.25, 1.0], [0.25]]
+    assert blocks[0, :256].eq(-1).all() and blocks[0, 256:512].eq(1).all()
+    state, clip = synthetic_take(39)
+    state.set("num_frames", 22)
+    state.set("condition_latents", [torch.zeros(1, 24, 7, 2, 2), torch.zeros(1, 24, 1, 2, 2)])
+    state.set(
+        "normalized_references",
+        [MiniMaxH3VideoReference(frames=v, fps=24.0) for v in (guide[:22], first)],
+    )
+    state.set("prompt_embeds", torch.randn(1, 7, 64))
+    state.set("text_token_tags", torch.ones(7, dtype=torch.long))
+    pipe = h3_int8.MiniMaxH3ModularPipeline()
+    pipe.scheduler = h3_int8.MiniMaxH3Scheduler(shift=12)
+    pipe.audio_scheduler = h3_int8.MiniMaxH3Scheduler(shift=3)
+    pipe.transformer_ref = Singularity(**DIMS)
+    for p in pipe.transformer_ref.modules():
+        if hasattr(p, "adaln_proj"):
+            p.adaln_proj.float()
+    pipe.transformer_ref.adaln_t_table.zero_()
+    pipe.transformer_ref.rope.inv_freq.zero_()
+    with torch.inference_mode():
+        h3_int8.sample(
+            pipe,
+            state,
+            clip["seed"],
+            4,
+            guidance(),
+            sampler="lcm",
+            scheduler="solar",
+            solar_silence=torch.zeros(1, 32, 2, 280),
+        )
+    pos = state.position_ids[state.video_indices]
+    assert torch.equal(pos[:7], pos[8:]) and torch.equal(pos[0], pos[7])
+    assert torch.isfinite(state.latents).all()

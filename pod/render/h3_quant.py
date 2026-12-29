@@ -115,6 +115,7 @@ class Packed(nn.Module):
         self.register_buffer("bias", bias)
         self.kind = kind
         self.calls = 0
+        self.register_buffer("pre_scale", None)
         if kind == CONVROT:
             self.op = kernel("int8_linear", weight.device)
         elif kind == NVFP4:
@@ -185,9 +186,10 @@ class Packed(nn.Module):
                 residual_scale=residual_scale,
             )
         elif self.kind == NVFP4:
-            result = self._project(x)
+            result = self._project(x if self.pre_scale is None else x * self.pre_scale.to(x.dtype))
         else:
-            result = F.embedding(x, self.weight).float().mul_(self.scale).bfloat16().float()
+            scale = self.scale if not self.scale.ndim else F.embedding(x, self.scale)
+            result = F.embedding(x, self.weight).float().mul_(scale).bfloat16().float()
         self.calls += 1
         return result
 
@@ -199,14 +201,14 @@ def _descriptor(source, name):
     return value.get_dtype(), value.get_shape()
 
 
-def _packed_descriptor(source, key, module, keys):
+def _packed_descriptor(source, key, module, keys, *, awq=False):
     rows, cols = module.weight.shape
     dtype, shape = _descriptor(source, key)
     extra = {}
     if isinstance(module, nn.Embedding):
         kind = EMBEDDING
         expected = ("I8", [rows, cols])
-        extra[key + "_scale"] = ("F32", [])
+        extra[key + "_scale"] = ("F32", [rows, 1] if awq else [])
     elif isinstance(module, nn.Linear) and dtype == "I8" and cols % 256 == 0:
         kind = CONVROT
         expected = ("I8", [rows, cols])
@@ -215,10 +217,12 @@ def _packed_descriptor(source, key, module, keys):
         kind = NVFP4
         expected = ("U8", [rows, cols // 2])
         extra[key + "_scale"] = ("F8_E4M3", [rows, cols // 16])
-        extra[key + "_scale_2"] = ("F32", [1])
+        extra[key + "_scale_2"] = ("F32", [] if awq else [1])
+        if awq and key.endswith((".o_proj.weight", ".down_proj.weight")):
+            extra[key.removesuffix("weight") + "pre_quant_scale"] = ("BF16", [cols])
     else:
         raise ValueError(f"Unsupported packed layout at {key}")
-    extra[key.removesuffix("weight") + "comfy_quant"] = ("U8", [len(json.dumps(kind))])
+    extra[key.removesuffix("weight") + "comfy_quant"] = ("U8", [len(json.dumps(_tag(kind, awq)))])
     if (dtype, shape) != expected or any(
         name not in keys or _descriptor(source, name) != spec for name, spec in extra.items()
     ):
@@ -226,7 +230,11 @@ def _packed_descriptor(source, key, module, keys):
     return kind, extra
 
 
-def install(model, source, device, *, names=None):
+def _tag(kind, awq):
+    return dict(kind, full_precision_matrix_mult=True) if awq and kind == NVFP4 else kind
+
+
+def install(model, source, device, *, names=None, awq=False):
     """Check every tensor before allocating, then install directly from the mmap."""
     state = model.state_dict()
     names = names or {}
@@ -241,7 +249,7 @@ def install(model, source, device, *, names=None):
         path, _, field = name.rpartition(".")
         if field == "weight" and key.removesuffix("weight") + "comfy_quant" in keys:
             module = model.get_submodule(path)
-            kind, extra = _packed_descriptor(source, key, module, keys)
+            kind, extra = _packed_descriptor(source, key, module, keys, awq=awq)
             used.update(extra)
             packed[path] = (key, kind)
         else:
@@ -264,7 +272,7 @@ def install(model, source, device, *, names=None):
 
     for key, kind in packed.values():
         tag = source.get_tensor(key.removesuffix("weight") + "comfy_quant")
-        if json.loads(bytes(tag.tolist())) != kind:
+        if json.loads(bytes(tag.tolist())) != _tag(kind, awq):
             raise ValueError(f"Wrong quantization metadata at {key}")
 
     if device is None:
@@ -285,9 +293,12 @@ def install(model, source, device, *, names=None):
             kind,
             source.get_tensor(key).to(device),
             scale(key + "_scale", kind == NVFP4),
-            scale(key + "_scale_2") if kind == NVFP4 else None,
+            scale(key + "_scale_2").reshape(1) if kind == NVFP4 else None,
             bias,
         )
+        pre = key.removesuffix("weight") + "pre_quant_scale"
+        if awq and pre in keys:
+            module.pre_scale = source.get_tensor(pre).to(device)
         model.set_submodule(path, module)
 
     for name, target in state.items():

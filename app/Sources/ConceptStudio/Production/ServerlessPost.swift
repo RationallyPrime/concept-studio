@@ -141,6 +141,8 @@ extension TakeRecord {
                 }
                 return .ltx25
             }
+            if repair?.operation == .performance { return .performance }
+            if repair?.operation == .reframe { return .reframe }
             // The repair graph binds the bundled image-to-video transformer. Finishes need only its shared toolkit.
             if isServerlessPost, !isRefinement { return .fl2va }
             if let solar = request.solar {

@@ -101,8 +101,7 @@ struct ServerlessPostSheet: View {
                 HStack(spacing: 16) {
                     Link(
                         "Render model access",
-                        destination: take.isLTXTransfer ? ServerlessRenderRoute.ltx25.modelPageURL : H3VideoVariant
-                            .modelPageURL
+                        destination: (try? take.serverlessVariant.modelPageURL) ?? H3VideoVariant.modelPageURL
                     )
                     if let ic = take.ltxICAdapter, let url = URL(string: "https://huggingface.co/" + ic.repo) {
                         Link("Adapter access", destination: url)

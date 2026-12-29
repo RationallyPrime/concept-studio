@@ -22,7 +22,10 @@ struct SolarRendererTests {
         let mode: SolarMode = frames == 158 ? .faster : .economy
         let route = ServerlessRenderRoute(model: shot.model, plan: plan)
         #expect(route == .solar(mode))
-        #expect(route.environment["SOLAR_MODE"] == .string("short"))
+        #expect(route.environment["SOLAR_MODE"] == .string("fused-int8"))
+        #expect(route.repo == "RationallyPrime/h3-solar-short-fused-int8")
+        #expect(route.rawValue.hasSuffix("-v2"))
+        #expect(try route.image().contains("studio-quant-"))
         #expect(try route.image().contains("@sha256:"))
         if frames > 158 {
             #expect(throws: StudioError.self) { try plan.solarRequest(shot, seed: 49, text: "They meet.") }

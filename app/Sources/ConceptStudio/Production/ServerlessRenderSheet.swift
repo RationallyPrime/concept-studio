@@ -179,8 +179,9 @@ struct ServerlessRenderSheet: View {
             } else if let mode = variant.solarMode {
                 Text(variant.title + " · SolarRenderer INT8")
                 Text(mode == .economy
-                    ? "A 158-frame shot at 1344 × 768 took 393 seconds, plus 396 seconds to start the worker."
-                    : "A 158-frame shot at 1344 × 768 took 247–251 seconds, plus 259 seconds on the first start.")
+                    ? "A 158-frame shot at 1344 × 768 took 200 seconds, plus 282 seconds to start the worker."
+                    :
+                    "158 frames at 1344 × 768 took 124–131 seconds warm. Startup can add several minutes.")
                     .font(.callout).foregroundStyle(.secondary)
             } else if variant == .ref2va {
                 Text("RTX PRO 6000 · Singularity V2 BF16")

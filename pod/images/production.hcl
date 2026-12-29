@@ -80,3 +80,15 @@ target "reframe-serverless" {
   contexts = { render-serverless = "target:render-serverless" }
   tags = ["concept-studio-reframe-serverless:dev"]
 }
+
+target "solar-quant" {
+  dockerfile = "pod/images/Dockerfile.solar-native"
+  target = "quant"
+  tags = ["concept-studio-solar-quant:dev"]
+}
+
+target "perform-line" {
+  dockerfile = "pod/images/Dockerfile.solar-native"
+  target = "speech"
+  tags = ["concept-studio-perform-line:dev"]
+}

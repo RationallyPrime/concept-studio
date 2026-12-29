@@ -181,8 +181,8 @@ class Singularity(nn.Module):
                 layer.adaln_proj.float()
         return self
 
-    def read_int8(self, source, device):
-        names = {name: "model.diffusion_model." + name for name in self.state_dict()}
+    def read_int8(self, source, device, *, prefix="model.diffusion_model."):
+        names = {name: prefix + name for name in self.state_dict()}
         install(self, source, device, names=names)
         # Comfy MixedPrecisionOps stores even the dense linear weights at
         # its BF16 compute dtype. Dynamic load retains checkpoint biases.

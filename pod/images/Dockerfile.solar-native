@@ -23,3 +23,11 @@ COPY --from=media /source/tools/omni_preencode.py /opt/solar/tools/
 COPY --from=media /source/skills/solarrenderer-caption/conditions.py /opt/solar/skills/solarrenderer-caption/
 COPY pod/scripts/render_serverless.py pod/scripts/solar_serverless.py pod/scripts/solar_native.py /opt/solar/
 ENTRYPOINT ["/usr/bin/python3.12", "/opt/solar/solar_native.py"]
+
+FROM native AS quant
+COPY pod/render/h3_components.py pod/render/h3_quant.py pod/render/h3_sampler.py pod/render/singularity.py pod/render/solar_quant.py /opt/native/pod/render/
+ENTRYPOINT ["/usr/bin/python3.12", "-m", "pod.render.solar_quant"]
+
+FROM native AS speech
+COPY pod/scripts/reframe_media.py pod/scripts/perform_line.py /opt/solar/
+ENTRYPOINT ["/usr/bin/python3.12", "/opt/solar/perform_line.py"]
