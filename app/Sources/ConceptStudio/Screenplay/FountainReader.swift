@@ -145,7 +145,8 @@ struct FountainReader {
 
     /// The name in a character cue, without (V.O.), (CONT’D) or the mark for two people talking at once.
     private static func speaker(_ line: String) -> String? {
-        var name = line.hasSuffix("^") ? String(line.dropLast()) : line
+        // One person, whichever way the writing app draws the apostrophe in their name.
+        var name = Screenplay.straight(line.hasSuffix("^") ? String(line.dropLast()) : line)
         name = name.replacing(/\s*\([^)]*\)/, with: "").trimmingCharacters(in: .whitespaces)
         if name.hasPrefix("@") {
             name.removeFirst()

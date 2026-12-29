@@ -121,7 +121,7 @@ import Testing
         #expect(outline.map { ($0["scenes"] as? [[String: Any]])?.first?["id"] as? String } == [nil, nil, film.twin.id])
     }
 
-    @Test func aRewriteKeepsTheLinksAndPointsThemNowhere() async throws {
+    @Test func aDoubtfulLinkPointsNowhereAndTheOldScriptBringsItBack() async throws {
         let film = try await Film()
         defer { film.remove() }
         let knocks = try film.script.script.search("KNOCK")
@@ -131,9 +131,11 @@ import Testing
         let id = try film.script.script.passages[knocks[1]].id
         let edit = try film.project.edit(for: film.take.sceneID)
 
-        try film.rewrite { $0.replacing("Rain on the window.", with: "KNOCK.\n\nRain on the window.") }
+        try film.rewrite { $0.replacing("Rain on the window.", with: "KNOCK.\n\nRain on the window.")
+            .replacing("BLACK.\n\nKNOCK.", with: "BLACK.\n\nKNOCK.\n\nKNOCK.")
+        }
         let found = try await film.passages("--find", "KNOCK")
-        #expect(found.count == 4)
+        #expect(found.count == 5)
         #expect(found.allSatisfy { $0["coverage"] == nil })
         let review = try #require(try await film.ask()["linksToReview"] as? [[String: Any]])
         #expect(review.map { $0["text"] as? String } == ["KNOCK."])

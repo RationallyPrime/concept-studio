@@ -704,7 +704,7 @@ A filled mark beside a passage means that a linked shot plays in the cut. A half
 
 **Find in the script** steps through every match. Studio never links anything by itself, and a link changes nothing in the scene, the takes or the cut.
 
-If you rewrite the script, export it over the copy in the film’s *Screenplay* folder. For now, any change to the file puts every link in a list that needs review. Studio keeps them and says what they pointed to, but doesn’t guess where they belong. Link the new passage and choose **Remove** beside the old one.
+If you rewrite the script, export it over the copy in the film’s *Screenplay* folder. Studio compares the two scripts and keeps each link whose passage is still in no doubt, also when its scene has moved. The rest wait in the column beside the script, each with what happened: its words changed, they are gone, or the same words are in several places. **Show** goes to where a passage may be now. Select the right one and choose **Link to selected**, or choose **Remove**. A rewrite never changes the cut.
 
 ### Edit with an AI app
 

@@ -31,7 +31,8 @@ import ShotsMedia
     On its own it lists the scene headings. --find gives every place the words appear, --heading one scene of
     the script, and --scene or --shot the passages linked to it. Each passage comes with its shots, their chosen
     takes and where the cut plays them. --nearby N sets how many passages to show on each side, 2 by default.
-    A passage ID belongs to one version of the script and stops working when the file changes.
+    A passage ID belongs to one version of the script and stops working when the file changes. Links follow their
+    passage through a rewrite. Those left in doubt are listed with a reason and point nowhere.
     No command renders a take or spends anything.
     """
 

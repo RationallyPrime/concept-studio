@@ -32,6 +32,8 @@ struct Screenplay: Equatable, Sendable {
 
     /// Changes with every byte of the file.
     let revision: String
+    /// The file's own words, kept with the links so a later script can be compared with this one.
+    let text: String
     let title: [TitleEntry]
     let passages: [Passage]
 
@@ -39,10 +41,14 @@ struct Screenplay: Equatable, Sendable {
         guard let text = Self.decode(data) else {
             throw StudioError.message("This screenplay isn’t saved as UTF-8 text, so Studio can’t read it.")
         }
-        let revision = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        self.init(text: text, revision: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+    }
+
+    init(text: String, revision: String) {
         var reader = FountainReader(text)
         reader.read()
         self.revision = revision
+        self.text = text
         title = reader.title
         var heading: Int?
         passages = reader.found.enumerated().map { index, item in
@@ -111,9 +117,15 @@ struct Screenplay: Equatable, Sendable {
         return whole.isEmpty ? part : whole
     }
 
-    private static func plain(_ text: String) -> String {
+    static func straight(_ text: String) -> String {
         text.replacing("’", with: "'").replacing("‘", with: "'").replacing("“", with: "\"").replacing("”", with: "\"")
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    private static func plain(_ text: String) -> String {
+        straight(text).folding(
+            options: [.caseInsensitive, .diacriticInsensitive],
+            locale: Locale(identifier: "en_US_POSIX")
+        )
     }
 }
 
