@@ -292,7 +292,7 @@ Ship the finished short beside an editable production. Start with a script, stor
 **Screening test** · On a clean Mac, watch the short without an account. Open one board, change the reveal, compare saved takes and export a different edit without renting a GPU. A new generation shows its requirements and cost first.
 
 ### 11 · Which Knock Was That?
-*Screenplay in production · Links, rewrites and voices on main · Planning and coverage next*
+*Screenplay in production · Links, rewrites, voices and planning on main · Coverage in Review next*
 
 > “She knocks three times in this script. Show me the second one, and tell me whether we filmed it.”
 
@@ -306,7 +306,9 @@ A disposable copy of *Lanternfall* was read too: 514 passages and 13 headings, w
 
 **A line and its voice.** The director says once who a name in the script is in Cast & World. Every line of theirs then [leads to the approved performance](app/Sources/ConceptStudio/Screenplay/ScreenplayVoice.swift), plays it and says whether it is a recording of those words. A character with the same name is [never picked for them](app/Tests/ConceptStudioTests/ScreenplayVoiceTests.swift).
 
-**Next.** A passage goes to shot planning and Blockout, and Review separates planned coverage from what is in the cut.
+**From the page to the stage.** A heading [becomes a scene](app/Sources/ConceptStudio/Screenplay/ScreenplayPlanning.swift) in script order, and a passage becomes a shot in Setup or Blockout. The shot starts with the action and sounds in its notes, the spoken lines on its timeline with room to say them, and a link to the passage. [Nothing is put in the cut](app/Tests/ConceptStudioTests/ScreenplayPlanningTests.swift) and no prompt is written.
+
+**Next.** Review separates planned coverage from what is in the cut.
 
 **Screening test** · Search for a sound that appears three times and open the middle one. See its shots, its chosen takes and the part of the cut that plays it, or the gap where it is missing. Ask an agent the same question and get the same answer. Then revise a line, insert a scene, repeat a heading and remove a passage. Every surviving link is right, every doubtful one is flagged, and the cut hasn’t changed.
 
