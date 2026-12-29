@@ -163,18 +163,20 @@ private extension SceneDeliveryProvenanceResolver {
         if take.repair?.operation == .dialogue {
             return EngineAttribution(id: nil, displayName: "Audio repair", variant: "Repair dialogue line")
         }
-        // The parent take carries the model and its terms.
         if take.origin == "sound" || take.recomposition != nil {
             let operation = take.origin == "sound" ? "Sound mix" : "New set"
             return EngineAttribution(id: nil, displayName: "Made on this Mac", variant: operation)
         }
-        let model = take.request.renderModel ?? .h3, modelID = model.rawValue
+        let model = take.request.renderModel ?? .h3
+        let speech = take.repair?.operation == .performance
+        let modelID = speech ? ServerlessRenderRoute.performance.repo : model.rawValue
         let row = ModelTable.shared.row(id: modelID)
-        let displayName = row?.displayName ?? (model == .ltx25 ? "LTX-2.5" : "MiniMax H3")
-        let variant = describeVariant(for: take, model: model)
+        let displayName = speech ? "MuseTalk" : row?.displayName ?? (model == .ltx25 ? "LTX-2.5" : "MiniMax H3")
+        let variant = speech ? "1.5 · Recorded performance" : describeVariant(for: take, model: model)
         var bucket = engines[modelID] ?? EngineBucket(
-            id: modelID, displayName: displayName, licenseID: row?.license.id,
-            licenseName: row?.license.name, licenseURL: row?.license.url
+            id: modelID, displayName: displayName, licenseID: speech ? "mit" : row?.license.id,
+            licenseName: speech ? "MIT" : row?.license.name,
+            licenseURL: speech ? "https://huggingface.co/TMElyralab/MuseTalk/blob/main/LICENSE.txt" : row?.license.url
         )
         bucket.variants.insert(variant)
         if let revisions = take.execution.modelRevisions, !revisions.isEmpty {
@@ -192,28 +194,6 @@ private extension SceneDeliveryProvenanceResolver {
         }
         engines[modelID] = bucket
         return EngineAttribution(id: modelID, displayName: displayName, variant: variant)
-    }
-
-    func describeVariant(for take: TakeRecord, model: ShotRenderModel) -> String {
-        if model == .ltx25 {
-            let hasFirst = take.inputs.contains { $0.role == H3CockpitGraph.Branch.startFrame.rawValue }
-            let hasLast = take.inputs.contains { $0.role == H3CockpitGraph.Branch.endFrame.rawValue }
-            let hasAdapter = take.inputs.contains { $0.role == "adapter" }
-            let mode = if hasFirst, hasLast {
-                "First and last frames"
-            } else if hasFirst {
-                "First frame"
-            } else {
-                "Text to video"
-            }
-            return hasAdapter ? "Distilled · \(mode) · Adapter" : "Distilled · \(mode)"
-        }
-        if take.request.solar != nil { return "Ref2VA · SolarRenderer INT8" }
-        if take.request.controls["41.unet_name"] == .string(NativeH3Shot.checkpoint) {
-            return ServerlessRenderRoute.nativeH3.title
-        }
-        if let parsed = try? H3VideoVariant(graph: take.request.graph) { return parsed.title }
-        return take.inputs.contains { $0.role == "refpack" } ? H3VideoVariant.ref2va.title : H3VideoVariant.fl2va.title
     }
 
     /// Matches finishes strictly against `SceneEditResolution.resolveFinish` rules and the resolved cut source URL.

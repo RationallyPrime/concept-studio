@@ -42,14 +42,18 @@ extension ProductionProject {
         var lines = (setup?.shot ?? shot).dialogue.map {
             SceneSubtitles.Line($0.text, start: FrameGrid.time(ofFrame: $0.startFrame), spoken: $0.recording?.duration)
         }
-        for repair in chain.reversed().compactMap(\.repair) where repair.operation == .dialogue {
+        for repair in chain.reversed().compactMap(\.repair) where repair.operation.needsRecording {
             let start = FrameGrid.time(ofFrame: repair.frames.lowerBound)
             let end = FrameGrid.time(ofFrame: repair.frames.upperBound)
             lines.removeAll { line in
                 let replaced = min(end, line.start + line.duration) - max(start, line.start)
                 return (start ..< end).contains(line.start) || replaced >= line.duration / 2
             }
-            lines.append(SceneSubtitles.Line(repair.change, start: start, spoken: end - start))
+            lines.append(SceneSubtitles.Line(
+                repair.change,
+                start: start,
+                spoken: repair.recordingDuration ?? (end - start)
+            ))
         }
         return (lines, setup != nil)
     }

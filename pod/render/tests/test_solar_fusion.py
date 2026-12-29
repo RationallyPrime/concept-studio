@@ -67,3 +67,19 @@ def test_mask_encloses_only_intersecting_h3_groups():
     assert result.sum() == 8 and result[4:6].sum() == 8
     with pytest.raises(ValueError):
         StudioCellMask().mask(source, 1, 0, 32, 32, 0, 1)
+
+
+def test_speech_context_uses_audio_clock_not_fps_rounded_per_frame(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "scripts"))
+    from perform_line import voice_windows
+
+    hidden = torch.arange(1, 1501).view(1, 1500, 1, 1).expand(1, -1, 5, 384)
+    windows = voice_windows(hidden, 158)
+    assert windows.shape == (158, 50, 384)
+    assert windows[0, :25].eq(0).all()
+    assert windows[0, 25, 0] == 1
+    assert windows[24, 25, 0] == 51
+    assert windows[144, 25, 0] == 301
+    assert windows[-1, -1, 0] == 0

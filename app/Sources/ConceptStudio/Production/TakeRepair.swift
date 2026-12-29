@@ -9,6 +9,20 @@ struct TakeRepair: Codable {
         case span = "Repair span"
         case region = "Repair region"
         case dialogue = "Repair dialogue line"
+        case reframe = "ReFrame"
+        case performance = "Perform recorded line"
+
+        var requiresFixedBox: Bool {
+            self == .reframe || self == .performance
+        }
+
+        var needsBox: Bool {
+            self == .region || requiresFixedBox
+        }
+
+        var needsRecording: Bool {
+            self == .dialogue || self == .performance
+        }
     }
 
     var title: String {
@@ -24,6 +38,7 @@ struct TakeRepair: Codable {
     let movingMask: RepairMask.Approval?
     /// The pause the same director’s note asked for. It waits until this repair is delivered and chosen.
     var next: String?
+    var recordingDuration: TimeInterval?
 
     init(
         operation: Operation,
@@ -47,10 +62,21 @@ struct TakeRepair: Codable {
         } else if media.audioTracks != 1 {
             throw StudioError.message("Choose a take with one audio track to replace a dialogue line.")
         }
+        if operation == .performance, let region,
+           min(region.width, region.height) < 32 || region.y < region.height / 2 {
+            throw StudioError.message("Draw at least 32 × 32 pixels around the mouth and chin, leaving the eyes above.")
+        }
+        if operation.requiresFixedBox {
+            guard frames.count <= 158, media.frameCount <= 3601, media.width * media.height <= 1344 * 768,
+                  media.audioTracks <= 1, movingMask == nil, change.utf8.count <= 12000 else {
+                throw StudioError
+                    .message("Mark up to 158 frames and draw one box on an H3 take up to 1 MP.")
+            }
+        }
         guard movingMask == nil || (region == nil && movingMask?.frames == frames) else {
             throw StudioError.message("Use just the approved mask over its exact shot frames.")
         }
-        guard (operation == .region) == (region != nil || movingMask != nil),
+        guard operation.needsBox == (region != nil || movingMask != nil),
               region?.fits(width: media.width, height: media.height) ?? true else {
             throw StudioError.message("Draw a region within this picture before queueing.")
         }
@@ -85,7 +111,8 @@ struct TakeRepair: Codable {
 
     func accepts(_ media: TakeMedia) -> Bool {
         Self.onShotGrid(media) && media.frameCount == sourceMedia.frameCount && media.width == sourceMedia.width
-            && media.height == sourceMedia.height && media.audioTracks == sourceMedia.audioTracks
+            && media.height == sourceMedia.height && media
+            .audioTracks == (operation == .performance ? 1 : sourceMedia.audioTracks)
     }
 
     static func onShotGrid(_ media: TakeMedia) -> Bool {
@@ -98,7 +125,7 @@ extension ProductionProject {
     func freezeRepair(
         parentID: UUID, sceneID: String, shotID: String, operation: TakeRepair.Operation,
         frames: Range<Int>, change: String, region: RepairRegion? = nil, recording: URL? = nil,
-        next: String? = nil,
+        next: String? = nil, approvedVoiceDigest: String? = nil,
         movingMask: RepairMask.Approval? = nil, retainedMask: TakeInput? = nil
     ) async throws -> TakeRecord {
         let parent = try take(sceneID: sceneID, shotID: shotID, id: parentID)
@@ -130,7 +157,7 @@ extension ProductionProject {
             role: "source", slot: "Parent movie", sourceID: parentID.uuidString,
             socket: .init(node: sourceNode, input: "source"), digest: output.digest, retainedPath: output.relativePath
         )]
-        if let region {
+        if let region, !operation.requiresFixedBox {
             try inputs.append(region.retainMask(in: self))
         } else if let movingMask {
             if var frozen = retainedMask {
@@ -145,16 +172,19 @@ extension ProductionProject {
                 try await inputs.append(retainMovingMask(movingMask, for: parent, sceneID: sceneID))
             }
         }
-        if operation == .dialogue {
+        if operation.needsRecording {
             guard let recording else { throw StudioError.message("Choose a WAV recording for the marked interval.") }
             let access = recording.startAccessingSecurityScopedResource()
             defer { if access { recording.stopAccessingSecurityScopedResource() } }
-            try await repair.checkSourceAudio(movie)
+            if operation == .dialogue || repair.sourceMedia.audioTracks > 0 { try await repair.checkSourceAudio(movie) }
             let audio = try retainTakeInput(
                 recording, role: "dialogue", slot: "Replacement recording", sourceID: nil,
                 socket: .init(node: sourceNode, input: "audio")
             )
-            try repair.checkRecording(directory.appendingPathComponent(audio.retainedPath))
+            guard approvedVoiceDigest == nil || audio.digest == approvedVoiceDigest else {
+                throw StudioError.message("The approved voice recording changed. Select it again.")
+            }
+            repair.recordingDuration = try repair.checkRecording(directory.appendingPathComponent(audio.retainedPath))
             inputs.append(audio)
         }
         let request = TakeRequest(
@@ -198,23 +228,30 @@ extension ProductionProject {
 }
 
 extension TakeRepair {
-    fileprivate func checkRecording(_ url: URL) throws {
+    fileprivate func checkRecording(_ url: URL) throws -> TimeInterval {
         let file = try AVAudioFile(forReading: url)
         let format = file.fileFormat
+        let samples = Double(frames.count) * format.sampleRate / Double(FrameGrid.fps)
+        let durationOK = operation == .performance ? Double(file.length) <= samples + 1 :
+            abs(Double(file.length) - samples) <= 1
         guard url.pathExtension.lowercased() == "wav",
               format.streamDescription.pointee.mFormatID == kAudioFormatLinearPCM,
               (1 ... 2).contains(format.channelCount),
-              abs(Double(file.length) - Double(frames.count) * format.sampleRate / Double(FrameGrid.fps)) <= 1 else {
+              file.length > 0, durationOK else {
+            if operation ==
+                .performance { throw StudioError.message("Choose a PCM WAV that fits inside the marked frames.") }
             throw StudioError.message("Choose a mono or stereo PCM WAV that exactly fills the marked interval.")
         }
+        return Double(file.length) / format.sampleRate
     }
 
     fileprivate func checkSourceAudio(_ url: URL) async throws {
         let tracks = try await AVURLAsset(url: url).loadTracks(withMediaType: .audio)
         guard tracks.count == 1, let track = tracks.first, let format = try await track.load(.formatDescriptions).first,
               let info = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
-              (1 ... 2).contains(info.mChannelsPerFrame), try await track.load(.timeRange).start == .zero,
-              try await track.load(.timeRange).end.seconds + 1 / info.mSampleRate >=
+              (1 ... 2).contains(info.mChannelsPerFrame),
+              let range = try? await track.load(.timeRange), range.start == .zero,
+              operation == .performance || range.end.seconds + 1 / info.mSampleRate >=
               Double(frames.upperBound) / Double(FrameGrid.fps) else {
             throw StudioError.message("The source needs a mono or stereo track aligned with the marked picture.")
         }
@@ -223,6 +260,15 @@ extension TakeRepair {
     func graph(seed: Int) throws -> JSONObject {
         func node(_ type: String, _ inputs: JSONObject) -> JSONValue {
             .object(["class_type": .string(type), "inputs": .object(inputs)])
+        }
+        if operation.requiresFixedBox, let region {
+            var inputs: JSONObject = [
+                "source": .string(""), "first_frame": .int(frames.lowerBound), "end_frame": .int(frames.upperBound),
+                "seed": .int(seed), "change": .string(change), "feather": .int(region.feather),
+                "box": .array([region.x, region.y, region.width, region.height].map(JSONValue.int)),
+            ]
+            if operation == .performance { inputs["audio"] = .string("") }
+            return ["10": node("StudioReFrame", inputs)]
         }
         let output = H3CockpitGraph.Stage.generateOnly.outputNodeID
         if operation == .dialogue {

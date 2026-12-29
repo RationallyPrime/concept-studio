@@ -21,7 +21,13 @@ def handler(job):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         payload = job["input"]
-        solar.stage(payload, root, "short")
+        post = "10" in payload["graph"]
+        if post:
+            import reframe_media
+
+            payload, edit = reframe_media.stage(payload, root)
+        else:
+            solar.stage(payload, root, "short")
         cache = (
             worker.CACHE
             / "models--RationallyPrime--h3-reframe-int8"
@@ -38,13 +44,25 @@ def handler(job):
             f = item["path"]
             worker.link_weight(cache / f, root / "models" / f, item["sha256"], item["bytes"])
         graph = repair_graph(payload)
+        staged = time.monotonic()
         yield {"phase": "repairing"}
         with solar.measure_gpu(root) as memory:
             movie = worker.render(
                 graph, root, deadline=start + int(os.environ["RENDER_TIMEOUT_SECONDS"])
             )
+        stats = dict(json.loads((movie.parent / "gpu.json").read_bytes()), **memory)
+        if post:
+            movie = reframe_media.composite(root, movie, *edit)
+        rendered = time.monotonic()
         yield from worker.stream(movie)
-        yield {"stats": dict(json.loads((movie.parent / "gpu.json").read_bytes()), **memory)}
+        yield {
+            "stats": dict(
+                stats,
+                stage_s=staged - start,
+                render_s=rendered - staged,
+                stream_s=time.monotonic() - rendered,
+            )
+        }
 
 
 def repair_graph(payload):

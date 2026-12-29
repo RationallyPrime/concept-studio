@@ -23,7 +23,7 @@ struct TakeRepairTests {
         let movie = output.digest + ".mov"
         let region = RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 4, y: 7, width: 8, height: 16)
         var graphs = [JSONValue]()
-        for operation in TakeRepair.Operation.allCases {
+        for operation in TakeRepair.Operation.allCases where !operation.requiresFixedBox {
             let repair = try TakeRepair(
                 operation: operation, frames: 2 ..< 5, output: output, change: "Open the hand.",
                 region: operation == .region ? region : nil

@@ -12,8 +12,8 @@ extension GPUWorkspace {
         "\(H3VideoVariant.secret).\(runpodKeyFingerprint)"
     }
 
-    func renderEndpointKey(_ route: ServerlessRenderRoute, name: String? = nil) -> String {
-        "ConceptStudio.render.\(runpodKeyFingerprint).\(name ?? route.rawValue).\(route.revision)"
+    func renderEndpointKey(_ route: ServerlessRenderRoute, name: String? = nil, revision: String? = nil) -> String {
+        "ConceptStudio.render.\(runpodKeyFingerprint).\(name ?? route.rawValue).\(revision ?? route.revision)"
     }
 
     func renderEndpoint(_ route: ServerlessRenderRoute) -> RunPodServerless.Endpoint? {
@@ -29,6 +29,13 @@ extension GPUWorkspace {
         guard let url else { return nil }
         for candidate in route.map({ [$0] }) ?? ServerlessRenderRoute.allCases {
             if let current = renderEndpoint(candidate), current.queueURL == url { return current }
+            if let mode = candidate.solarMode {
+                let key = renderEndpointKey(
+                    candidate, name: "solar-" + mode.rawValue + "-v1",
+                    revision: "6f7b3a178cfd1d45e64401ea6fbda2e44af88335"
+                )
+                if let saved = savedRenderEndpoint(key), saved.queueURL == url { return saved }
+            }
             guard let previous = candidate.previousNativeQueue else { continue }
             let previousKey = renderEndpointKey(candidate, name: previous)
             if let saved = savedRenderEndpoint(previousKey), saved.queueURL == url { return saved }

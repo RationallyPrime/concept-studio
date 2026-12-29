@@ -37,14 +37,33 @@ struct RevisionScope: Equatable {
     ) -> Self {
         let marks = "\(frames.lowerBound)–\(frames.upperBound - 1)"
         let all = frames == 0 ..< media.frameCount
-        let others = all ? "" : " Every other frame is copied from this take."
+        let others = operation.requiresFixedBox ? " The movie is re-encoded." :
+            (all ? "" : " Every other frame is copied from this take.")
         let sound = Row(
             part: .sound, verdict: .kept,
             detail: media.audioTracks == 0 ? "This take has no sound." : "The take’s soundtrack is copied."
         )
         let length = Row(part: .length, verdict: .kept, detail: "Still \(media.frameCount) frames.")
         return switch operation {
-        case .region: .init(rows: [
+        case .performance: .init(rows: [
+                .init(
+                    part: .picture,
+                    verdict: .changed,
+                    detail: "Only the box is redrawn in frames \(marks)." + others
+                ),
+                .init(
+                    part: .performance,
+                    verdict: .uncertain,
+                    detail: "Check that the mouth follows the recording and the face stays recognisable."
+                ),
+                .init(
+                    part: .sound,
+                    verdict: .changed,
+                    detail: "The line replaces all sound between the marks, followed by silence if shorter."
+                ),
+                length,
+            ])
+        case .region, .reframe: .init(rows: [
                 .init(
                     part: .picture, verdict: .kept,
                     detail: moving ? "Only the approved mask in frames \(marks) is redrawn." + others :

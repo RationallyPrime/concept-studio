@@ -38,14 +38,16 @@ extension ProductionProject {
         try requireWritableScene(sceneID)
         let parent = try take(sceneID: sceneID, shotID: original.shotID, id: original.id)
         guard let output = parent.completedMovie, output.digest == original.completedMovie?.digest,
-              let media = output.media, media.audioTracks == 0, media.covers(request: parent.request),
-              !sounds.isEmpty else { throw StudioError.message("Choose a silent take and at least one sound.") }
+              let media = output.media, parent.canMixSound, media.covers(request: parent.request),
+              !sounds.isEmpty
+        else { throw StudioError.message("Choose a Full scene or ReFrame take and at least one sound.") }
         let movie = try reviewMovieURL(output, sceneID: sceneID, shotID: parent.shotID, takeID: parent.id)
         var inputs = [TakeInput(
             role: "source", slot: "Parent movie", sourceID: parent.id.uuidString,
             digest: output.digest, retainedPath: output.relativePath
         )]
         var layers: [(url: URL, frame: Int, gain: Float)] = []
+        if media.audioTracks == 1 { layers.append((movie, 0, 1)) }
         for sound in sounds {
             try Task.checkCancellation()
             let access = sound.source.startAccessingSecurityScopedResource()
@@ -105,6 +107,13 @@ extension ProductionProject {
     }
 }
 
+extension TakeRecord {
+    var canMixSound: Bool {
+        guard let media = completedMovie?.media, media.audioTracks <= 1 else { return false }
+        return request.solar != nil || repair?.operation.requiresFixedBox == true || origin == "sound"
+    }
+}
+
 struct TakeSoundButton: View {
     let project: ProductionProject
     let sceneID: String
@@ -119,7 +128,7 @@ struct TakeSoundButton: View {
     @State private var cup = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
 
     var body: some View {
-        if take.completedMovie?.media?.audioTracks == 0 {
+        if take.canMixSound {
             Button("Add sound…") {
                 sounds = []
                 problem = ""
@@ -133,6 +142,7 @@ struct TakeSoundButton: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Sound for this take").font(.title2)
+            if take.completedMovie?.media?.audioTracks == 1 { Text("The current soundtrack stays in the mix.") }
             Text("Starts at the playhead. Adjust the first frame and level of each sound. "
                 + "Sounds stop at the cut. The picture and the original take stay intact.")
             HStack {

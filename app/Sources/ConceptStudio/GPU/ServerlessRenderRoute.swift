@@ -6,6 +6,7 @@ import PrevisCore
 /// LTX uses a separate worker. Each queue pins its tested worker by digest.
 enum ServerlessRenderRoute: Hashable, CaseIterable {
     case solar(SolarMode)
+    case reframe, performance
     case h3(H3VideoVariant)
     case cockpit(H3VideoVariant)
     case nativeH3, h3Encoder, h3Renderer
@@ -14,7 +15,14 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     static let fl2va = Self.h3(.fl2va)
     static let ref2va = Self.h3(.ref2va)
-    static let allCases = H3VideoVariant.allCases.map(Self.h3) + [.nativeH3, .h3Encoder, .h3Renderer, .h3Image, .ltx25]
+    static let allCases = H3VideoVariant.allCases.map(Self.h3) + [
+        .reframe, .performance,
+        .nativeH3,
+        .h3Encoder,
+        .h3Renderer,
+        .h3Image,
+        .ltx25,
+    ]
         + H3VideoVariant.allCases.map(Self.cockpit) + SolarMode.allCases.map(Self.solar)
     static let cockpitImage =
         "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-cockpit-b860eae18604"
@@ -25,6 +33,10 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     static let unsupportedLTX = "Check the LTX recipe, references and adapter files. LTX cannot save a latent."
     static let unavailable = "This build has no verified LTX-2.5 worker."
     private static let ltx = ModelTable.shared.row(id: ShotRenderModel.ltx25.rawValue)
+
+    var usesStudioLocations: Bool {
+        isNative || solarMode != nil || self == .performance || self == .reframe
+    }
 
     var isNative: Bool {
         previousNativeQueue != nil
@@ -37,12 +49,14 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         case .h3Encoder: "native-h3-encoder-4090-v2"
         case .h3Renderer: "native-h3-renderer-5090-v2"
         case .nativeH3: "native-h3-ref2va-v2-5090"
-        case .h3, .cockpit, .h3Image, .ltx25, .solar: nil
+        case .h3, .cockpit, .h3Image, .ltx25, .solar, .reframe, .performance: nil
         }
     }
 
     var rawValue: String {
-        if let solarMode { return "solar-" + solarMode.rawValue + "-v1" }
+        if self == .performance { return "performance-v1" }
+        if self == .reframe { return "reframe-v1" }
+        if let solarMode { return "solar-" + solarMode.rawValue + "-v2" }
         if let previousNativeQueue { return previousNativeQueue + "-lean" }
         if case let .h3(variant) = self { return variant.rawValue }
         if case let .cockpit(variant) = self { return "cockpit-" + variant.rawValue }
@@ -52,6 +66,8 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     var title: String {
         switch self {
+        case .performance: "Perform recorded line · RTX 5090"
+        case .reframe: "ReFrame · RTX PRO 6000"
         case let .solar(mode): mode.title
         case .h3Encoder: "Prepare Ref2VA · RTX 4090"
         case .h3Renderer: "Render Ref2VA · RTX 5090"
@@ -65,7 +81,9 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     var repo: String {
         switch self {
-        case .solar: "RationallyPrime/h3-solar-short-int8"
+        case .performance: "TMElyralab/MuseTalk"
+        case .reframe: "RationallyPrime/h3-reframe-int8"
+        case .solar: "RationallyPrime/h3-solar-short-fused-int8"
         case .nativeH3: "RationallyPrime/h3-native-ref2va-v2-int8"
         case .h3Encoder, .h3Image: "RationallyPrime/h3-native-qwen-encoder-nvfp4"
         case .h3Renderer: "RationallyPrime/h3-native-ref2va-v2-renderer-int8"
@@ -80,7 +98,9 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
 
     var revision: String {
         switch self {
-        case .solar: "6f7b3a178cfd1d45e64401ea6fbda2e44af88335"
+        case .performance: "b32b9e5e6dcb70f4c9206ca35d094a6e9eec5975"
+        case .reframe: "02e3d2eb805e9e782c3ead3281f020974878a33d"
+        case .solar: "c6ad4b0985e0ff6b24738ef57a5fa3c8c88846c7"
         case .nativeH3: "7d5c0838587ae55d44e61c91244103015f81550e"
         case .h3Encoder, .h3Image: "af6abeda1bd54b2711925ac7585406d89c3965f1"
         case .h3Renderer: "d877fbd39f3897c3f05aa0f573a7913358cc2ce6"
@@ -98,7 +118,8 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     var pool: String {
-        self == .h3Encoder ? "ADA_24" : (isNative || solarMode == .economy) ? "ADA_32_PRO" : H3VideoVariant.pool
+        self == .h3Encoder ? "ADA_24" : (isNative || solarMode == .economy || self == .performance) ? "ADA_32_PRO" :
+            H3VideoVariant.pool
     }
 
     var timeout: TimeInterval {
@@ -108,15 +129,16 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     var maximumRate: Double {
-        self == .h3Encoder ? 1.34 : (isNative || solarMode == .economy) ? 2 : H3VideoVariant.maximumRate
+        self == .h3Encoder ? 1.34 : (isNative || solarMode == .economy || self == .performance) ? 2 : H3VideoVariant
+            .maximumRate
     }
 
     var environment: JSONObject {
-        if solarMode != nil {
+        if solarMode != nil || self == .performance || self == .reframe {
             return [
                 "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
                 "RENDER_TIMEOUT_SECONDS": .string(String(Int(timeout) - 80)),
-                "SOLAR_MODE": .string("short"),
+                "SOLAR_MODE": .string(self == .performance || self == .reframe ? "short" : "fused-int8"),
             ]
         }
         if case let .cockpit(variant) = self { return Self.h3(variant).environment }
@@ -152,6 +174,14 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
     }
 
     func image(ltxImage: String? = Self.ltxImage) throws -> String {
+        if self == .performance {
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-speech-0483afd34330"
+                + "@sha256:0483afd34330b7412b19cad485cf9fc2a9a508eb561ae828774697e60714b2f1"
+        }
+        if self == .reframe {
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-reframe-f03dbeb6446e"
+                + "@sha256:f03dbeb6446e12666321f3b90d7d33c26e5889c063c326af3ed9e6e6eee820ee"
+        }
         if self == .h3Encoder {
             return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-encoder-d4114b03a640"
                 + "@sha256:d4114b03a6401b9ae1c3e3844ac0da289dd66b2d64b8f88716d39d72d3cb39d3"
@@ -165,8 +195,8 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
                 + "@sha256:7146b7b29507bc37c9ee825802a5ef7a154077f7d0fcec9de0ca136c18860fc2"
         }
         if solarMode != nil {
-            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-solar-10e0b06559a9"
-                + "@sha256:10e0b06559a97525065b11f8c4fe69d20e746bf5161349a2f457f97fc63f2751"
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-quant-85edeedbcd41"
+                + "@sha256:85edeedbcd41156cb76d6a1bb2dfee278043579d4116cf05c24992c34a297dac"
         }
         if case .cockpit = self { return Self.cockpitImage }
         if self == .h3Image {
@@ -336,7 +366,7 @@ struct RenderHub {
             }
             asset = "diffusion_models/" + name
         } else {
-            asset = "inventory.json"
+            asset = route == .performance ? "musetalkV15/musetalk.json" : "inventory.json"
         }
         let url = URL(string: "https://huggingface.co/\(route.repo)/resolve/\(route.revision)/\(asset)")!
         _ = try await request(url, method: "HEAD", target: .renderModel(route.repo))

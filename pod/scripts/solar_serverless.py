@@ -45,7 +45,7 @@ PINS = {
 }
 
 
-def models(mode: str, root: Path) -> None:
+def models(mode: str, root: Path, *, native=False) -> None:
     revision, digest = PINS[mode]
     release = "short-" + mode if mode.startswith("fused-") else mode + "-int8"
     cache = worker.CACHE / f"models--RationallyPrime--h3-solar-{release}" / "snapshots" / revision
@@ -55,7 +55,7 @@ def models(mode: str, root: Path) -> None:
     for item in json.loads(raw):
         name = item["path"]
         worker.link_weight(cache / name, root / "models" / name, item["sha256"], item["bytes"])
-    silence = worker.COMFY / "custom_nodes" / "assets" / SILENCE
+    silence = root / SILENCE if native else worker.COMFY / "custom_nodes" / "assets" / SILENCE
     if not silence.exists():
         silence.parent.mkdir(exist_ok=True)
         with urlopen(
