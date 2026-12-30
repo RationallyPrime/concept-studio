@@ -71,12 +71,10 @@ scripts/build-app.sh debug
 open app/dist/ConceptStudio.app
 ```
 
-[Building and releasing ConceptStudio](app/docs/RUNNING.md) covers signing, notarisation, updates and `.dmg` packaging.
-
 ## Explore the project
 
 - [Product](app/PRODUCT.md) · [Design](app/DESIGN.md) · [Engineering](docs/ENGINEERING.md) · [Contributing](AGENTS.md)
-- [Release guide](app/docs/RUNNING.md) · [Models and recipes](docs/model-table.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md) · [GPU services](pod/README.md)
+- [Models and recipes](docs/model-table.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md) · [GPU services](pod/README.md)
 - [Terms](TERMS.md) · [Privacy](PRIVACY.md) · [Third-party licences](THIRD-PARTY-LICENSES.md) · [Roadmap](ROADMAP.md)
 
 ## Licence

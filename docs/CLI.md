@@ -2,7 +2,7 @@
 
 The Mac executable includes `production` for a saved film and `caption` for training data.
 It shares the window’s edit and captioning code. Current source also supports screenplay
-queries and a [local MCP connector](../app/docs/RUNNING.md#connect-an-ai-app).
+queries and a [local MCP connector](../app/docs/manual/Manual.md#edit-with-an-ai-app).
 Those two features arrived after [1.2](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.2.0).
 
 ## Locate the executable

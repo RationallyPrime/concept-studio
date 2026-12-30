@@ -2,7 +2,6 @@
 
 Use this map to find the code and tests responsible for a behaviour. For instance,
 if changing a take resets a trim, start with the editing path below.
-See [release procedures](../app/docs/RUNNING.md) for packaging and recovery.
 For agent onboarding and PR rules, start with
 [AGENTS.md](../AGENTS.md).
 
@@ -27,7 +26,7 @@ paired with Python GPU workers and pod services under `pod/`:
 - **Storage.** Start at `ProductionProject` and `SceneEdit`. A shot has one chosen take,
   placements have independent trims. Preserve versions, links, per-film recordings and
   submitted inputs when changing the [World format](../app/Sources/ConceptStudio/Production/ProductionWorld.swift).
-- **Editing.** Use the same command path for the window, CLI and [MCP connector](../app/docs/RUNNING.md#connect-an-ai-app).
+- **Editing.** Use the same command path for the window, CLI and [MCP connector](../app/Sources/ConceptStudio/Connector/StudioConnector.swift).
   Test stale revisions and reopening saved files. `ScreenplayQuery` owns coverage answers.
 - **Language.** Captioning follows the [ConceptCore invariants](../app/docs/CORE-SPEC.md).
   Shot wording comes from [the H3 writer](../pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/skills/h3-prompt-writing/)
@@ -67,5 +66,4 @@ to check [reuse after reopening](../app/Tests/ConceptStudioTests/NativeH3Sequenc
 ## Verification
 
 Read [CI routing](../.github/scripts/changed-areas.sh) and the [actual jobs](../.github/workflows/ci.yml).
-Run the affected tests with offline fixtures. [Release procedures](../app/docs/RUNNING.md#building-and-distribution)
-cover the checks that require a Mac, a signed bundle or a live service.
+Run the affected tests with offline fixtures. Check the [packaging tests](../scripts/tests/test-build-app.sh) separately from a signed installation.

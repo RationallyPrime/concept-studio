@@ -23,7 +23,7 @@ Start with the [engineering map](docs/ENGINEERING.md#code-and-test-map) for feat
 
 ## Verification
 
-Use [mise.toml](mise.toml) and the [CI jobs](.github/workflows/ci.yml) for tool versions. Run the smallest relevant offline suite, for example `swift test --package-path app --filter NativeH3SequenceTests`. Keep one reason to change per file. Split by ownership and user behaviour. A numbered continuation or a file split solely to clear the length limit needs review. After manual edits run `python3 scripts/manual.py` and `python3 -m unittest discover -s scripts/tests -p test_manual.py`. Check the [release guide](app/docs/RUNNING.md#building-and-distribution) for generated Help.
+Use [mise.toml](mise.toml) and the [CI jobs](.github/workflows/ci.yml) for tool versions. Run the smallest relevant offline suite, for example `swift test --package-path app --filter NativeH3SequenceTests`. Keep one reason to change per file. Split by ownership and user behaviour. A numbered continuation or a file split solely to clear the length limit needs review. After manual edits run `python3 scripts/manual.py` and `python3 -m unittest discover -s scripts/tests -p test_manual.py`. For release work use the `concept-studio` skill when available. [Build Help](scripts/build-manual.sh) runs inside [app assembly](scripts/build-app.sh) before signing.
 
 Distinguish a proposal, merged source, deployed worker, live screening and public installer. Say which revision and environment the evidence covers.
 

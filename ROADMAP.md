@@ -15,7 +15,7 @@ Track implementation details in the relevant issue. Link evidence once. See the 
 | 1 | Documentation and CLI | Local changes | 2026-12-31 | Check both help commands, caption fixture and the City Lights choice, trim and export against the candidate. Confirm correct script and figures in the ZIP and Help. |
 | 1 | Mac distribution | Needs live check | 2027-01-04 | On a clean Mac test first launch, opening a second folder through Finder and the Dock, CLI folder access, a signed upgrade and recovery of recent projects. |
 | 1 | Cost and recovery | Needs live check | 2027-01-04 | On an independently configured account verify a priced take, collection after reconnect and separate training controls. Verify pending output and watchdog behaviour before a storage stop. |
-| 1 | Pages | Disabled | 2027-01-04 | After approval, serve only the [released manual](app/docs/RUNNING.md#illustrated-manual-on-github-pages), test the ZIP and illustrations, then link it from the README. |
+| 1 | Pages | Disabled | 2027-01-04 | After approval, serve only the [released manual](.github/workflows/manual-pages.yml), test the ZIP and illustrations, then link it from the README. |
 | 2 | Agent access | Needs client check | 2027-01-06 | Connect an external client, inspect a saved cut, trim one placement, reject a stale revision, undo in Studio and export. Confirm the connector cannot submit paid jobs. |
 | 2 | Screenplay and practice film | Needs user check | 2027-01-06 | Link the second CLICK in City Lights, edit the script, verify ambiguous links and compare script coverage with the exported cut. |
 | 2 | Production sample | Pending | 2027-01-08 | [Reconcile World bindings](docs/lanternfall-world-check.md). Open a self-contained sample offline, choose an alternate take and export it without access to the author’s accounts. |
@@ -39,8 +39,8 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 
 | Area | Status | Review by | Test of value |
 | --- | --- | --- | --- |
-| Export exclusions | Gap identified | 2027-01-05 | Preserve the imported exclusion flag. Rehearse with a stand-in and omit it from all exported passes. |
-| VoiceOver | Gap identified | 2027-01-05 | Announce the selected actor, time and gait or camera time in the viewport. Compare with the inspector. |
+| Export exclusions | Gap identified | 2027-01-05 | Import an external Blockout project with a rehearsal prop marked to skip export. Keep the prop visible in rehearsal and out of exported guides. |
+| VoiceOver | Gap identified | 2027-01-05 | Selecting a movement mark in the viewport should announce the actor, time and gait or camera time. Compare with the timeline label. |
 | Photo blocking and depth | Proposed | 2027-01-19 | Review suggested blocking from a photograph. A subject passing behind a table should preserve occlusion, foot contact and shadow. |
 | Performed moves and timing | Proposed | 2027-01-19 | Record editable camera or actor marks during playback. Hold one subject while the camera moves. |
 | Set and camera exchange | Proposed | 2027-01-19 | Transfer calibrated stills, camera poses and intrinsics with a shot. Recreate the framing and check an overhead blocking diagram. |
@@ -52,4 +52,4 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 
 ## Current documentation change
 
-The local revision consolidates command help, maps source ownership to tests and removes 32 superseded plans and handoffs after review. [ConceptCore invariants](app/docs/CORE-SPEC.md) replace the implementation narrative. The [City Lights integration test](app/Tests/ConceptStudioTests/CityLightsManualChecksTests.swift) checks that a preview preserves the original cut and that accepting a take and trimming one placement survive reopening. Local checks cover a 284-frame edit. Signed installation, external clients and paid workers require separate verification.
+The local revision consolidates command help, maps source ownership to tests and removes 32 superseded plans and handoffs after review. [ConceptCore invariants](app/docs/CORE-SPEC.md) replace the implementation narrative. The [City Lights integration test](app/Tests/ConceptStudioTests/CityLightsManualChecksTests.swift) checks that a preview preserves the original cut and that accepting a take and trimming one placement survive reopening. Local checks cover a 284-frame edit. The ConceptStudio skill now owns release and recovery steps. Connector setup stays in the [manual](app/docs/manual/Manual.md#edit-with-an-ai-app). Signed installation, external clients and paid workers require separate verification.
