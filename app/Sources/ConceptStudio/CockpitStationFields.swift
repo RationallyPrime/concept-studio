@@ -15,6 +15,13 @@ struct CockpitStationFields: View {
         station.fields.map(\.section).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
+    /// The hosted writer's model, beside the scene it writes from while that writer is in use.
+    private var deckWriter: H3CockpitField? {
+        guard station.id == "prompts", !run.usesCockpitQueue,
+              let field = run.field(CockpitWriterPicker.fieldID), run.isVisible(field) else { return nil }
+        return field
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if station.id == "prompts" {
@@ -42,6 +49,7 @@ struct CockpitStationFields: View {
                                 + "The ComfyUI writer settings below apply only to your own server.")
                                 .font(.caption).foregroundStyle(.secondary)
                         } else {
+                            if let deckWriter { control(deckWriter) }
                             Text(run.writerSummary).font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -72,7 +80,8 @@ struct CockpitStationFields: View {
                 let fields = station.fields.filter {
                     $0.section == section && $0.kind != .stage && $0
                         .id != "155.text" && (station.id != "prompts" || !deckFields.contains($0.id)) &&
-                        run.isVisible($0) && (filter.isEmpty || $0.label.localizedCaseInsensitiveContains(filter)
+                        $0.id != deckWriter?.id && run
+                        .isVisible($0) && (filter.isEmpty || $0.label.localizedCaseInsensitiveContains(filter)
                             || section.localizedCaseInsensitiveContains(filter))
                 }
                 if !fields.isEmpty {
@@ -174,7 +183,11 @@ private struct CockpitFieldEditor: View {
                 }
             } else { menu }
         case .text:
-            TextField(field.label, text: text).textFieldStyle(.roundedBorder)
+            if field.id == CockpitWriterPicker.fieldID, !run.demo {
+                CockpitWriterPicker(session: session, title: field.label, model: text)
+            } else {
+                TextField(field.label, text: text).textFieldStyle(.roundedBorder)
+            }
         case .image, .video, .audio:
             HStack {
                 menu

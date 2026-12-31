@@ -269,7 +269,7 @@
         "reference_labels": "",
         "graph_context": "",
         "backend": "OpenRouter",
-        "openrouter_model": "anthropic/claude-sonnet-5.5",
+        "openrouter_model": "x-ai/grok-4.7",
         "mode": "video shots",
         "references": [
           "192",
