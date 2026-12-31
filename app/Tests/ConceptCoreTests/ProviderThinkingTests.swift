@@ -56,7 +56,7 @@ struct ProviderThinkingTests {
     @Test(arguments: [
         ("claude-opus-4-5", "enabled", "max"), ("claude-opus-4-6", "adaptive", "max"),
         ("claude-sonnet-4-6", "adaptive", "max"), ("claude-opus-4-7", "adaptive", "xhigh"),
-        ("claude-opus-5-5", "adaptive", "xhigh"),
+        ("claude-opus-5-5", "adaptive", "xhigh"), ("claude-unheard-of", "adaptive", "high"),
     ])
     func claudeEffort(model: String, type: String, effort: String) async throws {
         let body = try await ThinkingWire.body(model, settings: RequestSettings(thinking: .xhigh), anthropic: true)

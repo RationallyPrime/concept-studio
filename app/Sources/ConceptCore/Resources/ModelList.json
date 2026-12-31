@@ -1,0 +1,155 @@
+{
+  "format": 1,
+  "revision": 1,
+  "about": "Which model Studio uses for each job. Studio reads this file from main and keeps a copy. Raise revision with every change, also when undoing one: Studio uses the copy with the higher number. This file can only name models. Hosts, keys and billing are in the app.",
+
+  "thinking": {
+    "never": {"ask": "never"},
+    "low-to-medium": {"ask": "level", "levels": ["low", "medium"]},
+    "low-to-high": {"ask": "level", "levels": ["low", "medium", "high"]},
+    "low-to-xhigh": {"ask": "level", "levels": ["low", "medium", "high", "xhigh"]},
+    "low-to-max": {"ask": "level", "levels": ["low", "medium", "high", "xhigh", "max"]},
+    "low-or-high": {"ask": "level", "levels": ["low", "high"]},
+    "minimal-to-high": {"ask": "level", "levels": ["minimal", "low", "medium", "high"]},
+    "minimal-to-xhigh": {"ask": "level", "levels": ["minimal", "low", "medium", "high", "xhigh"]},
+    "minimal-to-max": {"ask": "level", "levels": ["minimal", "low", "medium", "high", "xhigh", "max"]},
+    "minimal-or-high": {"ask": "level", "levels": ["minimal", "high"]},
+    "claude-4.6": {"ask": "level", "levels": ["low", "medium", "high", "max"]},
+    "claude-without-levels": {"ask": "level"},
+    "claude-opus-4.5": {
+      "ask": "budget", "levels": ["low", "medium", "high", "max"],
+      "budgets": {"minimal": 1024, "low": 2048, "medium": 10000, "high": 16384, "xhigh": 32768}
+    },
+    "claude-budget": {
+      "ask": "budget",
+      "budgets": {"minimal": 1024, "low": 2048, "medium": 10000, "high": 16384, "xhigh": 32768}
+    },
+    "gemini-budget": {
+      "ask": "budget",
+      "budgets": {"minimal": 128, "low": 2048, "medium": 8192, "high": 24576, "xhigh": 24576}
+    }
+  },
+
+  "labs": {
+    "anthropic": {
+      "name": "Claude",
+      "steps": ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-fable-5-2"],
+      "others": {
+        "*": "low-to-high",
+        "claude-fable-5*": "low-to-max",
+        "claude-mythos-5*": "low-to-max",
+        "claude-opus-5*": "low-to-max",
+        "claude-sonnet-5*": "low-to-max",
+        "claude-haiku-5-5*": "low-to-max",
+        "claude-opus-4-8*": "low-to-max",
+        "claude-opus-4-7*": "low-to-max",
+        "claude-opus-4-6*": "claude-4.6",
+        "claude-sonnet-4-6*": "claude-4.6",
+        "claude-mythos-preview*": "claude-without-levels",
+        "claude-opus-4-5*": "claude-opus-4.5",
+        "claude-sonnet-4-5*": "claude-budget",
+        "claude-haiku-4-5*": "claude-budget",
+        "claude-opus-4-1*": "claude-budget",
+        "claude-opus-4-0*": "claude-budget",
+        "claude-sonnet-4-0*": "claude-budget",
+        "claude-opus-4-2*": "claude-budget",
+        "claude-sonnet-4-2*": "claude-budget",
+        "claude-3*": "claude-budget"
+      }
+    },
+    "openai": {
+      "name": "GPT",
+      "steps": ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"],
+      "others": {
+        "*": "low-to-high",
+        "gpt-6*": "low-to-max",
+        "gpt-5.6*": "low-to-max",
+        "gpt-5.5*": "low-to-xhigh",
+        "gpt-5.4*": "low-to-xhigh",
+        "gpt-5.2*": "low-to-xhigh",
+        "gpt-5": "minimal-to-high",
+        "gpt-5-*": "minimal-to-high"
+      }
+    },
+    "google": {
+      "name": "Gemini",
+      "steps": ["gemini-3.5-flash-lite", "gemini-helium", "gemini-4-neon"],
+      "others": {
+        "*": "low-to-high",
+        "gemini-4-hydrogen*": "low-to-xhigh",
+        "gemini-3.6-flash*": "minimal-to-high",
+        "gemini-3.5-flash*": "minimal-to-high",
+        "gemini-3.1-flash-lite*": "minimal-to-high",
+        "gemini-3.1-flash-lite-image*": "minimal-or-high",
+        "gemini-3.1-flash-image*": "minimal-or-high",
+        "gemini-3-flash*": "minimal-to-high",
+        "gemini-3-pro*": "low-or-high",
+        "gemini-2.5*": "gemini-budget",
+        "gemini-2.0*": "never",
+        "gemini-1*": "never",
+        "gemini-pro": "never",
+        "gemma*": "never"
+      },
+      "othersThroughGateway": {"gemini-3.1-flash-image*": "minimal-to-high"}
+    },
+    "meta": {
+      "name": "Muse",
+      "steps": ["muse-ember-1.1", "muse-spark-1.3", "muse-wonder-1.0"],
+      "others": {"*": "low-to-high"}
+    },
+    "xai": {
+      "name": "Grok",
+      "steps": ["grok-4.3", "grok-4.7"],
+      "others": {"*": "low-to-high"}
+    }
+  },
+
+  "models": {
+    "claude-haiku-5-5": {"lab": "anthropic", "name": "Claude Haiku 5.5", "takes": ["pictures"], "thinking": "low-to-max", "ids": {"openrouter": "anthropic/claude-haiku-5.5", "vercel": "anthropic/claude-haiku-5.5"}},
+    "claude-sonnet-5-6": {"lab": "anthropic", "name": "Claude Sonnet 5.6", "takes": ["pictures"], "thinking": "low-to-max", "ids": {"openrouter": "anthropic/claude-sonnet-5.6", "vercel": "anthropic/claude-sonnet-5.6"}},
+    "claude-fable-5-2": {"lab": "anthropic", "name": "Claude Fable 5.2", "takes": ["pictures"], "thinking": "low-to-max", "ids": {"openrouter": "anthropic/claude-fable-5.2", "vercel": "anthropic/claude-fable-5.2"}},
+    "gpt-6-luna": {"lab": "openai", "name": "GPT-6 Luna", "takes": ["pictures"], "thinking": "low-to-max", "ids": {"openrouter": "openai/gpt-6-luna", "vercel": "openai/gpt-6-luna"}},
+    "gpt-6.2-sol": {"lab": "openai", "name": "GPT-6.2 Sol", "takes": ["pictures"], "thinking": "low-to-max", "ids": {"openrouter": "openai/gpt-6.2-sol", "vercel": "openai/gpt-6.2-sol"}},
+    "gpt-6.3-astra": {"lab": "openai", "name": "GPT-6.3 Astra", "takes": ["pictures"], "thinking": "low-to-max", "ids": {"openrouter": "openai/gpt-6.3-astra", "vercel": "openai/gpt-6.3-astra"}},
+    "gemini-3.5-flash-lite": {"lab": "google", "name": "Gemini 3.5 Flash-Lite", "takes": ["pictures", "clips", "sound"], "thinking": "minimal-to-high", "ids": {"openrouter": "google/gemini-3.5-flash-lite", "vercel": "google/gemini-3.5-flash-lite"}},
+    "gemini-helium": {"lab": "google", "name": "Gemini Helium", "takes": ["pictures", "clips", "sound"], "thinking": "minimal-to-xhigh", "ids": {"openrouter": "google/gemini-helium", "vercel": "google/gemini-helium"}},
+    "gemini-4-neon": {"lab": "google", "name": "Gemini Neon", "takes": ["pictures", "clips", "sound"], "thinking": "low-to-xhigh", "ids": {"openrouter": "google/gemini-4-neon", "vercel": "google/gemini-4-neon"}},
+    "muse-ember-1.1": {"lab": "meta", "name": "Muse Ember 1.1", "takes": ["pictures", "clips", "sound"], "thinking": "minimal-to-max", "ids": {"openrouter": "meta/muse-ember-1.1", "vercel": "meta/muse-ember-1.1"}},
+    "muse-spark-1.3": {"lab": "meta", "name": "Muse Spark 1.3", "takes": ["pictures", "clips"], "thinking": "minimal-to-max", "ids": {"openrouter": "meta/muse-spark-1.3", "vercel": "meta/muse-spark-1.3"}},
+    "muse-wonder-1.0": {"lab": "meta", "name": "Muse Wonder 1.0", "takes": ["pictures", "clips", "sound"], "thinking": "minimal-to-max", "ids": {"openrouter": "meta/muse-wonder", "vercel": "meta/muse-wonder-1.0"}},
+    "grok-4.3": {"lab": "xai", "name": "Grok 4.3", "takes": ["pictures"], "thinking": "low-to-medium", "ids": {"openrouter": "x-ai/grok-4.3", "vercel": "spacexai/grok-4.3"}},
+    "grok-4.7": {"lab": "xai", "name": "Grok 4.7", "takes": ["pictures"], "thinking": "low-to-xhigh", "ids": {"openrouter": "x-ai/grok-4.7", "vercel": "spacexai/grok-4.7"}}
+  },
+
+  "gateways": {"openrouter": "google", "vercel": "google"},
+
+  "picks": {
+    "small": {
+      "anthropic": "claude-haiku-5-5", "openai": "gpt-6-luna", "google": "gemini-3.5-flash-lite",
+      "meta": "muse-ember-1.1", "xai": "grok-4.3"
+    },
+    "middle": {
+      "anthropic": "claude-sonnet-5-6", "openai": "gpt-6.2-sol", "google": "gemini-helium",
+      "meta": "muse-spark-1.3", "xai": "grok-4.7"
+    }
+  },
+
+  "jobs": {
+    "caption": {"pick": "middle"},
+    "captionReview": {"pick": "middle"},
+    "compareCheckpoints": {"pick": "middle"},
+    "datasetAdvice": {"pick": "middle", "think": "medium"},
+    "draftBoundary": {"pick": "middle", "think": "low"},
+    "assignConcepts": {"pick": "middle", "think": "low"},
+    "describeReference": {"pick": "middle", "think": "low"},
+    "explainControl": {"pick": "small", "think": "low"},
+    "writeShotPrompt": {"pick": "middle", "think": "medium"},
+    "checkWording": {"pick": "middle", "think": "low"},
+    "directReveal": {"pick": "middle", "think": "medium"},
+    "stageScene": {"pick": "middle", "think": "medium"},
+    "nameTake": {"pick": "small", "think": "minimal"},
+    "reviewCut": {"pick": "middle", "think": "medium"},
+    "directorNote": {"pick": "middle", "think": "low"},
+    "improvePicturePrompt": {"pick": "middle", "think": "low"}
+  }
+}

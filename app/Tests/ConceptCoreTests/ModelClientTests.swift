@@ -449,7 +449,7 @@ struct GeminiClientTests {
         let generation = body["generationConfig"]
         #expect(generation?["responseMimeType"]?.stringValue == "application/json")
         #expect(generation?["responseJsonSchema"] == Caption.jsonSchema)
-        #expect(generation?["thinkingConfig"]?["thinkingLevel"]?.stringValue == "high")
+        #expect(generation?["thinkingConfig"]?["thinkingLevel"]?.stringValue == "xhigh")
         #expect(generation?["temperature"] == .double(0.1))
         #expect(generation?["maxOutputTokens"] == .int(300))
         #expect(generation?["seed"] == .int(5))

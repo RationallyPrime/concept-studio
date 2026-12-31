@@ -25,7 +25,9 @@ enum CaptionCommand {
             hubTransport: URLSessionTransport(),
             modelTransport: URLSessionTransport(),
             resolveEndpoint: { spec, thinking, keys, transport in
-                try Endpoints.resolve(spec, thinking: thinking, keys: keys, transport: transport)
+                try Endpoints.resolve(
+                    spec, thinking: thinking, keys: keys, transport: transport, models: ModelListStore().current()
+                )
             }
         )
     }
@@ -379,15 +381,9 @@ enum CaptionCommand {
     private static func validateEndpointSpec(_ spec: EndpointSpec) throws {
         // Validate kind and base_url rules without requiring live provider keys during `validate`.
         let dummyKeys = StaticKeyStore(
-            [
-                .google: "validate",
-                .anthropic: "validate",
-                .openai: "validate",
-                .openrouter: "validate",
-                .vercel: "validate",
-                .gateway: "pylf_v1_us_validate",
-                .vllm: "validate",
-            ],
+            Dictionary(uniqueKeysWithValues: Provider.allCases.map {
+                ($0, $0 == .gateway ? "pylf_v1_us_validate" : "validate")
+            }),
             vllmBaseURL: spec.baseURL ?? "http://127.0.0.1:8000/v1"
         )
         var checkSpec = spec

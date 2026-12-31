@@ -14,7 +14,7 @@
 import Foundation
 
 public enum Provider: String, Sendable, CaseIterable {
-    case google, anthropic, openai, openrouter, vercel, gateway, vllm
+    case google, anthropic, openai, xai, meta, openrouter, vercel, gateway, vllm
 }
 
 public protocol KeyStore: Sendable {
@@ -92,18 +92,21 @@ public extension Endpoints {
         _ spec: String,
         thinking: ThinkingLevel = .none,
         keys: any KeyStore,
-        transport: any HTTPTransport = URLSessionTransport()
+        transport: any HTTPTransport = URLSessionTransport(),
+        models: ModelList = .bundled
     ) throws -> ResolvedEndpoint {
-        try resolve(parseSpec(spec), thinking: thinking, keys: keys, transport: transport)
+        try resolve(parseSpec(spec), thinking: thinking, keys: keys, transport: transport, models: models)
     }
 
-    /// Direct providers and the three gateways. Configuration mistakes are `ConfigurationError`; a provider that
+    /// Direct providers and the three gateways. `models` says how to ask the model to think and what it takes in;
+    /// the host and the key always follow `spec.kind`. Configuration mistakes are `ConfigurationError`; a provider that
     /// needs a key the store does not have is `ModelError.missingKey`.
     static func resolve(
         _ spec: EndpointSpec,
         thinking: ThinkingLevel = .none,
         keys: any KeyStore,
-        transport: any HTTPTransport = URLSessionTransport()
+        transport: any HTTPTransport = URLSessionTransport(),
+        models: ModelList = .bundled
     ) throws -> ResolvedEndpoint {
         let provider = try provider(for: spec)
         let settings = try RequestSettings(settings: spec.settings, thinking: thinking)
@@ -123,7 +126,11 @@ public extension Endpoints {
         if apiKey == nil, provider != .vllm {
             throw ModelError.missingKey(provider)
         }
-        let client = try makeClient(provider: provider, spec: spec, apiKey: apiKey, transport: transport)
+        let model = provider == .google ? GeminiClient.normalizedModel(spec.model) : spec.model
+        let traits = models.traits(for: model, on: ModelAccount(rawValue: spec.kind))
+        let client = try makeClient(
+            provider: provider, spec: spec, apiKey: apiKey, traits: traits, transport: transport
+        )
         return ResolvedEndpoint(
             client: client,
             settings: settings,
@@ -137,23 +144,33 @@ public extension Endpoints {
         provider: Provider,
         spec: EndpointSpec,
         apiKey: String?,
+        traits: ModelTraits,
         transport: any HTTPTransport
     ) throws -> any ModelClient {
         switch provider {
-        case .openai:
-            let base = OpenAIResponsesClient.openAIBaseURL
-            return OpenAIResponsesClient(baseURL: base, apiKey: apiKey ?? "", model: spec.model, transport: transport)
+        case .openai, .xai:
+            return OpenAIResponsesClient(
+                baseURL: provider == .xai ? OpenAIResponsesClient.xAIBaseURL : OpenAIResponsesClient.openAIBaseURL,
+                apiKey: apiKey ?? "", model: spec.model, transport: transport, traits: traits
+            )
         case .openrouter:
             return OpenAICompatibleClient(
                 baseURL: OpenAICompatibleClient.openRouterBaseURL, apiKey: apiKey, model: spec.model,
-                transport: transport, reasoningDialect: .openRouter, acceptsVideo: true, acceptsAudio: true
+                transport: transport, reasoningDialect: .openRouter, acceptsVideo: true, acceptsAudio: true,
+                traits: traits
             )
         case .vercel:
             return OpenAICompatibleClient(
-                baseURL: OpenAICompatibleClient.vercelBaseURL, apiKey: apiKey, model: spec.model, transport: transport
+                baseURL: OpenAICompatibleClient.vercelBaseURL, apiKey: apiKey, model: spec.model,
+                transport: transport, traits: traits
+            )
+        case .meta:
+            return OpenAICompatibleClient(
+                baseURL: OpenAICompatibleClient.metaBaseURL, apiKey: apiKey, model: spec.model,
+                transport: transport, acceptsVideo: true, acceptsAudio: true, traits: traits
             )
         case .gateway:
-            return try gatewayClient(spec: spec, apiKey: apiKey ?? "", transport: transport)
+            return try gatewayClient(spec: spec, apiKey: apiKey ?? "", traits: traits, transport: transport)
         case .vllm:
             guard let base = try baseURL(spec) else {
                 throw ConfigurationError("kind vllm needs base_url")
@@ -163,9 +180,9 @@ public extension Endpoints {
                 acceptsVideo: true, acceptsAudio: true
             )
         case .anthropic:
-            return AnthropicClient(apiKey: apiKey ?? "", model: spec.model, transport: transport)
+            return AnthropicClient(apiKey: apiKey ?? "", model: spec.model, transport: transport, traits: traits)
         case .google:
-            return GeminiClient(apiKey: apiKey ?? "", model: spec.model, transport: transport)
+            return GeminiClient(apiKey: apiKey ?? "", model: spec.model, transport: transport, traits: traits)
         }
     }
 
@@ -209,6 +226,7 @@ public extension Endpoints {
     private static func gatewayClient(
         spec: EndpointSpec,
         apiKey: String,
+        traits: ModelTraits,
         transport: any HTTPTransport
     ) throws -> any ModelClient {
         // The key selects only one of the documented production US/EU proxy hosts.
@@ -218,20 +236,22 @@ public extension Endpoints {
             return GeminiClient(
                 apiKey: apiKey, model: spec.model,
                 baseURL: base.appendingPathComponent("google-vertex/v1beta1/publishers/google"),
-                transport: transport, bearerAuth: true, api: .vertex
+                transport: transport, bearerAuth: true, api: .vertex, traits: traits
             )
         case "anthropic":
             return AnthropicClient(
                 apiKey: apiKey, model: spec.model, baseURL: base.appendingPathComponent("anthropic"),
-                transport: transport, bearerAuth: true
+                transport: transport, bearerAuth: true, traits: traits
             )
         case "openai-chat", "chat":
             return OpenAICompatibleClient(
-                baseURL: base.appendingPathComponent("openai"), apiKey: apiKey, model: spec.model, transport: transport
+                baseURL: base.appendingPathComponent("openai"), apiKey: apiKey, model: spec.model,
+                transport: transport, traits: traits
             )
         default:
             return OpenAIResponsesClient(
-                baseURL: base.appendingPathComponent("openai"), apiKey: apiKey, model: spec.model, transport: transport
+                baseURL: base.appendingPathComponent("openai"), apiKey: apiKey, model: spec.model,
+                transport: transport, traits: traits
             )
         }
     }

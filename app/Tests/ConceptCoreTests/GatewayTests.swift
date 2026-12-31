@@ -7,6 +7,7 @@ private enum GatewayWire {
     static let keys = StaticKeyStore([
         .openrouter: "router-key", .vercel: "vercel-key", .gateway: "pylf_v1_us_test",
         .openai: "direct-openai", .anthropic: "direct-anthropic", .google: "direct-google",
+        .xai: "direct-xai", .meta: "direct-meta",
     ])
 
     static func transport() throws -> StubTransport {
@@ -41,6 +42,8 @@ struct GatewayTests {
         ("gateway/responses", "gpt-5.2", "https://gateway-us.pydantic.dev/proxy/openai/responses"),
         ("gateway/chat", "gpt-5.2", "https://gateway-us.pydantic.dev/proxy/openai/chat/completions"),
         ("openai", "gpt-5.2", "https://api.openai.com/v1/responses"),
+        ("xai", "grok-4.7", "https://api.grok.com/v1/responses"),
+        ("meta", "muse-spark-1.3", "https://api.meta.ai/v1/chat/completions"),
         ("gateway/anthropic", "claude-opus-5", "https://gateway-us.pydantic.dev/proxy/anthropic/v1/messages"),
         (
             "gateway/google",
@@ -64,7 +67,7 @@ struct GatewayTests {
         let key = switch kind {
         case _ where kind.hasPrefix("gateway/"): "pylf_v1_us_test"
         case "vercel": "vercel-key"
-        case "openai": "direct-openai"
+        case "openai", "xai", "meta": "direct-\(kind)"
         default: "router-key"
         }
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(key)")
@@ -210,7 +213,7 @@ struct ResponsesGatewayTests {
         let body = try OpenAIResponsesClient.body(
             model: "gpt-5.2", instructions: "Caption.", messages: [.user("Image.")],
             output: OutputRequest(name: Caption.schemaName, schema: Caption.jsonSchema, mode: .native),
-            settings: RequestSettings(extraBody: ["store": .bool(true)])
+            settings: RequestSettings(extraBody: ["store": .bool(true)]), thinking: ThinkingShape(ask: .never)
         )
         #expect(body["store"] == .bool(false))
     }
