@@ -91,8 +91,7 @@ The [manual](app/docs/manual/Manual.md) and [privacy notice](PRIVACY.md) now des
 5. Make one live request at each lab (Claude, GPT, Gemini, Grok and Muse): a caption, a shot prompt and a clip.
 6. In a signed build, try by hand a real notification and its click, Help on each screen, Cmd+Z, voice casting in a narrow window and the Models menu.
 7. Watch a first-time user go from download to a first take on a clean Mac.
-8. Make **Save and check key** and **Remove saved key** for RunPod in Settings refuse while work runs on RunPod, as the email sign-in and setup do. Today they can cut Studio off from work that is still billing. Then shorten the manual's warning about it.
-9. Once the version number is decided, replace **What's new in 1.3** in the manual with this release and link to the new headings.
+8. Once the version number is decided, replace **What's new in 1.3** in the manual with this release and link to the new headings.
 
 ## City Lights manual and sample files
 

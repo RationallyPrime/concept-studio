@@ -225,7 +225,7 @@ After a wrong code, Studio says how many tries you have left. If the email doesn
 
 To paste a key, open [RunPod Credentials](https://docs.runpod.io/get-started/credentials) and choose *API Keys → Create API Key*. Name the key and choose *Restricted*. Studio needs read/write access to set up the worker (templates, endpoints and secrets) and to submit, check and cancel Serverless jobs. A read-only key cannot start a take. Copy the key into a password manager when you create it. In setup, enter it under **RunPod API key** and choose **Check and save**.
 
-After an email sign-in, Studio reads what the new key can open and names anything it can’t. It can’t try making a queue without changing your account, so only your first render shows that. **Check key again** repeats the check. If you change the key later, Studio keeps your Hugging Face token and, for the same account, the queues it made. Studio won’t connect a new key by email or in setup while work is running on RunPod. **Save and check key** and **Remove saved key** in **Settings** don’t check that, so finish or stop the work before you use them.
+After an email sign-in, Studio reads what the new key can open and names anything it can’t. It can’t try making a queue without changing your account, so only your first render shows that. **Check key again** repeats the check. If you change the key later, Studio keeps your Hugging Face token and, for the same account, the queues it made. Studio won’t connect a new key by email or in setup while work is running on RunPod. **Settings** asks first, because a missing key or one for another account can’t stop that work.
 
 ### Choose a model for each job
 
