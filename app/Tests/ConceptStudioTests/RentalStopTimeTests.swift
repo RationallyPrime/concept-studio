@@ -34,6 +34,12 @@ struct RentalStopTimeArithmeticTests {
         #expect(change(.training(3600, measured: true), from: 1.5) == nil)
         #expect(change(.attended, from: 1.95) == nil)
         #expect(change(.attended, from: 1) == now.addingTimeInterval(2 * 3600))
+        // Half an hour of money ends the GPU in half an hour, whatever the work needs.
+        for need in [RentalNeed.attended, .training(3600, measured: false), .untilSpendingLimit] {
+            let stop = RentalStopTime(need: need, now: now, spendingLeft: 0.5, hourlyRate: 1)
+            #expect(stop.change(from: now.addingTimeInterval(7200), need: need) == now.addingTimeInterval(1800))
+            #expect(stop.change(from: now.addingTimeInterval(1830), need: need) == nil)
+        }
     }
 
     private func estimate(
@@ -225,6 +231,22 @@ struct RentalStopTimeTests {
         report(secondsPerStep: 100_000)
         try await gpu.keepStopTime(provider: #require(gpu.provider))
         #expect(await fixture.providerStopTime() == limitEnds)
+    }
+
+    @Test func aRunWithASmallerLimitOfItsOwnStopsTheGPUSooner() async throws {
+        let fixture = try await RentalFixture(budget: 10, hubToken: "fixture-hub")
+        let gpu = try #require(fixture.workspace)
+        await fixture.rent()
+        let agreed = try #require(await fixture.providerStopTime())
+        gpu.runBudget = 0.5
+        await gpu.train(datasetRepo: "synthetic/pictures")
+        await fixture.endMonitor()
+        #expect(gpu.failure == nil && gpu.isTraining)
+        let limited = fixture.now.addingTimeInterval(1800)
+        #expect(await fixture.providerStopTime() == limited && limited < agreed)
+        // The next check must not hand the time back.
+        try await gpu.keepStopTime(provider: #require(gpu.provider))
+        #expect(await fixture.providerStopTime() == limited)
     }
 
     @Test func trainingWaitsForAStopTimeRunPodHasConfirmed() async throws {

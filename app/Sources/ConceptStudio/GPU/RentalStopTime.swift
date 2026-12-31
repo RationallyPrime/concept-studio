@@ -30,6 +30,8 @@ struct RentalStopTime: Equatable {
     /// Smaller moves are not worth a request.
     static let laterStep: TimeInterval = 600
     static let earlierStep: TimeInterval = 3600
+    /// Money is kept to closely: this only leaves out rounding.
+    static let spendingStep: TimeInterval = 120
 
     let date: Date
     /// The most the GPU can cost from now until `date`.
@@ -48,10 +50,12 @@ struct RentalStopTime: Equatable {
     }
 
     /// The time to ask RunPod for, or nil to leave the current one. A time moves later when the work needs it. It
-    /// moves earlier only for a training run whose real speed is known, so a waiting GPU keeps what was agreed.
+    /// moves earlier when the money ends first, as with a run that has a smaller limit of its own, and for a
+    /// training run whose real speed is known. Otherwise a waiting GPU keeps what was agreed.
     func change(from current: Date?, need: RentalNeed) -> Date? {
         guard let current else { return date }
         if date.timeIntervalSince(current) >= Self.laterStep { return date }
+        if endsAtSpendingLimit, current.timeIntervalSince(date) >= Self.spendingStep { return date }
         if case .training(_, measured: true) = need, current.timeIntervalSince(date) >= Self.earlierStep {
             return date
         }

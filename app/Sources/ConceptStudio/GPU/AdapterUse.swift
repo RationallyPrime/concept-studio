@@ -22,7 +22,8 @@ extension GPUWorkspace {
     func recordTrainingChoices(in record: inout ProjectTrainingRecord) {
         record.trainAudio = trainAudio
         record.usesPublishedDataset = trainsFromPublishedDataset
-        record.trainingModel = trainingModelChosen ? baseModel : nil
+        // Another project's run can hold the GPU, so this project's saved choice may not be in use yet. Keep it.
+        if trainingModelChosen { record.trainingModel = baseModel }
     }
 
     func restoreTrainingChoices(_ record: ProjectTrainingRecord) {

@@ -33,6 +33,13 @@ struct AdapterUseTests {
         #expect(reopened.adapterUse == film)
         reopened.projectFolder = nil
         #expect(reopened.needsTrainingModel)
+
+        // Another project's run holds the GPU: the choice can't be used yet, and saving must not erase it.
+        let busy = makeWorkspace(UnreachableAgentTransport(), preferences.defaults)
+        busy.trainingState = "running"
+        busy.projectFolder = project.directory
+        #expect(busy.needsTrainingModel && busy.saveProjectRecord())
+        #expect(ProjectTrainingRecord.load(from: project.directory).trainingModel == gpu.baseModel)
     }
 
     @Test func anAnswerSetsTheCaptionFormatOnlyBeforeCaptionsExist() async throws {
