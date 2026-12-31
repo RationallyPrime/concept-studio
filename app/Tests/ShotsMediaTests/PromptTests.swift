@@ -28,6 +28,8 @@ struct PromptTests {
         non_diegetic_music: None.
         """)
         #expect(prompt.writtenBy == "fake-model" && prompt.sceneRevision == facts.sceneRevision)
+        let saved = try JSONDecoder().decode(ShotPrompt.self, from: JSONEncoder().encode(prompt))
+        #expect(saved.servedModel == "fake-model-0042")
     }
 
     @Test func theSampleMovesAsAPushIn() throws {
@@ -180,7 +182,7 @@ private struct FixedSections: ModelClient {
         settings: RequestSettings,
         onPartialText: (@Sendable (String) async -> Void)?
     ) async throws -> ModelReply {
-        ModelReply(text: reply, servedModel: nil)
+        ModelReply(text: reply, servedModel: "fake-model-0042")
     }
 }
 

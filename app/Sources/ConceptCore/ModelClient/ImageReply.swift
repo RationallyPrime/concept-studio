@@ -4,6 +4,7 @@ extension ImageModelClient {
     struct Reply: Sendable {
         let png: Data
         let id: String?
+        let model: String?
         let usage: [String: Int]
         func cost(for recipe: PictureRecipe) -> Double? {
             if recipe.model == .banana {
@@ -91,6 +92,6 @@ extension ImageModelClient {
             }
         }
         let id = headers["x-request-id"] ?? headers["x-goog-request-id"] ?? object["id"] as? String
-        return Reply(png: bytes, id: id, usage: usage)
+        return Reply(png: bytes, id: id, model: object["model"] as? String, usage: usage)
     }
 }
