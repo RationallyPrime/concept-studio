@@ -3,7 +3,7 @@ import Foundation
 import PrevisCore
 import RealityKit
 
-/// Manipulator mode for the 3D blocking viewport (`LANE-D-VIEWPORT.md` D4, `CONTRACTS.md` section 7).
+/// Manipulator mode for the 3D blocking viewport (`CONTRACTS.md` section 7).
 /// Owned by Lane D so `ShotsTool` remains unchanged across lanes.
 enum ViewportHandleMode: String, Sendable, Equatable {
     case move
@@ -21,7 +21,7 @@ enum ViewportHandleComponent: String, Sendable, Equatable {
     case rotatePanAndTilt
 }
 
-/// Resolved target of the active viewport manipulator handle (`LANE-D-VIEWPORT.md` lines 121-125).
+/// Resolved target of the active viewport manipulator handle.
 enum ViewportHandleTarget: Sendable, Equatable {
     /// An evaluated world position and heading: a camera mount's, or an entity's body at the playhead.
     struct Pose: Sendable, Equatable {
@@ -72,8 +72,7 @@ enum ViewportHandleTarget: Sendable, Equatable {
     }
 }
 
-/// Constant-screen-size 3D handle geometry evaluated for a given `EditorCamera` and `PixelSize`
-/// (`LANE-D-VIEWPORT.md` lines 126-127).
+/// Constant-screen-size 3D handle geometry evaluated for a given `EditorCamera` and `PixelSize`.
 struct ViewportHandleGizmoGeometry: Sendable, Equatable {
     static let targetScreenRadiusPixels: Double = 56.0
 
@@ -145,14 +144,13 @@ struct ViewportHandleDragSession: Sendable, Equatable {
     var latestCommands: [ShotsCommand]
 }
 
-/// Pure CPU handle math, hit-testing, drag-preview lifecycle, and editor-overlay entity synchronization
-/// (`LANE-D-VIEWPORT.md` D4).
+/// Pure CPU handle math, hit-testing, drag-preview lifecycle, and editor-overlay entity synchronization.
 ///
 /// Reference: Blockout `src/renderer/viewport/SceneManager.ts:257-266, 855-860, 960-966, 1025-1063, 1130-1277`
 /// and `src/renderer/viewport/Viewport.tsx:303-327`.
 /// Intentional Swift/RealityKit deviations:
 /// - Hand-built constant-screen-size handle math replaces Three.js `TransformControls` (macOS has no visionOS
-///   `ManipulationComponent`, `LANE-D-VIEWPORT.md` lines 164-165).
+///   `ManipulationComponent`).
 /// - Handle drags write `store.preview` during movement and commit it on release as one undo step via `store.run`
 ///   rather than mutating the document in place: one typed command (`setPlacement`, `updateActorMark`,
 ///   `updateCameraMark`), or, for an entity with marks, `setPlacement` plus an `updateActorMark` per mark, built by

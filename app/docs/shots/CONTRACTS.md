@@ -1,11 +1,8 @@
 # Shots contracts
 
-This file is the single source of truth for everything that crosses a lane boundary: packages and
-targets, file ownership, libraries, conventions, the public Swift API between lanes, file formats and the
-integration tests. Inside its own files a lane is free to design as it likes. At these seams it is not.
-
-Read with: [README.md](README.md) (lanes, schedule), [../SHOTS-PLAN.md](../SHOTS-PLAN.md) (why),
-[PLATES.md](PLATES.md) (how to block a scene over its plate).
+Use this reference for the shared Blockout formats, evaluator, rig and export conventions.
+See [plate setup](PLATES.md), [export commands](COMMAND-LINE.md) and the [engineering map](../../../AGENTS.md#code-and-test-map).
+The implementation sections retain the original lane names as historical identifiers.
 
 **Blocking over the real location** (the brief of 2026-11-13) added sections 5.7 to 5.9, the plate
 commands in section 7, `Shots/Plates` in section 8.1, and the composition guides and staging files in
@@ -14,129 +11,14 @@ uses format version 3 for reference assets. Its validator accepts only version 3
 
 ## 1. Ground rules
 
-**The declarations here are a specification.**
-- Transcribe them into code with the repo's formatting: lines under 120 columns and no aligned trailing
-  comments. Keep the names, labels, parameter order and types exactly.
-- Code against these declarations, never against another lane's internals. Until the owning lane lands
-  a declaration, write against this file.
-
-**Construction.** Every plain public value struct declares a public memberwise initialiser, in property
-order. Optionals default to `nil` and arrays and dictionaries to empty; every other parameter, ids
-included, is required. Swift's synthesised initialiser is internal, and other modules need to build these
-values. `Mat4`, `ShotEvaluator` and `ContentCatalog` have only the initialisers listed.
-
-**Skeletons never crash.**
-- Until a function is implemented it throws `ShotsError.notImplemented("<what>")` or returns an empty
-  value.
-- Never use `fatalError` or `preconditionFailure` as a placeholder: other lanes run your code from day 1.
-
-**Changing a contract.** Open a PR titled `[contract] …` that edits this file and the code together.
-- Additive changes merge when CI is green: a new optional field, a new function, or a new enum case no
-  consumer must handle.
-- Breaking changes need a comment from each consuming lane in the PR. The owner can override.
-
-**Ownership.** Edit only the files your lane owns (section 2). For a change in another lane's file, ask
-that lane, or open a contract PR if it is a seam.
-
-**Git.**
-- One worktree and one branch per lane: `shots/a-core`, `shots/b-media`, `shots/c-shell` and
-  `shots/d-viewport`.
-- Rebase on `main` at the start of every session.
-- One PR per checkpoint, merged when CI is green, using **rebase or merge commits, not squash**. If a PR is
-  squashed anyway, reset the lane branch to `main` before continuing.
-- `main` is unprotected. If it moved since your PR's last green run, rebase and wait for green again
-  before merging; two stale green PRs can still break it.
-- Stage files by name; never `git add -A`. The main checkout holds untracked files that must not be
-  published.
-
-**Status.** Each lane keeps `app/docs/shots/status/lane-<a|b|c|d>.md`, holding:
-- its checkpoint table;
-- how to see today's functionality, as a command or as steps in the app;
-- open questions.
-
-The owner reads these once a day. They are public, so they contain no local paths: say how to regenerate
-an output, not where yours is. Lane B maintains README.md and the lane documents; this file changes only
-through contract PRs.
+Keep scene units, frame timing, file formats and coordinate conventions consistent between
+the editor, preview and exported package. Exercise the relevant round trip after a change.
 
 ## 2. Packages, targets and ownership
 
-PrevisCore is a **standalone SwiftPM package** at `app/PrevisCore/` and depends on nothing. It builds and
-tests on macOS, and on Linux with a Swift 6 toolchain. The app package uses it as a local dependency.
-
-| Package or target | Kind | Owner | Depends on |
-|---|---|---|---|
-| `app/PrevisCore` package: library `PrevisCore`, tests `PrevisCoreTests` | standalone package | Lane A | Foundation only |
-| `ShotsMedia` (in `app/Package.swift`) | library | Lane B | PrevisCore, ConceptCore |
-| `ShotsExportTool` (product `shots-export`) | executable dev tool, not bundled | Lane B | ShotsMedia |
-| `ShotsMediaTests` | tests | Lane B | ShotsMedia, PrevisCore |
-| `ConceptStudio` (existing) | executable | Lanes C and D | gains PrevisCore and ShotsMedia |
-| `ConceptStudioTests` (existing) | tests | Lanes C and D | unchanged |
-
-| Path | Owner |
-|---|---|
-| `app/PrevisCore/**`, `scripts/blockout/**` | A (W0 creates the package skeleton first) |
-| `app/Sources/ShotsMedia/**`, `app/Sources/ShotsExportTool/**`, `app/Tests/ShotsMediaTests/**` | B |
-| W0 only: `app/Package.swift`, `app/.swiftlint.yml`, `scripts/render-app-preview.sh`, `mise.toml`; `.github/workflows/ci.yml` (W0, and B1 for `SHOTS_SKIP_RENDER` only) | B |
-| `app/Sources/ConceptStudio/Shots/{Model,Workspace,Timeline,Inspector,Library}/**` | C |
-| `app/Tests/ConceptStudioTests/Shots/**` except files named `Viewport*.swift` | C |
-| Edits to existing files: `StudioSession*.swift`, `StudioRootView.swift`, `ConceptStudioApp.swift`, `StudioHelpView.swift`, `DemoProject.swift`, `AppLifetime.swift` (the Shots save seam at quit and window close), `Resources/Glossary/conceptstudio-operations.json`, `PreviewRenderTests.swift` | C |
-| `app/Sources/ConceptStudio/Shots/Viewport/**`, `app/Tests/ConceptStudioTests/Shots/Viewport*.swift` | D |
-| `app/docs/shots/status/lane-x.md` | each lane its own |
-
-**W0** (Lane B, first, about an hour) makes every shared build change, so later lanes never touch them:
-
-`app/PrevisCore/Package.swift` (the tools-version comment must be its first line):
-
-```swift
-// swift-tools-version: 6.0
-import PackageDescription
-
-let package = Package(
-    name: "PrevisCore",
-    platforms: [.macOS(.v15)],
-    products: [.library(name: "PrevisCore", targets: ["PrevisCore"])],
-    targets: [
-        .target(name: "PrevisCore", resources: [.copy("Resources")], swiftSettings: [.swiftLanguageMode(.v6)]),
-        .testTarget(name: "PrevisCoreTests", dependencies: ["PrevisCore"], swiftSettings: [.swiftLanguageMode(.v6)]),
-    ]
-)
-```
-
-```swift
-// app/Package.swift additions
-dependencies: [/* existing */, .package(path: "PrevisCore")],
-products: [/* existing */, .executable(name: "shots-export", targets: ["ShotsExportTool"])],
-.target(
-    name: "ShotsMedia",
-    dependencies: [.product(name: "PrevisCore", package: "PrevisCore"), "ConceptCore"],
-    resources: [.copy("Resources")],
-    swiftSettings: [.swiftLanguageMode(.v6)]
-),
-.executableTarget(name: "ShotsExportTool", dependencies: ["ShotsMedia"], swiftSettings: [.swiftLanguageMode(.v6)]),
-.testTarget(
-    name: "ShotsMediaTests",
-    dependencies: ["ShotsMedia", .product(name: "PrevisCore", package: "PrevisCore")],
-    swiftSettings: [.swiftLanguageMode(.v6)]
-),
-// ConceptStudio target: add .product(name: "PrevisCore", package: "PrevisCore") and "ShotsMedia".
-```
-
-W0 also does the following:
-- Commits a file in every new source folder and **every resources folder**, because git drops empty
-  folders and SwiftPM refuses a missing resources folder. That covers
-  `PrevisCore/Sources/PrevisCore/Resources/LICENSE` and `NOTICE`, and
-  `ShotsMedia/Resources/README.md`.
-- Adds a CI step right after the app's test step:
-  `../.github/scripts/swift-test-watchdog.sh --package-path PrevisCore`.
-- Adds `PrevisCore/Sources` and `PrevisCore/Tests` to `included` in `app/.swiftlint.yml`, and to the
-  swiftformat paths in CI. List those two folders, never `PrevisCore` itself: swiftlint would then lint
-  SwiftPM's generated files under `PrevisCore/.build` and fail.
-- Teaches `scripts/render-app-preview.sh` to copy `PrevisCore/Package.swift`, `PrevisCore/Sources` and
-  `PrevisCore/Tests` into its snapshot, never a local `.build`.
-- Pins `bun = "1.3.14"` in `mise.toml`.
-
-`scripts/build-app.sh` already copies every `*.bundle` into the app, so the PrevisCore and ShotsMedia
-resource bundles ship. They carry Blockout's LICENSE and NOTICE.
+`PrevisCore` owns evaluation and geometry, `ShotsMedia` renders the guides and `ShotsExportTool`
+exports packages. `ConceptStudio` owns the window and uses the same libraries.
+[Package.swift](../../Package.swift) declares target dependencies.
 
 ## 3. Libraries and tools
 
@@ -177,7 +59,7 @@ PrevisCore imports Foundation and nothing else, so it stays portable. Tests use 
   - `headX` nods down, `headY` turns the face toward the character's left, `headZ` tilts right.
 
   These follow Blockout's sign header (`src/engine/motions.ts` lines 13–33 at `3f2d056`) and its motion data,
-  which govern where its renderer disagrees (LANE-A-CORE.md, person rig). The header gives no sign for `headX`
+  which govern where its renderer disagrees (see the person rig below). The header gives no sign for `headX`
   or `headY`: Blockout's `nod-yes` uses only positive `headX`, and A3's rig turns `headY` the same way as
   `torsoY`. The person rig's sign mapping is the one place they are applied. Blockout's keyframes that bend
   both knees write the thighs' forward swing with a positive `hipX`, against this table; the bundled catalog
@@ -986,7 +868,7 @@ public enum ShotBlockingWriter {                    // reads a description into 
 }
 public struct ExportProgress: Sendable, Equatable { public var step: String; public var fractionCompleted: Double }
 public struct ExportedPackage: Sendable { public var url: URL; public var manifest: PackageManifest }
-public protocol PackageDestination: Sendable {      // the extension seam (SHOTS-PLAN section 7)
+public protocol PackageDestination: Sendable {
     func stagingDirectory() throws -> URL           // where the exporter builds the package
     func deliver(staged: URL, manifest: PackageManifest) async throws -> URL
 }

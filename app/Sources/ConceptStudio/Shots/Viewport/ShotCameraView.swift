@@ -44,7 +44,7 @@ struct ShotCameraRenderRequest: Sendable, Equatable {
 }
 
 /// Coalesces offscreen `ShotFrameRenderer` requests for `ShotCameraView` so at most one render is in flight
-/// and at most one newest pending request waits behind it (`LANE-D-VIEWPORT.md` lines 47-49, 136-144).
+/// and at most one newest pending request waits behind it.
 @MainActor
 @Observable
 final class ShotCameraPreviewSession {
@@ -208,7 +208,7 @@ final class ShotCameraPreviewSession {
 }
 
 /// Look-through view for the active shot camera, rendered through `ShotFrameRenderer` with `PrevisLook(scene:)`
-/// and letterboxed to the shot canvas (`CONTRACTS.md` section 7, `LANE-D-VIEWPORT.md` lines 47-49, 136-144).
+/// and letterboxed to the shot canvas (`CONTRACTS.md` section 7).
 ///
 /// Reference: Blockout `src/renderer/viewport/SceneManager.ts:2101-2105, 2220-2240, 2371-2450` and
 /// `src/renderer/viewport/Viewport.tsx:335-374, 540-588`.

@@ -92,9 +92,7 @@ struct BodyTests {
     }
 
     /// A positive `shoulderLZ`, `shoulderRZ`, `hipLZ` or `hipRZ` abducts the limb outward, away from the midline, on
-    /// both
-    /// sides (plan maintainer's disposition, PR 65). Blockout's table moves them the other way; see the convention
-    /// paragraph in LANE-A-CORE.md.
+    /// both sides. Blockout’s table moves them the other way.
     @Test func zOverridesMoveLimbsOutwardOnBothSides() throws {
         let man = try body(joints: [.shoulderLZ: 0.5, .shoulderRZ: 0.5, .hipLZ: 0.5, .hipRZ: 0.5])
         let left = try keypoint(.leftWrist, in: man).x - keypoint(.leftShoulder, in: man).x

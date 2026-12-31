@@ -420,7 +420,7 @@ extension GPUWorkspace {
         guard prepared.digest == expected else {
             prepared.remove()
             throw StudioError.message("The included media, saved captions or job have changed since this run. "
-                + "Resume needs the original inputs. Load settings for repeat to start a new run instead.")
+                + "Resume needs the original inputs. In Saved runs, choose “Use these settings for a new run”.")
         }
         return prepared
     }

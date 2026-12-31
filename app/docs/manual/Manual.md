@@ -72,7 +72,7 @@ A *shot* describes the action you want to film. Each attempt to film it makes a 
 
 ### Help while you work
 
-Choose **Definitions** for the current screen or open Help → **ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
+Choose **Definitions** on a shot or training screen, or open Help → **ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
 
 [Contents](#contents)
 
@@ -110,7 +110,7 @@ Your new project starts with an empty cast. You can make the bus shot with words
 1. Select the first shot under *Night market*. In **Setup**, enter *The wait* under **Shot name**.
 2. Under **Production** on the left, check that **Aspect Ratio** is **16:9**. That leaves room for the bus to cross the frame. **Resolution** shows the picture size in pixels.
 3. Set **Duration** to five seconds. That gives Nora time to watch the lights fade before she looks down. Leave the other settings as they are.
-4. Check that **Style** is **Photorealistic**, as in Figure 03. Enter the description below in **Creative Direction → Shot**. Leave both frame sources set to **None** in **Staging** so the words guide the picture.
+4. Check that **Style** is **Photorealistic**, as shown below. Enter the description below in **Creative Direction → Shot**. Leave both frame sources set to **None** in **Staging** so the words guide the picture.
 
 > A passenger stands under a glass bus shelter at night. The camera stays across the road. Headlights sweep from left to right across the passenger’s face. The passenger watches them disappear, then looks down at the timetable. Rain taps the glass. We hear tyres on wet asphalt.
 
@@ -700,6 +700,9 @@ For a finished movie, choose a delivered take for every placement.
 
 Studio reads screenplays in *Fountain*, a plain-text format most screenwriting apps can export. On **Production**, choose **Add screenplay…** and pick the file. The film gets an exact copy and Studio never writes to it.
 
+To follow the example, choose *City Lights.fountain* in the unpacked *City Lights* folder.
+Link *EXT. ROOFTOP - DUSK* to *Rooftop scene*. Find the three *CLICK* cues in the script. Link the second, just after Nora feels the cold metal, to *Railing*. Leave the first and the library cue unlinked.
+
 1. Open **Screenplay**. Select a scene heading, choose **Link to the film…** and tick **The whole scene**. Everything under that heading now knows its scene.
 2. Select a line and choose **Link to the film…** again. Tick each shot that covers it. A click on a character’s name selects what they say, and Shift-click selects several passages. The `Up` and `Down` arrows move through the script, a whole speech at a time.
 3. Choose **Play what’s in the cut** to watch only those shots, trimmed as they are in the edit. The times under a shot open **Edit** at that placement.
@@ -900,6 +903,10 @@ The render review names the dataset before anything is uploaded. Your worker’s
 
 ### Before stopping a rental
 
+The spending clock starts when the rental begins, including startup. The idle clock starts when the computer first answers Studio. Keeping a computer running while idle does not cancel its spending limit.
+
+On Secure Cloud, check that the computer’s own spending guard is active before closing your Mac. On Community Cloud, leave Studio open and your Mac awake and online so it can request a stop. If the connection drops, check the rental directly in RunPod.
+
 1. Check **Compute** for running work and pending downloads. For a render, open the take on your Mac and confirm the movie plays. Save any work you produced outside Studio separately.
 2. Read the storage description on the rental. Older render rentals can have temporary disk space. Stopping erases anything left only on that machine. If you trained an adapter, [check the saved checkpoint](#bring-the-result-home) first. Retained storage can still cost money after a stop.
 3. Choose **Stop pod…** in the rental controls and confirm. Check that the provider shows the machine as stopped. In **Compute**, **Stop pod now** and **Stop everything** also cancel waiting work. When a training pod runs beside serverless renders, **Stop training pod** stops only the pod and leaves the renders running. Review the full list before confirming.
@@ -1078,6 +1085,8 @@ In **Review**, check each caption, edit the wording and click **Save caption**. 
 
 ### Run the training job
 
+Turning on **Adult content** sets both the dataset and the trained model to private. You can change them separately in **Publish** and **Training**. Check both before sharing. If you edited the job file by hand, review any saved public destinations first.
+
 1. In **Publish**, check the destination and visibility if you are sharing a dataset. For a local dataset, follow the training setup checks for your chosen route.
 2. In **GPU pods**, refresh availability and prices. Check access to the base model and dataset, the storage choice and your spending limit. Confirm the rental when ready.
 3. In **Training**, check the recipe, dataset and model. Select **Start training**. In **Monitor**, watch progress and compare sample images when the recipe provides them.
@@ -1088,6 +1097,14 @@ In **Review**, check each caption, edit the wording and click **Save caption**. 
 On a training rental with temporary storage, Studio saves checkpoints to your Mac or publishes them to your chosen Hub repository as training progresses. Keep Studio open and the original project available. Check the name of the latest saved checkpoint before stopping the rental.
 
 For the finished adapter, choose **Save trained model to this Mac** or publish to your intended Hub repository. Check the saved files before stopping. Saving a copy lets you start on a different machine next time.
+
+If publication is still waiting when you reopen Studio, reconnect the account used for the run and check the destination. A run keeps the repository and privacy setting you chose when you started it. Keep a local copy until you can see the model in that repository.
+
+### Repeat a run or resume training
+
+In **Saved runs**, choose **Use these settings for a new run** to start a new run from the recorded settings and dataset revision. If you edited the examples since then, choose **Use this project's current dataset instead** to include those changes.
+
+To carry on from a saved training state, start with **Find saved checkpoints** on the original storage. Under **Continue this run**, set **Continue to total steps** to the new total, including the steps already completed. Check the budget before you choose **Continue training this run**. A downloaded adapter lets you use what the model learned. Resuming also needs the trainer’s saved state.
 
 ### Put the character in your film
 
@@ -1186,11 +1203,11 @@ Choose **Help → Report a problem on GitHub…** to write it up where others ca
 
 - `Command-N` opens New scene. `Command-O` opens a project folder. `Command-S` saves the project or the caption you are editing.
 - `Command-Option-1` opens Production. `Command-Option-2` opens Cast & World. With a scene selected, `Command-Option-3` opens Scene Shots and `Command-Option-4` opens Scene Edit. `Command-Option-5` opens Screenplay when the film has one.
-- `Command-[` goes back. `Command-]` goes forward. `Command-?` opens ConceptStudio Help.
+- In adapter training, `Command-[` goes back and `Command-]` goes forward. `Command-?` opens ConceptStudio Help.
 - In **Screenplay**, select a passage and press the `Up` or `Down` arrow for the one before or after. `Command-F` finds words in the script.
 - In **Review**, click a picture and press an arrow key for the one before or after.
-- In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, and `I` and `O` to mark the range.
-- In **Edit**, `J` plays backwards, `K` pauses and `L` plays forwards. Repeat `J` or `L` to increase speed up to 4×. If the clip cannot play in reverse, `J` steps back one frame. `Command-B` splits and `Command-Z` undoes the edit.
+- In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, `I` and `O` to mark the range, and `Command-Return` to choose the active take.
+- In **Edit**, `Space` plays or pauses, `J` plays backwards, `K` pauses and `L` plays forwards. Repeat `J` or `L` to increase speed up to 4×. If the clip cannot play in reverse, `J` steps back one frame. `Command-B` splits, `Command-Z` undoes and `Command-Shift-Z` redoes the edit.
 - `Command-Shift-W` closes the project. Check unfinished work first.
 
 ### Move a project
@@ -1205,7 +1222,7 @@ Save, close the project and copy the whole folder. Open the copy and play a chos
 
 ## Glossary
 
-Choose **Definitions** on any screen for terms used there. For more detail, open Help → **ConceptStudio Help → Glossary**.
+Choose **Definitions** on a shot or training screen for terms used there. For more detail, open Help → **ConceptStudio Help → Glossary**.
 
 ### Access token – Concept
 
@@ -1399,7 +1416,7 @@ Choose **Definitions** on any screen for terms used there. For more detail, open
 
 ### Inspect a saved cut
 
-Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Choose File → **Open project…** in Studio and select the folder once to grant access. If the project stays open, Studio reloads the cut after a change. Replace the example path with your production folder.
+Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Choose File → **Open project…** in Studio and select the folder once to grant access. If the project stays open, Studio reloads the cut after a change. Use a disposable copy of the practice project and its absolute path. Run `"$APP" production --help` after the first example for the commands available in your version.
 
 ```
 APP="/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio"
@@ -1437,7 +1454,7 @@ For a dedicated rental, look in `production inspect` for the approved hourly rat
 
 ### Choose a take or trim from Terminal
 
-Two more commands change the saved cut without opening Studio. Take the scene, shot, take and placement identifiers and the revision from the inspection. Neither command starts a render job.
+Two more commands change the saved cut without opening Studio. In `scenes`, find *Rooftop scene*. Copy its `id` and `revision`. Under `shots`, find *Arrival*, copy its `id` and the `id` of another delivered take in `takes`. For the trim, use the `id` of the placement whose `shotID` matches *Arrival*. Neither command starts a render job.
 
 ```
 "$APP" production choose "$P" --scene "SCENE_ID" \
@@ -1445,7 +1462,7 @@ Two more commands change the saved cut without opening Studio. Take the scene, s
 "$APP" production inspect "$P"
 ```
 
-Choosing a take changes the cut. Use the revision from the new inspection for the trim. This example keeps frames 12 through 47 of one placement.
+To preview either change first, add `--dry-run`. Check that `saved` is false and review `movedTrims`. Save by running the command without that flag. After saving a choice, use the revision from the new inspection for the trim. This example keeps frames 12 through 47 of one placement.
 
 ```
 "$APP" production trim "$P" --scene "SCENE_ID" \
@@ -1453,10 +1470,33 @@ Choosing a take changes the cut. Use the revision from the new inspection for th
   --out-frame-exclusive 48 --revision "REVISION"
 ```
 
-Choosing a take changes every placement of that shot. If existing trims would move, the command lists them and stops. Add `--accept-moved-trims` to continue. Add `--dry-run` to either command to see the resulting cut without saving it. With a revision, a command stops if the cut has changed since the inspection.
+Choosing a take changes every placement of that shot. If existing trims would move, the command lists them and stops. Add `--accept-moved-trims` to continue. With a revision, a command stops if the cut has changed since the inspection.
+
+### Find a line in the screenplay
+
+Use the same practice folder. If the script is missing, [add the supplied screenplay](#follow-the-script-through-the-cut). Look up every occurrence of a sound cue, then ask which passages you linked to a particular shot.
+
+```
+"$APP" production script "$P" --find "CLICK"
+"$APP" production script "$P" --scene "SCENE_ID" --shot "SHOT_ID"
+```
+
+These commands read the saved script and links. After a rewrite, look for `linksToReview` and resolve those passages in Studio.
 
 ### Check a captioning job
 
-For captioning commands, run `"$APP" caption --help` in the same window. Use **validate** to check a job file and **show-prompt** to inspect one sample before running a batch.
+For captioning commands, run `"$APP" caption --help` in the same window. Use **validate** to check a job file and **show-prompt** to inspect one sample before running a batch. Give the installed app an absolute path it can read. Opening a film does not grant access to unrelated job files.
+
+From a source checkout, run these commands at the repository root to inspect both prompts without contacting a model.
+
+```
+swift build --package-path app --product ConceptStudio
+DEV="$(swift build --package-path app --show-bin-path)/ConceptStudio"
+"$DEV" caption validate app/Examples/job.example.yaml
+"$DEV" caption show-prompt app/Examples/job.example.yaml solo.png
+"$DEV" caption show-prompt app/Examples/job.example.yaml solo.png --critic
+```
+
+To preview a batch, add `--dry-run` to `caption run`. This can list a remote dataset but stops before inference. Check the selection and destination. Using `--no-push` alone can still incur captioning costs.
 
 [Contents](#contents)

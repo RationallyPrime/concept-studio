@@ -2,8 +2,7 @@
 
 Status: source-aligned contract, 2026-10-11 review repairs. This is the contract the
 macOS app, `podctl` and the on-pod code are written against. The app never shells into a pod: everything goes through the
-control agent described here. Read `docs/v0.2-plan.md` ("Beyond v0.2") in the repo root for
-the product context; `POD-STATUS.md` next to this file tracks what is implemented.
+control agent described here. See [product scope](../../app/PRODUCT.md) and [worker verification](POD-STATUS.md).
 
 Placeholders throughout use the fixture triggers `NORA7` / `IVAN9`. Nothing here names a real
 concept.

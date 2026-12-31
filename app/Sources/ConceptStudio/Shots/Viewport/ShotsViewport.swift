@@ -223,7 +223,7 @@ final class ViewportLiveSession {
 /// `src/renderer/viewport/SceneManager.ts:178-255, 370-403, 764-796, 1994-2113`.
 /// Intentional Swift/RealityKit deviations:
 /// - `RealityView` mounts separate root entities (`mapper.root`, `overlayRoot`, and `skyDome`) so editor chrome never
-///   leaks into exported passes (`LANE-D-VIEWPORT.md` lines 38-44; `SHOTS-PLAN.md` section 4).
+///   leaks into exported passes.
 /// - Post effects (`motionBlur`, `depthOfField`, `cameraGrain`, HDR) are disabled on `RealityView` content.
 struct ShotsViewport: View {
     let store: ShotsStore

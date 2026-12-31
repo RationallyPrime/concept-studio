@@ -3,7 +3,7 @@ import Foundation
 import PrevisCore
 import SwiftUI
 
-/// Guarded AppKit accessibility announcement helper for the 3D viewport (`LANE-D-VIEWPORT.md` D5).
+/// Guarded AppKit accessibility announcement helper for the 3D viewport.
 /// Only posts live `NSAccessibility` notifications when no custom test poster is injected and the host
 /// `NSWindow` is visible in an active application, remaining a no-op in headless/unshown test windows.
 enum ViewportAccessibility {
@@ -25,7 +25,7 @@ enum ViewportAccessibility {
 }
 
 /// Viewport-focused keyboard command dispatcher and selection framing/nudge helpers
-/// (`CONTRACTS.md` section 7 lines 767-777, `LANE-D-VIEWPORT.md` D5 lines 138-146).
+/// (`CONTRACTS.md` section 7).
 ///
 /// Reference: Blockout `src/renderer/viewport/SceneManager.ts:960-994`,
 /// `src/renderer/viewport/Viewport.tsx:303-327`, and `src/renderer/App.tsx:150-206`.

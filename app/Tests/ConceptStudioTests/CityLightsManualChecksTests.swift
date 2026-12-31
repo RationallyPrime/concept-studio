@@ -72,6 +72,8 @@ struct CityLightsManualChecksTests {
         ]
         try project.saveEdit(edit, replacing: .init(), for: rooftop.id)
         try await verifyCityLightsCopy(at: folder, expectedSize: nil)
+        let fixture = ScreenplayTests.fixture.deletingLastPathComponent().appendingPathComponent("City Lights.fountain")
+        try await verifyScriptExercise(in: folder, source: fixture)
     }
 
     @Test(.enabled(if: Self.shippingCityLightsZipURL != nil))
@@ -90,6 +92,9 @@ struct CityLightsManualChecksTests {
 
         let folder = work.appendingPathComponent("City Lights")
         try await verifyCityLightsCopy(at: folder, expectedSize: CGSize(width: 1024, height: 576))
+        if ProcessInfo.processInfo.environment["CONCEPTSTUDIO_CITY_LIGHTS_ZIP"] != nil {
+            try await verifyScriptExercise(in: folder, source: folder.appendingPathComponent("City Lights.fountain"))
+        }
     }
 
     private func verifyCityLightsCopy(at folder: URL, expectedSize: CGSize?) async throws {
@@ -106,6 +111,66 @@ struct CityLightsManualChecksTests {
             expectedSize: expectedSize
         )
         try await verifyNoraFirstAppearance(in: &project, folder: folder)
+        try await verifyArrivalEdit(folder: folder, sceneID: rooftop.id)
+    }
+
+    private func verifyScriptExercise(in folder: URL, source: URL) async throws {
+        let project = try ProductionProject.open(at: folder)
+        let scene = try #require(project.scenes.first { $0.name == "Rooftop scene" })
+        let railing = try #require(scene.shots.first { $0.name == "Railing" })
+        try project.addScreenplay(from: source)
+        let original = try #require(try project.screenplay())
+        let clicks = original.script.search("CLICK")
+        try #require(clicks.count == 3)
+        var updated = original
+        updated.link(clicks[1], to: [.init(sceneID: scene.id, shotID: railing.id)])
+        try project.saveScreenplay(updated, replacing: original)
+        let response = try await ProductionCommand.run(["script", project.directory.path, "--find", "CLICK"])
+        let result = try ManualCheckHarness.jsonObject(response)
+        let passages = try #require(result["passages"] as? [[String: Any]])
+        #expect(passages.map { $0["coverage"] as? String } == [nil, "in_cut", nil])
+    }
+
+    private func verifyArrivalEdit(folder: URL, sceneID: String) async throws {
+        let scene = ["--scene", sceneID]
+        let inspect = ["inspect", folder.path] + scene
+        let original = try await ProductionCommand.run(inspect)
+        let snapshot = try ManualCheckHarness.jsonObject(original)
+        let revision = try #require(snapshot["revision"] as? String)
+        let shots = try #require(snapshot["shots"] as? [[String: Any]])
+        let arrival = try #require(shots.first { $0["name"] as? String == "Arrival" })
+        let shotID = try #require(arrival["id"] as? String)
+        let chosen = try #require(arrival["chosenTakeID"] as? String)
+        let takes = try #require(arrival["takes"] as? [[String: Any]])
+        let alternative = try #require(takes.compactMap { $0["id"] as? String }.first { $0 != chosen })
+        let placements = try #require(snapshot["placements"] as? [[String: Any]])
+        let placement = try #require(placements.first { $0["shotID"] as? String == shotID })
+        let placementID = try #require(placement["id"] as? String)
+
+        let choose = ["choose", folder.path] + scene + [
+            "--shot", shotID, "--take", alternative, "--revision", revision,
+        ]
+        let preview = try await ManualCheckHarness.jsonObject(ProductionCommand.run(choose + ["--dry-run"]))
+        #expect(preview["saved"] as? Bool == false)
+        let unchanged = try await ProductionCommand.run(inspect)
+        #expect(unchanged == original)
+        let saved = try await ManualCheckHarness.jsonObject(ProductionCommand.run(choose))
+        let updated = try #require(saved["scene"] as? [String: Any])
+        let nextRevision = try #require(updated["revision"] as? String)
+        #expect(nextRevision != revision)
+        let trim = ["trim", folder.path] + scene + [
+            "--placement", placementID, "--in-frame", "12", "--out-frame-exclusive", "48", "--revision", nextRevision,
+        ]
+        let trimPreview = try await ManualCheckHarness.jsonObject(ProductionCommand.run(trim + ["--dry-run"]))
+        #expect(trimPreview["saved"] as? Bool == false)
+        _ = try await ProductionCommand.run(trim)
+        let reopened = try await ManualCheckHarness.jsonObject(ProductionCommand.run(inspect))
+        let result = try #require(reopened["placements"] as? [[String: Any]])
+        let trimmed = try #require(result.first { $0["id"] as? String == placementID })
+        #expect(trimmed["takeID"] as? String == alternative)
+        #expect(trimmed["inFrame"] as? Int == 12)
+        #expect(trimmed["outFrameExclusive"] as? Int == 48)
+        #expect(reopened["durationFrames"] as? Int == 284)
     }
 
     private func verifySuppliedCutAndSpend(at folder: URL) async throws {

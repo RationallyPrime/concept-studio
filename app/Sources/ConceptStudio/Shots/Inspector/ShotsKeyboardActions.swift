@@ -38,7 +38,7 @@ extension ShotsStore {
         selection = .entities([member.id])
     }
 
-    /// Blockout store.ts:537ff creates a walk mark. LANE-D-VIEWPORT D3 deliberately uses the playhead, instead of
+    /// Blockout store.ts:537ff creates a walk mark. Studio uses the playhead, instead of
     /// Blockout's first-at-zero/subsequent-two-second spacing. Capture committed evaluated placement and facing.
     @discardableResult
     func addInspectorMark(for entityID: EntityID) throws -> MarkID {

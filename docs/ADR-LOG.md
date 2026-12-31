@@ -14,11 +14,9 @@ The rewrite in [8c86061](https://github.com/RationallyPrime/concept-captioner/co
 removed the explicit records; it did not supersede the decisions. The owner reaffirmed their
 retention on the same date and asked for this durable log.
 
-Read this log alongside [APP-BRIEF](../app/docs/APP-BRIEF.md). The brief describes the current
-product; these records remain implementation constraints. [APP-STATUS](../app/docs/APP-STATUS.md)
-tracks verification. Other owner decisions already recorded in [CLAUDE.md](../CLAUDE.md),
-[the product plan](v0.2-plan.md), and [the overnight review decisions](process/overnight-review-2026-10-11.md#owner-decisions-on-the-items-above-2026-10-11-afternoon)
-remain in force; this restoration does not replace or reopen them.
+[Product](../app/PRODUCT.md) describes the current audience and [the shared instructions](../AGENTS.md)
+apply to contributors. For original approvals consult the dated decisions below and
+[the October record](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/docs/process/overnight-review-2026-10-11.md#owner-decisions-on-the-items-above-2026-10-11-afternoon).
 
 Implementation notes below are a source/evidence snapshot at `d184557` on 2026-10-11, not new
 decisions or a claim that every requirement has passed a live user walkthrough. Dated follow-ups
@@ -60,7 +58,7 @@ This does not establish complete interoperability for every media source. The Py
 resolves a relative skill from its working directory, so run it from the project folder.
 Its Hub loader (`src/concept_captioner/sources/hf.py`, archived at `0a39d662`) still cannot load the app's mixed
 image/clip datasets correctly; that repair remains required by the
-[overnight review decisions](process/overnight-review-2026-10-11.md#owner-decisions-on-the-items-above-2026-10-11-afternoon).
+[overnight review decisions](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/docs/process/overnight-review-2026-10-11.md#owner-decisions-on-the-items-above-2026-10-11-afternoon).
 
 **Review repair, 2026-10-11:** Python now retains the loaded job's folder for relative skill
 and `.md` profile paths. Explicit CLI overrides remain working-directory-relative. The Hub
@@ -90,7 +88,7 @@ not fall through to API-key billing. See [account and model controls](../app/Sou
 [Keychain storage](../app/Sources/ConceptStudio/ChatGPTAccounts.swift) and
 [endpoint selection](../app/Sources/ConceptStudio/StudioEndpointChoices.swift).
 The production client's image-caption request succeeded in the
-[recorded live check](../app/docs/APP-STATUS.md#chatgpt-connection-follow-up-2026-10-11);
+[recorded live check](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/APP-STATUS.md#chatgpt-connection-follow-up-2026-10-11);
 the owner subsequently confirmed the native connection test succeeded.
 
 The [client consumes streamed events](../app/Sources/ConceptCore/ModelClient/ChatGPTModelClient.swift),
@@ -191,7 +189,7 @@ The agent matches a completion to the run ID that installed the limit. A Mac rec
 rental preserves the existing run limit and accounts for it locally.
 
 Automated Swift and Python tests cover the shared wire contract. On 13 December 2026 a
-Secure Cloud training pod [stopped itself at an already reached cap](../app/docs/APP-STATUS.md#secure-cloud-spending-guard).
+Secure Cloud training pod [stopped itself at an already reached cap](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/APP-STATUS.md#secure-cloud-spending-guard).
 That check left the future cap crossing, disconnected Mac, output recovery and production
 image checks open.
 
@@ -225,7 +223,7 @@ permission first. A failed push can fall back to local retrieval. Also,
 [private repository creation](../pod/scripts/push_lora.py) does not privatize an existing
 public destination. Neither qualification changes the accepted write-token/private-default
 requirement. Earlier private Hub pushes and native FLUX/LTX checkpoint downloads with offline
-reopening provide [live transfer evidence](../app/docs/APP-STATUS.md#live-evidence-and-remaining-acceptance).
+reopening provide [live transfer evidence](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/APP-STATUS.md#live-runs-and-follow-up-checks).
 
 **Follow-up, 2026-12-13.** Since #238 the [Mac dataset client](../app/Sources/ConceptCore/Hub/HubClient.swift)
 and [adapter publisher](../pod/scripts/push_lora.py) verify repository visibility with the Hub.
@@ -255,13 +253,13 @@ and [callback lifetime](../app/Sources/ConceptStudio/ChatGPTCallback.swift).
 Sandbox entitlements are declared, but the preview build does not apply them or sign the
 bundle. Native project reopening and browser cancellation have been exercised; those checks
 do not prove signed sandbox behavior or an elapsed live timeout. The
-[distribution acceptance limits](../app/docs/APP-STATUS.md#live-evidence-and-remaining-acceptance)
+[distribution acceptance limits](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/APP-STATUS.md#live-runs-and-follow-up-checks)
 remain open. Signing work is deferred at the owner's request; the architectural decision
 remains in force.
 
 ### Clarification, 2026-12-09
 
-- **Summary with owner quotation.** [BETA-PLAN](../app/docs/BETA-PLAN.md) put this question to
+- **Summary with owner quotation.** [BETA-PLAN](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/BETA-PLAN.md) put this question to
   the owner: Apple does not accept Sparkle in Mac App Store apps, and Sparkle installs updates
   with its own helper programs inside the app bundle, so may it ship? The recommendation read:
   "allow Sparkle in the Developer ID build only, behind a build flag in one file, so an App
@@ -287,11 +285,11 @@ a build without Sparkle must remain possible so the Mac App Store stays an optio
 
 ### Implementation snapshot
 
-P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute) merged 2026-12-06 as 0b630ac; P3 (Shot page, take receipts, Take review) merged 2026-12-06 as 5a1cea0, which also removed the legacy importer per the 2026-12-06 decision. The 2026-12-07 port is planned as slice P4.5. The build plan is [PRODUCTION-PLAN](../app/docs/PRODUCTION-PLAN.md); the confirmed design brief is [PRODUCTION-DESIGN](../app/docs/PRODUCTION-DESIGN.md).
+P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute) merged 2026-12-06 as 0b630ac; P3 (Shot page, take receipts, Take review) merged 2026-12-06 as 5a1cea0, which also removed the legacy importer per the 2026-12-06 decision. The 2026-12-07 port is planned as slice P4.5. The build plan is [PRODUCTION-PLAN](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/PRODUCTION-PLAN.md); the confirmed design brief is [PRODUCTION-DESIGN](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/PRODUCTION-DESIGN.md).
 
 **Follow-up, 2026-12-13.** P4.5 merged as `f355ca9b` (#137). The [render nodes](../pod/render/custom_nodes/)
 now live here. [Serverless H3 operations](../app/docs/SERVERLESS-RENDER.md) use the same
-project assets and take records. The [app status](../app/docs/APP-STATUS.md#training-and-filmmaking-on-main)
+project assets and take records. The [app status](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/APP-STATUS.md#training-and-filmmaking-on-main)
 covers the training, production and mixed-model checks.
 
 **Follow-up, 2026-12-21.** Asked how the owner's kit pods should take the cockpit code from this repository, given that the P4.5 import left out the cockpit's browser extension and `/mmh3` routes, the owner chose "Swap both, restore web UI in CS": the kit installs H3Forge and ClipLoops from here and the extension and routes return to the pack. *(Owner decision, 2026-12-21.)* This supersedes only the import's removal of the extension and routes. "One home" stands.
@@ -316,10 +314,10 @@ covers the training, production and mixed-model checks.
 Updated 2026-12-13: telemetry (B2), Sparkle updates behind the Developer ID build flag (B1), and
 terms, privacy notice, H3 licence notices and non-guarantee spending disclaimers (B3) are
 implemented on `main`. LTX-2.5 rendering (B5) merged as `747873f9` (#230). The
-[implementation notes](../app/docs/LTX-RENDER-PLAN.md#implementation-status-13-december-2026)
+[implementation notes](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/LTX-RENDER-PLAN.md#implementation-status-13-december-2026)
 cover the per-shot model choice and default for new shots. [App status](../app/docs/APP-STATUS.md)
 separates the GPU checks from outstanding live upgrade and Secure Cloud guard tests.
-The plan is [BETA-PLAN](../app/docs/BETA-PLAN.md).
+The plan is [BETA-PLAN](https://github.com/RationallyPrime/concept-studio/blob/99077c99f0a4724bd01f9bf3479c3d6226fae38a/app/docs/BETA-PLAN.md).
 
 This record does not change ADR-0003's requirements; it sets the bar for accepting them and requires the app and its terms to describe the guard as a convenience. ADR-0005 is unchanged and carries the Sparkle clarification of 2026-12-09.
 
@@ -363,6 +361,12 @@ implementation and contract.
   `private:` to `true` and verifying privacy before upload), but has no app screen or CLI caller
   yet.
 
+**16 December 2026.** [PR #324](https://github.com/RationallyPrime/concept-studio/pull/324)
+restored Terminal captioning and private Hub write-back through `ConceptStudio caption`.
+[PR #416](https://github.com/RationallyPrime/concept-studio/pull/416) later aligned the
+caption guidance and profile names. See the [native commands](../app/docs/manual/Manual.md#optional-appendix-for-terminal-users). Hub caption
+write-back remains a Terminal operation.
+
 ## ADR-0009 — Pods for adapter training, serverless for everything else
 
 **Status: Accepted. Decision date: 2026-12-27.**
@@ -377,6 +381,8 @@ owner then approved the part that needs no new workers with "Build it".
 
 ### Implementation snapshot
 
+**27 December 2026.** The following describes the original transition.
+
 - A shot's **Render…** opens the serverless review. It queues on a pod only when a render pod is
   already rented, or when the shot has a timed guide or an LTX setting the workers don't support.
   An adapter that is only on this Mac needs a render pod rented first; the refusal says so.
@@ -384,6 +390,11 @@ owner then approved the part that needs no new workers with "Build it".
 - The Cockpit and captioning on a rented GPU show with Advanced on, or while already in use.
 - Render rentals stay until each feature that depends on one has a serverless route. No feature
   was removed.
+
+**28 December 2026.** [The later queue screening](../app/docs/SERVERLESS-RENDER.md#screening-the-render-queues)
+covers the subsequently added render paths. Current source submits new takes and retries
+to Serverless even during training. Existing rental jobs can still be collected. See
+[the manual](../app/docs/manual/Manual.md#manage-cost-and-storage) for recovery and uploads.
 
 **Open:** whether to retire the Cockpit screen altogether. The 2026-12-14 decision not to lose
 capabilities still applies, so any control worth keeping moves to a shot's Advanced settings first.

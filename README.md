@@ -2,37 +2,43 @@
 
 A native Mac app for directing generative films. Rehearse the camera move, render a few performances and cut between them. Keep the cast, clothes, props and locations together so the next scene starts with familiar faces.
 
-**[Download the latest Mac installer](https://github.com/RationallyPrime/concept-studio/releases/latest)** · [User manual](app/docs/manual/Manual.md) · [Build from source](#build-from-source) · [Roadmap](ROADMAP.md)
+**[Download the latest Mac installer](https://github.com/RationallyPrime/concept-studio/releases/latest)** · [Illustrated manual](#make-your-first-cut) · [CLI](#work-from-terminal) · [Build from source](#build-from-source) · [Roadmap](ROADMAP.md)
 
 ## Install on macOS
 
 You'll need an Apple silicon Mac running macOS 15 or later. Download the signed, notarised disk image from the release page, open it and drag **ConceptStudio** into **Applications**. To check which version you have, select the app in Finder and press ⌘I.
 
-This page describes **1.2**. The [release notes](https://github.com/RationallyPrime/concept-studio/releases) list the features in each download.
+The installer includes the illustrated manual and a practice film. See [what’s new in 1.3](#whats-new-in-13).
 
 ## Make your first cut
 
-In *City Lights*, Nora steps onto a rooftop. Do you want the audience to see the skyline first or catch the look on her face? Try both cuts on your Mac, free of charge.
+In *City Lights*, Nora steps onto a rooftop. Do you want the audience to see the skyline first or catch the look on her face? Try both cuts on your Mac, without an account or a paid render.
 
 1. Go to **Help → ConceptStudio Help → User manual** and choose **Download City Lights**. Unzip the practice project in Finder.
 2. Choose **File → Open project…**, select the unpacked folder and open **Rooftop scene**.
-3. Under **Arrival → Takes**, compare the three framings. Choose one, open **Edit** and play the cut from *Skyline* through *Arrival* to *Railing*.
+3. Under **Arrival → Takes**, select **Take 3** and click **Compare in Take review**. Put Take 1 and Take 3 side by side. Choose the framing you prefer, open **Edit** and play the cut from *Skyline* through *Arrival* to *Railing*.
 
 ![Two framings of Nora on the rooftop in City Lights, compared at the same point in the shot](docs/images/readme-city-lights.png)
 
-## From a first shot to a finished scene
+For your own first shot, follow chapters 2–6 in Help. The [manual source](app/docs/manual/Manual.md) follows the latest code. The build adds the illustrations and practice ZIP.
+
+## From a first shot to a finished film
+
+A production holds scenes in story order. Each shot can have many takes. Use a shot twice in the edit and you can trim each appearance differently. Choose another take and both placements switch together. **Approve** records your verdict. **Choose** puts the take in the cut.
 
 | In the studio | What you can do |
 | --- | --- |
-| **Cast & World** | Pair a character with different outfits and places. Collect pictures, clips or sound in a reusable H3 reference pack (RefPack). |
+| **Cast & World** | Keep people, outfits, props and places in a shared World. Audition a voice or prepare a reusable reference pack (RefPack) for H3. |
 | **Blockout** | Place people and objects, move the camera and play through the staging before paying for a render. |
 | **Setup** | Describe the action. Guide it with a first or last frame, or build a longer take. Choose MiniMax H3 or LTX-2.5 per shot under **Advanced**. |
-| **Takes** | Compare performances, keep a section or try another look. **Restyle…** makes a new shot from a chosen H3 take and leaves the original cut intact. |
-| **Edit** | Split and trim shots, check the sound and export an H.264 or ProRes movie, separate clips or a timeline with media for Final Cut or Resolve. |
+| **Takes** | Compare performances blind, repair a detail or keep a section. **Restyle…** makes a new shot from a chosen H3 take and leaves the original cut intact. |
+| **Edit** | Review the cut, check the sound and export an H.264 or ProRes movie, separate clips or a timeline with media for Final Cut or Resolve. |
 
 ### Rendering and costs
 
-Plan and edit locally. For a new render, connect your own accounts and check the cost in **Compute**. [RunPod Serverless](app/docs/SERVERLESS-RENDER.md) handles individual H3 jobs, LTX-2.5 drafts and RefPack builds. Adapters train on a GPU you rent by the hour, and a few advanced render tools still need one. A rental costs money while it sits idle. Check that your takes have reached the Mac before stopping it. [Accounts, storage and spending limits](app/docs/RUNNING.md)
+Planning, rehearsal, editing and export run on your Mac. Checking accounts is free. Studio shows an execution estimate before you submit a render or a RefPack build. Prompt drafts, stills, voice auditions and captions can incur separate provider charges.
+
+[RunPod Serverless](app/docs/SERVERLESS-RENDER.md) handles H3 takes, eligible sequences and rerolls, repairs, finishing, LTX-2.5 clips and drafts, and RefPack builds. Training and some specialised tools use an hourly rental. Check the price before starting it. Idle time costs money. Save your results before stopping the rental. See [account setup](app/docs/manual/Manual.md#connect-accounts), [cost controls](app/docs/manual/Manual.md#manage-cost-and-storage) and [job recovery](app/docs/manual/Manual.md#recover-a-job-after-a-lost-connection).
 
 ### Train an adapter
 
@@ -44,7 +50,24 @@ Choose **Open the demo** in Welcome to practise with 24 sample photos and simula
 
 ### Work from Terminal
 
-The [native commands](app/docs/manual/Manual.md#optional-appendix-for-terminal-users) can inspect a saved edit, choose a take, trim a placement and export a scene. Open the project folder once in the app to grant access, then close it before changing the cut from Terminal.
+Follow the [Terminal appendix](app/docs/manual/Manual.md#optional-appendix-for-terminal-users) to edit and export *City Lights* or check a captioning job. For the commands available in your installed version, run
+
+```sh
+APP="/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio"
+"$APP" production --help
+"$APP" caption --help
+```
+
+## What’s new in 1.3
+
+This version includes a fix for opening projects from Finder and smaller native H3 worker images.
+
+- Open a delivered take in Finder, navigate pictures in Review with the arrow keys and choose a hosted Cockpit writer under the scene description.
+- Gemini captioning defaults to Helium for new setups. Studio keeps saved model choices.
+- Turning on Adult content starts both training destinations as private. [Check their visibility](app/docs/manual/Manual.md#run-the-training-job) before publishing.
+- Start a scene or a shot from a [Fountain screenplay](app/docs/manual/Manual.md#follow-the-script-through-the-cut). See which passages the cut covers and follow a line to its approved performance.
+- [Connect an AI app](app/docs/manual/Manual.md#edit-with-an-ai-app) to inspect and edit saved films. The connector can see selected frames and script text. It cannot submit paid work.
+- Use Serverless for H3 Image, timed guides, Ingredients, Pixel 2× and Cockpit. [Full scene](app/docs/SOLAR-RENDERER.md) follows a Blockout rehearsal. Add sound locally, rebuild a detail with ReFrame or animate a speaker from a recorded line.
 
 ## Build from source
 
@@ -57,14 +80,10 @@ scripts/build-app.sh debug
 open app/dist/ConceptStudio.app
 ```
 
-[Running ConceptStudio](app/docs/RUNNING.md) covers setup, accounts, cloud GPU costs, signing, notarisation, and `.dmg` packaging.
-
 ## Explore the project
 
-- [App brief](app/docs/APP-BRIEF.md) · [Running guide](app/docs/RUNNING.md) · [Models, recipes & licences](docs/model-table.md)
-- [Mapping benchmark](app/docs/MAPPING-BENCHMARK.md) · [Clip caption benchmark](app/docs/CLIP-CAPTION-BENCHMARK.md) · [Engineering](docs/ENGINEERING.md) · [GPU services](pod/README.md)
-- [Captioning contract](app/docs/CORE-SPEC.md) · [Pod contract](pod/docs/POD-SPEC.md) · [Decision log](docs/ADR-LOG.md)
-- [App status](app/docs/APP-STATUS.md) · [Captioning status](app/docs/CORE-STATUS.md) · [GPU status](pod/docs/POD-STATUS.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md)
+- [Product](app/PRODUCT.md) · [Design](app/DESIGN.md) · [Contributing](AGENTS.md)
+- [Models and recipes](docs/model-table.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md) · [GPU services](pod/README.md)
 - [Terms](TERMS.md) · [Privacy](PRIVACY.md) · [Third-party licences](THIRD-PARTY-LICENSES.md) · [Roadmap](ROADMAP.md)
 
 ## Licence

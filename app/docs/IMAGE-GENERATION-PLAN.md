@@ -4,7 +4,7 @@ The Mac calls the [OpenAI Images API](https://developers.openai.com/api/docs/gui
 or [Google Interactions API](https://ai.google.dev/gemini-api/docs/image-generation) directly.
 Add an OpenAI API key, a Gemini API key or both in Settings. ChatGPT sign-in alone does
 not enable the image APIs. Each job remembers the last model used for that purpose.
-The separate **H3 Image on rental…** route still accepts still-image RefPacks.
+The separate [H3 Image…](manual/Manual.md#make-a-starting-picture-with-h3-image) route uses RunPod Serverless and accepts saved visual RefPacks.
 
 ## Make three views from one portrait
 

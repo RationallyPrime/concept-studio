@@ -8,118 +8,89 @@ ios
 
 Recorded as `ios` because Impeccable's list names the design language the app renders (Apple's),
 and has no macOS value. The app is a native **macOS** app in Swift and SwiftUI (macOS 15 or later,
-Apple Silicon in development): apply Apple's semantic colour, labelling and native-control
-principles, but Mac window, sidebar, pointer, keyboard and menu conventions, never phone
-navigation or touch sizing. There is no Windows version; Linux users get the command-line tool.
+Apple silicon): apply Apple's semantic colour, labelling and native-control principles, but Mac
+window, sidebar, pointer, keyboard and menu conventions, never phone navigation or touch sizing.
+There is no Windows or Linux version. The `production` and `caption` commands are this Mac app,
+run from Terminal. They are documented in the [Terminal appendix](../app/docs/manual/Manual.md#optional-appendix-for-terminal-users) and each command’s `--help`.
 
 ## Users
 
-- **Primary: a person with a MacBook on factory settings and no machine-learning or programming
-  background.** They bring a folder of photos or clips and an intended result (a person, a pet, an
-  object, a style or a movement a model should learn). Their job is to get a trained LoRA without a
-  terminal, a graphics card or outside research, and without losing money to a computer they
-  forgot to stop.
-- **Secondary: the owner and other experienced users on repeat runs.** They know the model families
-  and training settings and want direct controls, remembered choices and no repeated introductions.
-  The app must stay useful enough that the owner prefers it to running trainers in a terminal.
+- **A filmmaker with a MacBook and a scene in mind.** They may have no machine-learning background.
+  They want to try two ways of playing a moment, keep one, and leave with a cut. The free practice
+  project has to be enough to learn the edit. A paid render is a later, priced choice on their own
+  accounts.
+- **A person who wants a model to learn one thing.** They bring a folder of photos or clips of a
+  person, a pet, an object, a style or a movement. Their job is a trained LoRA without a terminal,
+  a graphics card or a computer left running, and they need to see the price before they pay.
+- **The owner and other repeat users.** They know the models and want the shot controls, the
+  training recipe and their last choices without another introduction. The app has to stay faster
+  than doing the same work by hand.
 
 ## Product Purpose
 
-ConceptStudio turns a folder of photos or clips into a trained diffusion LoRA, a small adapter that
-teaches an image or video model one new concept. The Mac prepares the training data: it curates and
-crops examples, names the concept with a trigger word, has a language model of the user's choice
-caption every example, and lets the user review captions beside the media. A GPU computer the app
-rents and controls does the training, within a budget and an idle limit set before renting, and
-the trained adapter comes back to the user. Success: a beginner finishes a first run and gets an
-adapter that has learned the concept, and knew what it cost before paying.
+ConceptStudio is where one person on a Mac directs a short generative film. They set the frame,
+rehearse the action, describe the shot, render a few performances, choose a take and cut the
+scene. When the base model does not already know a face, a garment, a place, a style or a
+movement, the same app prepares the examples, writes the captions and trains a small adapter
+they can use in a later shot.
+
+The practice film *City Lights* is the first success: three framings of Nora on a rooftop, compared
+and cut on the Mac, with no account and no charge. The next success is a take they paid for on
+purpose, after reading the price, that comes back and plays in the cut. The training success is
+the same kind of finish: one concept learned, the adapter back on the Mac, and the rented
+computer stopped.
 
 ## Positioning
 
-- **The concept boundary.** Captions name the concept with its trigger and describe everything
-  outside it (clothing, setting, light, pose). That separation tells training what belongs to the
-  concept and what does not. The caption instructions are a swappable Agent Skill, with one profile
-  per caption style, shaped to the model being trained.
-- **The whole job in one native app.** Curation, mapping, captioning, review, publishing, renting,
-  training, monitoring and comparison run from one Mac app, with no terminal and no GPU of its own.
-- **Any captioning model.** A ChatGPT plan, OpenRouter, a provider or gateway key, or the user's own
-  vLLM server, chosen at run time.
-- **Money handled in the design.** The price is shown before renting, spending is capped per run and
-  per computer, an idle computer is stopped, and a computer holding an unsaved result cannot be
-  removed.
-- **Its own GPU images.** Every rented computer runs the project's own container images with a
-  control agent that starts services from a fixed catalogue over one authenticated API. One model
-  table, read by the app and the images, defines every supported model.
+- **Direct the moment, then keep it.** A production holds scenes. A scene holds shots. A shot can
+  have many takes. Each use of a shot in the edit is its own placement, so the same shot can be
+  trimmed or cropped differently in two places, with its own finish. Approving a performance records a verdict. Choosing a take updates every placement of that shot. Studio maps trims by time and asks before moving them. The
+  manual's [opening map](docs/manual/Manual.md#from-production-to-edit) and
+  [choose-a-take chapter](docs/manual/Manual.md#choose-the-framing-that-tells-the-story) are the
+  precise version.
+- **Follow the story.** Start a scene from a screenplay heading or a shot from a passage.
+  Follow a line to its performance and see what the cut still needs. When a rewrite makes
+  a link ambiguous, the director decides where it belongs.
+- **Cast and places outlive the scene.** Each film uses one version of a World. Characters,
+  locations and artifacts can have several appearances, each with its own pictures and RefPack.
+  Give Amara a travelling cloak for a scene and remove it for a single shot. Share her chosen
+  voice with the World. Keep her auditions and approved readings in the film. Approval alone
+  leaves the soundtrack alone. Add the reading in Take review or use it to animate one speaker.
+- **Show the model only what the shot needs.** An H3 RefPack prepares references once.
+  Make as many useful sets as you need. Keep Amara and her cloak separate for changes of
+  costume. For a recurring look, a single picture of her wearing it can use fewer tokens.
+  Every selected reference still counts towards the shot’s limits. Check the worker and
+  estimate offered for that shot. A smaller pack alone cannot guarantee a cheaper card.
+  Train an adapter when a concept needs to hold across many different poses and settings.
+- **Rehearse before spending.** Blockout places actors and props and moves the camera.
+  Direct a shot with words, guide frames or the rehearsal itself. H3 is the default.
+  Advanced lets you choose LTX-2.5. Long H3 takes need a prompt model to write each
+  window. For a short source-clip edit you can supply all six sections yourself.
+- **Make spending visible.** Show estimates before submitting a Serverless job. Distinguish
+  calls to a connected AI provider from worker charges. A training rental bills by the hour
+  and can run beside rendering. Show its idle timer, spending guard and any unsaved results.
+  Estimates and automatic stops have limits. Explain how to check the final bill and recover work.
 
 ## Operating Context
 
-- The user works alone at a MacBook, often across several sessions: preparing data one evening,
-  renting and training another, checking results later. Training runs take tens of minutes to
-  hours on a computer billed by the hour.
-- Projects are ordinary folders the user chooses (media, captions, a job file, run records).
-  Datasets and adapters move through Hugging Face when the user has an account, or directly
-  otherwise.
-- External services: RunPod (rented GPUs), Hugging Face (datasets, adapters, model downloads, gated
-  licences), the captioning provider, and optionally Apple Photos for import.
-- An offline demo with practice photos and simulated training runs without any account or charge.
-- The nine screens, in order and grouped into three phases: Prepare training data (Images,
-  Concepts, Mapping), Write captions (Captioning, Review, Publish), Train your model (GPU pods,
-  Training, Monitor). Mapping appears only for concepts that need a locator. Shots (planning a video
-  shot), Settings and a Help window with a glossary sit outside the journey.
+A director may return to the film days later. Local editing must work offline.
+Account checks, provider requests and paid jobs have distinct consequences.
+When a connection fails, show what was saved and what can still be collected.
 
 ## Capabilities and Constraints
 
-- **Import and curate.** Import images and clips from a folder, a Hugging Face dataset or Apple
-  Photos. The app warns about duplicates, quality and readable text. Users approve crops and exact
-  video segments, and curation can be undone.
-- **Concepts.** One concept per LoRA by default: category, description, trigger, class noun, and
-  model-drafted assistance. Identity, object and character concepts need a locator. The user
-  confirms detected faces or model proposals, or types a locator. Style and motion concepts apply
-  to the whole image.
-- **Captioning and review.**
-  - Captioning is per-image and arrives live, with an optional second-model review that can send a
-    caption back once with notes.
-  - The only mechanical check is that every trigger appears exactly.
-  - Captions marked final are protected from later model runs.
-- **Training.**
-  - The app shows the hourly price and separately billed storage, and sets a run budget, a whole
-    computer budget and an idle limit.
-  - Training starts from each model's tested recipe. More than twenty further architectures are
-    available only behind an Advanced user switch, labelled as unverified recipes.
-  - Monitor shows the learning curve and log, retrieves the adapter, and compares base and trained
-    models on the same prompts and seeds.
-- **Shots.** A second workspace, kept apart from the training journey, for planning a short video before a
-  video model makes it. On a simple 3D stage the user places stand-in people and props, sets where each one
-  stands and walks over time as marks on a timeline, and places and moves a virtual camera; every step can also
-  be done from the keyboard and with VoiceOver. The plan is saved with the project. Exporting a shot writes a
-  package into the project's Shots folder (guide pictures, reference and control videos, masks and a written
-  prompt for the H3 video model), ready to load into a ComfyUI workflow. The prompt is written by the language
-  model already chosen for captioning, or from a fixed template when there is none. Shots is derived from
-  Blockout by Sam Wasserman (Apache-2.0).
-- **Native and private.**
-  - The app is sandboxed, keeps credentials in the Keychain and starts no subprocesses.
-  - It has full keyboard operation: ⌘1–⌘9 for screens, ⌘[ ⌘] for back and next, ⌘↩ for each
-    screen's main action.
-  - Window sizes: 980 × 680 minimum, 1240 × 820 default.
-- **Owner decisions in force.** These are recorded in `app/docs/APP-BRIEF.md` and `docs/ADR-LOG.md`;
-  the design must not reopen them:
-  - the nine screen names and their order;
-  - confirmations as window alerts with the safe choice as default;
-  - quitting with a running computer offers "keep running", with the price;
-  - one failure path through the window alert.
-- **Open product facts.**
-  - The name is a working name and may change.
-  - Distribution is open source today, with a commercial version possible later.
-  - Signed, notarised `.dmg` releases are published on GitHub Releases.
+Keep the shot and its alternatives editable. Show the cost before a paid action and the
+saving destination before an upload. Keep expert model and training settings available
+without requiring a beginner to choose them. Follow [owner decisions](../docs/ADR-LOG.md)
+for training steps, disclosure and publication.
 
 ## Brand Commitments
 
-- Working name ConceptStudio. The design language must not depend on the wordmark.
-- No binding logo or icon. The two drafts in the repository root (`ConceptStudio Cat Annotation
-  Icon.png`, `ConceptStudio-Icon.png`) are explorations only.
-- The owner wants a design language of the app's own, created with him through Impeccable's full
-  direction workflow with image mockups. The owner's portfolio (hakonfreyr.com, an engineering
-  drawing set) is his quality bar for coherence, one idea expressed through every detail. It is
-  not a style to copy.
+- The working name is ConceptStudio. The interface does not depend on the wordmark.
+- The app icon is the brass loupe on a cream print, recorded in [DESIGN.md](DESIGN.md). The artwork
+  is `Packaging/ConceptStudio.icon/Assets/artwork.svg`.
+- The design language is the app's own. The owner's portfolio (hakonfreyr.com, an engineering
+  drawing set) is the quality bar for coherence. It is not a style to copy.
 - **Voice.**
   - Plain, exact operating copy.
   - Every screen explains itself in a sentence and names the consequence of each action,
@@ -130,35 +101,23 @@ adapter that has learned the concept, and knew what it cost before paying.
 
 ## Evidence on Hand
 
-- **Offline demo.** Synthetic practice photos (`app/Sources/ConceptStudio/Resources/Demo/images/`)
-  with the trigger NORA7, and simulated GPU services.
-- **Offscreen renders.** Renders of every screen and state, light and dark, at both window sizes,
-  come from `scripts/render-app-preview.sh`. The sidebar column does not render faithfully offscreen.
-- **First run through a signed, notarised build (14 October 2026).**
-  - The app published the dataset and rented one RTX PRO 6000.
-  - It drew 40 regularisation images.
-  - It trained Qwen-Image-2.1 for 10,004 steps in 1 h 19 min, for US$3.99 of GPU against a US$10
-    run budget.
-  - The adapter was pushed to Hugging Face and the idle computer stopped by itself.
-- **Likeness adapter on the project's GPU images (15 October 2026).** On Qwen-Image-2.1, face match
-  to held-out photos went from 0.05 to 0.34 after 2,500 steps.
-- **Glossary.** 233 entries, each in a plain and a technical reading.
-- **Critique of the incumbent interface (2026-10-15).** It scored 25/40 and is saved in
-  `.impeccable/critique/`.
-- **Must not be fabricated.** There are no users, testimonials, download counts, prices for a
-  commercial version, or reviews.
+Use the City Lights practice edit, [verified releases](docs/APP-STATUS.md) and
+[worker screenings](docs/SERVERLESS-RENDER.md#screening-the-render-queues) to evaluate claims.
+A first-time filmmaker should be able to choose a performance, explain its effect on the
+edit and export the scene without a paid job.
 
 ## Product Principles
 
 1. **Money before spending.** The user sees the cost of a step, and how it stops, before committing
    to it.
-2. **The concept boundary is the product.** The interface makes visible what the trigger holds and
-   what the caption describes, because that separation is what the user is actually authoring.
+2. **The choice is the product.** In a film, that choice is which take plays and where it is
+   trimmed. In training, it is what the trigger holds and what the caption leaves free. The
+   interface shows the choice and the consequence.
 3. **One obvious next action.** Every screen has one primary action in view and explains itself in
    a sentence. Depth is available, never in the way.
-4. **The user's media leads.** Photos, clips and their captions carry the interest. The interface
-   frames them rather than competing with them.
-5. **Beginner first, expert fast.** Guidance and defaults on the first run; remembered choices,
+4. **The user's pictures lead.** Footage, prints and captions carry the interest. The interface
+   frames them.
+5. **Beginner first, expert fast.** Guidance and defaults on the first run. Remembered choices,
    shortcuts and direct controls on every run after.
 
 ## Accessibility & Inclusion

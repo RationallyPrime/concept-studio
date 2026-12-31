@@ -78,9 +78,6 @@ struct ShotsHelpAndKeyboardTests {
         #expect(readOnly.document == before)
     }
 
-    /// The keyboard-only path written down in `docs/shots/status/lane-c.md`, step for step, through the same store
-    /// actions the controls call: the library's Add button, the X and Z inspector fields (coalesced placement edits),
-    /// the focused timeline's End key, Add mark here, Undo/Redo, then the exporter that Export shot package calls.
     @Test(.enabled(if: ShotFrameRenderer.isAvailable))
     func keyboardActionModelAddsMovesMarksUndoesRedoesAndExportsAValidPackage() async throws {
         let store = try makeStore()

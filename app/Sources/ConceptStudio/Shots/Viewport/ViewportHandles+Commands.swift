@@ -1,7 +1,7 @@
 import Foundation
 import PrevisCore
 
-/// The commands a D4 handle drag previews and commits (`LANE-D-VIEWPORT.md` D4, `CONTRACTS.md` section 7).
+/// The commands a D4 handle drag previews and commits (`CONTRACTS.md` section 7).
 /// Reference: Blockout `src/renderer/viewport/SceneManager.ts:1171-1277` (`commitGizmo`).
 extension ViewportHandles {
     static func commands(

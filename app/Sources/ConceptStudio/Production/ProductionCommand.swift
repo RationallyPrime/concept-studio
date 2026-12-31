@@ -6,21 +6,27 @@ import ShotsMedia
 @MainActor enum ProductionCommand {
     nonisolated static let usage = """
     ConceptStudio production inspect PROJECT [--scene ID]
-    ConceptStudio production choose PROJECT --scene ID --shot ID --take ID [--accept-moved-trims]
+    ConceptStudio production choose PROJECT --scene ID --shot ID --take ID [--revision R] [--dry-run]
+        [--accept-moved-trims]
     ConceptStudio production trim PROJECT --scene ID --placement ID --in-frame N --out-frame-exclusive M
-    ConceptStudio production export PROJECT --out FOLDER [--scene ID] [--codec prores|h264] [--subtitles]
+        [--revision R] [--dry-run]
+    ConceptStudio production export PROJECT --out FOLDER [--scene ID] [--codec prores|h264] [--subtitles] [--revision R]
     ConceptStudio production spend PROJECT
-    ConceptStudio production script PROJECT [--find WORDS | --passage ID | --heading ID | --all]
-    ConceptStudio production script PROJECT --scene ID [--shot ID]
+    ConceptStudio production script PROJECT [--find WORDS | --passage ID | --heading ID | --all] [--nearby N]
+    ConceptStudio production script PROJECT --scene ID [--shot ID] [--nearby N]
 
     Inspect prints JSON with scene and shot IDs, takes, saved cost estimates and the cut in playback order.
+    In scenes[], use id and revision from the scene, shots[].id and takes[].id for choose,
+    and placements[].id for trim. Inspect with --scene to get just that scene.
     A repeated placement does not repeat the cost. An absent estimate means unmeasured.
     Each scene has a revision that names its saved cut. Add --revision R to choose, trim or export
     to stop if the cut has changed since that inspection.
     Choose selects a delivered take for a shot. Every placement of that shot then plays it. Trims move to
     the same moment in the new take. When any would move, choose lists them and waits for --accept-moved-trims.
     Trim sets which of the take's own frames one placement plays. Frames count from zero and M is excluded.
-    Choose and trim print the scene after the change. Add --dry-run to see that result without saving it.
+    Preview with --dry-run. Inspect movedTrims before saving. A saved change returns the new
+    scene.revision for the next edit. A changed trim or take can make a finish stale.
+    Example: ConceptStudio production inspect "$HOME/Movies/City Lights"
     Export writes one movie to an existing folder using the saved loudness target. Default is ProRes.
     Without --scene it writes the whole film, every scene's cut in story order. --revision needs --scene.
     Add --subtitles for an .srt file of the spoken lines beside it. Its path is printed on a second line.
@@ -31,7 +37,7 @@ import ShotsMedia
     On its own it lists the scene headings. --find gives every place the words appear, --heading one scene of
     the script, and --scene or --shot the passages linked to it. Each passage comes with its shots, their chosen
     takes, where the cut plays them and the approved performance of whoever says it. --nearby N sets how
-    many passages to show on each side, 2 by default.
+    many passages to show on each side (0 to 20, default 2).
     A passage ID belongs to one version of the script and stops working when the file changes. Links follow their
     passage through a rewrite. Those left in doubt are listed with a reason and point nowhere.
     No command renders a take or spends anything.
