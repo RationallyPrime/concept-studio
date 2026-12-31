@@ -332,3 +332,33 @@ def test_scene_writer_draft_is_reused_only_until_text_or_cast_changes(monkeypatc
     )
     writer.reference_prompts_for(shots, shots["shots"], cast, "one take")
     assert stitch.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"backend": "OpenRouter", "openrouter_model": "example/chosen-writer"},
+        # A local writer means the scene stays on this machine.
+        {"backend": "local (Lilith on vLLM)", "openrouter_model": "example/unused"},
+    ],
+)
+def test_reference_stitching_uses_the_writer_the_graph_is_set_to(monkeypatch, settings):
+    writer = load_writer()
+    monkeypatch.setattr(writer, "WRITTEN", {})
+    backend = mock.Mock(return_value=(mock.Mock(return_value=SECTIONS), mock.Mock()))
+    monkeypatch.setattr(writer, "writer_backend", backend)
+    body = (
+        "detailed_description: <Picture 1> walks.\n\n"
+        "overall_soundscape: Wind.\n\nnon_diegetic_music: N/A"
+    )
+    shots = {"first_shot": 1, "shots": [{"index": 1, "inline_prompt": body}]}
+    graph = {"127": {"class_type": "MMH3ShotPromptWriter", "inputs": settings}}
+    cast = {"table": TABLE, "revision": ["asset"]}
+    writer.reference_prompts_for(shots, shots["shots"], cast, "relay", graph)
+    assert backend.call_args.args[:2] == (settings["backend"], settings["openrouter_model"])
+
+    # Another writer is another request, not the earlier writer's reply again.
+    changed = {**settings, "openrouter_model": "example/another"}
+    graph["127"]["inputs"] = changed
+    writer.reference_prompts_for(shots, shots["shots"], cast, "relay", graph)
+    assert backend.call_count == 2

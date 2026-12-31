@@ -48,11 +48,9 @@ struct CockpitServerlessReview: View {
                     Text("Large files stay in your private Hugging Face dataset \(repo.id). A saved run can "
                         + "include prompts, voices, pictures and previous takes. Unchanged files are reused.")
                 }
-                SecureField("Hugging Face read token", text: $token)
-                HStack(spacing: 16) {
-                    Link("Render model access", destination: request.route.modelPageURL)
-                    Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
-                }.font(.caption)
+                RenderTokenField(
+                    session: session, route: request.route, privateInputs: review.destination != nil, token: $token
+                ) {}
                 Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) s of execution. "
                     + "Maximum execution charge \(StudioMoney.format(price.maximumExecutionCost)). "
                     + ComputePresentation.serverlessExtras)
@@ -84,7 +82,9 @@ struct CockpitServerlessReview: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(session.busy || !run.renderBudget.isFinite ||
                         run.renderBudget < review.price.maximumExecutionCost ||
-                        token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        session.needsRenderToken(
+                            for: review.request.route, privateInputs: review.destination != nil, typed: token
+                        ) != false)
                 }
             }
         }

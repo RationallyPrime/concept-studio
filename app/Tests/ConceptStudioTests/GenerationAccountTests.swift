@@ -33,7 +33,7 @@ import Testing
 @MainActor @Suite("Serverless generation account")
 struct GenerationAccountTests {
     @Test(arguments: [true, false])
-    func changingRunPodDiscardsTheOldReadToken(beforeFirstLayout: Bool) async throws {
+    func changingAccountsChecksAgainBeforeSubmitting(beforeFirstLayout: Bool) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let preferences = IsolatedDefaults()
@@ -49,8 +49,8 @@ struct GenerationAccountTests {
         let requests = GenerationTransport()
         session.gpu.provider = RunPodProvider(key: "first", transport: requests)
         try secrets.save("first-read", account: session.gpu.renderTokenKey)
-        let emptyAccount = RunPodProvider(key: "no-token", transport: requests)
-        if beforeFirstLayout { session.gpu.provider = emptyAccount }
+        session.gpuKeysLoadedFor = session.gpu
+        if beforeFirstLayout { session.gpu.provider = nil }
         var submitted: [String] = []
         let sheet = try ShotControls(
             content: ServerlessRenderSheet(
@@ -67,7 +67,7 @@ struct GenerationAccountTests {
             try await sheet.press(title)
             #expect(submitted == ["first-read"])
             submitted.removeAll()
-            session.gpu.provider = emptyAccount
+            session.gpu.provider = nil
         }
         try await waitUntil { sheet.find(title, control: true)?.isAccessibilityEnabled?() == false }
         session.gpu.provider = RunPodProvider(key: "second", transport: requests)
@@ -80,7 +80,8 @@ struct GenerationAccountTests {
         try await sheet.press(title)
         try await waitUntil {
             sheet.containsText("Nothing was sent. Press Render one take to continue.")
-                && session.checkedRenderToken(for: .fl2va) == "changed"
+                && session.filmSetup(for: .fl2va).states[.readToken] == .met
+                && session.checkedRenderToken(for: .fl2va, privateInputs: true) == "changed"
         }
         #expect(!sheet
             .containsText("Your saved connection changed. Nothing was sent. Check setup before rendering again."))
@@ -110,7 +111,8 @@ struct GenerationAccountTests {
         if duringAccess { hub.onModelCheck = replace }
         do {
             let access = try await session.preflightHubRender(
-                for: .fl2va, hasPendingRefPacks: false, repositories: "", token: "first-read", hubTransport: hub
+                for: .fl2va, hasPendingRefPacks: false, privateInputs: true, repositories: "",
+                token: "first-read", hubTransport: hub
             )
             if duringAccess { Issue.record("Account replacement escaped preflight.") } else { replace() }
             let graph = try H3CockpitGraph.bundled().prompt(

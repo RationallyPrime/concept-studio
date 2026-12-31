@@ -127,12 +127,12 @@ extension GPUWorkspace {
         compute.buildingServerless = true
         defer { compute.buildingServerless = false }
         progress(saved == nil ? "Creating the build endpoint on your Runpod account…" : "Checking the build endpoint…")
-        let endpoint = try await client.ensureEndpoint(saved, image: image)
-        try Task.checkCancellation()
         guard key == refPackEndpointKey, (provider as? RunPodProvider)?.key == runpod.key else {
-            throw StudioError.message("The RunPod account changed. Review the build again.")
+            throw Self.changedAccount
         }
-        if endpoint != saved { try preferences.set(JSONEncoder().encode(endpoint), forKey: key) }
+        let endpoint = try await readyQueue(client, key: key, image: image)
+        defer { releaseQueue(endpoint) }
+        try Task.checkCancellation()
         progress("Sending \(fileCount) reference \(fileCount == 1 ? "file" : "files") to Runpod…")
         try Task.checkCancellation()
         build.remoteID = nil

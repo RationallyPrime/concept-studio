@@ -1124,8 +1124,29 @@ def writer_backend(
     return run, finish
 
 
-def stitch_references(prompts, table, revision):
+def writer_choice(prompt):
+    """What the graph's Shot prompt writer is set to write with. A graph without a video writer, or a setting wired
+    in from another node, gets that setting's default."""
+    defaults = {
+        "backend": HOSTED,
+        "openrouter_model": openrouter.DEFAULT_MODEL,
+        "model": catalogue_name(LILITH_REPO),
+        "download_repo": "",
+        "quantization": QUANTIZATION[0],
+    }
+    writers = (
+        node for node in nodes_of(prompt, "MMH3ShotPromptWriter") if node.get("mode") != IMAGE_MODE
+    )
+    chosen = next(writers, {})
+    return {
+        name: chosen[name] if isinstance(chosen.get(name), str) else default
+        for name, default in defaults.items()
+    }
+
+
+def stitch_references(prompts, table, revision, writer=None):
     """Write only the shared sections before Generate encodes a hand-written shot or take."""
+    writer = writer or writer_choice(None)
     system = (
         skill_file("references/ref-en.txt")
         + "\n\n"
@@ -1139,16 +1160,16 @@ def stitch_references(prompts, table, revision):
     def check(reply):
         return check_reference_sections(reply, table)
 
-    key = reply_key("reference stitching", system, user, revision)
+    key = reply_key("reference stitching", *writer.values(), system, user, revision)
     if key in WRITTEN:
         return check(WRITTEN[key])
     fallback = {"finish": release, "used": False, "why": None, "kind": None, "reply": None}
     run, finish = writer_backend(
-        HOSTED,
-        openrouter.DEFAULT_MODEL,
-        catalogue_name(LILITH_REPO),
-        "",
-        QUANTIZATION[0],
+        writer["backend"],
+        writer["openrouter_model"],
+        writer["model"],
+        writer["download_repo"],
+        writer["quantization"],
         [],
         4096,
         0.7,
@@ -1167,7 +1188,7 @@ def stitch_references(prompts, table, revision):
         finish()
 
 
-def reference_prompts_for(shots, specs, refs, continuity):
+def reference_prompts_for(shots, specs, refs, continuity, prompt=None):
     """Keep the caller's three fields, reuse unchanged drafts, and stitch edited or manual boxes."""
     table, revision = refs["table"], refs["revision"]
     inline = [spec["inline_prompt"] for spec in specs]
@@ -1192,6 +1213,7 @@ def reference_prompts_for(shots, specs, refs, continuity):
     blocks = draft.get("reference_blocks") or {}
     first = draft.get("first_shot", max(1, shots["first_shot"]))
     offsets = [spec["index"] - first for spec in specs]
+    writer = writer_choice(prompt)
     can_reuse = (
         blocks.get("continuity") == continuity
         and blocks.get("table") == table
@@ -1215,13 +1237,13 @@ def reference_prompts_for(shots, specs, refs, continuity):
         sections = (
             check_reference_sections(blocks["sections"][0], table)
             if all(matches) and offsets == list(range(len(drafted)))
-            else stitch_references(bodies, table, revision)
+            else stitch_references(bodies, table, revision, writer=writer)
         )
         return bodies, [sections]
     return bodies, [
         check_reference_sections(blocks["sections"][i], table)
         if matches[n]
-        else stitch_references([body], table, revision)
+        else stitch_references([body], table, revision, writer=writer)
         for n, (i, body) in enumerate(zip(offsets, bodies, strict=True))
     ]
 

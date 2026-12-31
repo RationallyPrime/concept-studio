@@ -167,10 +167,10 @@ Choose **Set up your first take…** on Welcome or **Finish setup** under **Gene
 
 ### Set up a serverless take
 
-1. **RunPod · Render and build RefPacks**. Serverless means RunPod provides a computer for the job and handles shutdown. New to RunPod? Choose **Sign up for RunPod** and sign up with Google. RunPod adds bonus credit once you load $10. Then enter your **API key**, the private code that connects Studio to your RunPod account.
-2. **Hugging Face · Give the worker read access**. The worker is the computer that renders the shot. Create a *read-only token* on Hugging Face so it can download files without changing them. Enter the token and choose **Check and save**.
-3. **Hugging Face · Unlock the render model**. Open its page from setup. Sign in with the same Hugging Face account and check that you can download the files.
-4. Return to Studio and choose **Check again**. Expand any outstanding row. When all three show **Connected**, choose **Done**.
+1. **RunPod · Render and build RefPacks**. Serverless means RunPod provides a computer for the job and handles shutdown. Type your email address, choose **Email me a code** and type the six digits RunPod sends you. This works for a new or an existing account. New to RunPod? You can instead choose **Sign up for RunPod** and sign up with Google. RunPod then adds bonus credit once you load $10. An account made with an email code does not get that bonus. If you already have an **API key**, the private code that connects Studio to your RunPod account, paste it below.
+2. **Hugging Face · Give the worker read access**. Studio asks for this when the render model needs an account, or when a take uses RefPacks, adapters or other private files. The worker is the computer that renders the shot. Create a *read-only token* on Hugging Face so it can download files without changing them. Enter the token and choose **Check and save**.
+3. **Access to the render model**. If Studio says the model is open, there is nothing to do. Otherwise open its page from setup. Sign in with the same Hugging Face account and check that you can download the files.
+4. Return to Studio and choose **Check again**. Expand any outstanding row. When every listed row shows **Connected**, choose **Done**.
 
 ![Set up filmmaking lists RunPod, worker read access and render model access under For your serverless take. Check again and Continue later appear below.](Images/accounts.png)
 
@@ -507,7 +507,7 @@ Sign in to Hugging Face in **Settings**. In a supported H3 shot with RefPacks, s
 
 *A sequence on the left, a reroll on the right. The time estimate comes from similar shots. Worker startup, idle time and storage cost extra.*
 
-Before your first sequence or reroll, follow **Allow access to the sequence and reroll model** in the render review. Accept the model terms with the Hugging Face account that owns your read token. If the token is restricted to selected repositories, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8), the [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4) and your private **conceptstudio-h3-cache** dataset.
+If the render review shows **Allow access to the sequence and reroll model**, follow it before your first sequence or reroll. Accept the model terms with the Hugging Face account that owns your read token. If the token is restricted to selected repositories, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8), the [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4) and your private **conceptstudio-h3-cache** dataset.
 
 Studio keeps the prepared words and pictures in that dataset, so a reroll can skip that step. [Where your work goes](#where-your-work-goes) explains what it holds.
 

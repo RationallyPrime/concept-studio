@@ -15,65 +15,79 @@ struct CastWorldView: View {
     @State private var records: [ReferenceAssetRecord] = []
     @State private var revision = 0
     @State private var adapterStates: [UUID: String] = [:]
+    @State private var width: CGFloat = 0
+
+    /// Voice casting needs the width, and has its own way back, so the list goes when there is not room for both.
+    private var showsList: Bool {
+        !(session.showsVoiceCasting && showingVoiceCasting) || width >= 170 + VoiceCastingView.minimumWidth
+    }
 
     var body: some View {
         if let project = session.production {
             HSplitView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("Cast & World").font(.system(size: 17, weight: .bold))
-                        Spacer()
-                        CastLink("Add…") { adding = true }
-                    }
-                    List(selection: Binding(
-                        get: { showingVoiceCasting ? nil : session.castSelection },
-                        set: { newValue in
-                            showingVoiceCasting = false
-                            session.castSelection = newValue
+                if showsList {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Cast & World").font(.system(size: 17, weight: .bold))
+                            Spacer()
+                            CastLink("Add…") { adding = true }
                         }
-                    )) {
-                        ForEach(CastGroup.allCases, id: \.self) { group in
-                            let assets = project.assets.filter { CastGroup(role: $0.role) == group }
-                            if !assets.isEmpty {
-                                Section(group.rawValue) {
-                                    ForEach(assets) { asset in
-                                        HStack(spacing: 9) {
-                                            let preview = asset.pictures.first
-                                                .flatMap { try? $0.source(in: project.directory) }
-                                                ?? records.first { $0.slug == asset.slug }?.previewURL
-                                            if let preview {
-                                                PhotoView(url: preview, fill: true).frame(width: 32, height: 32)
-                                                    .clipped()
-                                            } else {
-                                                Image(systemName: "photo").frame(width: 32, height: 32)
-                                            }
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(asset.name).font(.callout.weight(.semibold))
-                                                if let appearance = asset.appearance {
-                                                    Text(appearance).font(.caption)
+                        List(selection: Binding(
+                            get: { showingVoiceCasting ? nil : session.castSelection },
+                            set: { newValue in
+                                showingVoiceCasting = false
+                                session.castSelection = newValue
+                            }
+                        )) {
+                            ForEach(CastGroup.allCases, id: \.self) { group in
+                                let assets = project.assets.filter { CastGroup(role: $0.role) == group }
+                                if !assets.isEmpty {
+                                    Section(group.rawValue) {
+                                        ForEach(assets) { asset in
+                                            HStack(spacing: 9) {
+                                                let preview = asset.pictures.first
+                                                    .flatMap { try? $0.source(in: project.directory) }
+                                                    ?? records.first { $0.slug == asset.slug }?.previewURL
+                                                if let preview {
+                                                    PhotoView(url: preview, fill: true).frame(width: 32, height: 32)
+                                                        .clipped()
+                                                } else {
+                                                    Image(systemName: "photo").frame(width: 32, height: 32)
                                                 }
-                                                Text(status(of: asset)).font(.caption)
-                                                    .foregroundStyle(asset.picturesNeedingCut
-                                                        .isEmpty ? AnyShapeStyle(.secondary) :
-                                                        AnyShapeStyle(scheme == .dark ? InstantPrint
-                                                            .attention : InstantPrint.attentionText))
-                                            }
-                                        }.tag(asset.id)
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(asset.name).font(.callout.weight(.semibold))
+                                                    if let appearance = asset.appearance {
+                                                        Text(appearance).font(.caption)
+                                                    }
+                                                    Text(status(of: asset)).font(.caption)
+                                                        .foregroundStyle(asset.picturesNeedingCut
+                                                            .isEmpty ? AnyShapeStyle(.secondary) :
+                                                            AnyShapeStyle(scheme == .dark ? InstantPrint
+                                                                .attention : InstantPrint.attentionText))
+                                                }
+                                            }.tag(asset.id)
+                                        }
                                     }
                                 }
                             }
+                        }.listStyle(.plain).scrollContentBackground(.hidden)
+                        Divider()
+                        CastWorldControls(session: session, project: project, revision: revision) { revision += 1 }
+                        if session.showsVoiceCasting {
+                            CastLink("Voice casting…") { openVoiceCasting(in: project) }
                         }
-                    }.listStyle(.plain).scrollContentBackground(.hidden)
-                    Divider()
-                    CastWorldControls(session: session, project: project, revision: revision) { revision += 1 }
-                    if session.showsVoiceCasting {
-                        CastLink("Voice casting…") { openVoiceCasting(in: project) }
+                        CastLink("H3 Image…") { makingStills = true }
+                        CastLink("Bring in from another project…") { importing = true }
+                        CastLink("Import from Hugging Face…") { importingHub = true }
                     }
-                    CastLink("H3 Image…") { makingStills = true }
-                    CastLink("Bring in from another project…") { importing = true }
-                    CastLink("Import from Hugging Face…") { importingHub = true }
+                    .padding(12).frame(
+                        minWidth: 170,
+                        idealWidth: 232,
+                        maxWidth: 254,
+                        maxHeight: .infinity,
+                        alignment: .top
+                    )
                 }
-                .padding(12).frame(minWidth: 170, idealWidth: 232, maxWidth: 254, maxHeight: .infinity, alignment: .top)
                 if session.showsVoiceCasting, showingVoiceCasting {
                     VoiceCastingView(
                         session: session,
@@ -113,6 +127,9 @@ struct CastWorldView: View {
                     })
                 }
             }
+            // Takes the width offered, whatever the panes inside would like.
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .task(id: revision) {
                 let folder = project.directory
                 records = await Task.detached(priority: .userInitiated) {

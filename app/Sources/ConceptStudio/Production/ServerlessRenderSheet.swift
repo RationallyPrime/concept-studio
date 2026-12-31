@@ -119,10 +119,12 @@ struct ServerlessRenderSheet: View {
                     + "\(Int(encoder.timeout)) seconds per shot. All shots together up to "
                     + StudioMoney.format(total) + " for execution.")
             }
-            Link(
-                "Allow access to the sequence and reroll model",
-                destination: ServerlessRenderRoute.h3Renderer.modelPageURL
-            )
+            if session.filmSetup(for: accessRoute).modelGate == .gated {
+                Link(
+                    "Allow access to the sequence and reroll model",
+                    destination: ServerlessRenderRoute.h3Renderer.modelPageURL
+                )
+            }
             Text("Save prepared prompts and pictures in \(cacheOwner)/\(NativeH3Cache.name) "
                 + "on Hugging Face for faster rerolls. This dataset is private and needs read access.")
                 .font(.callout)
@@ -134,6 +136,11 @@ struct ServerlessRenderSheet: View {
     private var variant: ServerlessRenderRoute {
         if nativeShot != nil, !retainLatent { return .nativeH3 }
         return ServerlessRenderRoute(model: model, plan: draft)
+    }
+
+    /// RefPacks and adapters come from Hugging Face, and a sequence keeps its prepared input there.
+    private var privateInputs: Bool {
+        draft?.routes.isEmpty == false || selected.contains { !$0.plan.routes.isEmpty } || accessRoute == .h3Renderer
     }
 
     private var accessRoute: ServerlessRenderRoute {
@@ -157,7 +164,7 @@ struct ServerlessRenderSheet: View {
         } : nil
         let operation = FilmSetup.Operation.take(
             publish: FilmSetup.needsPublisher(localPacks: !pending.isEmpty, repositories: renderRepos),
-            long: longTake
+            long: longTake, privateInputs: privateInputs
         )
         let missingKeys = variant == .ltx25 && (draft?.ltxKeyframeMode ?? .none) != .none && keys == nil
         let remaining = session.filmSetup(for: accessRoute).outstanding(for: operation)
@@ -210,7 +217,10 @@ struct ServerlessRenderSheet: View {
                 }
                 Text("One LTX-2.5 clip with sound. Rendering stores your Hugging Face read token "
                     + "as a RunPod secret to cache the model.")
-            } else {
+            } else if !privateInputs, session.filmSetup(for: accessRoute).modelGate == .open {
+                Text("The shot goes straight to your \(variant.title) worker. "
+                    + "This take needs no Hugging Face account.")
+            } else if remaining.isEmpty {
                 Text("Your \(variant.title) worker reads the model and this shot’s assets with your saved "
                     + "Hugging Face read token. Rendering stores the token as a secret on your RunPod account.")
             }
@@ -259,7 +269,9 @@ struct ServerlessRenderSheet: View {
                 Button("Cancel", action: onCancel)
                 Button(action) {
                     guard remaining.isEmpty, !missingKeys else { return }
-                    guard let token = session.checkedRenderToken(for: accessRoute) else {
+                    guard let token = session.checkedRenderToken(
+                        for: accessRoute, privateInputs: privateInputs
+                    ) else {
                         credentialsChanged = true
                         Task { await session.filmAccounts.refresh(session, route: accessRoute, transport: transport) }
                         return

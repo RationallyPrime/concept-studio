@@ -133,7 +133,7 @@ struct NativeH3ShotTests {
             )
             try await waitUntil {
                 sheet.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
-                    && session.checkedRenderToken(for: route) == "read-only"
+                    && session.checkedRenderToken(for: route, privateInputs: true) == "read-only"
             }
             try await sheet.press("Render one take")
         }
@@ -295,7 +295,7 @@ extension RunPodServerlessTests {
         let image = try route.image()
         let config: JSONObject = [
             "image": .string(image),
-            "env": .object(route.environment),
+            "env": .object(route.environment(readsHub: true)),
             "timeout": .int(1_150_000),
             "gpu": .object(["count": .int(1), "pools": .array([.string("ADA_32_PRO")])]),
             "workers": .object(["min": .int(0), "max": .int(1), "idleTimeout": .int(5)]),

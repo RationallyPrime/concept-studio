@@ -111,7 +111,12 @@ final class StudioSession {
     }
 
     var demoMode = false
-    var workspace = StudioWorkspace.training
+    var workspace = StudioWorkspace.training {
+        didSet {
+            if case .sceneEdit = oldValue, workspace != oldValue { shotPageFloor = UndoOrder.next() }
+        }
+    }
+
     let compute: ComputeService
     var cockpit: H3CockpitRun? {
         didSet {
@@ -156,6 +161,8 @@ final class StudioSession {
     var adapterID: UUID?
     var adapterToRelink: (entry: AdapterLibrary.Entry, comparingCheckpoints: Bool)?
     let filmAccounts = FilmAccounts()
+    /// The session owns it, so closing the setup sheet for the emailed code loses nothing.
+    let runPodSignIn = RunPodSignIn()
     var showingNewScene = false
     var adapterShots: ShotsStore?
     /// Counts the cuts saved by Terminal or a connected AI app while this production is open.
@@ -163,7 +170,15 @@ final class StudioSession {
     @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]
     @ObservationIgnored var editHistories: [String: SceneEditHistory] = [:]
     var shotStep = ShotStep.setup
-    var editingBlockout = false
+    var editingBlockout = false {
+        didSet {
+            if oldValue, !editingBlockout { shotPageFloor = UndoOrder.next() }
+        }
+    }
+
+    /// The shot page's Undo stops at steps taken before this, out of its sight in Blockout or Edit.
+    @ObservationIgnored var shotPageFloor = 0
+    @ObservationIgnored var shotPageHistory: ShotPageHistory?
     var sceneShots: ShotsStore?
     var selectedSceneID: String? {
         sceneShots?.currentSceneID

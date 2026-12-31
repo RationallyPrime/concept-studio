@@ -47,7 +47,7 @@ final class FilmAccounts {
         let token: String
         var initial = FilmSetup()
         do {
-            token = try provider == nil ? "" : (session.secrets.read(session.gpu.renderTokenKey) ?? "")
+            token = try (session.secrets.read(session.gpu.renderTokenKey) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             initial.states[.readToken] = token.isEmpty ? .missing : .checking
         } catch {
@@ -70,7 +70,9 @@ final class FilmAccounts {
             current.cancel()
         }
         initial.states[.runPod] = provider == nil ? .missing : .checking
-        initial.states[.modelAccess] = token.isEmpty ? .unknown("Check with your read token.") : .checking
+        initial.states[.modelAccess] = .checking
+        // What is known stays on screen during a recheck, so Hugging Face steps do not come and go.
+        initial.modelGate = checks[route]?.modelGate ?? .unchecked
         checks[route] = initial
         let task = Task {
             defer { if !Task.isCancelled { running[route] = nil } }
@@ -98,23 +100,46 @@ final class FilmAccounts {
                 checks[route]?.states[.runPod] = .unknown(error.localizedDescription)
             }
         }
+        guard valid() else { return }
+        await checkGate(route, transport: transport, valid: valid)
         guard valid(), !token.isEmpty else { return }
         let hub = RenderHub(token: token, transport: transport)
         do {
             try await hub.checkReadToken()
             guard valid() else { return }
             checks[route]?.states[.readToken] = .met
-            try await hub.checkModel(route)
+            guard checks[route]?.modelGate != .open else { return }
+            try await hub.checkModels(route)
             guard valid() else { return }
             checks[route]?.states[.modelAccess] = .met
         } catch {
             guard valid() else { return }
-            if checks[route]?.states[.readToken] == .checking {
-                checks[route]?.states[.readToken] = .unknown(StudioSession.describe(error))
-                checks[route]?.states[.modelAccess] = .unknown("Check with a valid read token.")
-            } else {
-                checks[route]?.states[.modelAccess] = .unknown(StudioSession.describe(error))
+            let readable = checks[route]?.states[.readToken] == .met
+            if !readable { checks[route]?.states[.readToken] = .unknown(StudioSession.describe(error)) }
+            if checks[route]?.modelGate != .open {
+                checks[route]?.states[.modelAccess] = .unknown(
+                    readable ? StudioSession.describe(error) : "Check with a valid read token."
+                )
             }
+        }
+    }
+
+    /// Reads the model without an account. Only a refusal from Hugging Face makes Studio ask for one.
+    private func checkGate(
+        _ route: ServerlessRenderRoute, transport: any HTTPTransport, valid: () -> Bool
+    ) async {
+        do {
+            try await RenderHub(token: "", transport: transport).checkModels(route)
+            guard valid() else { return }
+            checks[route]?.modelGate = .open
+            checks[route]?.states[.modelAccess] = .met
+        } catch is RenderModelGated {
+            guard valid() else { return }
+            checks[route]?.modelGate = .gated
+            if tokenID.isEmpty { checks[route]?.states[.modelAccess] = .unknown("Check with your read token.") }
+        } catch {
+            guard valid() else { return }
+            checks[route]?.states[.modelAccess] = .unknown(StudioSession.describe(error))
         }
     }
 }
@@ -173,7 +198,6 @@ extension StudioSession {
         if account == "runpod" {
             try await ProviderCredentialValidator.checkRunPod(key: key, transport: transport)
         } else if rendering {
-            guard gpu.provider is RunPodProvider else { throw CancellationError() }
             try await RenderHub(token: key, transport: transport).checkReadToken()
         } else {
             let kind = account == "gateway" ? "gateway/anthropic" : account
@@ -188,9 +212,12 @@ extension StudioSession {
               account != "vllm" || previousURL == customBaseURL else {
             throw StudioError.message("Your account or running jobs changed. Check the connection again.")
         }
+        if account == "runpod" {
+            try await keepRunPodKey(key)
+            return runPodSignIn.startOver()
+        }
         if !key.isEmpty { try secrets.save(key, account: account) }
         clearProviderModelChoices(for: account == "gateway" ? "gateway/anthropic" : account)
-        if account == "runpod" { configureGPU() }
         if account == "vllm" {
             customBaseURL = target
             preferences.set(target, forKey: "vllmBaseURL")
@@ -201,11 +228,25 @@ extension StudioSession {
 }
 
 extension StudioSession {
-    func checkedRenderToken(for route: ServerlessRenderRoute) -> String? {
+    /// Saves a checked key and moves this Mac to it. Queues of the same account come along.
+    func keepRunPodKey(_ key: String) async throws {
+        try secrets.save(key, account: "runpod")
+        clearProviderModelChoices(for: "runpod")
+        configureGPU()
+        gpuKeysLoadedFor = gpu
+        // Offline is fine: the next job looks for its queue again.
+        try? await gpu.rememberQueues()
+        providerCredentialRevision += 1
+    }
+
+    /// Nil until setup is checked. Empty when the take needs no Hugging Face account.
+    func checkedRenderToken(for route: ServerlessRenderRoute, privateInputs: Bool) -> String? {
+        let setup = filmAccounts.setup(for: route)
         guard !demoMode, filmAccounts.account == gpu.runpodKeyFingerprint,
-              filmAccounts.setup(for: route).states[.modelAccess] == .met,
-              let token = try? secrets.read(gpu.renderTokenKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !token.isEmpty, SavedPod.fingerprint(token) == filmAccounts.tokenID else { return nil }
-        return token
+              setup.states[.modelAccess] == .met else { return nil }
+        let token = ((try? secrets.read(gpu.renderTokenKey)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SavedPod.fingerprint(token) == filmAccounts.tokenID else { return nil }
+        // Submission goes on without a rejected token when the model is open.
+        return setup.states[.readToken] == .met || (setup.modelGate == .open && !privateInputs) ? token : nil
     }
 }

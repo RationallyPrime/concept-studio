@@ -68,15 +68,17 @@ extension StudioSession {
         }.value
         let route = ServerlessRenderRoute.ref2va
         let provider = try requireServerlessComputeReady()
-        let client = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
+        let client = RunPodServerless(
+            key: provider.key, transport: provider.transport, render: route, readsHub: true
+        )
         let readToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !readToken.isEmpty, quote.price.seconds == route.timeout, quote.revision == route.revision,
               try route.image() == quote.image else {
             throw StudioError.message("Check the Hugging Face read token and review the current worker.")
         }
         try requireServerlessAccount(quote.price.account)
-        let hub = RenderHub(token: readToken, transport: hubTransport)
-        try await hub.checkAccess(route)
+        try await gpu.requireLicence(for: route)
+        let hub = try await RenderHub(token: readToken, transport: hubTransport).access(to: route, privateInputs: true)
         try await checkExamRate(client, quote: quote)
         let pins = try await fittingPins(for: inputs, quote: quote, hub: hub)
         let payloads = try takes.map { take in
@@ -88,9 +90,8 @@ extension StudioSession {
         try requireServerlessAccount(quote.price.account)
         try await storeRenderToken(readToken, provider: provider)
         try requireServerlessAccount(quote.price.account)
-        let endpoint = try await client.ensureEndpoint(gpu.renderEndpoint(route), image: quote.image)
-        try requireServerlessAccount(quote.price.account)
-        try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
+        let endpoint = try await gpu.readyQueue(client, key: gpu.renderEndpointKey(route), image: quote.image)
+        defer { gpu.releaseQueue(endpoint) }
         try await client.verifyRenderEndpoint(endpoint, route: route)
         try Task.checkCancellation()
         _ = try requireServerlessComputeReady()

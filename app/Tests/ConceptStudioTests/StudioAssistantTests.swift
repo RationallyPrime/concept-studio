@@ -1,6 +1,7 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+@testable import ShotsMedia
 import Testing
 
 @Suite("assistant output contracts")
@@ -8,6 +9,7 @@ struct StudioAssistantTests {
     @Test func draftSchemasAreFiniteStrictObjects() {
         checkStrictObjects(BoundaryDraft.schema)
         checkStrictObjects(MappingDraft.schema)
+        checkStrictObjects(ShotBlockingWriter.schema)
     }
 
     @Test func finiteDraftsDecodeAndMappingCannotInventTriggers() throws {

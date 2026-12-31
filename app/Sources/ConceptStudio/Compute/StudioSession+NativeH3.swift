@@ -78,13 +78,16 @@ extension StudioSession {
     private func nativeQueue(_ route: ServerlessRenderRoute, account: String) async throws -> NativeH3Queue {
         try requireServerlessAccount(account)
         let provider = try requireServerlessComputeReady()
-        let client = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
+        let client = RunPodServerless(
+            key: provider.key, transport: provider.transport, render: route, readsHub: true
+        )
         let rate = try await client.renderRate()
         try requireServerlessAccount(account)
-        let endpoint = try await client.ensureEndpoint(gpu.renderEndpoint(route), image: route.image())
-        try requireServerlessAccount(account)
-        try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
-        try await client.verifyRenderEndpoint(endpoint, route: route)
+        let endpoint = try await gpu.readyQueue(client, key: gpu.renderEndpointKey(route), image: route.image())
+        do { try await client.verifyRenderEndpoint(endpoint, route: route) } catch {
+            gpu.releaseQueue(endpoint)
+            throw error
+        }
         return NativeH3Queue(client: client, endpoint: endpoint, rate: rate)
     }
 
@@ -100,6 +103,7 @@ extension StudioSession {
             if first.take.execution.conditioning == nil {
                 if checkedRoute != .nativeH3 { try await hub.checkModel(.nativeH3) }
                 let combined = try await nativeQueue(.nativeH3, account: account)
+                defer { gpu.releaseQueue(combined.endpoint) }
                 let ticket = try await cache.writer.workerUploadTicket(repo: cache.repo)
                 first.payload["conditioning_upload"] = .object(ticket)
                 combined.apply(to: &first.take)
@@ -117,7 +121,10 @@ extension StudioSession {
         }
         if checkedRoute != .h3Renderer { try await hub.checkModel(.h3Renderer) }
         let renderer = try await nativeQueue(.h3Renderer, account: account)
+        // A sequence needs both queues at once, so neither may lend its place until the last shot is done.
+        defer { gpu.releaseQueue(renderer.endpoint) }
         let encoder = inputs.count > 1 ? try await nativeQueue(.h3Encoder, account: account) : nil
+        defer { if let encoder { gpu.releaseQueue(encoder.endpoint) } }
         func prepare(_ input: NativeH3Input, previous: UUID?) async throws -> NativeH3Input {
             var input = input
             if let encoder {

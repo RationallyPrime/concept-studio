@@ -4,7 +4,7 @@
   "display_name": "ConceptStudio",
   "version": "0.0.0",
   "description": "Read, trim and export the films you direct in ConceptStudio.",
-  "long_description": "Lets Claude inspect your scenes and takes, look at still frames, choose a take, trim the cut and export a movie. It works on films you have opened in ConceptStudio, never starts a render and never spends money. Needs the ConceptStudio app in your Applications folder.",
+  "long_description": "Lets Claude inspect your scenes and takes, look at still frames, read your screenplay, choose a take, trim the cut and export a movie. It works on films you have opened in ConceptStudio, never starts a render and never spends money. Needs the ConceptStudio app in your Applications folder.",
   "author": { "name": "Hákon Freyr Gunnarsson", "url": "https://github.com/RationallyPrime/concept-studio" },
   "homepage": "https://github.com/RationallyPrime/concept-studio",
   "license": "MIT",
@@ -13,15 +13,5 @@
     "entry_point": "server/conceptstudio",
     "mcp_config": { "command": "${__dirname}/server/conceptstudio", "args": [] }
   },
-  "tools": [
-    { "name": "list_films", "description": "List the films opened in ConceptStudio" },
-    { "name": "inspect_film", "description": "List a film's scenes" },
-    { "name": "inspect_scene", "description": "Show a scene's shots, takes and cut" },
-    { "name": "view_take", "description": "Look at still frames from a take" },
-    { "name": "render_costs", "description": "List saved render cost estimates" },
-    { "name": "choose_take", "description": "Choose a take for a shot" },
-    { "name": "trim_placement", "description": "Trim one shot in the cut" },
-    { "name": "export_movie", "description": "Export a scene or the whole film" }
-  ],
   "compatibility": { "platforms": ["darwin"] }
 }

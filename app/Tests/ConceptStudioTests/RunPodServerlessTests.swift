@@ -60,7 +60,6 @@ actor RunPodWire: HTTPTransport {
         let requests = await wire.requests
         #expect(requests[0].body?["env"]?.objectValue == route.environment)
         #expect(route.environment["RENDER_REVISION"]?.stringValue == route.revision)
-        #expect(route.environment["HF_TOKEN"]?.stringValue == PodSecrets.reference(H3VideoVariant.secret))
         let input = try #require(requests[1].body?["variables"]?.objectValue?["input"]?.objectValue)
         #expect(input["workersMin"] == .int(0) && input["workersMax"] == .int(1))
         #expect(input["idleTimeout"] == .int(5))
@@ -122,7 +121,7 @@ actor RunPodWire: HTTPTransport {
             "GET huggingface.co/api/whoami-v2": (200, #"{"auth":{"accessToken":{"role":"write"}}}"#),
         ])
         await #expect(throws: StudioError.self) {
-            try await RenderHub(token: "key", transport: wire).checkAccess(.fl2va)
+            try await RenderHub(token: "key", transport: wire).access(to: .fl2va, privateInputs: true)
         }
         #expect(await wire.requests.count == 1)
     }

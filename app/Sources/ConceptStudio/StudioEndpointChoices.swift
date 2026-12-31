@@ -382,6 +382,7 @@ extension StudioSession {
                 hubOAuthToken: hub.oauthToken,
                 sshPublicKey: sshPublicKey
             )
+            gpu.keepRenderToken()
         } catch { errorMessage = Self.describe(error) }
     }
 }

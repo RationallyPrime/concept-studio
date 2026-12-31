@@ -50,6 +50,10 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 | Training media | Proposed | 2027-01-26 | Import a Google Photos selection for one concept, then review assignments before saving. |
 | Captioning | Proposed | 2027-01-26 | Assess Gemini batch jobs and managed Serverless vLLM separately. Preserve per-item failures and human edits. Confirm costs before starting. |
 
+## Shorter setup
+
+- RunPod by email, worker places and plain H3 takes without Hugging Face are implemented and pass offline tests with stand-in servers. Nothing is released. Review by 2027-01-04. On a real account, connect with an emailed code, check what that key can do, fill the worker limit and confirm that an idle queue at zero wakes for its next job. After the release that shows MiniMax's licence in the app, open the five gated H3 repositories, then render a plain take on a Mac with no Hugging Face token. Until they are open, setup still asks for a token.
+
 ## 1.3 integration
 
 - [Gemini defaults](https://github.com/RationallyPrime/concept-studio/pull/442) use Helium for new setups. Request fixtures passed. Saved models and voice casting retain their selections. A live caption needs separate verification.
@@ -57,9 +61,22 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 - [Take files and Review keys](https://github.com/RationallyPrime/concept-studio/pull/438) are on main. The demo verified arrow navigation and caption cursor behaviour. Screens were inspected. Opening a file in Finder remains a manual check.
 - [Cockpit writer](https://github.com/RationallyPrime/concept-studio/pull/440) defaults to Grok 4.7 on the user's ComfyUI server. Existing choices persist. The sample picker and offline tests passed. The OpenRouter list and live writing need a separate check. Serverless retains its own prompt model.
 
+## Faults found after 1.3
+
+[Merged](https://github.com/RationallyPrime/concept-studio/pull/445), not released. Decide by 2027-01-08. Checked with offline tests only, except where noted. The release, plain and debug packaging test passed locally.
+
+- Staging a scene from a sentence sends a reply shape that strict structured output accepts. A live request to each language model lab remains.
+- The Claude connector package takes its tool list from the app, so the screenplay tool is listed. Installing the package in Claude remains.
+- Cmd+Z brings back text replaced by **Write with captioner** or **Write LTX prompt**.
+- Voice casting fits a narrow window and hides the Cast & World list there. Checked on offscreen renders.
+- Cmd+Z on a shot page takes back the latest shot change or take choice. It no longer reaches steps taken in Blockout or Edit, which are undone there. After a cut changes elsewhere, it passes over a take choice it can no longer take back and does not stick. One saved history per film is not built.
+- The Cockpit writer's reference sections use the chosen writer. This needs the next Cockpit release. No image was built.
+
+Remaining before release: try the Cmd+Z and narrow window changes by hand in a signed build.
+
 ## Setup and models release
 
-- **Model list.** Status: in review, not released. Review by 2027-01-05. One [list](app/Sources/ConceptCore/Resources/ModelList.json) names our model for each job at Claude, GPT, Gemini, Grok and Muse, and says how to ask each to think and what it takes in. The app reads the copy on main and keeps the last good one. Old starting models move to the new picks, other saved choices and started projects keep theirs, also when opened from another project. A new project stays on a ChatGPT plan that is signed out and asks for the sign-in. Checked: offline fixtures for choosing, refusing a bad list, upgrading 1.3 settings, switching projects, a size change after captioning starts, plan and key separation, and the request sent to each lab. Remaining: a live request at each of the five labs with one caption and one shot prompt, reading the list from main after merge, and the menu, the size setting and the Grok and Muse accounts.
+- **Model list.** Status: in review, not released. Review by 2027-01-05. One [list](app/Sources/ConceptCore/Resources/ModelList.json) names our model for each job at Claude, GPT, Gemini, Grok and Muse, and says how to ask each to think and what it takes in. The app reads the copy on main and keeps the last good one. Model settings saved by 1.0 to 1.3 are not carried over, so everyone starts on our picks. Started projects keep their model, also when opened from another project. A new project stays on a ChatGPT plan that is signed out and asks for the sign-in. Checked: offline fixtures for choosing, refusing a bad list, switching projects, a size change after captioning starts, plan and key separation, and the request sent to each lab. Remaining: a live request at each of the five labs with one caption and one shot prompt, reading the list from main after merge, and the menu, the size setting and the Grok and Muse accounts.
 
 ## Current documentation change
 

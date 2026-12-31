@@ -29,19 +29,17 @@ extension StudioSession {
         guard !jobs.records.contains(where: { $0.id == original.id }) else {
             throw StudioError.message("Check this H3 Image batch in Compute before sending another request.")
         }
-        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedToken.isEmpty else {
-            throw StudioError.message("Paste a Hugging Face read token first.")
-        }
+        try await gpu.requireLicence(for: route)
 
         var batch = original
         let account = gpu.runpodKeyFingerprint
+        message = "Checking the model and frozen files…"
+        let hub = try await RenderHub(
+            token: token.trimmingCharacters(in: .whitespacesAndNewlines), transport: hubTransport
+        ).access(to: route, privateInputs: !original.requiredRefPackDigests.isEmpty)
         let runpod = RunPodServerless(
-            key: provider.key, transport: provider.transport, render: route
+            key: provider.key, transport: provider.transport, render: route, readsHub: !hub.token.isEmpty
         )
-        let hub = RenderHub(token: trimmedToken, transport: hubTransport)
-        message = "Checking Hugging Face access and frozen files…"
-        try await hub.checkAccess(route)
         let rate = try await runpod.renderRate()
         try requireServerlessAccount(account)
 
@@ -53,15 +51,11 @@ extension StudioSession {
         try Task.checkCancellation()
 
         try requireServerlessAccount(account)
-        try await storeRenderToken(trimmedToken, provider: provider)
+        try await storeRenderToken(hub.token, provider: provider)
         try requireServerlessAccount(account)
         message = "Preparing the H3 Image queue…"
-        let endpointKey = gpu.renderEndpointKey(route)
-        let endpoint = try await runpod.ensureEndpoint(
-            gpu.renderEndpoint(route), image: image
-        )
-        try requireServerlessAccount(account)
-        try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: endpointKey)
+        let endpoint = try await gpu.readyQueue(runpod, key: gpu.renderEndpointKey(route), image: image)
+        defer { gpu.releaseQueue(endpoint) }
         try await runpod.verifyRenderEndpoint(endpoint, route: route)
         try Task.checkCancellation()
 

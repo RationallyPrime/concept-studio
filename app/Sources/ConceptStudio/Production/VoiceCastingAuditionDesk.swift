@@ -179,26 +179,10 @@ struct VoiceCastingAuditionDesk: View {
 
     private var decisionControls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Button(
-                    isShortlisted ? "★ Shortlisted for \(role.name)" : "☆ Shortlist for \(role.name)",
-                    action: onToggleShortlist
-                )
-                .disabled(readOnly)
-                Button(
-                    isChosenVoice ? "Chosen voice ✓" : "Choose voice for \(role.name)",
-                    action: onToggleChosenVoice
-                )
-                .buttonStyle(.bordered)
-                .disabled(readOnly)
-                if let activeRecording {
-                    Button(isApprovedRecording ? "Approved performance ✓" : "Approve performance") {
-                        onToggleApprovedPerformance(activeRecording)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(isApprovedRecording ? .green : StudioStyle.actionTint)
-                    .disabled(readOnly)
-                }
+            // A long role name stacks the buttons instead of cutting their words off.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { decisionButtons }
+                VStack(alignment: .leading, spacing: 8) { decisionButtons }
             }
             if let chosen = casting.chosenVoice, let approved = casting.approvedRecording,
                chosen.provider != approved.provider || chosen.voiceID != approved.voiceID {
@@ -209,6 +193,28 @@ struct VoiceCastingAuditionDesk: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    @ViewBuilder private var decisionButtons: some View {
+        Button(
+            isShortlisted ? "★ Shortlisted for \(role.name)" : "☆ Shortlist for \(role.name)",
+            action: onToggleShortlist
+        )
+        .disabled(readOnly)
+        Button(
+            isChosenVoice ? "Chosen voice ✓" : "Choose voice for \(role.name)",
+            action: onToggleChosenVoice
+        )
+        .buttonStyle(.bordered)
+        .disabled(readOnly)
+        if let activeRecording {
+            Button(isApprovedRecording ? "Approved performance ✓" : "Approve performance") {
+                onToggleApprovedPerformance(activeRecording)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(isApprovedRecording ? .green : StudioStyle.actionTint)
+            .disabled(readOnly)
         }
     }
 

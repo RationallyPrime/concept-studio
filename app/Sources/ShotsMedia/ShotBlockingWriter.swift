@@ -45,12 +45,12 @@ public enum ShotBlockingWriter {
                 out.append("A character has no name.")
             }
             if (character.relation == nil) != (character.piece == nil) {
-                out.append("\(character.name): give relation and piece together, or neither.")
+                out.append("\(character.name): give both relation and piece, or set both to null.")
             }
             if let piece = character.piece, !setPieces.contains(piece) {
                 out
                     .append(
-                        "\(character.name): \"\(piece)\" is not one of setPieces; use a listed name or leave both out."
+                        "\(character.name): \"\(piece)\" is not one of setPieces; use a listed one or set both to null."
                     )
             }
             if let x = character.frameX, !(0 ... 1).contains(x) {
@@ -64,43 +64,31 @@ public enum ShotBlockingWriter {
         var characters: [String], setPieces: [String], plates: [String]
     }
 
-    static let schema: JSONValue = .object([
-        "type": .string("object"),
-        "title": .string("BlockingBrief"),
-        "properties": .object([
-            "shot": .object(["type": .string("string"), "description": .string("The shot's code or name.")]),
-            "plate": .object(["type": .string("string"), "description": .string("A plate of the scene, by name.")]),
-            "characters": .object([
-                "type": .string("array"),
-                "items": .object([
-                    "type": .string("object"),
-                    "properties": .object([
-                        "name": .object(["type": .string("string")]),
-                        "asset": .object(["type": .string("string")]),
-                        "frameX": .object([
-                            "type": .string("number"),
-                            "description": .string("0 at the frame's left edge to 1 at its right."),
-                        ]),
-                        "show": .object([
-                            "type": .string("string"),
-                            "enum": .array(BodyExtent.allCases.map { .string($0.rawValue) }),
-                        ]),
-                        "relation": .object([
-                            "type": .string("string"),
-                            "enum": .array([.string("on"), .string("behind"), .string("inFrontOf")]),
-                        ]),
-                        "piece": .object(["type": .string("string")]),
-                        "facing": .object([
-                            "type": .string("string"),
-                            "description": .string("camera, away, frameLeft, frameRight or toward:<name>."),
-                        ]),
-                    ]),
-                    "required": .array([.string("name")]),
-                    "additionalProperties": .bool(false),
-                ]),
-            ]),
-        ]),
-        "required": .array([.string("shot"), .string("characters")]),
-        "additionalProperties": .bool(false),
-    ])
+    static let schema: JSONValue = {
+        func text(_ description: String? = nil) -> JSONValue {
+            var schema: JSONObject = ["type": .string("string")]
+            if let description { schema["description"] = .string(description) }
+            return .object(schema)
+        }
+        func choice(_ values: [String]) -> JSONValue {
+            .object(["type": .string("string"), "enum": .array(values.map(JSONValue.string))])
+        }
+        let character = JSONValue.strictObject([
+            ("name", text()),
+            ("asset", .nullable(text())),
+            ("frameX", .nullable(.object([
+                "type": .string("number"),
+                "description": .string("0 at the frame's left edge to 1 at its right."),
+            ]))),
+            ("show", .nullable(choice(BodyExtent.allCases.map(\.rawValue)))),
+            ("relation", .nullable(choice(["on", "behind", "inFrontOf"]))),
+            ("piece", .nullable(text())),
+            ("facing", .nullable(text("camera, away, frameLeft, frameRight or toward:<name>."))),
+        ])
+        return .strictObject([
+            ("shot", text("The shot's code or name.")),
+            ("plate", .nullable(text("A plate of the scene, by name."))),
+            ("characters", .object(["type": .string("array"), "items": character])),
+        ], title: "BlockingBrief")
+    }()
 }
