@@ -59,7 +59,7 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 
 ## Faults found after 1.3
 
-In review, not merged or released. Decide by 2027-01-08. Checked with offline tests only, except where noted.
+[In review](https://github.com/RationallyPrime/concept-studio/pull/445), not merged or released. Decide by 2027-01-08. Checked with offline tests only, except where noted. The release, plain and debug packaging test passed locally.
 
 - Staging a scene from a sentence sends a reply shape that strict structured output accepts. A live request to each language model lab remains.
 - The Claude connector package takes its tool list from the app, so the screenplay tool is listed. Installing the package in Claude remains.
