@@ -160,35 +160,40 @@ struct FilmSetupView: View {
     @ViewBuilder private func controls(_ item: FilmSetup.Requirement, setup: FilmSetup) -> some View {
         switch item {
         case .runPod:
-            Text("You pay RunPod directly for GPU use. "
+            Text("RunPod provides the computers that render. You pay RunPod directly. "
                 + "We may earn a referral fee at no extra cost to you.")
-            let offersSignUp = setup.states[.runPod] != .met
-            if offersSignUp { Text(RunPodProvider.signUpBonus) }
+            if session.gpu.provider is RunPodProvider {
+                Text("RunPod takes each charge from money you add first. "
+                    + "Add some on its site, then come back here.")
+                Link("Add money at RunPod", destination: RunPodProvider.billingURL)
+            }
+            RunPodConnectView(session: session) { revision += 1 }
+            Divider()
             HStack {
-                if offersSignUp { RunPodSignUpLink() }
+                Text("Or paste a key.")
                 Link("Create an API key", destination: RunPodProvider.apiKeysURL)
             }
             key("runpod", "RunPod API key")
         case .readToken:
-            Text("Create a read-only Hugging Face token for the worker. It’s saved in Keychain for this RunPod "
-                + "account and sent to RunPod as a secret when you render. Publishing uses a different sign-in.")
+            Text("Create a read-only Hugging Face token for the worker. It’s saved in Keychain and sent to your "
+                + "RunPod account as a secret when you render. Publishing uses a different sign-in.")
             HStack {
                 Link("Sign up for Hugging Face", destination: HuggingFaceAuthorization.signUpURL)
                 Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
             }
-            if session.gpu.provider is RunPodProvider {
-                key(session.gpu.renderTokenKey, "Hugging Face read token")
-            } else {
-                Button("Connect RunPod first") { expanded = .runPod }
-            }
+            key(session.gpu.renderTokenKey, "Hugging Face read token")
         case .modelAccess:
             if forTraining {
                 Text("Use the training account to request access. Choose Secure Cloud for gated weights.")
                 if let model = session.gpu.exactModelRow, let url = model.huggingFaceURL {
                     Link("Open \(model.displayName) on Hugging Face", destination: url)
                 }
+            } else if setup.modelGate != .gated {
+                Text(setup.modelGate == .open ? "This model is open to everyone. You need no account for it."
+                    : "Studio checks this for you. Press Check again if you were offline.")
             } else {
-                Text("Use the same Hugging Face account that created the read token. "
+                Text("Hugging Face asks for an account before it shares this model. "
+                    + "Use the same Hugging Face account that created the read token. "
                     + "Request access to the \(route.title) weights and return here to recheck.")
                 Link("Render model access", destination: route.modelPageURL)
             }
@@ -227,10 +232,10 @@ struct FilmSetupView: View {
         }
         FilmKeyField(session: session, account: account, label: label, transport: transport) {
             revision += 1
-            if account == "runpod", case .take = operation {
-                expanded = .readToken
-            } else {
-                expanded = account == session.gpu.renderTokenKey ? .modelAccess : nil
+            // Keep RunPod open, because the next step is adding money there.
+            if account != "runpod" {
+                let gated = session.filmSetup(for: route).modelGate == .gated
+                expanded = account == session.gpu.renderTokenKey && gated ? .modelAccess : nil
             }
         }.id(account)
     }
@@ -241,7 +246,7 @@ extension FilmSetup.Requirement {
         switch self {
         case .runPod: "RunPod · Render and build RefPacks"
         case .readToken: "Hugging Face · Give the worker read access"
-        case .modelAccess: "Hugging Face · Unlock the render model"
+        case .modelAccess: "Access to the render model"
         case .publishing: "Hugging Face · Publish local assets"
         case .prompt: "Write prompts with AI"
         case .picture: "Make and edit pictures"

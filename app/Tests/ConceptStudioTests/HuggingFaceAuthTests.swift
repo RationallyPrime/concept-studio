@@ -167,7 +167,7 @@ struct HuggingFaceAuthTests {
             pending: Bool, repositories: String = ""
         ) async throws -> StudioSession.HubRenderAccess {
             try await session.preflightHubRender(
-                for: .ref2va, hasPendingRefPacks: pending, repositories: repositories,
+                for: .ref2va, hasPendingRefPacks: pending, privateInputs: true, repositories: repositories,
                 token: "worker-read", hubTransport: RenderReadAccount()
             )
         }

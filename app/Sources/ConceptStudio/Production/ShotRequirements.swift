@@ -152,7 +152,9 @@ struct ShotAccountSummary: View {
             localPacks: plan.h3Variant == .ref2va && !project.refPacksPendingPublication(for: plan.routes).isEmpty,
             repositories: renderRepos
         )
-        let operation = FilmSetup.Operation.take(publish: publish, long: plan.recipe(for: shot) == .longTake)
+        let operation = FilmSetup.Operation.take(
+            publish: publish, long: plan.recipe(for: shot) == .longTake, privateInputs: !plan.routes.isEmpty
+        )
         let setup = session.filmSetup(for: route)
         let remaining = setup.outstanding(for: operation)
         if session.advancedUser, !details, shot.model == .h3, !plan.usesSolar { ShotSpeedAdvice(plan: plan) }

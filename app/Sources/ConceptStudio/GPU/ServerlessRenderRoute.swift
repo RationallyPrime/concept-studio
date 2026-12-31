@@ -133,10 +133,33 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
             .maximumRate
     }
 
+    static let hubToken = JSONValue.string(PodSecrets.reference(H3VideoVariant.secret))
+
+    /// The worker gets the token's reference only when the person has a token for it to read.
+    func environment(readsHub: Bool) -> JSONObject {
+        var values = environment
+        if readsHub { values["HF_TOKEN"] = Self.hubToken }
+        return values
+    }
+
+    /// The model whose licence covers what this worker makes. Hugging Face collects LTX-2.5's own acceptance
+    /// before it gives access, and MuseTalk is not in the model table.
+    var licensedModel: String? {
+        switch self {
+        case .ltx25, .performance: nil
+        case .h3Image: "minimax-h3-image"
+        case .solar, .reframe, .h3, .cockpit, .nativeH3, .h3Encoder, .h3Renderer: "minimax-h3"
+        }
+    }
+
+    /// Every pinned model the job downloads, for the access check before anything is sent.
+    var models: [Self] {
+        self == .h3Renderer ? [self, .h3Encoder] : [self]
+    }
+
     var environment: JSONObject {
         if solarMode != nil || self == .performance || self == .reframe {
             return [
-                "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
                 "RENDER_TIMEOUT_SECONDS": .string(String(Int(timeout) - 80)),
                 "SOLAR_MODE": .string(self == .performance || self == .reframe ? "short" : "fused-int8"),
             ]
@@ -144,7 +167,6 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         if case let .cockpit(variant) = self { return Self.h3(variant).environment }
         if isNative {
             var env: JSONObject = [
-                "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
                 "RENDER_TIMEOUT_SECONDS": .string(String(Int(timeout) - 70)),
             ]
             if self == .h3Encoder { env["H3_ROLE"] = .string("encoder") }
@@ -153,7 +175,6 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         }
         if self == .h3Image {
             return [
-                "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
                 "STILL_MODEL_REPO": .string(repo),
                 "RENDER_REVISION": .string(revision),
                 "RENDER_INVENTORY_SHA256": .string("e34c04a4a6224695036488f0db3278f76ddc2d5b0537c39852803a9a5fd74f28"),
@@ -161,7 +182,6 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
             ]
         }
         var values: JSONObject = [
-            "HF_TOKEN": .string(PodSecrets.reference(H3VideoVariant.secret)),
             "RENDER_REVISION": .string(revision),
             "RENDER_TIMEOUT_SECONDS": .string(String(Int(H3VideoVariant.timeout) - 80)),
         ]
@@ -276,6 +296,17 @@ struct RenderHubUnreadable: LocalizedError, Equatable {
     }
 }
 
+/// Hugging Face refused the model to a worker without an account. The take can still render with a token.
+struct RenderModelGated: LocalizedError, Equatable {
+    let repo: String
+
+    var errorDescription: String? {
+        "The model for this take is not open to everyone on Hugging Face yet. Nothing was sent. "
+            + "Request access at huggingface.co/\(repo), then add your Hugging Face read token in "
+            + "Set up filmmaking."
+    }
+}
+
 /// A resolved file is recorded on the take. Never follow a moving Hub branch during rendering.
 struct RenderHubFile: Codable, Equatable, Sendable {
     let url: String
@@ -287,13 +318,14 @@ struct RenderHubFile: Codable, Equatable, Sendable {
     }
 }
 
+/// An empty token reads public files without an account.
 struct RenderHub {
     let token: String
     let transport: any HTTPTransport
 
     private enum AccessTarget {
         case tokenCheck
-        case renderModel(String)
+        case renderModel(String, anonymous: Bool)
         case repository(id: String, dataset: Bool)
 
         func failure(status: Int) -> any Error {
@@ -306,7 +338,8 @@ struct RenderHub {
                     )
                 }
                 return StudioError.message("Could not verify the Hugging Face read token (HTTP \(status)). Try again.")
-            case let .renderModel(repo):
+            case let .renderModel(repo, anonymous):
+                if anonymous, [401, 403, 404].contains(status) { return RenderModelGated(repo: repo) }
                 if [401, 403, 404].contains(status) {
                     return StudioError.message(
                         "This read token cannot access the gated render model \(repo) "
@@ -326,7 +359,7 @@ struct RenderHub {
     private func request(_ url: URL, method: String = "GET", target: AccessTarget) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         // Hub file HEADs redirect to signed storage. Credential-bearing API requests stay on the API host.
         let client = method == "HEAD" ? transport : transport.refusingRedirects()
         let response = try await client.send(request)
@@ -336,10 +369,33 @@ struct RenderHub {
         return response.body
     }
 
-    func checkAccess(_ route: ServerlessRenderRoute) async throws {
-        try await checkReadToken()
-        try await checkModel(route)
-        if route == .h3Renderer { try await checkModel(.h3Encoder) }
+    /// The connection this job may use. A take that reads only open files needs no token, so a missing or
+    /// expired one never stops it. Everything else keeps the read-only check.
+    func access(to route: ServerlessRenderRoute, privateInputs: Bool) async throws -> RenderHub {
+        guard !token.isEmpty else {
+            guard !privateInputs else { throw StudioError.message(Self.needsToken) }
+            try await checkModels(route)
+            return self
+        }
+        do {
+            try await checkReadToken()
+            try await checkModels(route)
+            return self
+        } catch {
+            try Task.checkCancellation()
+            let open = RenderHub(token: "", transport: transport)
+            guard !privateInputs, await (try? open.checkModels(route)) != nil else { throw error }
+            return open
+        }
+    }
+
+    static let needsToken = "This take uses files the worker reads from Hugging Face. "
+        + "Add your read token in Set up filmmaking first."
+
+    func checkModels(_ route: ServerlessRenderRoute) async throws {
+        for model in route.models {
+            try await checkModel(model)
+        }
     }
 
     func checkReadToken() async throws {
@@ -369,7 +425,7 @@ struct RenderHub {
             asset = route == .performance ? "musetalkV15/musetalk.json" : "inventory.json"
         }
         let url = URL(string: "https://huggingface.co/\(route.repo)/resolve/\(route.revision)/\(asset)")!
-        _ = try await request(url, method: "HEAD", target: .renderModel(route.repo))
+        _ = try await request(url, method: "HEAD", target: .renderModel(route.repo, anonymous: token.isEmpty))
     }
 
     func resolve(

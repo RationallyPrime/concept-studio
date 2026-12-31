@@ -159,7 +159,7 @@ struct CleanAccountWalkthroughTests {
     @Test func serverlessHubErrorsIdentifyRejectedTokenGatedModelAndMissingRepoPermission() async {
         let rejectedToken = CleanAccountTransport { _ in HTTPResponse(status: 401, body: Data()) }
         let tokenError = await #expect(throws: StudioError.self) {
-            try await RenderHub(token: "bad", transport: rejectedToken).checkAccess(.ref2va)
+            try await RenderHub(token: "bad", transport: rejectedToken).access(to: .ref2va, privateInputs: true)
         }
         #expect(tokenError?.localizedDescription.contains("rejected this read token") == true)
         #expect(tokenError?.localizedDescription.contains("Token Settings") == true)
@@ -171,7 +171,7 @@ struct CleanAccountWalkthroughTests {
             return HTTPResponse(status: 403, body: Data())
         }
         let modelError = await #expect(throws: StudioError.self) {
-            try await RenderHub(token: "hf_read", transport: missingModelGate).checkAccess(.ref2va)
+            try await RenderHub(token: "hf_read", transport: missingModelGate).access(to: .ref2va, privateInputs: true)
         }
         #expect(modelError?.localizedDescription.contains(H3VideoVariant.repo) == true)
         #expect(modelError?.localizedDescription.contains("gated render model") == true)
@@ -278,6 +278,7 @@ struct CleanAccountWalkthroughTests {
         let secrets = HuggingFaceTestSecrets()
         let runpodKey = "rpa_saved_first_open"
         try secrets.save(runpodKey, account: "runpod")
+        // Versions 1.0 to 1.3 filed the token under the RunPod key.
         let renderTokenAccount = "\(H3VideoVariant.secret).\(SavedPod.fingerprint(runpodKey))"
         try secrets.save("  hf_saved_read_token  ", account: renderTokenAccount)
         try secrets.save(huggingFaceSavedRecord(), account: HuggingFaceSession.oauthAccount)
@@ -342,7 +343,7 @@ struct CleanAccountWalkthroughTests {
         let signInError = await #expect(throws: StudioError.self) {
             try await session.preflightHubRender(
                 for: .ref2va,
-                hasPendingRefPacks: true,
+                hasPendingRefPacks: true, privateInputs: true,
                 repositories: "",
                 token: "hf_read",
                 hubTransport: NeverCalledTransport()
@@ -360,7 +361,7 @@ struct CleanAccountWalkthroughTests {
         let modelError = await #expect(throws: StudioError.self) {
             try await session.preflightHubRender(
                 for: .fl2va,
-                hasPendingRefPacks: false,
+                hasPendingRefPacks: false, privateInputs: true,
                 repositories: "",
                 token: "hf_read",
                 hubTransport: gatedRefusal
@@ -387,7 +388,7 @@ struct CleanAccountWalkthroughTests {
         }
         try await coldSession.preflightHubRender(
             for: .ref2va,
-            hasPendingRefPacks: true,
+            hasPendingRefPacks: true, privateInputs: true,
             repositories: "",
             token: "hf_read",
             hubTransport: readyHub
@@ -542,7 +543,7 @@ extension CleanAccountWalkthroughTests {
                 return HTTPResponse(status: 200, body: Data())
             }
             try await session.preflightHubRender(
-                for: .ref2va, hasPendingRefPacks: !pending.isEmpty, repositories: "",
+                for: .ref2va, hasPendingRefPacks: !pending.isEmpty, privateInputs: true, repositories: "",
                 token: "hf_read", hubTransport: ready
             )
         } else {

@@ -459,7 +459,9 @@ extension ShotPage {
               draft.ltxKeyframeMode != .none || draft.routes.contains(where: {
                   $0.method == .adapter && $0.importedAdapterID == nil
               }) else {
-            showingServerless = true
+            // The licence comes before the price, and only for the first take made with the model.
+            let route = ServerlessRenderRoute(model: shot.model, plan: draft)
+            Task { if await session.gpu.reviewLicence(for: route) { showingServerless = true } }
             return
         }
         guard canRender, session.flushShots() else { return }
@@ -497,6 +499,7 @@ extension ShotPage {
                     access = try await session.preflightHubRender(
                         for: variant,
                         hasPendingRefPacks: !project.refPacksPendingPublication(for: draft.routes).isEmpty,
+                        privateInputs: !draft.routes.isEmpty,
                         publication: publication, repositories: renderRepos, token: serverlessToken
                     )
                 } else {

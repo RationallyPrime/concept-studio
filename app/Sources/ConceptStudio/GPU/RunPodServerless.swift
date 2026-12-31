@@ -70,9 +70,16 @@ struct RunPodServerless {
     let key: String
     let transport: any HTTPTransport
     var render: ServerlessRenderRoute?
-    private let control = URL(string: "https://api.runpod.io/v2")!
+    /// Whether this job's worker downloads anything with the person's Hugging Face token.
+    var readsHub = false
+    /// Called before a queue is made or woken, with the ID of the one to wake. Returns whether another queue
+    /// gave up its worker place for it (RunPodWorkerPlaces.swift).
+    var makeRoom: @Sendable (_ waking: String?) async throws -> Bool = { _ in false }
+    /// RunPod may take a moment to count a freed place.
+    var settling = Duration.seconds(5)
+    let control = URL(string: "https://api.runpod.io/v2")!
     private let graphql = URL(string: "https://api.runpod.io/graphql")!
-    private let invoke = URL(string: "https://api.runpod.ai/v2")!
+    let invoke = URL(string: "https://api.runpod.ai/v2")!
 
     // MARK: Endpoint lifecycle
 
@@ -87,24 +94,21 @@ struct RunPodServerless {
                 return existing
             }
             try await wake(saved.endpointID, config)
-            if saved.image != image {
-                _ = try await call(
-                    control.appendingPathComponent("templates/\(saved.templateID)"),
-                    method: "PATCH",
-                    body: ["image": .string(image)]
-                )
-                saved.image = image
-            }
+            var changes = await tokenChange(saved.endpointID, config)
+            if saved.image != image { changes["image"] = .string(image) }
+            try await updateTemplate(saved.templateID, changes)
+            saved.image = image
             return saved
         }
         if let render, render.isNative, let existing = try await existingNativeQueue(render, image: image) {
             return existing
         }
+        let freed = try await makeRoom(nil)
         if let saved { try? await remove(templateOnly: saved) }
         let templateID = try await createTemplate(image: image)
         do {
             return try await Endpoint(
-                endpointID: createEndpoint(templateID: templateID),
+                endpointID: createEndpoint(templateID: templateID, afterFreeing: freed),
                 templateID: templateID,
                 image: image
             )
@@ -136,7 +140,10 @@ struct RunPodServerless {
             throw StudioError.message("Check the existing \(route.title) queue and cached model on RunPod.")
         }
         let endpoint = Endpoint(endpointID: id, templateID: templateID, image: image)
-        if let config = try await configuration(of: id) { try await wake(id, config) }
+        if let config = try await configuration(of: id) {
+            try await wake(id, config)
+            try await updateTemplate(templateID, tokenChange(id, config))
+        }
         try await verifyRenderEndpoint(endpoint, route: route)
         return endpoint
     }
@@ -168,7 +175,7 @@ struct RunPodServerless {
             "image": .string(image),
             "serverless": .bool(true),
             "disk": .int(60),
-            "env": .object(render?.environment ?? [
+            "env": .object(render?.environment(readsHub: readsHub) ?? [
                 "H3_VAE_REPO": .string(Self.vaeRepo),
                 "H3_VAE_REVISION": .string(Self.vaeRevision),
             ]),
@@ -186,7 +193,7 @@ struct RunPodServerless {
         return id
     }
 
-    private func createEndpoint(templateID: String) async throws -> String {
+    private func createEndpoint(templateID: String, afterFreeing freed: Bool) async throws -> String {
         let query = """
         mutation SaveEndpoint($input: EndpointInput!) { saveEndpoint(input: $input) { id } }
         """
@@ -209,10 +216,12 @@ struct RunPodServerless {
         if render?.usesStudioLocations == true {
             input["locations"] = .string(NativeH3Shot.locations.joined(separator: ","))
         }
-        let reply = try await call(graphql, method: "POST", body: [
-            "query": .string(query), "variables": .object(["input": .object(input)]),
-        ])
-        let root = try JSONValue(parsing: reply.body).objectValue
+        let body: JSONObject = ["query": .string(query), "variables": .object(["input": .object(input)])]
+        var root = try await JSONValue(parsing: call(graphql, method: "POST", body: body).body).objectValue
+        for _ in 0 ..< (freed ? Self.settlingAttempts : 0) where root?["errors"]?.arrayValue?.isEmpty == false {
+            try await Task.sleep(for: settling)
+            root = try await JSONValue(parsing: call(graphql, method: "POST", body: body).body).objectValue
+        }
         if let message = root?["errors"]?.arrayValue?.first?.objectValue?["message"]?.stringValue {
             throw StudioError.message("Runpod refused the worker endpoint: \(message)")
         }
@@ -232,9 +241,30 @@ struct RunPodServerless {
     /// wait in the queue until it expired.
     private func wake(_ endpointID: String, _ config: JSONObject) async throws {
         guard config["workers"]?.objectValue?["max"]?.intValue == 0 else { return }
+        let freed = try await makeRoom(endpointID)
+        for _ in 0 ..< (freed ? Self.settlingAttempts : 0) {
+            do { return try await setMaximumWorkers(1, on: endpointID) } catch is StudioError {
+                try await Task.sleep(for: settling)
+            }
+        }
+        try await setMaximumWorkers(1, on: endpointID)
+    }
+
+    private static let settlingAttempts = 3
+
+    /// A queue made for a take that needed no Hugging Face account gets the token's reference when a later
+    /// take needs it. Without a token on this Mac the reference goes away, because Hugging Face refuses even
+    /// open files to a worker that sends an old token. It stays while an earlier job may still need it.
+    private func tokenChange(_ endpointID: String, _ config: JSONObject) async -> JSONObject {
+        guard let render, (config["env"]?.objectValue?["HF_TOKEN"] != nil) != readsHub else { return [:] }
+        if !readsHub { guard await (try? hasNoWork(endpointID)) == true else { return [:] } }
+        return ["env": .object(render.environment(readsHub: readsHub))]
+    }
+
+    private func updateTemplate(_ templateID: String, _ changes: JSONObject) async throws {
+        guard !changes.isEmpty else { return }
         _ = try await call(
-            control.appendingPathComponent("serverless/\(endpointID)"), method: "PATCH",
-            body: ["workers": .object(["max": .int(1)])]
+            control.appendingPathComponent("templates/\(templateID)"), method: "PATCH", body: changes
         )
     }
 
@@ -248,6 +278,7 @@ struct RunPodServerless {
         let gpu = config?["gpu"]?.objectValue
         guard endpoint.image == image, config?["image"]?.stringValue == image,
               !route.isNative || config?["env"]?.objectValue?["H3_ROLE"] == route.environment["H3_ROLE"],
+              !readsHub || config?["env"]?.objectValue?["HF_TOKEN"] == ServerlessRenderRoute.hubToken,
               route.environment.pairs.allSatisfy({ config?["env"]?.objectValue?[$0.key] == $0.value }),
               config?["timeout"]?.intValue == Int(route.timeout * 1000),
               workers?["min"]?.intValue == 0, workers?["max"]?.intValue == 1,
@@ -403,7 +434,7 @@ struct RunPodServerless {
 
     // MARK: Transport
 
-    private func call(
+    func call(
         _ url: URL, method: String = "GET", body: JSONObject? = nil, accepting accepted: Set<Int> = []
     ) async throws -> HTTPResponse {
         var request = URLRequest(url: url)

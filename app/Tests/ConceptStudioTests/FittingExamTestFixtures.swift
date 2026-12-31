@@ -40,6 +40,7 @@ actor FittingQueueWire: HTTPTransport {
             #expect(path == "/\(route.repo)/resolve/\(route.revision)/inventory.json")
             return ok([:])
         }
+        if path.hasSuffix("/account/limits") { return ok(["serverlessWorkers": .object(["limit": .null])]) }
         if path.hasSuffix("/account/secrets") { return ok(["secrets": .array([])]) }
         if path.hasSuffix("/catalog/gpus") {
             var rate = 2.5
@@ -59,7 +60,7 @@ actor FittingQueueWire: HTTPTransport {
             var image = try route.image()
             if case .changedImage = fault { image = "changed" }
             return ok([
-                "image": .string(image), "env": .object(route.environment), "timeout": .int(900_000),
+                "image": .string(image), "env": .object(route.environment(readsHub: true)), "timeout": .int(900_000),
                 "workers": .object(["min": .int(0), "max": .int(1), "idleTimeout": .int(5)]),
                 "gpu": .object(["count": .int(1), "pools": .array([.string(route.pool)])]),
             ])

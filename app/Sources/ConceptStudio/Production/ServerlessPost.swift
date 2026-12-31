@@ -91,6 +91,11 @@ struct ServerlessPost: Equatable {
         media = rows
     }
 
+    /// Whether the worker reads any of this from the person's Hugging Face account.
+    var readsHub: Bool {
+        destination != nil || !retainedPins.isEmpty
+    }
+
     @MainActor func pin(hub: RenderHub, client: () throws -> HubClient) async throws -> [String: RenderHubFile] {
         if !retainedPins.isEmpty {
             let origins = try retainedPins.values.map { file -> HubArtifactOrigin in

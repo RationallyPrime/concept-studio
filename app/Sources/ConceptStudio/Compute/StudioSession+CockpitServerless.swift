@@ -46,12 +46,14 @@ extension StudioSession {
         let account = review.price.account
         let image = try route.image()
         let provider = try requireServerlessComputeReady()
-        let client = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw StudioError.message("Enter a Hugging Face read token.") }
         try requireServerlessAccount(account)
-        let hub = RenderHub(token: trimmed, transport: hubTransport)
-        try await hub.checkAccess(route)
+        try await gpu.requireLicence(for: route)
+        let hub = try await RenderHub(
+            token: token.trimmingCharacters(in: .whitespacesAndNewlines), transport: hubTransport
+        ).access(to: route, privateInputs: review.destination != nil)
+        let client = RunPodServerless(
+            key: provider.key, transport: provider.transport, render: route, readsHub: !hub.token.isEmpty
+        )
         let rate = try await client.renderRate()
         func verify() throws {
             try Task.checkCancellation()
@@ -71,12 +73,11 @@ extension StudioSession {
         let payload = try request.payload(pins: pins)
         _ = try client.submission(payload)
         try requireServerlessAccount(account)
-        try await storeRenderToken(trimmed, provider: provider)
+        try await storeRenderToken(hub.token, provider: provider)
         try requireServerlessAccount(account)
         message = "Preparing the Cockpit queue…"
-        let endpoint = try await client.ensureEndpoint(gpu.renderEndpoint(route), image: image)
-        try requireServerlessAccount(account)
-        try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
+        let endpoint = try await gpu.readyQueue(client, key: gpu.renderEndpointKey(route), image: image)
+        defer { gpu.releaseQueue(endpoint) }
         try await client.verifyRenderEndpoint(endpoint, route: route)
         await H3CockpitCompletion.prepareNotifications(enabled: request.notify)
         try verify()

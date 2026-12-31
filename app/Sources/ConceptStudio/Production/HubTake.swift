@@ -10,6 +10,11 @@ extension TakeRecord {
         return result
     }
 
+    /// RefPacks and adapters reach the worker through Hugging Face. Small pictures and clips travel inline.
+    var readsPrivateHubFiles: Bool {
+        !requiredHubDigests.isEmpty
+    }
+
     var requiredHubDigests: Set<String> {
         requiredRefPackDigests.union(inputs.filter { $0.socket != nil && $0.role == "adapter" }.map(\.digest))
     }
@@ -220,6 +225,14 @@ extension StudioSession {
     ) async throws -> [String: RenderHubFile] {
         let files = try take.privateTakeFiles(in: directory, pins: pins)
         guard !files.isEmpty else { return [:] }
+        guard !hub.token.isEmpty else {
+            let names = files.map { file in take.inputs.first { $0.digest == file.sha256 }?.slot ?? file.path }
+            throw StudioError.message(
+                "\(names.joined(separator: ", ")) is too large to go straight to the worker, so it travels through "
+                    + "your private Hugging Face storage. Nothing was sent. Add your Hugging Face read token in "
+                    + "Set up filmmaking, or use a smaller file."
+            )
+        }
         guard let owner = try await huggingFace.loadPublishingProfile() else {
             throw StudioError.message("Sign in to Hugging Face to stage adapters and large guides privately.")
         }

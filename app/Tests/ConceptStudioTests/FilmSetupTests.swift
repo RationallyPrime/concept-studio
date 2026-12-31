@@ -10,7 +10,15 @@ struct FilmSetupTests {
         var setup = FilmSetup()
         #expect(setup.outstanding(for: .take(publish: true, long: true))
             == [.runPod, .readToken, .modelAccess, .publishing, .prompt])
-        #expect(setup.outstanding(for: .take(publish: false, long: false)) == [.runPod, .readToken, .modelAccess])
+        // Hugging Face enters only for private files or a model it refuses to share without an account.
+        #expect(setup.outstanding(for: .take(publish: false, long: false, privateInputs: true))
+            == [.runPod, .readToken, .modelAccess])
+        setup.modelGate = .open
+        setup.states[.modelAccess] = .met
+        #expect(setup.outstanding(for: .take(publish: false, long: false)) == [.runPod])
+        #expect(setup.outstanding(for: .take(publish: false, long: false, privateInputs: true))
+            == [.runPod, .readToken])
+        setup.modelGate = .gated
         #expect(setup.outstanding(for: .refPack(needsWorker: false)).isEmpty)
         #expect(setup.outstanding(for: .refPack(needsWorker: true)) == [.runPod])
         #expect(setup.outstanding(for: .prompt) == [.prompt])
@@ -43,17 +51,18 @@ struct FilmSetupTests {
         let take = FilmSetup.Operation.take(publish: false, long: false)
         await session.filmAccounts.refresh(session, route: .fl2va, transport: FilmAccountFixture(inventory: 403))
         #expect(session.filmSetup(for: .fl2va).outstanding(for: take) == [.modelAccess])
-        #expect(session.checkedRenderToken(for: .fl2va) == nil)
+        #expect(session.checkedRenderToken(for: .fl2va, privateInputs: true) == nil)
         await session.filmAccounts.refresh(session, route: .fl2va, transport: fixture)
         #expect(session.filmSetup(for: .fl2va).outstanding(for: take).isEmpty)
-        #expect(session.checkedRenderToken(for: .fl2va) == "hf_reader")
-        #expect(session.checkedRenderToken(for: .ref2va) == nil)
+        #expect(session.checkedRenderToken(for: .fl2va, privateInputs: true) == "hf_reader")
+        #expect(session.checkedRenderToken(for: .ref2va, privateInputs: true) == nil)
         #expect(!session.huggingFace.isConnected)
         #expect(session.filmSetup(for: .fl2va).outstanding(for: .take(publish: true, long: false)) == [.publishing])
         try await session.saveFilmKey("rpa_second", account: "runpod", transport: fixture)
-        #expect(session.checkedRenderToken(for: .fl2va) == nil)
+        // Another RunPod key keeps the Hugging Face token, but every check runs again.
+        #expect(session.checkedRenderToken(for: .fl2va, privateInputs: true) == nil)
         await session.filmAccounts.refresh(session, route: .fl2va, transport: fixture)
-        #expect(session.filmSetup(for: .fl2va).outstanding(for: take) == [.readToken, .modelAccess])
+        #expect(session.checkedRenderToken(for: .fl2va, privateInputs: true) == "hf_reader")
         #expect(session.compute.jobs.records.isEmpty)
     }
 
@@ -69,11 +78,11 @@ struct FilmSetupTests {
         await session.filmAccounts.refresh(session, route: .fl2va, transport: FilmAccountFixture(inventory: 403))
         await held.release.open()
         await sheet.value
-        #expect(session.checkedRenderToken(for: .ref2va) == "hf_reader")
-        #expect(session.checkedRenderToken(for: .fl2va) == nil)
+        #expect(session.checkedRenderToken(for: .ref2va, privateInputs: true) == "hf_reader")
+        #expect(session.checkedRenderToken(for: .fl2va, privateInputs: true) == nil)
         try await session.saveFilmKey("hf_other", account: session.gpu.renderTokenKey, transport: wire)
         await session.filmAccounts.refresh(session, route: .fl2va, transport: wire)
-        #expect(session.checkedRenderToken(for: .ref2va) == nil)
+        #expect(session.checkedRenderToken(for: .ref2va, privateInputs: true) == nil)
     }
 
     @Test func aKeylessPromptServerMustPassItsCheckBeforeItIsSaved() async throws {
@@ -128,7 +137,7 @@ struct FilmSetupTests {
         try await waitUntil { view.containsText("Accounts ready") }
         await wire.release.open()
         try await waitUntil { !wire.holdingDenial }
-        #expect(session.checkedRenderToken(for: .fl2va) == "hf_reader")
+        #expect(session.checkedRenderToken(for: .fl2va, privateInputs: false) == "hf_reader")
         #expect(session.compute.jobs.records.isEmpty)
     }
 
@@ -142,8 +151,11 @@ struct FilmSetupTests {
         )
         var opened: [URL] = []
         let view = ShotControls(
-            content: FilmSetupView(session: session, operation: .take(publish: false, long: false), route: .fl2va)
-                .environment(\.openURL, OpenURLAction { opened.append($0); return .handled })
+            content: FilmSetupView(
+                session: session, operation: .take(publish: false, long: false), route: .fl2va,
+                transport: FilmAccountFixture(inventory: 403)
+            )
+            .environment(\.openURL, OpenURLAction { opened.append($0); return .handled })
         )
         defer { view.close() }
         for item in FilmSetup.Requirement.allCases {

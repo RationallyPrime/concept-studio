@@ -234,7 +234,7 @@ extension ShotReveal {
         }
         try check()
         let provider = try session.requireServerlessComputeReady()
-        let client = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
+        var client = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
         func checkPrice() async throws {
             guard route == .h3(renderPlan.h3Variant), price.seconds == route.timeout,
                   try await client.renderRate() == price.hourlyRate else {
@@ -246,11 +246,13 @@ extension ShotReveal {
         let readToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         let access = try await session.preflightHubRender(
             for: route, hasPendingRefPacks: !project.refPacksPendingPublication(for: renderPlan.routes).isEmpty,
-            publication: publication, repositories: repositories, token: readToken, hubTransport: hubTransport
+            privateInputs: !renderPlan.routes.isEmpty, publication: publication,
+            repositories: repositories, token: readToken, hubTransport: hubTransport
         )
         try check()
         let takes = try await freeze(selected: review.selected, project: project, catalog: catalog, session: session)
-        let hub = RenderHub(token: readToken, transport: hubTransport)
+        client.readsHub = !access.token.isEmpty
+        let hub = RenderHub(token: access.token, transport: hubTransport)
         var prepared = [(TakeRecord, JSONObject)]()
         for var take in takes {
             try check()
@@ -268,12 +270,12 @@ extension ShotReveal {
             prepared.append((take, payload))
         }
         try check()
-        try await session.storeRenderToken(readToken, provider: provider)
+        try await session.storeRenderToken(access.token, provider: provider)
         try check()
         let gpu = session.gpu
-        let endpoint = try await client.ensureEndpoint(gpu.renderEndpoint(route), image: route.image())
+        let endpoint = try await gpu.readyQueue(client, key: gpu.renderEndpointKey(route), image: route.image())
+        defer { gpu.releaseQueue(endpoint) }
         try check()
-        try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
         let jobs = session.compute.jobs
         defer { jobs.nativeStops.subtract(takes.map(\.id)) }
         var previous: UUID?

@@ -149,7 +149,7 @@ struct NativeH3SequenceTests {
             "HEAD \(path(.h3Encoder))": (200, ""),
         ])
         let hub = RenderHub(token: "fixture", transport: wire)
-        try await hub.checkAccess(.h3Renderer)
+        _ = try await hub.access(to: .h3Renderer, privateInputs: true)
         #expect(await wire.requests.map(\.path) == [identity, path(.h3Renderer), path(.h3Encoder)])
     }
 
@@ -285,7 +285,7 @@ struct NativeH3SequenceTests {
         let response: JSONValue =
             .object(["data": .object(["myself": .object(["endpoints": .array([.object(queue)])])])])
         let config: JSONValue = .object([
-            "image": .string(image), "env": .object(route.environment), "timeout": .int(330_000),
+            "image": .string(image), "env": .object(route.environment(readsHub: true)), "timeout": .int(330_000),
             "gpu": .object(["count": .int(1), "pools": .array([.string(route.pool)])]),
             "workers": .object(["min": .int(0), "max": .int(1), "idleTimeout": .int(5)]),
             "dataCenterIds": .array(NativeH3Shot.locations.map(JSONValue.string)),

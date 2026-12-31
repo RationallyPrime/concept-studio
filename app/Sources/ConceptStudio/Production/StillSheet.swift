@@ -186,7 +186,9 @@ struct StillSheet: View {
         let publication = !pending.isEmpty && session.huggingFace.isConnected ? session.huggingFace.username.map {
             RefPackPublishing.Review(owner: $0, files: pending.flatMap(\.files))
         } : nil
-        let operation = FilmSetup.Operation.take(publish: !pending.isEmpty, long: false)
+        let operation = FilmSetup.Operation.take(
+            publish: !pending.isEmpty, long: false, privateInputs: !batch.requiredRefPackDigests.isEmpty
+        )
         let remaining = session.filmSetup(for: .h3Image).outstanding(for: operation)
         let retainedBlocked = session.compute.jobs.hasUncollectedRetainedStills(in: project.directory)
 
@@ -378,8 +380,10 @@ private extension StillSheet {
         error = nil
         session.perform("Making H3 pictures…", usesPod: false) {
             do {
-                guard let token = session.checkedRenderToken(for: .h3Image) else {
-                    throw StudioError.message("Check RunPod and Hugging Face access above before sending.")
+                guard let token = session.checkedRenderToken(
+                    for: .h3Image, privateInputs: !batch.requiredRefPackDigests.isEmpty
+                ) else {
+                    throw StudioError.message("Check the accounts above before sending.")
                 }
                 try await submitServerless(batch, token, publication)
                 refresh(batch.id)

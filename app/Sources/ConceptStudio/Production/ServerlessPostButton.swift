@@ -35,6 +35,7 @@ struct ServerlessPostSheet: View {
     let collected: (UUID) -> Void
     var ltxKeys: LTXKeyReview?
     var smoothAfterUpscale = false
+    var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
     @State private var secondPass: TakeRecord?
     @State private var transferOwner: String?
 
@@ -95,20 +96,15 @@ struct ServerlessPostSheet: View {
                         "The entire movie and soundtrack go to the worker, including outside the marks."
                     )
                 }
-                Text("The worker gets a read token through your RunPod account. "
-                    + "The replacement movie returns to this project and leaves the original intact.")
-                SecureField("Hugging Face read token", text: $readToken).disabled(submitted)
-                HStack(spacing: 16) {
-                    Link(
-                        "Render model access",
-                        destination: (try? take.serverlessVariant.modelPageURL) ?? H3VideoVariant.modelPageURL
-                    )
+                Text("The replacement movie returns to this project and leaves the original intact.")
+                RenderTokenField(
+                    session: session, route: Self.route(of: take), privateInputs: readsHub(approval), token: $readToken,
+                    transport: transport
+                ) {
                     if let ic = take.ltxICAdapter, let url = URL(string: "https://huggingface.co/" + ic.repo) {
                         Link("Adapter access", destination: url)
                     }
-                    Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
-                }
-                .font(.caption)
+                }.disabled(submitted)
                 if let second = secondPass?.finish {
                     Text("Then smooth the delivered upscale to \(second.targetRate) fps. "
                         + "Studio starts that job only after it verifies the first movie.")
@@ -147,7 +143,9 @@ struct ServerlessPostSheet: View {
                 } else if let (take, approval) = visible, !submitted {
                     Button("Send and run") { start(take, approval) }
                         .buttonStyle(.borderedProminent)
-                        .disabled(session.busy || readToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(session.busy || session.needsRenderToken(
+                            for: Self.route(of: take), privateInputs: readsHub(approval), typed: readToken
+                        ) != false)
                 }
             }
         }
@@ -155,6 +153,15 @@ struct ServerlessPostSheet: View {
         .onAppear { if session.gpu.provider == nil { session.configureGPU() } }
         .task(id: account) { await prepare(account: account) }
         .onDisappear { readToken = "" }
+    }
+
+    private static func route(of take: TakeRecord) -> ServerlessRenderRoute {
+        (try? take.serverlessVariant) ?? .fl2va
+    }
+
+    /// The second pass may have to stage a large movie privately.
+    private func readsHub(_ approval: ServerlessPost.Approval) -> Bool {
+        approval.plan.readsHub || transferOwner != nil
     }
 
     /// The second movie does not exist at review time. Freeze its upstream job and the private destination now.

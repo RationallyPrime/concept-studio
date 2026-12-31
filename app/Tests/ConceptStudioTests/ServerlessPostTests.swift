@@ -231,7 +231,6 @@ struct ServerlessPostTests {
         session.compute.rental.spendingLimit = 0
         let runpod = ServerlessPostCatalogTransport()
         session.gpu.provider = RunPodProvider(key: "first", transport: runpod)
-        let first = session.gpu.renderTokenKey
         let hub = ServerlessPostCatalogTransport()
         hub.reply = { request in
             if request.httpMethod == "HEAD" {
@@ -247,11 +246,11 @@ struct ServerlessPostTests {
             try await session.submitHubRender(
                 take, project: project, sceneID: "scene", repositories: "user/adapter",
                 token: "first-token", hubTransport: hub,
-                verifiedAccess: .init(account: session.gpu.runpodKeyFingerprint, route: .fl2va, publication: nil)
+                verifiedAccess: .init(
+                    account: session.gpu.runpodKeyFingerprint, route: .fl2va, publication: nil, token: "first-token"
+                )
             )
         }
-        #expect(first != session.gpu.renderTokenKey)
-        #expect(try secrets.read(first) == nil)
         #expect(try secrets.read(session.gpu.renderTokenKey) == nil)
         #expect(runpod.requests == ["GET /v2/catalog/gpus"])
         #expect(session.compute.jobs.records.isEmpty)
@@ -294,7 +293,8 @@ struct ServerlessPostTests {
                     freezeCalls += 1
                     return freezeCalls == 1 ? first : replacement
                 },
-                collected: { _ in Issue.record("Review must never submit a job.") }
+                collected: { _ in Issue.record("Review must never submit a job.") },
+                transport: FilmAccountFixture(inventory: 403)
             ),
             size: CGSize(width: 560, height: 760)
         )

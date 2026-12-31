@@ -265,6 +265,9 @@ final class GPUWorkspace {
     @ObservationIgnored var serverlessWorkerImage: String? =
         ProcessInfo.processInfo.environment["CONCEPT_STUDIO_REFPACK_WORKER_IMAGE"]
             ?? RunPodServerless.releasedWorkerImage
+    /// Queues a running job still needs, by endpoint ID. Their worker places are not lent to another queue.
+    @ObservationIgnored var heldQueues: [String: Int] = [:]
+    @ObservationIgnored var readyingQueue = false
     @ObservationIgnored var agent: (any PodAgent)?
     /// Observed: whether training reads a published dataset or uploads directly depends on it.
     var hubToken = ""

@@ -2,7 +2,8 @@
 /// An existing rental or cached result can satisfy a build without a new account.
 public struct FilmSetup: Equatable, Sendable {
     public enum Operation: Equatable, Sendable {
-        case take(publish: Bool, long: Bool)
+        /// `privateInputs`: the worker must read RefPacks, adapters or staged media from Hugging Face.
+        case take(publish: Bool, long: Bool, privateInputs: Bool = false)
         case refPack(needsWorker: Bool)
         case training(gated: Bool, publishedDataset: Bool)
         case prompt
@@ -17,18 +18,26 @@ public struct FilmSetup: Equatable, Sendable {
         case met, missing, checking, unknown(String)
     }
 
+    /// Whether the render model downloads without an account. Read from Hugging Face, never assumed.
+    public enum ModelGate: Equatable, Sendable {
+        case unchecked, open, gated
+    }
+
     public static func needsPublisher(localPacks: Bool, repositories: String) -> Bool {
         localPacks && repositories.allSatisfy { $0.isWhitespace || $0 == "," }
     }
 
     public var states: [Requirement: State] = [:]
+    public var modelGate = ModelGate.unchecked
 
     public init() {}
 
     public func requirements(for operation: Operation) -> [Requirement] {
         switch operation {
-        case let .take(publish, long):
-            var required: [Requirement] = [.runPod, .readToken, .modelAccess]
+        case let .take(publish, long, privateInputs):
+            var required: [Requirement] = [.runPod]
+            if publish || privateInputs || modelGate == .gated { required.append(.readToken) }
+            if modelGate != .open || states[.modelAccess] != .met { required.append(.modelAccess) }
             if publish { required.append(.publishing) }
             if long { required.append(.prompt) }
             return required

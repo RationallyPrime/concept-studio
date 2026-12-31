@@ -66,7 +66,7 @@ private actor LTXWire: HTTPTransport {
             ])])])
         }
         if path.hasSuffix("/serverless/fixture-endpoint") {
-            var environment = route.environment
+            var environment = route.environment(readsHub: true)
             if wrongRevision { environment["RENDER_REVISION"] = .string(String(repeating: "0", count: 40)) }
             return ok([
                 "image": .string(Self.image), "env": .object(environment), "timeout": .int(900_000),
@@ -81,9 +81,7 @@ private actor LTXWire: HTTPTransport {
             } else if path.hasSuffix("/templates") {
                 #expect(json?["image"]?.stringValue == Self.image)
                 #expect(storedReadToken)
-                #expect(json?["env"]?.objectValue?["HF_TOKEN"]?.stringValue == PodSecrets
-                    .reference(H3VideoVariant.secret))
-                #expect(json?["env"]?.objectValue == route.environment)
+                #expect(json?["env"]?.objectValue == route.environment(readsHub: true))
             } else if path.hasSuffix("/graphql") {
                 let input = json?["variables"]?.objectValue?["input"]?.objectValue
                 #expect(input?["modelReferences"] == .array([.string(route.reference)]))

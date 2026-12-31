@@ -90,7 +90,7 @@ actor H3StillServerlessWire: HTTPTransport {
             let route = ServerlessRenderRoute.h3Image
             let config: JSONValue = try .object([
                 "image": .string(route.image()),
-                "env": .object(route.environment),
+                "env": .object(route.environment(readsHub: true)),
                 "timeout": .int(Int(route.timeout * 1000)),
                 "gpu": .object(["count": .int(1), "pools": .array([.string(route.pool)])]),
                 "workers": .object(["min": .int(0), "max": .int(1), "idleTimeout": .int(5)]),
@@ -246,7 +246,7 @@ struct H3StillServerlessTests {
 
     @Test func stillsUseScreenedWorkerAndExistingEncoderSnapshot() throws {
         let route = ServerlessRenderRoute.h3Image
-        let env = route.environment
+        let env = route.environment(readsHub: true)
         #expect(try route.image().hasSuffix("@sha256:40b8a3b7348a92f27a979be7ca7850ad514d6fa8c7467cedde560635242546a9"))
         #expect(route.reference == ServerlessRenderRoute.h3Encoder.reference)
         #expect(env["STILL_MODEL_REPO"] == .string(route.repo))
