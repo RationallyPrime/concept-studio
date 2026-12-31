@@ -78,6 +78,9 @@ for a in soup.select("p > a > img"):
     block.decompose()
     caption.name = "figcaption"
     fig.append(caption.extract())
+# WeasyPrint restarts a list split by a figure even when Pandoc supplies its start.
+for steps in soup.select("section ol[start]"):
+    steps["style"] = f"counter-reset: list-item {int(steps['start']) - 1}"
 for n, li in enumerate(toc.select("li"), 1):
     num = add("span")
     num.string = f"{n:02d}"
