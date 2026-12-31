@@ -60,9 +60,10 @@ under its own terms, in your account.
 - **Your own Logfire project,** only if you save a Logfire token in Settings: rented computers
   then send their timings and states there. Never pictures, clips or captions.
 
-The app also fetches public lists of models and prices from these services, and the Developer
-ID build asks GitHub once a day whether an update exists. Like any website, those services see
-the internet address the request comes from. You can turn the daily update check off in
+The app also fetches public lists of models and prices from these services. It reads its own list
+of recommended models from GitHub each time it opens, and the Developer ID build asks GitHub once
+a day whether an update exists. Like any website, those services see the internet address the
+request comes from. You can turn the daily update check off in
 **Accounts & settings → App updates**.
 
 ## 3. What we receive

@@ -261,13 +261,17 @@ final class StudioSession {
         didSet { preferences.set(rewriteShortShotPrompts, forKey: "rewriteShortShotPrompts") }
     }
 
-    var shotPromptProvider: String {
-        didSet { preferences.set(shotPromptProvider, forKey: "shotPromptProvider") }
+    /// Which model each job uses and what the models can do. See StudioModelChoices.swift.
+    var models: ModelList
+    @ObservationIgnored let modelListStore: ModelListStore?
+    var chosenTier: ModelTier
+    /// The user's own choice for a job. A job without one follows our picks.
+    var modelChoices: [ModelJob: ModelChoice] {
+        didSet { if modelChoices != oldValue { SavedModelChoices.save(modelChoices, to: preferences) } }
     }
 
-    var shotPromptModel: String {
-        didSet { preferences.set(shotPromptModel, forKey: "shotPromptModel") }
-    }
+    /// The caption model the open project was saved with.
+    var projectCaptionModel: ModelChoice?
 
     var openAIUsesChatGPT = false
     var chatGPT: ChatGPTAccounts
@@ -318,13 +322,16 @@ final class StudioSession {
         adapterLibrary: AdapterLibrary = AdapterLibrary(),
         worldLibrary: WorldLibrary? = nil,
         computeURL: URL,
-        telemetry: StudioTelemetry = .shared
+        telemetry: StudioTelemetry = .shared,
+        modelList: ModelListStore? = nil
     ) {
         self.telemetry = telemetry
         self.preferences = preferences
         rewriteShortShotPrompts = preferences.object(forKey: "rewriteShortShotPrompts") as? Bool ?? true
-        shotPromptProvider = preferences.string(forKey: "shotPromptProvider") ?? ""
-        shotPromptModel = preferences.string(forKey: "shotPromptModel") ?? ""
+        modelListStore = modelList
+        models = modelList?.current() ?? .bundled
+        chosenTier = preferences.string(forKey: SavedModelChoices.tierKey).flatMap(ModelTier.init) ?? .medium
+        modelChoices = SavedModelChoices.load(from: preferences)
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
         voiceCastingAvailability = VoiceCastingAvailability.load(from: preferences)
         self.secrets = secrets

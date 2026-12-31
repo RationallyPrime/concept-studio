@@ -93,10 +93,11 @@ struct ChatGPTAuthTests {
         session.endpointKind = "google"
         session.useCritic = true
         session.criticKind = "openai"
-        session.criticModel = ProviderChoices.defaultModel(for: "openai")
+        let keyModel = session.defaultModel(for: "openai")
+        session.criticModel = keyModel
         await session.adoptChatGPTIfSignedIn()
         #expect(session.openAIUsesChatGPT == signedIn)
-        #expect(session.criticModel == (signedIn ? "gpt-fixture" : ProviderChoices.defaultModel(for: "openai")))
+        #expect(session.criticModel == (signedIn ? "gpt-fixture" : keyModel))
         #expect(session.endpointKind == "google")
         let reviewer = { try session.endpoint(
             model: session.criticModel, kind: session.criticKind, thinking: session.criticThinking,

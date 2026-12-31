@@ -28,10 +28,16 @@ struct SelfHostedCaptionModelTests {
         let session = makeTestSession(preferences: preferences)
         #expect(session.modelName == "someone/custom-captioner")
         #expect(session.gpu.captionModel == "someone/custom-captioner")
-        preferences.set("Qwen/Qwen3-VL-8B-Instruct", forKey: "modelName")
-        session.loadSavedChoices()
-        #expect(session.modelName == "Qwen/Qwen3-VL-8B-Instruct")
-        #expect(session.gpu.captionModel == "Qwen/Qwen3-VL-8B-Instruct")
+
+        // 1.0 to 1.3 also saved the caption model by itself, and that choice came first.
+        let released = IsolatedDefaults()
+        defer { released.remove() }
+        released.defaults.set("vllm", forKey: "endpointKind")
+        released.defaults.set("someone/custom-captioner", forKey: GPUWorkspace.captionModelKey)
+        released.defaults.set("Qwen/Qwen3-VL-8B-Instruct", forKey: "modelName")
+        let upgraded = makeTestSession(preferences: released.defaults)
+        #expect(upgraded.modelName == "Qwen/Qwen3-VL-8B-Instruct")
+        #expect(upgraded.gpu.captionModel == "Qwen/Qwen3-VL-8B-Instruct")
     }
 
     @Test func capQwenRequestDefaultsPreserveExplicitNestedOverridesAndOtherModels() {
@@ -177,12 +183,12 @@ struct SelfHostedCaptionModelTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let session = makeTestSession(preferences: preferences)
-        #expect(session.gpu.captionModel == ProviderChoices.defaultModel(for: "vllm"))
+        #expect(session.gpu.captionModel == ProviderChoices.defaultSelfHostedModel)
         session.endpointKind = "vllm"
         session.modelName = "someone/unmeasured-vl"
         session.endpointKind = "openrouter"
         session.providerChanged(from: "vllm", to: "openrouter")
-        #expect(session.modelName == ProviderChoices.defaultModel(for: "openrouter"))
+        #expect(session.modelName == session.defaultModel(for: "openrouter"))
         #expect(session.gpu.captionModel == "someone/unmeasured-vl")
         // Returning to the provider offers the self-hosted choice again, not the shipped default.
         session.endpointKind = "vllm"

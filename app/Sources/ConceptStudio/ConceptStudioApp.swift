@@ -1,4 +1,5 @@
 import AppKit
+import ConceptCore
 import ShotsMedia
 import SwiftUI
 
@@ -51,7 +52,8 @@ enum ConceptStudioLaunch {
 struct ConceptStudioApp: App {
     @State private var session: StudioSession = {
         let session = StudioSession(
-            preferences: .standard, secrets: KeychainStore(), computeURL: ComputeStore.defaultURL
+            preferences: .standard, secrets: KeychainStore(), computeURL: ComputeStore.defaultURL,
+            modelList: ModelListStore()
         )
         session.compute.presentLicenceNotice = { await ModelLicenceNotice.review($0) }
         session.compute.presentRefPackEndpointNotice = { await ModelLicenceNotice.reviewRefPackEndpoint() }
@@ -73,6 +75,7 @@ struct ConceptStudioApp: App {
                 delegate.attach(session)
             }
             .task { await session.collectServerlessRenders() }
+            .task { await session.refreshModelList() }
             .sheet(isPresented: $showNewHub) { NewHubProjectSheet(session: session) }
             .sheet(
                 isPresented: Binding(

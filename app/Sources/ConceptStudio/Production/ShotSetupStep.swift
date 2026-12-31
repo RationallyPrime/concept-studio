@@ -545,7 +545,7 @@ extension ShotSetupStep {
             )
             let prompt = try await ShotPromptWriter.writeLTX(
                 facts,
-                using: { try await session.resolvePromptEndpoint(transport: transport) },
+                using: { try await session.promptEndpoint(for: .writeShotPrompt, transport: transport) },
                 waitForDeadline: waitForDeadline
             )
             try Task.checkCancellation()

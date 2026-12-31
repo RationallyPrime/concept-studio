@@ -85,7 +85,7 @@ struct NewProjectDefaultsTests {
             session.modelName = "plan-model"
         }
         #expect(manager.accounts.isEmpty && manager.availableModels.isEmpty)
-        let endpoint = try await session.promptEndpoint()
+        let endpoint = try await session.promptEndpoint(for: .writeShotPrompt)
         #expect(endpoint.client is ChatGPTModelClient)
         #expect(endpoint.requested == "plan-model")
     }
@@ -130,7 +130,7 @@ struct NewProjectDefaultsTests {
         await session.task?.value
         #expect(session.errorMessage == nil)
         #expect(session.endpointKind == "gateway/anthropic")
-        #expect(session.modelName == ProviderChoices.defaultModel(for: "gateway/anthropic"))
+        #expect(session.modelName == session.defaultModel(for: "gateway/anthropic"))
         await session.closeProject()
     }
 

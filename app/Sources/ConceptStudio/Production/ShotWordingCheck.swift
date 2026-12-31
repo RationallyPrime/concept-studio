@@ -98,8 +98,8 @@ struct ShotWordingCheckView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Button(checking ? "Checking…" : "Check shot wording") { checking = true }
-                .disabled(checking || !session.hasPromptModel)
-            if let reason = session.promptModelUnavailableReason {
+                .disabled(checking || session.promptModelUnavailableReason(for: .checkWording) != nil)
+            if let reason = session.promptModelUnavailableReason(for: .checkWording) {
                 Text(reason)
             } else {
                 Text(
@@ -124,7 +124,7 @@ struct ShotWordingCheckView: View {
             problem = nil
             conflicts = nil
             do {
-                let endpoint = try await session.promptEndpoint()
+                let endpoint = try await session.promptEndpoint(for: .checkWording)
                 try Task.checkCancellation()
                 conflicts = try await input.check(using: endpoint)
             } catch {

@@ -16,8 +16,8 @@ struct ShotsBlockingSheet: View {
     @State private var outcome: [ShotsBlocking.Outcome] = []
     @State private var failure: String?
 
-    private var hasModel: Bool {
-        session.hasPromptModel
+    private var unavailable: String? {
+        session.promptModelUnavailableReason(for: .stageScene)
     }
 
     var body: some View {
@@ -38,11 +38,11 @@ struct ShotsBlockingSheet: View {
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Toggle("Read the description with the language model", isOn: $usesModel)
-                .disabled(!hasModel)
-                .help(hasModel
+                .disabled(unavailable != nil)
+                .help(unavailable == nil
                     ? "On: the Prompt model chosen in Settings reads the description. Off: Shots reads it itself, "
                     + "which needs the frame words spelled out, such as \"frame left\" and \"behind the\"."
-                    : "\(session.promptModelUnavailableReason ?? "No Prompt model is chosen in Settings.") "
+                    : "\(unavailable ?? "No Prompt model is chosen in Settings.") "
                     + "Shots reads the description itself instead; spell out the frame words, such as "
                     + "\"frame left\" and \"behind the\".")
             FilmSetupButton(session: session, operation: .prompt, label: "Set up prompt writing…")
@@ -141,10 +141,10 @@ struct ShotsBlockingSheet: View {
         transport: any HTTPStreamingTransport = URLSessionTransport()
     ) async -> RunOutcome {
         let rows = rows(in: text)
-        let withModel = usesModel && session.hasPromptModel
+        let withModel = usesModel && session.promptModelUnavailableReason(for: .stageScene) == nil
         do {
             let endpoint = withModel && !rows.isEmpty
-                ? try await session.resolvePromptEndpoint(transport: transport) : nil
+                ? try await session.promptEndpoint(for: .stageScene, transport: transport) : nil
             let outcomes = try await block(rows: rows, sceneID: sceneID, in: store) { row, scene in
                 if let endpoint {
                     return try await ShotBlockingWriter.read(row, scene: scene, endpoint: endpoint)

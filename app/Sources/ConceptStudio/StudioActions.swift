@@ -254,7 +254,7 @@ extension StudioSession {
     func datasetCritique() {
         perform("Reviewing the training data…") {
             guard let project = self.project else { return }
-            let assistant = try StudioAssistant(endpoint: self.endpoint(), demo: self.demoMode)
+            let assistant = try StudioAssistant(endpoint: self.endpoint(for: .datasetAdvice), demo: self.demoMode)
             self.datasetAdvice = try await assistant.critique(project, warnings: self.analyses) { done, _ in
                 self.message = StudioAssistant.critiqueProgress(done: done, total: project.images.count)
             }
@@ -269,7 +269,7 @@ extension StudioSession {
     ) {
         perform("Drafting your learning boundary…") {
             do {
-                let assistant = try StudioAssistant(endpoint: self.endpoint(), demo: self.demoMode)
+                let assistant = try StudioAssistant(endpoint: self.endpoint(for: .draftBoundary), demo: self.demoMode)
                 let draft = try await assistant.draftBoundary(description)
                 self.message = apply(draft) ? "Draft ready. Check what should be learned, then save your decision." : ""
             } catch is CancellationError {
@@ -570,7 +570,6 @@ extension StudioSession {
         preferences.set(openAIUsesChatGPT, forKey: "openAIUsesChatGPT")
         for (key, value) in [
             "endpointKind": endpointKind,
-            "modelName": modelName,
             "vllmBaseURL": customBaseURL,
             "podImage": podImageName,
             "volumeID": volumeID,
@@ -579,6 +578,7 @@ extension StudioSession {
             preferences.set(value, forKey: key)
         }
         preferences.removeObject(forKey: "hubRepo")
+        rememberCaptionModel()
     }
 }
 

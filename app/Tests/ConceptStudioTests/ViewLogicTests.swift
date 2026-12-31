@@ -34,12 +34,12 @@ struct ViewLogicTests {
         session.endpointKind = "openrouter"
         session.modelName = "gpt-6.1-sol"
         session.providerChanged(from: "openrouter", to: "google")
-        #expect(session.modelName == ProviderChoices.defaultModel(for: "google"))
+        #expect(session.modelName == session.defaultModel(for: "google"))
         session.modelName = "my/custom-model"
         session.providerChanged(from: "google", to: "google")
         #expect(session.modelName == "my/custom-model")
         session.providerChanged(from: "google", to: "anthropic")
-        #expect(session.modelName == ProviderChoices.defaultModel(for: "anthropic"))
+        #expect(session.modelName == session.defaultModel(for: "anthropic"))
     }
 
     @Test func aPromptResumesOnceWithTheAnswer() async {
