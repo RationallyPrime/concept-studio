@@ -1,8 +1,8 @@
 import ConceptCore
 import Foundation
 
-/// The captioning providers the app offers, in menu order, with their display names. Views list providers from
-/// here; nothing else hard-codes provider vocabulary. Their models come from `ModelList`.
+/// The accounts the app offers, in menu order, with their display names: the five labs by model name, then the
+/// gateways, then your own server. Views list accounts from here; their models come from `ModelList`.
 enum ProviderChoices {
     static let defaultSelfHostedModel = "RationallyPrime/CapQwen3.6-27B-BLIP3o-Long-Caption-Distilled-FP8-NVFP4"
 
@@ -15,36 +15,62 @@ enum ProviderChoices {
     }
 
     static let all: [Provider] = [
+        Provider(kind: "anthropic", title: "Claude (Anthropic)"),
+        Provider(kind: "google", title: "Gemini (Google)"),
+        Provider(kind: "openai", title: "GPT (OpenAI API key)"),
+        Provider(kind: "xai", title: "Grok (xAI)"),
+        Provider(kind: "meta", title: "Muse (Meta)"),
         Provider(kind: "openrouter", title: "OpenRouter gateway"),
         Provider(kind: "vercel", title: "Vercel AI Gateway"),
         Provider(kind: "gateway/anthropic", title: "Pydantic AI Gateway"),
-        Provider(kind: "google", title: "Google Gemini"),
-        Provider(kind: "anthropic", title: "Anthropic Claude"),
-        Provider(kind: "openai", title: "OpenAI"),
         Provider(kind: "vllm", title: "My cloud GPU / custom server"),
     ]
 
-    /// The provider a fresh install starts with.
+    /// The account a fresh install starts with, until the user connects or chooses one.
     static let defaultKind = "openrouter"
 
     static var kinds: [String] {
         all.map(\.kind)
     }
 
-    static func keyURL(for account: String) -> URL? {
-        switch account {
+    /// `kinds` with the ChatGPT plan beside the OpenAI key, which is a separate account.
+    static var accounts: [ModelAccount] {
+        kinds.flatMap { $0 == "openai" ? [.chatgpt, .openai] : [ModelAccount(rawValue: $0)] }
+    }
+
+    /// The page that makes the key saved under `name`.
+    static func keyURL(for name: String) -> URL? {
+        switch name {
+        case "anthropic": URL(string: "https://console.anthropic.com/settings/keys")
+        case "google": URL(string: "https://aistudio.google.com/apikey")
+        case "openai": URL(string: "https://platform.openai.com/api-keys")
+        case "xai": URL(string: "https://console.x.ai/team/default/api-keys")
+        case "meta": URL(string: "https://dev.meta.ai/")
         case "openrouter": URL(string: "https://openrouter.ai/settings/keys")
         case "vercel": URL(string: "https://vercel.com/ai-gateway")
         case "gateway": URL(string: "https://logfire.pydantic.dev")
-        case "google": URL(string: "https://aistudio.google.com/apikey")
-        case "anthropic": URL(string: "https://console.anthropic.com/settings/keys")
-        case "openai": URL(string: "https://platform.openai.com/api-keys")
+        default: nil
+        }
+    }
+
+    /// What the maker says about using its coding plan here: https://grok.com/pricing and
+    /// https://dev.meta.ai/help/subscriptions/what-is-a-muse-code-subscription
+    static func planNote(for name: String) -> String? {
+        switch name {
+        case "xai": "A Grok plan doesn't pay for this. xAI bills what a key uses separately."
+        case "meta":
+            "A Muse Code plan doesn't work here: its key is only for Muse Code. A key you make yourself is "
+                + "billed as you go."
         default: nil
         }
     }
 
     static func title(_ kind: String) -> String {
-        all.first { $0.kind == kind }?.title ?? kind
+        kind == ModelAccount.chatgpt.rawValue ? "ChatGPT plan" : all.first { $0.kind == kind }?.title ?? kind
+    }
+
+    static func title(_ account: ModelAccount) -> String {
+        title(account.rawValue)
     }
 
     /// CapQwen's measured caption path disables reasoning. An explicit request setting always wins.
@@ -64,15 +90,6 @@ enum ProviderChoices {
 
 @MainActor
 extension StudioSession {
-    var assistantProviderNotice: String {
-        if endpointKind == "openai", openAIUsesChatGPT { return "Uses your ChatGPT plan." }
-        if endpointKind == "vllm" {
-            return usingPodCaptioner ? "Uses the captioning server on your rented cloud GPU."
-                : "Uses your configured captioning server."
-        }
-        return "Uses \(ProviderChoices.title(endpointKind)) and may spend account credits."
-    }
-
     private nonisolated static let vettedPodImagePattern: String? = {
         guard let url = Bundle.module.url(
                   forResource: "vetted-pod-image",
@@ -99,15 +116,6 @@ extension StudioSession {
     }
 
     func loadSavedChoices() {
-        endpointKind = preferences.string(forKey: "endpointKind") ?? ProviderChoices.defaultKind
-        openAIUsesChatGPT = preferences.bool(forKey: "openAIUsesChatGPT")
-        if let saved = modelChoices[.caption], saved.account == mainAccount, let model = saved.model {
-            captionModel = CaptionModel(name: model, source: .user)
-        } else {
-            startOnOurCaptionModel()
-        }
-        criticKind = endpointKind
-        criticModel = modelName
         customBaseURL = preferences.string(forKey: "vllmBaseURL") ?? ""
         preferences.removeObject(forKey: "podImage")
         volumeID = preferences.string(forKey: "volumeID") ?? ""
@@ -116,42 +124,39 @@ extension StudioSession {
         criticRequestBaseURL = ""
         usingPodCaptioner = false
         useCritic = false
+        applySavedModelChoices()
     }
 
-    /// A new project starts with a connected account, rather than a previous project's temporary GPU.
-    /// Keep a remembered API provider when its key is configured; otherwise prefer ChatGPT plan access, then
-    /// another configured API provider, and finally a configured custom server. A plan the user chose is kept
-    /// while it is signed out, so the sign-in message appears instead of a charge to a key (ADR-0002).
+    /// A new project starts with the saved accounts, rather than a previous project's temporary GPU.
     func loadConnectedCaptionChoices() async {
         await chatGPT.load()
         guard !Task.isCancelled else { return }
-        let planReady = chatGPTReady
-        let configured = ProviderChoices.kinds.filter { kind in
-            guard kind != "vllm" else { return false }
-            if kind == "openai", openAIUsesChatGPT { return planReady }
-            let account = String(kind.split(separator: "/").first ?? "")
-            return (try? secrets.read(account))?.isBlank == false
+        adoptFirstConnectedAccount()
+        let usesPlan = model(for: .caption).account == .chatgpt || model(for: .captionReview).account == .chatgpt
+        if usesPlan, chatGPTReady, chatGPT.availableModels.isEmpty { await chatGPT.refreshModels() }
+        guard !Task.isCancelled else { return }
+        applySavedModelChoices()
+    }
+
+    /// Only while no main account has ever been chosen. A signed-in plan comes before any saved key, and a plan
+    /// the user chose is kept while it is signed out, so the sign-in message appears instead of a charge to a key
+    /// (ADR-0002).
+    private func adoptFirstConnectedAccount() {
+        guard modelSetup.account == nil else { return }
+        let keyed = ProviderChoices.accounts.filter { account in
+            guard account != .ownServer, let name = account.keyName else { return false }
+            return (try? secrets.read(name))?.isBlank == false
         }
-        let selected = if configured.contains(endpointKind) {
-            endpointKind
-        } else if planReady || openAIUsesChatGPT {
-            "openai"
-        } else {
-            configured.first ?? (customBaseURL.isBlank ? ProviderChoices.defaultKind : "vllm")
+        let gateway = ModelAccount(rawValue: ProviderChoices.defaultKind)
+        if preferences.bool(forKey: SavedModelChoices.planKey) || chatGPTReady {
+            mainAccount = .chatgpt
+        } else if keyed.contains(gateway) {
+            mainAccount = gateway
+        } else if let first = keyed.first {
+            mainAccount = first
+        } else if !customBaseURL.isBlank {
+            mainAccount = .ownServer
         }
-        let changedProvider = selected != endpointKind
-        endpointKind = selected
-        if selected == "openai", planReady,
-           changedProvider || openAIUsesChatGPT || !configured.contains("openai") {
-            openAIUsesChatGPT = true
-            if chatGPT.availableModels.isEmpty { await chatGPT.refreshModels() }
-            guard !Task.isCancelled else { return }
-            if !chatGPT.availableModels.contains(where: { $0.slug == modelName }) { startOnOurCaptionModel() }
-        } else if changedProvider || modelName.isBlank {
-            startOnOurCaptionModel()
-        }
-        criticKind = endpointKind
-        criticModel = modelName
     }
 
     /// "My cloud GPU / custom server" has one model choice, the one made on Captioning. It is also the model the
@@ -178,23 +183,6 @@ extension StudioSession {
             modelName = ProviderChoices.defaultSelfHostedModel
             message = "Project caption model updated to the current default."
         } catch { errorMessage = Self.describe(error) }
-    }
-
-    /// The user picks another captioning provider, which starts on our model there. Opening a project sets
-    /// `endpointKind` itself and keeps the project's model, so never call this for a changed `endpointKind`.
-    func chooseCaptionProvider(_ kind: String) {
-        guard kind != endpointKind else { return }
-        endpointKind = kind
-        startOnOurCaptionModel()
-        if kind == "openai" { Task { await adoptChatGPTIfSignedIn() } }
-    }
-
-    /// The user picks another provider for the reviewer, like `chooseCaptionProvider(_:)`.
-    func chooseCriticProvider(_ kind: String) {
-        guard kind != criticKind else { return }
-        criticKind = kind
-        criticModel = defaultModel(for: kind, job: .captionReview)
-        if kind == "openai" { Task { await adoptChatGPTIfSignedIn() } }
     }
 
     func applyJobChoices(_ job: Job) {
@@ -262,9 +250,7 @@ extension StudioSession {
                     onUsageLimit: { [weak self] error in
                         if !forShotPrompt { await self?.stopForChatGPTUsageLimit(error) }
                     },
-                    prepareVideo: { data, mediaType in
-                        try await ChatGPTClipSheet.prepare(data: data, mediaType: mediaType).content
-                    }
+                    clipStills: ClipFrameSheet.stills
                 ),
                 settings: requestSettings,
                 outputMode: spec.outputMode,
@@ -286,14 +272,16 @@ extension StudioSession {
                     [.vllm: gpu.agentToken],
                     vllmBaseURL: trustedURL.absoluteString
                 ),
-                transport: gpu.serviceTransport(transport)
+                transport: gpu.serviceTransport(transport),
+                clipStills: ClipFrameSheet.stills
             )
         }
         return try Endpoints.resolve(
             spec,
             thinking: effort,
             keys: keys ?? keyStore,
-            transport: transport
+            transport: transport,
+            clipStills: ClipFrameSheet.stills
         )
     }
 

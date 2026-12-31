@@ -25,7 +25,9 @@ enum CaptionCommand {
             hubTransport: URLSessionTransport(),
             modelTransport: URLSessionTransport(),
             resolveEndpoint: { spec, thinking, keys, transport in
-                try Endpoints.resolve(spec, thinking: thinking, keys: keys, transport: transport)
+                try Endpoints.resolve(
+                    spec, thinking: thinking, keys: keys, transport: transport, clipStills: ClipFrameSheet.stills
+                )
             }
         )
     }

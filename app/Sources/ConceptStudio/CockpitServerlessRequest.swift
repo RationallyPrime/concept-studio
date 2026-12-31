@@ -48,7 +48,7 @@ struct CockpitServerlessRequest: Equatable {
             throw StudioError.message("For GPT Image plates, connect your own ComfyUI server with image access.")
         }
         guard raw["127"] == nil else {
-            throw StudioError.message("Prepare the scene with Studio’s Prompt model or choose My shot prompts.")
+            throw StudioError.message("Prepare the scene with your shot prompt model or choose My shot prompts.")
         }
         try H3CockpitGraph.checkStockSampling(in: raw)
         var graph = H3CockpitGraph.Draft(raw)

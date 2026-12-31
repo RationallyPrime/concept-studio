@@ -434,7 +434,7 @@ struct ConceptEditor: View {
                 ProgressView().controlSize(.small)
             }
         }
-        Text(session.demoMode ? "Prepared demo draft; no model called." : session.assistantProviderNotice)
+        Text(session.demoMode ? "Prepared demo draft; no model called." : session.providerNotice(for: .draftBoundary))
             .font(.callout).foregroundStyle(StudioStyle.supportingText)
         if draftReady {
             StudioNotice(

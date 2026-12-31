@@ -83,56 +83,46 @@ struct ChatGPTAccountPicker: View {
     }
 }
 
+/// What Captioning shows while the captioner or its reviewer is the ChatGPT plan.
 struct ChatGPTCaptioningControls: View {
     @Bindable var session: StudioSession
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("Use OpenAI with", selection: $session.openAIUsesChatGPT) {
-                Text("ChatGPT plan").tag(true)
-                Text("OpenAI API credits").tag(false)
-            }
-            .disabled(session.busy)
-            .help(
-                "ChatGPT uses your plan or credits balance; the API choice uses separately billed OpenAI API credits."
-            )
-            if session.openAIUsesChatGPT {
-                if session.demoMode {
-                    Text("Demo uses fake models and stays offline.")
-                } else {
-                    ChatGPTAccountPicker(session: session)
-                    if !session.chatGPTReady {
-                        HStack {
-                            Text("Connect ChatGPT and allow plan use in Settings.")
-                            SettingsLink { Text("Open Settings") }
-                        }
-                    }
+            if session.demoMode {
+                Text("Demo uses fake models and stays offline.")
+            } else {
+                // The column is narrow: an account's full name needs a line of its own.
+                Text("ChatGPT account")
+                ChatGPTAccountPicker(session: session).labelsHidden()
+                if !session.chatGPTReady {
                     HStack {
-                        Label(
-                            session.chatGPTReady ? "Using ChatGPT plan" : "ChatGPT plan selected",
-                            systemImage: "person.crop.circle"
-                        )
-                        Spacer()
-                        ChatGPTUsageLink()
-                        Button("Refresh models") { Task { await session.chatGPT.refreshModels() } }
-                            .disabled(session.busy || !session.chatGPTReady)
-                    }
-                    if let error = session.chatGPT.errorMessage {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let issue = session.chatGPTConfigurationIssue {
-                        Text(issue).fixedSize(horizontal: false, vertical: true)
-                        Button("Use default model settings for ChatGPT") { session.useDefaultChatGPTSettings() }
-                            .disabled(session.busy)
-                        Text("Clears custom OpenAI settings for this run and selects native structured output. "
-                            + "Your thinking-effort choices are kept.")
-                            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        Text("Connect ChatGPT and allow plan use in Settings.")
+                        SettingsLink { Text("Open Settings") }
                     }
                 }
-            } else {
-                Text("Save an OpenAI API key in Settings to use this route.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Label(
+                    session.chatGPTReady ? "Using ChatGPT plan" : "ChatGPT plan selected",
+                    systemImage: "person.crop.circle"
+                )
+                HStack {
+                    Button("Refresh models") { Task { await session.chatGPT.refreshModels() } }
+                        .disabled(session.busy || !session.chatGPTReady)
+                    Spacer()
+                    ChatGPTUsageLink()
+                }
+                if let error = session.chatGPT.errorMessage {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let issue = session.chatGPTConfigurationIssue {
+                    Text(issue).fixedSize(horizontal: false, vertical: true)
+                    Button("Use default model settings for ChatGPT") { session.useDefaultChatGPTSettings() }
+                        .disabled(session.busy)
+                    Text("Clears custom OpenAI settings for this run and selects native structured output. "
+                        + "Your thinking-effort choices are kept.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                }
             }
         }
     }

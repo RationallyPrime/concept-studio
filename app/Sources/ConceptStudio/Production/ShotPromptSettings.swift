@@ -2,84 +2,37 @@ import ConceptCore
 import SwiftUI
 
 extension StudioSession {
-    enum PromptModelRoute: Equatable {
-        case followCaptioning(kind: String, model: String)
-        case explicit(kind: String, model: String)
-
-        var followsCaptioning: Bool {
-            if case .followCaptioning = self { return true }
-            return false
-        }
-
-        var kind: String {
-            switch self {
-            case let .followCaptioning(kind, _), let .explicit(kind, _): kind
-            }
-        }
-
-        var model: String {
-            switch self {
-            case let .followCaptioning(_, model), let .explicit(_, model): model
-            }
-        }
-    }
-
-    /// The model that writes shot prompts.
-    var promptModelRoute: PromptModelRoute {
-        promptModelRoute(for: .writeShotPrompt)
-    }
-
-    func promptModelRoute(for job: ModelJob) -> PromptModelRoute {
-        let choice = model(for: job)
-        return choice.hasOwnChoice
-            ? .explicit(kind: choice.account.rawValue, model: choice.model)
-            : .followCaptioning(kind: choice.account.rawValue, model: choice.model)
-    }
-
     var promptModelUnavailableReason: String? {
         promptModelUnavailableReason(for: .writeShotPrompt)
+    }
+
+    /// A project's own server stands in only while Settings names none, and a rented caption server never does.
+    private var promptServer: String {
+        customBaseURL.isBlank && !usingPodCaptioner ? vllmTargetURL : customBaseURL
     }
 
     func promptModelUnavailableReason(for job: ModelJob) -> String? {
         if demoMode {
             return ShotPromptWriter.Failure.demoMode.localizedDescription
         }
-        switch promptModelRoute(for: job) {
-        case let .followCaptioning(kind, model):
-            if kind == "vllm", usingPodCaptioner {
-                return ShotPromptWriter.Failure.podCaptionerUnsupported.localizedDescription
-            }
-            if kind.isEmpty {
-                return "No Prompt model is configured. Choose a Prompt model in Settings."
-            }
-            if model.isEmpty {
-                return "No captioning model is chosen. Choose a Prompt model in Settings or pick a captioning model."
-            }
-            if kind == "chatgpt", let account = chatGPT.selectedAccount,
-               !account.isSignedIn || !account.hasPlanPermission {
-                return "Sign in with ChatGPT in Settings and allow use of your plan, or choose another Prompt model."
-            }
-            if kind == "vllm", vllmTargetURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return "Enter a custom server URL in Settings, or choose another Prompt model."
-            }
-            return nil
-        case let .explicit(kind, model):
-            if kind == "chatgpt" {
-                if let account = chatGPT.selectedAccount, !account.isSignedIn || !account.hasPlanPermission {
-                    return "Sign in with ChatGPT in Settings and allow use of your plan, "
-                        + "or choose another Prompt model."
-                }
-                return nil
-            }
-            if model.isEmpty {
-                return "No model is chosen for \(ProviderChoices.title(kind)). "
-                    + "Choose a model under Prompt model in Settings."
-            }
-            if kind == "vllm", customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return "Enter a custom server URL in Settings, or choose another Prompt model."
+        let choice = model(for: job)
+        if choice.account == .chatgpt {
+            if let account = chatGPT.selectedAccount, !account.isSignedIn || !account.hasPlanPermission {
+                return "Sign in with ChatGPT in Settings and allow use of your plan, "
+                    + "or choose another account under Models."
             }
             return nil
         }
+        if choice.account == .ownServer, promptServer.isBlank {
+            return usingPodCaptioner
+                ? ShotPromptWriter.Failure.podCaptionerUnsupported.localizedDescription
+                : "Enter a custom server URL in Settings, or choose another account under Models."
+        }
+        if choice.model.isEmpty {
+            return "No model is chosen for \(ProviderChoices.title(choice.account)). "
+                + "Choose one under Models in Settings."
+        }
+        return nil
     }
 
     var hasPromptModel: Bool {
@@ -95,65 +48,27 @@ extension StudioSession {
         transport: any HTTPStreamingTransport = URLSessionTransport()
     ) async throws -> ResolvedEndpoint {
         if demoMode { throw ShotPromptWriter.Failure.demoMode }
-        switch promptModelRoute(for: job) {
-        case let .followCaptioning(kind, model):
-            if kind == "vllm", usingPodCaptioner {
-                throw ShotPromptWriter.Failure.podCaptionerUnsupported
-            }
-            guard !kind.isEmpty else {
-                throw ShotPromptWriter.Failure.unconfigured(
-                    "No Prompt model is configured. Choose a Prompt model in Settings."
-                )
-            }
-            guard !model.isEmpty else {
-                throw ShotPromptWriter.Failure.unconfigured(
-                    "No captioning model is chosen. Choose a Prompt model in Settings or pick a captioning model."
-                )
-            }
-            if kind == "chatgpt" {
-                return try await resolveChatGPTPromptEndpoint(for: job, transport: transport)
-            }
-            if kind == "vllm", vllmTargetURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                throw ShotPromptWriter.Failure.unconfigured(
-                    "Enter a custom server URL in Settings, or choose another Prompt model."
-                )
-            }
-            try Task.checkCancellation()
-            return try endpoint(
-                model: model,
-                kind: kind,
-                settings: [:],
-                thinking: self.model(for: job).thinking,
-                baseURL: vllmTargetURL,
-                transport: transport,
-                forShotPrompt: true
-            )
-        case let .explicit(kind, model):
-            if kind == "chatgpt" {
-                return try await resolveChatGPTPromptEndpoint(for: job, transport: transport)
-            }
-            guard !model.isEmpty else {
-                throw ShotPromptWriter.Failure.unconfigured(
-                    "No model is chosen for \(ProviderChoices.title(kind)). "
-                        + "Choose a model under Prompt model in Settings."
-                )
-            }
-            if kind == "vllm", customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                throw ShotPromptWriter.Failure.unconfigured(
-                    "Enter a custom server URL in Settings, or choose another Prompt model."
-                )
-            }
-            try Task.checkCancellation()
-            return try endpoint(
-                model: model,
-                kind: kind,
-                settings: [:],
-                thinking: self.model(for: job).thinking,
-                baseURL: customBaseURL,
-                transport: transport,
-                forShotPrompt: true
-            )
+        let choice = model(for: job)
+        if choice.account == .chatgpt {
+            return try await resolveChatGPTPromptEndpoint(for: job, transport: transport)
         }
+        if choice.account == .ownServer, promptServer.isBlank, usingPodCaptioner {
+            throw ShotPromptWriter.Failure.podCaptionerUnsupported
+        }
+        if let reason = promptModelUnavailableReason(for: job) {
+            throw ShotPromptWriter.Failure.unconfigured(reason)
+        }
+        try Task.checkCancellation()
+        return try endpoint(
+            model: choice.model,
+            kind: choice.kind,
+            account: choice.account,
+            settings: [:],
+            thinking: choice.thinking,
+            baseURL: promptServer,
+            transport: transport,
+            forShotPrompt: true
+        )
     }
 
     private func resolveChatGPTPromptEndpoint(
@@ -164,7 +79,8 @@ extension StudioSession {
         try Task.checkCancellation()
         guard let account = chatGPT.selectedAccount, account.isSignedIn, account.hasPlanPermission else {
             throw ShotPromptWriter.Failure.unconfigured(
-                "Sign in with ChatGPT in Settings and allow use of your plan, or choose another Prompt model."
+                "Sign in with ChatGPT in Settings and allow use of your plan, "
+                    + "or choose another account under Models."
             )
         }
         // Read after the plan's models are listed, so our pick is one it includes.
@@ -179,7 +95,7 @@ extension StudioSession {
             }
             throw ShotPromptWriter.Failure.unconfigured(
                 "No ChatGPT model is available for this account. "
-                    + "Refresh models under Prompt model in Settings or choose another provider."
+                    + "Refresh the models under Models in Settings or choose another account."
             )
         }
         guard chatGPT.availableModels.contains(where: { $0.slug == chosen }) else {
@@ -190,7 +106,7 @@ extension StudioSession {
             }
             throw ShotPromptWriter.Failure.unconfigured(
                 "ChatGPT model “\(chosen)” is not available for this account. "
-                    + "Choose an available model under Prompt model in Settings."
+                    + "Choose an available model under Models in Settings."
             )
         }
         let requestSettings = try RequestSettings(settings: [:], thinking: choice.thinking)
@@ -199,9 +115,7 @@ extension StudioSession {
             client: ChatGPTModelClient(
                 model: chosen,
                 accessToken: chatGPT.tokenProvider(accountID: account.id),
-                prepareVideo: { data, mediaType in
-                    try await ChatGPTClipSheet.prepare(data: data, mediaType: mediaType).content
-                },
+                clipStills: ClipFrameSheet.stills,
                 transport: transport
             ),
             settings: requestSettings,
@@ -250,63 +164,25 @@ extension StudioSession {
     }
 }
 
+/// The shot prompt switch and its model, on Settings' own screen and in film setup.
 struct ShotPromptSettings: View {
     @Bindable var session: StudioSession
     @Binding var failure: String?
-    @State private var customModels: [ProviderModelChoice] = []
-    @State private var refreshing = false
+    /// Settings lists the model with every other job, so only film setup shows it here.
+    var choosesModel = true
 
     var body: some View {
-        let provider = session.shotPromptProvider
         StudioSection(
             title: "Shot prompts",
-            subtitle: "Before a shot renders, this model can rewrite it in the H3 prompt format. "
-                + "Long takes always use it to write one beat per window."
+            subtitle: "Before a shot renders, a model can rewrite it in the H3 prompt format. "
+                + "Long takes always use one to write each part."
         ) {
             Toggle("Rewrite short shot prompts", isOn: $session.rewriteShortShotPrompts)
                 .toggleStyle(.switch)
-            Form {
-                Picker("Prompt model", selection: $session.shotPromptProvider) {
-                    Text("Same as captioning").tag("")
-                    Text("ChatGPT plan").tag("chatgpt")
-                    ForEach(ProviderChoices.kinds, id: \.self) { Text(ProviderChoices.title($0)).tag($0) }
-                }
-                if provider == "chatgpt" {
-                    ChatGPTModelPicker(
-                        title: "Model",
-                        model: $session.shotPromptModel,
-                        models: session.chatGPT.availableModels
-                    )
-                } else if !provider.isEmpty {
-                    ProviderModelPicker(
-                        title: "Model",
-                        providerKind: provider,
-                        model: $session.shotPromptModel,
-                        choices: provider == "vllm" ? customModels :
-                            session.providerModelChoices[session.providerModelCacheKey(for: provider)] ?? [],
-                        isRefreshing: refreshing,
-                        refresh: { Task { await refreshModels(for: provider) } }
-                    )
-                }
+            if choosesModel {
+                ModelJobRow(session: session, job: .writeShotPrompt, failure: $failure)
             }
-            .formStyle(.columns)
         }
         .disabled(session.demoMode)
-        .task(id: provider == "chatgpt" ? session.chatGPT.selectedAccountID ?? "" : nil) {
-            if provider == "chatgpt" { await session.loadShotPromptChatGPTModels() }
-        }
-    }
-
-    private func refreshModels(for provider: String) async {
-        refreshing = true
-        defer { refreshing = false }
-        do {
-            let models = try await session.checkSavedProviderKey(for: provider)
-            if provider == "vllm" { customModels = models }
-        } catch is CancellationError {
-            return
-        } catch {
-            failure = StudioSession.describe(error)
-        }
     }
 }

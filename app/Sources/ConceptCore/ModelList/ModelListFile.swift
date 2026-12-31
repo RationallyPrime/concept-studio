@@ -14,6 +14,7 @@ private struct ModelListFile: Decodable {
         let steps: [String]
         let others: [String: String]
         let othersThroughGateway: [String: String]?
+        let smallNote: String?
     }
 
     struct Model: Decodable {
@@ -76,7 +77,8 @@ extension ModelList {
             guard lab.others["*"] != nil else { throw Unusable(reason: "lab \(lab.name)") }
             return try Lab(
                 name: lab.name, steps: lab.steps, others: lab.others.mapValues(shape),
-                othersThroughGateway: (lab.othersThroughGateway ?? [:]).mapValues(shape)
+                othersThroughGateway: (lab.othersThroughGateway ?? [:]).mapValues(shape),
+                smallNote: lab.smallNote
             )
         }
         gateways = file.gateways

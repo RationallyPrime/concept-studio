@@ -365,8 +365,7 @@ extension LTXClipTests {
         )
         session.endpointKind = ""
         session.modelName = ""
-        session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-6.2-sol"
+        session.choosePromptModel(.openai, "gpt-6.2-sol")
         session.production = f.project
         let store = try ShotsStore(
             catalog: .bundled(),
@@ -480,8 +479,7 @@ extension LTXClipTests {
             preferences: defaults.defaults,
             secrets: MemorySecretStore(["openai": "ltx-fixture-key"])
         )
-        session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-6.2-sol"
+        session.choosePromptModel(.openai, "gpt-6.2-sol")
         session.production = project
         let catalog = try ContentCatalog.bundled()
         let store = ShotsStore(

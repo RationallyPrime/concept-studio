@@ -92,19 +92,24 @@ public extension Endpoints {
         _ spec: String,
         thinking: ThinkingLevel = .none,
         keys: any KeyStore,
-        transport: any HTTPTransport = URLSessionTransport()
+        transport: any HTTPTransport = URLSessionTransport(),
+        clipStills: ClipStills? = nil
     ) throws -> ResolvedEndpoint {
-        try resolve(parseSpec(spec), thinking: thinking, keys: keys, transport: transport)
+        try resolve(
+            parseSpec(spec), thinking: thinking, keys: keys, transport: transport, clipStills: clipStills
+        )
     }
 
     /// Direct providers and the three gateways. The model list says how to ask a model to think and what it takes in;
     /// the host and the key always follow `spec.kind`. Configuration mistakes are `ConfigurationError`; a provider that
-    /// needs a key the store does not have is `ModelError.missingKey`.
+    /// needs a key the store does not have is `ModelError.missingKey`. A model that takes no video is sent
+    /// `clipStills` of each clip; without them it refuses the clip.
     static func resolve(
         _ spec: EndpointSpec,
         thinking: ThinkingLevel = .none,
         keys: any KeyStore,
-        transport: any HTTPTransport = URLSessionTransport()
+        transport: any HTTPTransport = URLSessionTransport(),
+        clipStills: ClipStills? = nil
     ) throws -> ResolvedEndpoint {
         let provider = try provider(for: spec)
         let settings = try RequestSettings(settings: spec.settings, thinking: thinking)
@@ -128,7 +133,8 @@ public extension Endpoints {
         let model = account.lab == ModelAccount.google.lab ? GeminiClient.normalizedModel(spec.model) : spec.model
         let traits = ModelList.bundled.traits(for: model, on: account)
         let client = try makeClient(
-            provider: provider, spec: spec, apiKey: apiKey, traits: traits, transport: transport
+            provider: provider, spec: spec, apiKey: apiKey, traits: traits, transport: transport,
+            clipStills: clipStills
         )
         return ResolvedEndpoint(
             client: client,
@@ -144,32 +150,37 @@ public extension Endpoints {
         spec: EndpointSpec,
         apiKey: String?,
         traits: ModelTraits,
-        transport: any HTTPTransport
+        transport: any HTTPTransport,
+        clipStills: ClipStills?
     ) throws -> any ModelClient {
         switch provider {
         case .openai, .xai:
             return OpenAIResponsesClient(
                 baseURL: provider == .xai ? OpenAIResponsesClient.xAIBaseURL : OpenAIResponsesClient.openAIBaseURL,
-                apiKey: apiKey ?? "", model: spec.model, transport: transport, traits: traits
+                apiKey: apiKey ?? "", model: spec.model, transport: transport, traits: traits,
+                clipStills: clipStills
             )
         case .openrouter:
             return OpenAICompatibleClient(
                 baseURL: OpenAICompatibleClient.openRouterBaseURL, apiKey: apiKey, model: spec.model,
                 transport: transport, reasoningDialect: .openRouter, acceptsVideo: true, acceptsAudio: true,
-                traits: traits
+                traits: traits, clipStills: clipStills
             )
         case .vercel:
             return OpenAICompatibleClient(
                 baseURL: OpenAICompatibleClient.vercelBaseURL, apiKey: apiKey, model: spec.model,
-                transport: transport, traits: traits
+                transport: transport, traits: traits, clipStills: clipStills
             )
         case .meta:
             return OpenAICompatibleClient(
                 baseURL: OpenAICompatibleClient.metaBaseURL, apiKey: apiKey, model: spec.model,
-                transport: transport, acceptsVideo: true, acceptsAudio: true, traits: traits
+                transport: transport, acceptsVideo: true, acceptsAudio: true, traits: traits,
+                clipStills: clipStills
             )
         case .gateway:
-            return try gatewayClient(spec: spec, apiKey: apiKey ?? "", traits: traits, transport: transport)
+            return try gatewayClient(
+                spec: spec, apiKey: apiKey ?? "", traits: traits, transport: transport, clipStills: clipStills
+            )
         case .vllm:
             guard let base = try baseURL(spec) else {
                 throw ConfigurationError("kind vllm needs base_url")
@@ -179,7 +190,10 @@ public extension Endpoints {
                 acceptsVideo: true, acceptsAudio: true
             )
         case .anthropic:
-            return AnthropicClient(apiKey: apiKey ?? "", model: spec.model, transport: transport, traits: traits)
+            return AnthropicClient(
+                apiKey: apiKey ?? "", model: spec.model, transport: transport, traits: traits,
+                clipStills: clipStills
+            )
         case .google:
             return GeminiClient(apiKey: apiKey ?? "", model: spec.model, transport: transport, traits: traits)
         }
@@ -226,7 +240,8 @@ public extension Endpoints {
         spec: EndpointSpec,
         apiKey: String,
         traits: ModelTraits,
-        transport: any HTTPTransport
+        transport: any HTTPTransport,
+        clipStills: ClipStills?
     ) throws -> any ModelClient {
         // The key selects only one of the documented production US/EU proxy hosts.
         let base = try gatewayProxyBaseURL(for: apiKey)
@@ -240,17 +255,17 @@ public extension Endpoints {
         case "anthropic":
             return AnthropicClient(
                 apiKey: apiKey, model: spec.model, baseURL: base.appendingPathComponent("anthropic"),
-                transport: transport, bearerAuth: true, traits: traits
+                transport: transport, bearerAuth: true, traits: traits, clipStills: clipStills
             )
         case "openai-chat", "chat":
             return OpenAICompatibleClient(
                 baseURL: base.appendingPathComponent("openai"), apiKey: apiKey, model: spec.model,
-                transport: transport, traits: traits
+                transport: transport, traits: traits, clipStills: clipStills
             )
         default:
             return OpenAIResponsesClient(
                 baseURL: base.appendingPathComponent("openai"), apiKey: apiKey, model: spec.model,
-                transport: transport, traits: traits
+                transport: transport, traits: traits, clipStills: clipStills
             )
         }
     }

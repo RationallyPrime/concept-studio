@@ -30,8 +30,7 @@ extension CockpitComfyClientTests {
             "anthropic": "key", "openai": "fallback-key", "openrouter": "router-key",
         ])
         let session = makeTestSession(preferences: defaults.defaults, secrets: secrets)
-        session.shotPromptProvider = "anthropic"
-        session.shotPromptModel = "prompt-claude"
+        session.choosePromptModel(.anthropic, "prompt-claude")
         let namer = transport.namer(session: session)
         let take = try await f.project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(), runNamer: namer
