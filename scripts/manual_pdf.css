@@ -1,0 +1,89 @@
+@page {
+ size:A4; margin:20mm 18mm 19mm;
+ @top-left{content:'ConceptStudio   /   VERSION_NUMBER'; font:bold 9pt 'Helvetica Neue'; color:#241e2b}
+ @top-right{content:string(head);font:9pt 'Helvetica Neue';color:#625765}
+ @bottom-left{content:'USER MANUAL     /     MACOS'; font:bold 7.4pt 'Avenir Next';letter-spacing:1pt;color:#897a75;border-top:.65pt solid #d8cdc5}
+ @bottom-right{content:counter(page);font:bold 10pt 'Helvetica Neue';color:#942f10;border-top:.65pt solid #d8cdc5}
+}
+@page:first{
+ margin:21mm 18mm 18mm;
+ @top-left{content:none}@top-right{content:none}@bottom-left{content:none}@bottom-right{content:none}
+}
+*{box-sizing:border-box}
+body{font:11pt/1.38 'Helvetica Neue','Arial',sans-serif;color:#27212c;margin:0}
+#cover{break-after:page}
+.edition{color:#9d3514;border-top:3pt solid #9d3514;padding-top:10pt;font:bold 10pt 'Avenir Next';text-transform:uppercase;letter-spacing:1.7pt}
+h1{font:bold 53pt/1.06 'Avenir Next';letter-spacing:-2.7pt;margin:29pt 0 24pt;bookmark-level:1}
+h1 i{display:block;font:italic 38pt/1.18 Georgia;letter-spacing:-1pt;color:#9d3514}
+.stills{display:flex;height:76mm;gap:5pt}
+.stills img{width:25%;height:100%;object-fit:cover}
+.stills img:nth-child(2){width:48%}
+.sample{font:9.4pt/1.35 'Helvetica Neue';color:#5d505c;margin:10pt 0 26pt}
+#cover h2{font-size:20pt;bookmark-level:none;margin:0 0 6pt}
+#cover p:not(.sample){font-size:11.5pt;max-width:164mm}
+h2{font:bold 26pt/1.1 Georgia;color:#271f2b;letter-spacing:-.65pt;string-set:head content();margin:0 0 14pt;bookmark-level:1;break-after:avoid}
+#toc h2{margin-bottom:12pt}
+#toc p,.part{font:700 9.5pt/1.24 'Avenir Next';text-transform:uppercase;color:#a33715;letter-spacing:1pt;margin:0 0 6pt}
+#toc p{border-top:.6pt solid #d1c4be;padding-top:7pt}
+#toc ol{list-style:none;padding:0;margin:0 0 11pt}
+#toc li{margin:0;line-height:17.2pt;font-size:10.8pt}
+#toc li span{color:#89695e;float:left;width:27pt;font-variant-numeric:tabular-nums;font-size:9.4pt}
+#toc li a{display:block;color:#251e28;text-decoration:none}
+#toc li a::after{content:leader(' ') target-counter(attr(href),page);font-weight:bold;font-size:10pt;font-variant-numeric:tabular-nums;color:#943416}
+section{break-before:page}
+.part{margin:0 0 6pt;break-after:avoid}
+p,ul,ol{margin:0 0 .65em;orphans:2;widows:2}
+li{margin:0 0 .35em}ul,ol{padding-left:1.45em}
+li::marker{color:#a23715;font-weight:bold}
+h3{font:bold 15pt/1.18 'Helvetica Neue';color:#923213;margin:14pt 0 5pt;bookmark-level:2;bookmark-state:closed;break-after:avoid}
+h4{break-after:avoid}
+.label{break-after:avoid}
+a{color:#90360e;text-decoration:underline}
+figure{margin:11pt 0 13pt;break-inside:avoid}
+figure img{display:block;width:100%;height:auto;max-height:108mm;object-fit:contain}
+figcaption{font:italic 9.7pt/1.32 Georgia;margin:6pt 0 0;color:#564b54;break-before:avoid}
+blockquote{font:italic 12.4pt/1.4 Georgia;margin:10pt 0 13pt;padding-left:13pt;border-left:2.2pt solid #aa431f;break-inside:avoid}
+table{width:100%;border-collapse:collapse;margin:9pt 0 11pt;font-size:9.7pt;line-height:1.32;table-layout:fixed}
+th,td{border-bottom:.5pt solid #cebbb1;vertical-align:top;text-align:left;overflow-wrap:anywhere;padding:5pt}
+tr{break-inside:avoid}th{background:#f4ede6;color:#833215}
+code{font: .87em Menlo,monospace;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;background:#f7f2eb;padding:9pt;border-left:1.5pt solid #a33c18;break-inside:avoid;font-size:9.3pt;line-height:1.4;margin:9pt 0 11pt}
+#ch26 p{break-inside:avoid}
+#ch03,#ch08,#ch09,#ch13,#ch23,#ch27 {font-size:10.65pt;line-height:1.33}
+#ch03 figure img,#ch08 figure img {max-height:98mm}
+#ch04{font-size:10.45pt;line-height:1.31}
+#ch04 figure img{max-height:79mm}
+#ch04 h3,#ch27 h3,#ch23 h3,#ch13 h3{margin-top:10pt;font-size:14pt}
+#ch09 figure,#ch13 figure{margin:8pt 0 10pt}
+#ch13 figure img{max-height:100mm}
+#ch27 pre{padding:7pt;margin:6pt 0}
+#ch01 table{font-size:10.2pt;break-inside:avoid}
+#ch02 figure img{max-height:90mm}
+#ch07 figure img{max-height:80mm}
+#ch23{font-size:10.6pt;line-height:1.32}
+
+body {counter-reset: figure}
+figure {counter-increment: figure}
+figcaption::before {content:counter(figure,decimal-leading-zero) "   /   "; color:#a33715;font:bold 9pt 'Avenir Next'}
+#ch01 #from-production-to-edit {break-before:page}
+#ch01 figure img {max-height:102mm}
+#ch01 h3 {margin-top:14pt}
+#ch01 p,#ch01 li {line-height:1.42}
+#ch08,#ch14 {font-size:10.65pt;line-height:1.32}
+#ch14 figure img {max-height:100mm}
+#ch18 figure img {max-height:93mm}
+#ch15 #follow-a-moving-edge {break-before:page}
+#ch15 .repair img {max-height:113mm}
+#ch16 .export img {max-height:105mm}
+figure div:is(.ltx,.setup,.production) {overflow:hidden;height:172pt}
+section figure div:is(.ltx,.setup,.production) img {max-height:none !important; width:100%}
+figure .production {height:155pt}
+#ch11 .refpack-tokens img{max-height:136mm}
+#ch18 #share-the-cast-with-your-next-film {break-before:page}
+#ch18 h3{margin-top:10pt}
+#ch05 {font-size:10.5pt;line-height:1.32}
+#ch05 .accounts img {max-height:77mm}
+#ch05 table {break-inside:avoid;font-size:9.3pt;line-height:1.26}
+#ch18 .world-versions img {max-height:59mm}
+#ch18 {font-size:10.45pt;line-height:1.29}
+#ch18 p,#ch18 ol {margin-bottom:6pt}

@@ -2,7 +2,7 @@ import AppKit
 import ConceptCore
 @testable import ConceptStudio
 import PrevisCore
-import ShotsMedia
+@testable import ShotsMedia
 import SwiftUI
 import Testing
 
@@ -24,11 +24,11 @@ extension PreviewRenderTests {
                 final: true
             )
         }
-        var project = try await Self.manualProject(
+        var project = try ProductionProject.create(
             at: folder.appendingPathComponent("City Lights"),
-            images: adapter.images,
-            movies: movies
+            name: "City Lights"
         )
+        try project.saveDefaults(shape: .landscape, style: .photorealistic)
         let session = StudioSession(
             preferences: defaults,
             secrets: MemorySecretStore(),
@@ -38,19 +38,25 @@ extension PreviewRenderTests {
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.appearance = NSAppearance(named: .aqua)
         let (bus, id) = try addBus(to: &project)
-        // Keep the practice project independent of the preview-only adapter library and its simulated receipts.
+        try await busScreens(session, project: project, bus: bus, id: id, output: output)
+        try snapshot(project, "01 Rehearsal", output)
+        try await buildRooftop(in: &project, images: adapter.images, movies: movies, output: output)
+        let evaluator = try ShotEvaluator(scene: bus, shotID: bus.shots[0].id, catalog: ContentCatalog.bundled())
+        try await ShotFrameRenderer().writeCleanVideo(
+            of: evaluator, look: PrevisLook(scene: bus), to: movies.appendingPathComponent("bus.mp4")
+        )
+        let rehearsal = try await Self.previewTake(
+            in: project, scene: bus, shot: bus.shots[0], image: movies.appendingPathComponent("bus.png"), number: 1
+        )
+        try await project.commitChoice(project.prepareChoice(
+            sceneID: bus.id, shotID: bus.shots[0].id, takeID: rehearsal.id
+        ))
         let sample = output.appendingPathComponent("City Lights")
         try FileManager.default.copyItem(at: project.directory, to: sample)
-        try Self.linkPreviewAdapters(in: &project, adapter: adapter, library: session.adapterLibrary)
         try await renderCompute()
         var captures: [[String: String]] = []
-        try await captureProductionLauncher(
-            project: project,
-            session: session,
-            output: output,
-            filter: [],
-            captures: &captures
-        )
+        let launcher = makeTestSession(preferences: defaults)
+        try await captureWindow(output, "welcome", WelcomeView(session: launcher), width: 880, height: 560)
         // Open this exact fixture with the staged executable before capturing its native views.
         let app = Process()
         app.executableURL = try URL(fileURLWithPath: #require(environment["CONCEPTSTUDIO_MANUAL_EXECUTABLE"]))
@@ -59,8 +65,10 @@ extension PreviewRenderTests {
         try app.run()
         app.waitUntilExit()
         try #require(app.terminationStatus == 0)
-        try await rooftopScreens(session: session, project: project, output: output)
-        try await featureScreens(sample: sample, movies: movies, output: output, folder: folder)
+        let direction = try ProductionProject.open(at: output.appendingPathComponent("02 Direction/City Lights"))
+        try await rooftopScreens(session: session, direction: direction, project: project, output: output)
+        try await featureScreens(sample: sample, output: output, folder: folder)
+        try Self.linkPreviewAdapters(in: &project, adapter: adapter, library: session.adapterLibrary)
         try await captureProductionTraining(
             session: session,
             adapter: adapter,
@@ -69,7 +77,19 @@ extension PreviewRenderTests {
             captures: &captures
         )
         try await trainingScreens(output, folder: folder)
+    }
+
+    func snapshot(_ project: ProductionProject, _ stage: String, _ output: URL) throws {
+        let destination = output.appendingPathComponent(stage)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: project.directory, to: destination.appendingPathComponent("City Lights"))
+    }
+
+    private func busScreens(
+        _ session: StudioSession, project: ProductionProject, bus: PrevisScene, id: String, output: URL
+    ) async throws {
         session.production = project
+        session.workspace = .production(project.id)
         session.openScene(bus.id, shotID: bus.shots[0].id)
         session.showShotStep(.setup)
         try await captureWindow(output, "ltx", StudioRootView(session: session), width: 1420, height: 1080)
@@ -90,10 +110,13 @@ extension PreviewRenderTests {
         try await captureWindow(output, "blockout", StudioRootView(session: session), width: 1480, height: 1040)
     }
 
-    private func rooftopScreens(session: StudioSession, project: ProductionProject, output: URL) async throws {
+    private func rooftopScreens(
+        session: StudioSession, direction: ProductionProject, project: ProductionProject, output: URL
+    ) async throws {
         let scene = try #require(project.scenes.first { $0.name == "Rooftop scene" })
         let shot = scene.shots[1]
-        session.production = project
+        session.editingBlockout = false
+        session.production = direction
         try session.worldLibrary.start(project.world)
         session.workspace = .production(project.id)
         session.castSelection = project.assets.first?.id
@@ -105,6 +128,10 @@ extension PreviewRenderTests {
         try await captureWindow(output, "shot-cast", StudioRootView(session: session))
         session.showShotStep(.staging)
         try await captureWindow(output, "staging", StudioRootView(session: session))
+        session.selectCast()
+        try await captureWindow(output, "cast", StudioRootView(session: session))
+        session.production = project
+        session.openScene(scene.id, shotID: shot.id)
         session.showShotStep(.takes)
         try await captureWindow(output, "takes", StudioRootView(session: session))
         let takes = try project.takes(sceneID: scene.id, shotID: shot.id)
@@ -125,8 +152,6 @@ extension PreviewRenderTests {
         )
         session.openScene(scene.id, shotID: scene.shots[2].id, edit: true)
         try await captureWindow(output, "edit", StudioRootView(session: session))
-        session.selectCast()
-        try await captureWindow(output, "cast", StudioRootView(session: session))
     }
 
     private func trainingScreens(_ output: URL, folder: URL) async throws {
@@ -181,7 +206,7 @@ extension PreviewRenderTests {
                 id: "ent_000000000004",
                 assetID: "vehicle.bus",
                 name: "Night bus",
-                placement: Placement(position: Vec3(-7.5, 0, 2.2), heading: .pi / 2, scale: 1)
+                placement: Placement(position: Vec3(-9.5, 0, 2.2), heading: .pi / 2, scale: 1)
             ),
         ]
         bus.blocking[0].tracks = [Track(
@@ -189,13 +214,25 @@ extension PreviewRenderTests {
             marks: [ActorMark(
                 id: "mark_000000000001",
                 time: 0,
-                hold: 0,
+                hold: 2.5,
                 easeIn: 0,
                 easeOut: 0,
                 position: Vec3(0, 0, 0),
                 gait: .stand
+            ), ActorMark(
+                id: "mark_000000000002", time: 82.0 / 24, hold: 0, easeIn: 0, easeOut: 0,
+                position: Vec3(0.65, 0, 0), gait: .walk
             )]
         )]
+        let road = [-9.5, 9.5].enumerated().map { index, x in
+            ActorMark(
+                id: "mark_00000000000" + String(index + 3), time: Double(index) * 2.5,
+                hold: 0, easeIn: 0, easeOut: 0, position: Vec3(x, 0, 2.2), gait: .stand,
+                arriveHeading: .pi / 2
+            )
+        }
+        bus.blocking[0].tracks.append(Track(entityID: "ent_000000000004", marks: road))
+        bus.shots[0].camera.marks[0].focalLength = 24
         bus.shots[0].canvas = ShotCanvas(width: 1024, height: 576)
         bus.shots[0].frameCount = ShotPlan.frameCount(seconds: 5, model: bus.shots[0].model)
         bus.shots[0].prompt = ShotPrompt(text: """
@@ -216,6 +253,7 @@ extension PreviewRenderTests {
         busPlan.setSource(.none, for: .last)
         try project.savePlan(busPlan, sceneID: bus.id, shotID: bus.shots[0].id)
 
+        try project.addToScene(shotID: bus.shots[0].id, sceneID: bus.id)
         return (bus, id)
     }
 
@@ -254,12 +292,7 @@ extension PreviewRenderTests {
         try #require(capture.terminationStatus == 0)
     }
 
-    private static func manualProject(
-        at root: URL,
-        images: [ProjectImage],
-        movies: URL
-    ) async throws -> ProductionProject {
-        var project = try ProductionProject.create(at: root, name: "City Lights")
+    private func addCast(to project: inout ProductionProject, images: [ProjectImage], movies: URL) throws {
         let entries: [(String, ReferenceAssetRole, [String])] = [
             ("NORA7", .character, ["studio", "smiling", "rooftop", "window"]),
             ("Leather jacket", .outfit, ["rooftop"]), ("Burgundy turtleneck", .outfit, ["window"]),
@@ -275,6 +308,14 @@ extension PreviewRenderTests {
             }
             try project.addPictures(urls, cuts: [:], to: asset.id)
         }
+    }
+
+    private func buildRooftop(
+        in project: inout ProductionProject,
+        images: [ProjectImage],
+        movies: URL, output: URL
+    ) async throws {
+        try addCast(to: &project, images: images, movies: movies)
         let person = project.assets[0].slug, jacket = project.assets[1].slug
         let boards: [(name: String, prompt: String, clips: [String])] = [
             ("Skyline", "The sun catches the distant city skyline.", ["skyline"]),
@@ -287,11 +328,13 @@ extension PreviewRenderTests {
             ("Railing", "Two parallel steel rails catch a glint of sun above the city.", ["railing"]),
         ]
         var scene = try project.createScene(named: "Rooftop scene")
+        try project.moveScene(scene.id, before: project.storyboard.first)
         let template = scene.shots[0]
         scene.shots = boards.map { board in
             var shot = template
             shot.id = UUID().uuidString
             shot.name = board.name
+            shot.frameCount = 124
             shot.canvas = ShotCanvas(width: 1024, height: 576)
             shot.referenceAssetSlugs = board.name == "Arrival" ? [person, jacket, project.assets[3].slug] : []
             shot.prompt = ShotPrompt(text: board.prompt, sceneRevision: scene.revision, writtenBy: "template")
@@ -302,7 +345,7 @@ extension PreviewRenderTests {
             to: project.shotsURL(for: scene.id)
         )
         try project.reloadScenes()
-        for (shot, board) in zip(scene.shots, boards) {
+        for shot in scene.shots {
             try project.addToScene(shotID: shot.id, sceneID: scene.id)
             var plan = try project.plan(sceneID: scene.id, shot: shot)
             plan.namedAspect = .landscape
@@ -315,8 +358,11 @@ extension PreviewRenderTests {
                 plan.setSource(picture, for: .first)
             }
             try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        }
+        try snapshot(project, "02 Direction", output)
+        for (shot, board) in zip(scene.shots, boards) {
             for (index, source) in board.clips.enumerated() {
-                var take = try await previewTake(
+                var take = try await Self.previewTake(
                     in: project,
                     scene: scene,
                     shot: shot,
@@ -337,6 +383,5 @@ extension PreviewRenderTests {
                 }
             }
         }
-        return project
     }
 }
