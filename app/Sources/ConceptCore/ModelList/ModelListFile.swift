@@ -8,6 +8,7 @@ private struct ModelListFile: Decodable {
         let ask: String
         let levels: [String]?
         let budgets: [String: Int]?
+        let fixedSampling: Bool?
     }
 
     struct Lab: Decodable {
@@ -62,7 +63,10 @@ extension ModelList {
                     throw Unusable(reason: "budgets")
                 }
             }
-            return ThinkingShape(ask: ask, levels: thinking.levels ?? [], budgets: budgets)
+            return ThinkingShape(
+                ask: ask, levels: thinking.levels ?? [], budgets: budgets,
+                fixedSampling: thinking.fixedSampling ?? false
+            )
         }
         func shape(_ name: String) throws -> ThinkingShape {
             guard let shape = shapes[name] else { throw Unusable(reason: "thinking \(name)") }

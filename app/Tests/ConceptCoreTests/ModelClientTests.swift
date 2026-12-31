@@ -4,6 +4,7 @@
 import ConceptCore
 import CoreGraphics
 import Foundation
+import Synchronization
 import Testing
 
 // MARK: - Shared helpers
@@ -303,8 +304,8 @@ struct OpenAIClientTests {
 
 @Suite("modelclient anthropic")
 struct AnthropicClientTests {
-    func client(_ transport: StubTransport) -> AnthropicClient {
-        AnthropicClient(apiKey: "ak-test", model: "claude-opus-5-5", transport: transport)
+    func client(_ transport: StubTransport, model: String = "claude-opus-5-5") -> AnthropicClient {
+        AnthropicClient(apiKey: "ak-test", model: model, transport: transport)
     }
 
     static func textReply() -> [String: Any] {
@@ -350,7 +351,7 @@ struct AnthropicClientTests {
 
     @Test func noThinkingKeepsSamplingAndDefaults() async throws {
         let transport = try Support.replying(Self.textReply())
-        _ = try await client(transport).request(
+        _ = try await client(transport, model: "claude-sonnet-4-6").request(
             instructions: Support.instructions,
             messages: Support.turn + [.assistant("{}"), .user("Again.")],
             output: Support.output(.prompted),
@@ -392,6 +393,45 @@ struct AnthropicClientTests {
         #expect(system.hasSuffix("Call the tool `Caption` exactly once with your answer."))
         #expect(body["output_config"]?["effort"]?.stringValue == "low")
         #expect(body["output_config"]?["format"] == nil)
+    }
+
+    @Test(arguments: ["claude-opus-4-7", "claude-sonnet-5-6", "claude-unheard-of"])
+    func currentModelsAreNotSentSamplingTheyRefuse(model: String) async throws {
+        let transport = try Support.replying(Self.textReply())
+        _ = try await client(transport, model: model).request(
+            instructions: Support.instructions, messages: Support.turn, output: Support.output(.native),
+            settings: RequestSettings(temperature: 0.3, topP: 0.8, topK: 40)
+        )
+        let body = try await Support.body(transport)
+        #expect(body["temperature"] == nil && body["top_p"] == nil && body["top_k"] == nil)
+    }
+
+    @Test(arguments: [1, 2])
+    func aReplyThatMissesTheSchemaIsAskedForOnceMore(misses: Int) async throws {
+        let missed = try StubTransport.json([
+            "stop_reason": "schema_enforcement_failed", "content": [["type": "text", "text": "{\"caption\": \"A ph"]],
+        ])
+        let unfinished: [String: Any] = ["type": "text", "text": "{\"caption\": \"A ph"]
+        let answer = try StubTransport.json([
+            "stop_reason": "end_turn", "content": [unfinished, ["type": "text", "text": Support.captionJSON]],
+        ])
+        let asked = Mutex(0)
+        let transport = StubTransport { _ in
+            asked.withLock { count in
+                count += 1
+                return count > misses ? answer : missed
+            }
+        }
+        if misses == 1 {
+            let reply = try await client(transport).request(
+                instructions: Support.instructions, messages: Support.turn, output: Support.output(.native),
+                settings: RequestSettings()
+            )
+            #expect(reply.text == Support.captionJSON)
+        } else {
+            #expect(await Support.failure(client(transport))?.malformed?.contains("twice") == true)
+        }
+        #expect(await transport.requests.count == 2)
     }
 
     @Test func refusalIsMalformedReply() async throws {

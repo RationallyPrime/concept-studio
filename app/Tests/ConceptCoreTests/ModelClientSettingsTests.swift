@@ -191,7 +191,7 @@ struct SettingsOnTheWireTests {
             "content": [["type": "text", "text": Support.captionJSON]],
         ]
         let sampling = try Support.replying(reply)
-        _ = try await AnthropicClient(apiKey: "ak-test", model: "claude-opus-5-5", transport: sampling).request(
+        _ = try await AnthropicClient(apiKey: "ak-test", model: "claude-sonnet-4-6", transport: sampling).request(
             instructions: Support.instructions,
             messages: Support.turn,
             output: Support.output(.native),

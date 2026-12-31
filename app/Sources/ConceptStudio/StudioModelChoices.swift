@@ -89,6 +89,21 @@ struct CaptionModel: Equatable {
     }
 }
 
+/// The model list in use and what the user chose from it.
+struct ModelSetup {
+    let store: ModelListStore?
+    var list: ModelList
+    var tier: ModelTier
+    var choices: [ModelJob: ModelChoice]
+
+    init(store: ModelListStore?, preferences: UserDefaults) {
+        self.store = store
+        list = store?.current() ?? .bundled
+        tier = preferences.string(forKey: SavedModelChoices.tierKey).flatMap(ModelTier.init) ?? .medium
+        choices = SavedModelChoices.load(from: preferences)
+    }
+}
+
 /// The account, model and thinking a job will use now.
 struct JobModel: Equatable {
     let account: ModelAccount
@@ -104,6 +119,20 @@ struct JobModel: Equatable {
 
 @MainActor
 extension StudioSession {
+    var models: ModelList {
+        modelSetup.list
+    }
+
+    /// The user's own choice for a job. A job without one follows our picks.
+    var modelChoices: [ModelJob: ModelChoice] {
+        get { modelSetup.choices }
+        set {
+            guard newValue != modelSetup.choices else { return }
+            modelSetup.choices = newValue
+            SavedModelChoices.save(newValue, to: preferences)
+        }
+    }
+
     /// The account that captions, and answers every job without a choice of its own.
     var mainAccount: ModelAccount {
         account(forKind: endpointKind.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -194,19 +223,19 @@ extension StudioSession {
 
     /// Small, medium or large for every job without a model of its own.
     var modelTier: ModelTier {
-        get { chosenTier }
+        get { modelSetup.tier }
         set {
-            movingToPicks { chosenTier = newValue }
+            movingToPicks { modelSetup.tier = newValue }
             preferences.set(newValue.rawValue, forKey: SavedModelChoices.tierKey)
         }
     }
 
     /// Reads the newest list. Called once when the app opens; a failure leaves the current list in place.
     func refreshModelList() async {
-        guard let modelListStore else { return }
-        let latest = await modelListStore.refresh()
+        guard let store = modelSetup.store else { return }
+        let latest = await store.refresh()
         guard latest.revision > models.revision else { return }
-        movingToPicks { models = latest }
+        movingToPicks { modelSetup.list = latest }
     }
 
     /// Captioning follows a changed pick only while nothing has been captioned with the old one.

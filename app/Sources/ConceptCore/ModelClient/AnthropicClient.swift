@@ -42,12 +42,17 @@ public struct AnthropicClient: ModelClient {
         var headers = ["anthropic-version": Self.apiVersion]
         headers[bearerAuth ? "Authorization" : "x-api-key"] = bearerAuth ? "Bearer \(apiKey)" : apiKey
         settings.mergeExtraHeaders(into: &headers)
-        let envelope = try await ProviderHTTP.post(
-            requestBody(instructions: instructions, messages: messages, output: output, settings: settings),
-            to: baseURL.appendingPathComponent("v1/messages"),
-            headers: headers,
-            transport: transport
+        let body = try requestBody(
+            instructions: instructions, messages: messages, output: output, settings: settings
         )
+        func ask() async throws -> JSONValue {
+            try await ProviderHTTP.post(
+                body, to: baseURL.appendingPathComponent("v1/messages"), headers: headers, transport: transport
+            )
+        }
+        var envelope = try await ask()
+        // The API says to discard such a reply and send the same request again.
+        if Self.missedSchema(envelope) { envelope = try await ask() }
         return try Self.parse(envelope, mode: output.mode)
     }
 
@@ -106,7 +111,7 @@ public struct AnthropicClient: ModelClient {
             if let level = settings.thinkingEffort.flatMap(thinking.level) {
                 outputConfig["effort"] = .string(level)
             }
-        } else {
+        } else if !thinking.fixedSampling {
             // The API rejects sampling parameters (temperature, top_p, top_k) once thinking is on.
             if let temperature = settings.temperature { body["temperature"] = .double(temperature) }
             if let topP = settings.topP { body["top_p"] = .double(topP) }
@@ -161,7 +166,14 @@ public struct AnthropicClient: ModelClient {
 
     // MARK: Reply
 
+    private static func missedSchema(_ envelope: JSONValue) -> Bool {
+        envelope.field("stop_reason")?.stringValue == "schema_enforcement_failed"
+    }
+
     static func parse(_ envelope: JSONValue, mode: OutputMode) throws -> ModelReply {
+        if missedSchema(envelope) {
+            throw ModelError.malformedReply("Claude twice sent a reply that did not fit the form Studio needs")
+        }
         if envelope.field("stop_reason")?.stringValue == "refusal" {
             let explanation = envelope.field("stop_details")?.field("explanation")?.stringValue
             throw ModelError.malformedReply("refusal: \(explanation ?? "no explanation given")")
@@ -174,7 +186,7 @@ public struct AnthropicClient: ModelClient {
         let toolUse = blocks.first { $0.field("type")?.stringValue == "tool_use" }
         if mode == .tool, let input = toolUse?.field("input") {
             text = input.pythonDumps()
-        } else if let block = blocks.first(where: { $0.field("type")?.stringValue == "text" }),
+        } else if let block = blocks.last(where: { $0.field("type")?.stringValue == "text" }),
                   let content = block.field("text")?.stringValue, !content.isEmpty {
             text = ReplyText.unfenced(content)
         } else {

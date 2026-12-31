@@ -11,9 +11,12 @@ public struct ThinkingShape: Equatable, Sendable {
     /// The levels the model accepts, lowest first. Empty when it takes none.
     let levels: [String]
     let budgets: [String: Int]
+    /// The model refuses a request with its own temperature, top_p or top_k, thinking or not.
+    let fixedSampling: Bool
 
-    init(ask: Ask, levels: [String] = [], budgets: [String: Int] = [:]) {
+    init(ask: Ask, levels: [String] = [], budgets: [String: Int] = [:], fixedSampling: Bool = false) {
         self.ask = ask
+        self.fixedSampling = fixedSampling
         self.levels = Self.scale.filter(levels.contains)
         self.budgets = budgets
     }
