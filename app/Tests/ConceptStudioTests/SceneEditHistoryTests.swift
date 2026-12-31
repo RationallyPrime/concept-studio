@@ -146,6 +146,10 @@ struct SceneEditHistoryTests {
         page.undo()
         try store.perform(.renameShot(shot, name: "Something newer"))
         #expect(!page.canRedo)
+        // The take choice undone before the newer step stays undone.
+        page.undo()
+        page.redo()
+        #expect(try name == "Something newer" && f.saved == cut && !page.canRedo)
 
         f.session.editingBlockout = true
         #expect(f.session.undoTarget === store)

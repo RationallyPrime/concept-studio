@@ -127,6 +127,10 @@ final class SceneEditHistory: OrderedUndoHistory {
 @MainActor
 final class ShotPageHistory: StudioUndoTarget {
     private weak var session: StudioSession?
+    /// The steps undone here that Redo can still bring back, latest last. Each history keeps its own undone steps
+    /// when the other one changes.
+    private var undone: [Int] = []
+    private var lastUndo = 0
 
     init(session: StudioSession) {
         self.session = session
@@ -144,13 +148,12 @@ final class ShotPageHistory: StudioUndoTarget {
             .max { ($0.lastDone ?? 0) < ($1.lastDone ?? 0) }
     }
 
-    /// The step undone last is the oldest of those undone. A newer step done since then ends its Redo.
+    /// A newer step done since the last Undo ends Redo.
     private var redoStep: (any OrderedUndoHistory)? {
         let histories = histories
         let newest = max(session?.shotPageFloor ?? 0, histories.compactMap(\.lastDone).max() ?? 0)
-        return histories
-            .filter { ($0.lastUndone ?? 0) > newest }
-            .min { ($0.lastUndone ?? 0) < ($1.lastUndone ?? 0) }
+        guard let step = undone.last, step > newest else { return nil }
+        return histories.first { $0.lastUndone == step }
     }
 
     var canUndo: Bool {
@@ -162,11 +165,19 @@ final class ShotPageHistory: StudioUndoTarget {
     }
 
     func undo() {
-        undoStep?.undo()
+        guard let history = undoStep, let step = history.lastDone else { return }
+        history.undo()
+        guard history.lastUndone == step else { return }
+        // A step taken after the last Undo leaves behind whatever was undone before it.
+        if step > lastUndo { undone = [] }
+        undone.append(step)
+        lastUndo = UndoOrder.next()
     }
 
     func redo() {
-        redoStep?.redo()
+        guard let history = redoStep, let step = undone.last else { return }
+        history.redo()
+        if history.lastDone == step { undone.removeLast() }
     }
 }
 
