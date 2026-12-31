@@ -71,7 +71,7 @@ struct CockpitHelpButton: View {
                         + "Leave private details out of your question."
                 )
                 .foregroundStyle(StudioStyle.supportingText)
-                Text(session.assistantProviderNotice).foregroundStyle(StudioStyle.supportingText)
+                Text(session.providerNotice(for: .explainControl)).foregroundStyle(StudioStyle.supportingText)
             }
             Text("Context shared with the app agent").font(.subheadline.weight(.semibold))
             ScrollView {

@@ -37,7 +37,9 @@ struct StudioSettingsView: View {
     @Environment(\.openWindow) private var openWindow
 
     private let gateways = ["openrouter", "vercel", "gateway"]
-    private let manualProviders = ["openrouter", "vercel", "gateway", "google", "anthropic", "openai", "vllm"]
+    private let manualProviders = [
+        "openrouter", "vercel", "gateway", "anthropic", "google", "openai", "xai", "meta", "vllm",
+    ]
     private let additionalAccounts = ["runpod"]
 
     var body: some View {
@@ -80,10 +82,12 @@ struct StudioSettingsView: View {
                     NotificationSettingsSection().id(SettingsAnchor.notifications)
                     TelemetrySettingsSection(telemetry: StudioTelemetry.shared)
                     Divider()
-                    captioningAccounts.id(SettingsAnchor.modelAccounts)
+                    modelAccounts.id(SettingsAnchor.modelAccounts)
                     AIPlansDisclosure(preferences: session.preferences)
                     Divider()
-                    ShotPromptSettings(session: session, failure: $failure)
+                    ModelsSettingsSection(session: session, failure: $failure)
+                    Divider()
+                    ShotPromptSettings(session: session, failure: $failure, choosesModel: false)
                     Divider()
                     publishingAndTrainingAccounts
                     Divider()
@@ -128,7 +132,9 @@ struct StudioSettingsView: View {
         .task(id: session.demoMode) {
             guard !session.demoMode else { return }
             await session.chatGPT.load()
-            if session.shotPromptProvider == "chatgpt" { await session.loadShotPromptChatGPTModels() }
+            if ModelJob.allCases.contains(where: { session.model(for: $0).account == .chatgpt }) {
+                await session.loadShotPromptChatGPTModels()
+            }
             if !session.demoMode, !Task.isCancelled { await session.openRouter.load() }
         }
         .chatGPTPlanNotice(session)
@@ -154,10 +160,10 @@ struct StudioSettingsView: View {
         }
     }
 
-    private var captioningAccounts: some View {
+    private var modelAccounts: some View {
         StudioSection(
-            title: "Connect a captioning account",
-            subtitle: "Connect your accounts here, then choose the provider and model on Captioning."
+            title: "Connect a model account",
+            subtitle: "Connect your accounts here, then choose under Models what each one does."
         ) {
             Picker("Connection", selection: $captioningAccount) {
                 ForEach(CaptioningAccountChoice.allCases) { choice in
@@ -200,6 +206,10 @@ struct StudioSettingsView: View {
             if let url = ProviderChoices.keyURL(for: account) {
                 Link("Get a key from \(title(account))", destination: url).foregroundStyle(StudioStyle.accent)
                     .help("Opens the service’s key settings; it does not create a key or buy credits.")
+            }
+            if let note = ProviderChoices.planNote(for: account) {
+                Text(note).font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack(spacing: 12) {
@@ -392,11 +402,13 @@ struct StudioSettingsView: View {
                 let models = try await session.refreshProviderModels(for: name)
                 guard generation == keyCheckGeneration else { return }
                 keyStatusText[name] = "Works · \(models.count) models listed"
+                session.adoptAccount(.openrouter)
             default:
                 let kind = name == "gateway" ? "gateway/anthropic" : name
                 let models = try await session.checkSavedProviderKey(for: kind)
                 guard generation == keyCheckGeneration else { return }
                 keyStatusText[name] = "Works · \(models.count) models listed"
+                session.adoptAccount(ModelAccount(rawValue: kind))
             }
         } catch is CancellationError {
             if generation == keyCheckGeneration { keyStatusText[name] = "Saved in Keychain · check cancelled" }

@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -21,7 +22,6 @@ SHARED_CATALOG_NAMES = {
 }
 # The existing preview suite exports these screens at several sizes and appearances.
 PREVIEWS = {
-    "welcome": "production-launcher-light-canvas",
     "new-scene": "production-new-scene-light-sheet",
     "compute": "compute-light-default",
     "review": "production-training-light-default",
@@ -124,7 +124,7 @@ def load_glossary_catalog(glossary_dir=GLOSSARY):
             errors.append(f"Glossary entry {entry_id!r} has an empty plain_language definition.")
         if not entry.get("good_stuff", "").strip():
             errors.append(f"Glossary entry {entry_id!r} has an empty good_stuff definition.")
-        for name in [entry["term"]] + list(entry.get("aliases", [])):
+        for name in [entry["term"], *entry.get("aliases", [])]:
             key = name.strip().casefold()
             if not key:
                 errors.append(f"Glossary entry {entry_id!r} has an empty term or alias.")
@@ -148,7 +148,9 @@ def check_glossary(text, glossary_dir=GLOSSARY):
     for number, term in headwords:
         matches = owners.get(term.casefold(), [])
         if not matches:
-            errors.append(f"Manual.md:{number}: glossary term {term!r} is missing from the app catalog")
+            errors.append(
+                f"Manual.md:{number}: glossary term {term!r} is missing from the app catalog"
+            )
         elif len(matches) > 1:
             errors.append(
                 f"Manual.md:{number}: glossary term {term!r} resolves ambiguously to {matches}"
@@ -291,10 +293,21 @@ def assemble(text, screens, target, glossary_dir=GLOSSARY):
     if images.exists():
         shutil.rmtree(images)
     images.mkdir(parents=True, exist_ok=True)
-    shutil.make_archive(str(target / "City Lights"), "zip", root_dir=screens, base_dir="City Lights")
+    shutil.make_archive(
+        str(target / "City Lights"), "zip", root_dir=screens, base_dir="City Lights"
+    )
+    for stage in ("01 Rehearsal", "02 Direction", "04 Screening"):
+        root = screens / stage
+        if not (root / "City Lights/production.json").is_file():
+            raise SystemExit(f"Missing City Lights checkpoint: {stage}")
+        shutil.make_archive(str(target / stage), "zip", root_dir=root, base_dir="City Lights")
     for name in names:
         shutil.copyfile(sources[name], images / (name + ".png"))
     resources = ROOT / "app/Sources/ConceptStudio/Resources"
+    with zipfile.ZipFile(target / "Nora.zip", "w") as pictures:
+        for photo in sorted((resources / "Demo/images").glob("*.jpg")):
+            pictures.write(photo, "Nora/images/" + photo.name)
+        pictures.write(screens / "skyline.png", "Nora/skyline.png")
     for portrait in ("window.jpg", "rooftop.jpg", "studio.jpg"):
         shutil.copyfile(resources / "Demo/images" / portrait, target / portrait)
     version = (resources / "Version.txt").read_text().strip()

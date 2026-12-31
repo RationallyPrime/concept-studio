@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -26,7 +27,9 @@ def make_png(width=4, height=4, rgb=(245, 240, 232)):
 
     def chunk(kind, data):
         body = kind + data
-        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+        return (
+            struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+        )
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     return (
@@ -54,7 +57,7 @@ def write_fake_pandoc(directory):
         "        out.append('<hr />')\n"
         "    elif re.match(r'^!\\[([^\\]]*)\\]\\(([^)]+)\\)$', line):\n"
         "        m = re.match(r'^!\\[([^\\]]*)\\]\\(([^)]+)\\)$', line)\n"
-        "        out.append(f'<p><img src=\"{m.group(2)}\" alt=\"{html.escape(m.group(1))}\" /></p>')\n"
+        '        out.append(f\'<p><img src="{m.group(2)}" alt="{html.escape(m.group(1))}" /></p>\')\n'
         "    elif line.strip():\n"
         "        body = html.escape(line, quote=False)\n"
         "        body = re.sub(r'\\*\\*([^*]+)\\*\\*', r'<strong>\\1</strong>', body)\n"
@@ -121,13 +124,15 @@ class ManualTests(unittest.TestCase):
     def test_validate_screens_checks_preview_aliases_and_png_headers(self):
         with tempfile.TemporaryDirectory() as temporary:
             screens = Path(temporary)
-            (screens / "production-launcher-light-canvas.png").write_bytes(make_png(320, 200))
+            (screens / "welcome.png").write_bytes(make_png(320, 200))
             (screens / "appearance-second.png").write_bytes(make_png(640, 360))
             resolved = manual.validate_screens(["welcome", "appearance-second"], screens)
-            self.assertEqual(resolved["welcome"].name, "production-launcher-light-canvas.png")
+            self.assertEqual(resolved["welcome"].name, "welcome.png")
             self.assertEqual(resolved["appearance-second"].name, "appearance-second.png")
 
-            with self.assertRaisesRegex(SystemExit, "Missing screen capture for figure 'missing-shot'"):
+            with self.assertRaisesRegex(
+                SystemExit, "Missing screen capture for figure 'missing-shot'"
+            ):
                 manual.validate_screens(["welcome", "missing-shot"], screens)
 
             (screens / "corrupt.png").write_bytes(b"not a png file at all")
@@ -195,9 +200,14 @@ class ManualTests(unittest.TestCase):
 
             screens = temp / "screens"
             screens.mkdir()
-            (screens / "production-launcher-light-canvas.png").write_bytes(make_png(400, 240))
+            (screens / "welcome.png").write_bytes(make_png(400, 240))
             (screens / "custom-shot.png").write_bytes(make_png(400, 240))
+            (screens / "skyline.png").write_bytes(make_png(400, 240))
             practice = screens / "City Lights"
+            for stage in ("01 Rehearsal", "02 Direction", "04 Screening"):
+                checkpoint = screens / stage / "City Lights"
+                checkpoint.mkdir(parents=True)
+                (checkpoint / "production.json").write_text('{"name":"City Lights"}')
             practice.mkdir()
             (practice / "production.json").write_text('{"name":"City Lights"}')
 
@@ -224,9 +234,16 @@ class ManualTests(unittest.TestCase):
 
             built = (target / "index.html").read_text()
             self.assertIn('<a href="Images/welcome.png"><img src="Images/welcome.png"', built)
-            self.assertIn('<a href="Images/custom-shot.png"><img src="Images/custom-shot.png"', built)
+            self.assertIn(
+                '<a href="Images/custom-shot.png"><img src="Images/custom-shot.png"', built
+            )
             self.assertIn("<strong>RefPack</strong>", built)
-            self.assertTrue((target / "City Lights.zip").is_file())
+            for archive in ("01 Rehearsal", "02 Direction", "City Lights", "04 Screening"):
+                with zipfile.ZipFile(target / (archive + ".zip")) as checkpoint:
+                    self.assertIn("City Lights/production.json", checkpoint.namelist())
+            with zipfile.ZipFile(target / "Nora.zip") as photos:
+                self.assertIn("Nora/skyline.png", photos.namelist())
+                self.assertIn("Nora/images/rooftop.jpg", photos.namelist())
             self.assertEqual(
                 sorted(p.name for p in (target / "Images").glob("*.png")),
                 ["custom-shot.png", "welcome.png"],
@@ -240,13 +257,17 @@ class ManualTests(unittest.TestCase):
 
             # Broken internal link fails assembly.
             broken = markdown.replace("[Start](#start)", "[Start](#no-such-section)")
-            with mock.patch.dict(os.environ, {"PATH": env_path}):
-                with self.assertRaisesRegex(SystemExit, "Broken manual links"):
-                    manual.assemble(broken, screens, temp / "BrokenManual")
+            with (
+                mock.patch.dict(os.environ, {"PATH": env_path}),
+                self.assertRaisesRegex(SystemExit, "Broken manual links"),
+            ):
+                manual.assemble(broken, screens, temp / "BrokenManual")
 
             # Missing glossary headword in built HTML fails sync verification.
             with self.assertRaisesRegex(SystemExit, "missing headword 'RefPack'"):
-                manual.check_built_html(built.replace("<strong>RefPack</strong>", "RefPack"), target, markdown)
+                manual.check_built_html(
+                    built.replace("<strong>RefPack</strong>", "RefPack"), target, markdown
+                )
 
 
 @unittest.skipUnless(HAS_PIL, "Pillow is required for pixel comparison tests")

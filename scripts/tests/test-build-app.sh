@@ -6,7 +6,7 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/scripts" "$tmp/bin" "$tmp/app"
-cp "$repo/scripts/"{build-app.sh,build-manual.sh,capture-manual.sh,manual.py,compare-manual.py} "$tmp/scripts"
+cp "$repo/scripts/"{build-app.sh,build-manual.sh,capture-manual.sh,manual.py,manual_pdf.py,manual_pdf.css,compare-manual.py} "$tmp/scripts"
 export CONCEPTSTUDIO_PREVIOUS_APP="$tmp/baseline.app"
 mkdir -p "$CONCEPTSTUDIO_PREVIOUS_APP/Contents"
 echo '<plist version="1.0"><dict/></plist>' > "$CONCEPTSTUDIO_PREVIOUS_APP/Contents/Info.plist"
@@ -70,7 +70,7 @@ grep -q CONCEPTSTUDIO_UPDATE_PUBLIC_KEY "$tmp/error"
 # A public value for packaging only. No signing key is created or used.
 export CONCEPTSTUDIO_UPDATE_PUBLIC_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 "$build" release --with-sparkle
-for asset in index.html window.jpg rooftop.jpg studio.jpg "City Lights.zip"; do
+for asset in index.html window.jpg rooftop.jpg studio.jpg "City Lights.zip" "01 Rehearsal.zip" "02 Direction.zip" "04 Screening.zip" Nora.zip "ConceptStudio User Manual.pdf"; do
     test -s "$bundle/Contents/Resources/Manual/$asset"
 done
 python3 - "$tmp/scripts" "$bundle/Contents/Resources/Manual" "$repo/app" <<'CHECK_HELP'
@@ -84,6 +84,18 @@ import manual
 
 target = Path(sys.argv[2])
 app = Path(sys.argv[3])
+project_id = None
+for index, archive in enumerate(["01 Rehearsal.zip", "02 Direction.zip", "City Lights.zip", "04 Screening.zip"]):
+    with zipfile.ZipFile(target / archive) as practice:
+        project = json.loads(practice.read("City Lights/production.json"))
+        project_id = project_id or project["projectID"]
+        assert project["projectID"] == project_id
+        assert len(project["storyboard"]) == (1 if index == 0 else 2)
+        assert len(project["entries"]) == (0 if index == 0 else 4)
+        assert sum(n.endswith("/take.mp4") for n in practice.namelist()) == (0 if index < 2 else 6)
+with zipfile.ZipFile(target / "Nora.zip") as pictures:
+    assert len([p for p in pictures.namelist() if p.endswith(".jpg")]) == 24
+    assert "Nora/skyline.png" in pictures.namelist()
 with zipfile.ZipFile(target / "City Lights.zip") as practice:
     script = app / "Tests/Fixtures/Screenplay/City Lights.fountain"
     assert practice.read("City Lights/City Lights.fountain") == script.read_bytes()

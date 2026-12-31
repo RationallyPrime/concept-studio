@@ -70,7 +70,11 @@ enum ProviderModelCatalog {
         return parts.isDisjoint(with: openAINonVisionParts) && !name.contains("gpt-image")
     }
 
-    static func forCaptioning(_ models: [ProviderModelChoice], includesVideo: Bool) -> [ProviderModelChoice] {
+    /// The listed models that can read pictures, and clips when there are any. A model that takes no video can
+    /// still be offered for `account` where Studio sends it still frames instead.
+    static func forCaptioning(
+        _ models: [ProviderModelChoice], includesVideo: Bool, on account: ModelAccount? = nil
+    ) -> [ProviderModelChoice] {
         models.filter { model in
             if let type = model.modelType?.lowercased(), nonLanguageModelTypes.contains(type) {
                 return false
@@ -78,7 +82,13 @@ enum ProviderModelCatalog {
             guard let modalities = model.inputModalities else { return true }
             guard modalities.contains("image") else { return false }
             return !includesVideo || !model.inputModalitiesAreComplete || modalities.contains("video")
+                || account.map { ModelList.bundled.seesFrames(model.id, on: $0) } == true
         }
+    }
+
+    /// The listed models that write text, for jobs that send no pictures.
+    static func forWriting(_ models: [ProviderModelChoice]) -> [ProviderModelChoice] {
+        models.filter { !nonLanguageModelTypes.contains($0.modelType?.lowercased() ?? "") }
     }
 
     static func list(
@@ -110,6 +120,15 @@ enum ProviderModelCatalog {
             )
         case "google":
             return try await geminiModels(key: key, transport: transport)
+        case "xai":
+            return try await xAIModels(key: key, provider: providerName, transport: transport)
+        case "meta":
+            return try await openAIModels(
+                at: OpenAICompatibleClient.metaBaseURL.appendingPathComponent("models"),
+                key: key,
+                provider: providerName,
+                transport: transport
+            ).filter { mayReadForMeta($0.id) }
         case "openrouter":
             return try await openRouterModels(key: key, transport: transport)
         case "vercel":
@@ -147,6 +166,27 @@ enum ProviderModelCatalog {
             )
         default:
             throw ProviderModelCatalogError.unsupportedCatalog(providerName)
+        }
+    }
+
+    /// Meta's list carries its picture, video, speech and segmentation models too, without their input types.
+    private static func mayReadForMeta(_ id: String) -> Bool {
+        let parts = Set(id.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        return parts.isDisjoint(with: ["image", "video", "voice", "realtime", "sam"])
+    }
+
+    /// xAI's list of language models says what each takes in.
+    private static func xAIModels(
+        key: String, provider: String, transport: any HTTPTransport
+    ) async throws -> [ProviderModelChoice] {
+        var request = URLRequest(url: OpenAIResponsesClient.xAIBaseURL.appendingPathComponent("language-models"))
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let data = try await responseData(request, provider: provider, transport: transport)
+        guard let response = try? JSONDecoder().decode(ProviderCatalogXAIEnvelope.self, from: data) else {
+            throw ProviderModelCatalogError.unreadableModels(provider)
+        }
+        return response.models.map {
+            ProviderModelChoice(id: $0.id, displayName: $0.id, inputModalities: $0.inputModalities)
         }
     }
 
@@ -324,6 +364,10 @@ private struct ProviderCatalogOpenAIModel: Decodable {
         case id, name
         case inputModalities = "input_modalities"
     }
+}
+
+private struct ProviderCatalogXAIEnvelope: Decodable {
+    let models: [ProviderCatalogOpenAIModel]
 }
 
 private struct ProviderCatalogAnthropicModel: Decodable {

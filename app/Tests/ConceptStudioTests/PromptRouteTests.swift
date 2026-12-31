@@ -121,11 +121,8 @@ struct PromptRouteTests {
             preferences: defaults.defaults,
             secrets: MemorySecretStore(["openai": "openai-fixture-key"])
         )
-        session.endpointKind = ""
-        session.modelName = ""
-        session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-6.2-sol"
-        #expect(session.promptModelRoute == .explicit(kind: "openai", model: "gpt-6.2-sol"))
+        session.choosePromptModel(.openai, "gpt-6.2-sol")
+        #expect(session.model(for: .writeShotPrompt).model == "gpt-6.2-sol")
         #expect(session.hasPromptModel)
 
         let store = try makeInspectorStore()
@@ -164,8 +161,7 @@ struct PromptRouteTests {
         )
         session.endpointKind = "anthropic"
         session.modelName = "caption-claude"
-        session.shotPromptProvider = "openai"
-        session.shotPromptModel = "prompt-gpt"
+        session.choosePromptModel(.openai, "prompt-gpt")
 
         let store = try makeInspectorStore()
         #expect(await ShotsShotInspector.writePrompt(store: store, session: session, transport: transport))
@@ -186,7 +182,7 @@ struct PromptRouteTests {
         }
     }
 
-    @Test func followCaptioningWorksRefusesBlankModelAndRefusesPodCaptioner() async throws {
+    @Test func mainAccountWritesPromptsWithOurPickAndRefusesAServerThatCannot() async throws {
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
         let transport = CapturePromptTransport([
@@ -197,37 +193,34 @@ struct PromptRouteTests {
             preferences: defaults.defaults,
             secrets: MemorySecretStore(["anthropic": "caption-key"])
         )
-        session.shotPromptProvider = ""
-        session.endpointKind = "anthropic"
+        session.mainAccount = .anthropic
         session.modelName = "caption-claude"
-        #expect(session.promptModelRoute == .followCaptioning(kind: "anthropic", model: "caption-claude"))
         #expect(session.hasPromptModel)
 
         let store = try makeInspectorStore()
         #expect(await ShotsShotInspector.writePrompt(store: store, session: session, transport: transport))
-        #expect(store.currentShot?.prompt?.writtenBy == "caption-claude")
+        // The captioning model captions; it answers no other job.
+        #expect(store.currentShot?.prompt?.writtenBy
+            == session.models.selection(for: .writeShotPrompt, account: .anthropic)?.model)
 
         let plateStore = try makePlateStore()
         let sceneID = try #require(plateStore.currentSceneID)
         guard case .blocked = await ShotsBlocking.run(
             text: "TS-02 Woman behind the Long table.",
             sceneID: sceneID, in: plateStore, session: session, usesModel: true, transport: transport
-        ) else { Issue.record("Expected follow-captioning blocking to succeed"); return }
+        ) else { Issue.record("Expected blocking to succeed"); return }
         #expect(await transport.requests.map { $0.url?.host() } == ["api.anthropic.com", "api.anthropic.com"])
 
-        // Blank captioning model refuses inference and preserves existing prompt.
         let savedPrompt = try #require(store.currentShot?.prompt)
-        session.modelName = "   "
+        session.mainAccount = .ownServer
         #expect(!session.hasPromptModel)
-        var blankError: String?
-        store.onError = { blankError = $0 }
+        var serverError: String?
+        store.onError = { serverError = $0 }
         #expect(await !ShotsShotInspector.writePrompt(store: store, session: session, transport: transport))
-        #expect(blankError?.contains("Prompt model") == true)
+        #expect(serverError?.contains("server URL") == true)
         #expect(store.currentShot?.prompt == savedPrompt)
 
-        // Pod captioner under follow-captioning is refused with an actionable message.
-        session.endpointKind = "vllm"
-        session.modelName = ProviderChoices.defaultSelfHostedModel
+        // A rented caption server writes no shot prompts.
         session.usingPodCaptioner = true
         #expect(!session.hasPromptModel)
         await #expect(throws: ShotPromptWriter.Failure.podCaptionerUnsupported) {
@@ -236,7 +229,7 @@ struct PromptRouteTests {
         var podError: String?
         store.onError = { podError = $0 }
         #expect(await !ShotsShotInspector.writePrompt(store: store, session: session, transport: transport))
-        #expect(podError?.contains("cloud GPU") == true && podError?.contains("Prompt model") == true)
+        #expect(podError?.contains("cloud GPU") == true && podError?.contains("Models") == true)
         #expect(store.currentShot?.prompt == savedPrompt)
 
         // Blocking sheet with pod captioner does not call the model (uses offline BlockingReader instead).
@@ -258,10 +251,7 @@ struct PromptRouteTests {
         ])
         let chatGPT = try makeChatGPT(preferences: defaults.defaults, signedIn: true, transport: transport)
         let session = makeTestSession(preferences: defaults.defaults, chatGPT: chatGPT)
-        session.endpointKind = ""
-        session.modelName = ""
-        session.shotPromptProvider = "chatgpt"
-        session.shotPromptModel = ""
+        session.choosePromptModel(.chatgpt)
         #expect(session.hasPromptModel)
 
         let store = try makeInspectorStore()
@@ -279,7 +269,7 @@ struct PromptRouteTests {
             preferences: signedOutDefaults.defaults, signedIn: false, transport: signedOutTransport
         )
         let signedOutSession = makeTestSession(preferences: signedOutDefaults.defaults, chatGPT: signedOutChatGPT)
-        signedOutSession.shotPromptProvider = "chatgpt"
+        signedOutSession.choosePromptModel(.chatgpt)
         do {
             _ = try await signedOutSession.promptEndpoint(for: .writeShotPrompt, transport: signedOutTransport)
             Issue.record("Expected signed-out ChatGPT to fail")
@@ -295,7 +285,7 @@ struct PromptRouteTests {
             preferences: httpFailDefaults.defaults, signedIn: true, transport: httpFailTransport
         )
         let httpFailSession = makeTestSession(preferences: httpFailDefaults.defaults, chatGPT: httpFailChatGPT)
-        httpFailSession.shotPromptProvider = "chatgpt"
+        httpFailSession.choosePromptModel(.chatgpt)
         do {
             _ = try await httpFailSession.promptEndpoint(for: .writeShotPrompt, transport: httpFailTransport)
             Issue.record("Expected HTTP 500 ChatGPT refresh to throw")
@@ -313,7 +303,7 @@ struct PromptRouteTests {
             preferences: secretFailDefaults.defaults, signedIn: true, transport: secretFailTransport
         )
         let secretFailSession = makeTestSession(preferences: secretFailDefaults.defaults, chatGPT: secretFailChatGPT)
-        secretFailSession.shotPromptProvider = "chatgpt"
+        secretFailSession.choosePromptModel(.chatgpt)
         do {
             _ = try await secretFailSession.promptEndpoint(for: .writeShotPrompt, transport: secretFailTransport)
             Issue.record("Expected transport failure on ChatGPT refresh to throw")
@@ -333,8 +323,7 @@ struct PromptRouteTests {
             secrets: MemorySecretStore(["openai": "openai-key"])
         )
         session.demoMode = true
-        session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-6.2-sol"
+        session.choosePromptModel(.openai, "gpt-6.2-sol")
         #expect(!session.hasPromptModel)
         #expect(session.takeRunNamer() == nil)
         await #expect(throws: ShotPromptWriter.Failure.demoMode) {
@@ -362,8 +351,7 @@ extension PromptRouteTests {
             preferences: defaults.defaults,
             secrets: MemorySecretStore(["openai": "openai-key"])
         )
-        session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-6.2-sol"
+        session.choosePromptModel(.openai, "gpt-6.2-sol")
 
         // Inspector cancellation preserves existing prompt and does not report an error.
         let inspectorTransport = CapturePromptTransport([], blockPOST: true)
@@ -460,8 +448,7 @@ extension PromptRouteTests {
             preferences: defaults.defaults,
             secrets: MemorySecretStore(["openai": "sk-proj-SECRET1234567890"])
         )
-        session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-6.2-sol"
+        session.choosePromptModel(.openai, "gpt-6.2-sol")
 
         func assertRedacted(_ message: String) {
             #expect(message.contains("[redacted]"), "\(message)")

@@ -46,7 +46,7 @@ struct ChatGPTAuthTests {
         let fixture = try ChatGPTFixture(saved: ChatGPTFixture.saved())
         defer { fixture.cleanup() }
         let session = makeTestSession(preferences: fixture.preferences, chatGPT: fixture.manager)
-        session.shotPromptProvider = "chatgpt"
+        session.choosePromptModel(.chatgpt)
         #expect(!session.chatGPTReady)
         await session.loadFilmConnections(.take(publish: false, long: true))
         #expect(session.filmSetup(for: .fl2va).outstanding(for: .prompt).isEmpty)
@@ -85,29 +85,22 @@ struct ChatGPTAuthTests {
         #expect(session.modelName == "gpt-fixture")
     }
 
-    @Test(arguments: [true, false])
-    func openAIReviewerUsesChatGPTSignInBeforeAnAPIKey(signedIn: Bool) async throws {
-        let f = try ChatGPTFixture(saved: signedIn ? ChatGPTFixture.saved() : nil)
+    @Test func aReviewerPickedOnThePlanIsAskedThroughThePlan() async throws {
+        let f = try ChatGPTFixture(saved: ChatGPTFixture.saved())
         defer { f.cleanup() }
         let session = makeTestSession(preferences: f.preferences, chatGPT: f.manager)
-        session.endpointKind = "google"
+        session.chooseCaptionAccount(.google)
         session.useCritic = true
-        session.criticKind = "openai"
-        let keyModel = session.defaultModel(for: "openai")
-        session.criticModel = keyModel
-        await session.adoptChatGPTIfSignedIn()
-        #expect(session.openAIUsesChatGPT == signedIn)
-        #expect(session.criticModel == (signedIn ? "gpt-fixture" : keyModel))
+        await f.manager.load()
+        await f.manager.refreshModels()
+        session.chooseCriticAccount(.chatgpt)
+        #expect(session.criticModel == "gpt-fixture")
+        let reviewer = try session.endpoint(
+            model: session.criticModel, kind: session.criticKind, account: session.reviewerAccount,
+            thinking: session.criticThinking, keys: StaticKeyStore([:])
+        )
+        #expect(reviewer.client is ChatGPTModelClient)
         #expect(session.endpointKind == "google")
-        let reviewer = { try session.endpoint(
-            model: session.criticModel, kind: session.criticKind, thinking: session.criticThinking,
-            baseURL: session.criticTargetURL, keys: StaticKeyStore([:])
-        ) }
-        if signedIn {
-            #expect(try reviewer().client is ChatGPTModelClient)
-        } else {
-            #expect(throws: (any Error).self) { try reviewer() }
-        }
     }
 
     @Test func initializationIsIdleAndLoadingKeepsDistinctRegistrationsAndSelection() async throws {
@@ -345,6 +338,19 @@ struct ChatGPTAuthTests {
         #expect(f.store.counts().writes == counts.writes)
         #expect(await f.transport.requests.count == requests)
         #expect(try f.store.saved().registrations.isEmpty)
+    }
+
+    /// A sign-in made for one job may not move every other job, or an OpenAI key's work, onto the plan.
+    @Test(arguments: [nil, ModelAccount.anthropic, .openai])
+    func signingInKeepsTheChosenAccount(chosen: ModelAccount?) async throws {
+        let f = try ChatGPTFixture()
+        defer { f.cleanup() }
+        let studio = makeTestSession(preferences: f.preferences, chatGPT: f.manager)
+        if let chosen { studio.mainAccount = chosen }
+        await studio.connectChatGPT()
+        #expect(studio.chatGPTReady)
+        #expect(studio.modelSetup.account == chosen ?? .chatgpt)
+        #expect(studio.openAIUsesChatGPT == (chosen == nil))
     }
 
     @Test(arguments: ["busy", "generation"])

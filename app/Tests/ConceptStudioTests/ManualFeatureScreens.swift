@@ -7,9 +7,9 @@ import SwiftUI
 import Testing
 
 /// The figures that need a film further along than the practice project. Most work on a copy of it.
-/// The token comparison and the whole film use a small Lanternfall production made here.
+/// Snapshot the editable film before adding any preview-only services or weights.
 extension PreviewRenderTests {
-    func featureScreens(sample: URL, movies: URL, output: URL, folder: URL) async throws {
+    func featureScreens(sample: URL, output: URL, folder: URL) async throws {
         try await newFilmScreen(output, folder: folder)
         let root = folder.appendingPathComponent("Features/City Lights")
         try FileManager.default.createDirectory(
@@ -17,14 +17,26 @@ extension PreviewRenderTests {
         )
         try FileManager.default.copyItem(at: sample, to: root)
         var project = try ProductionProject.open(at: root)
+        let script = ScreenplayTests.fixture.deletingLastPathComponent().appending(path: "City Lights.fountain")
+        try FileManager.default.copyItem(at: script, to: root.appendingPathComponent(script.lastPathComponent))
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let session = makeTestSession(preferences: preferences)
         try await reviewCutScreen(session, project, output)
+        let reviews = try #require(try project.editorialReview(for: project.storyboard[0]))
+        try FileManager.default.copyItem(
+            at: project.directory.appendingPathComponent("City Lights.fountain"),
+            to: sample.appendingPathComponent("City Lights.fountain")
+        )
+        try ProductionProject.open(at: sample).saveEditorialReview(reviews, for: project.storyboard[0])
         try await screenplayFigure(session, project, output)
+        try await finishScreens(session, project: project, output: output)
         try await castScreens(session, &project, output)
         try await sequenceScreen(&project, output: output)
-        try await lanternfallScreens(session, folder: folder, movies: movies, output: output)
+        let other = folder.appendingPathComponent("Tokens")
+        try FileManager.default.copyItem(at: sample, to: other)
+        var tokens = try ProductionProject.open(at: other)
+        try await tokenScreen(session, &tokens, output: output)
     }
 
     private func newFilmScreen(_ output: URL, folder: URL) async throws {
@@ -32,7 +44,7 @@ extension PreviewRenderTests {
         defer { preferences.removePersistentDomain(forName: suite) }
         let sheet = NewSceneSheet(
             session: makeTestSession(preferences: preferences), name: "Night market",
-            newProject: folder.appendingPathComponent("My City Lights"), start: SceneStart(shape: .landscape)
+            newProject: folder.appendingPathComponent("City Lights"), start: SceneStart(shape: .landscape)
         )
         try await captureWindow(output, "new-film", sheet, width: 720, height: 650)
     }
@@ -198,87 +210,75 @@ extension PreviewRenderTests {
         return try project.plan(sceneID: scene.id, shot: shot, scene: scene)
     }
 
-    private func lanternfallScreens(
-        _ session: StudioSession, folder: URL, movies: URL, output: URL
+    private func finishScreens(
+        _ session: StudioSession, project: ProductionProject, output: URL
     ) async throws {
-        var project = try ProductionProject.create(
-            at: folder.appendingPathComponent("Lanternfall"),
-            name: "Lanternfall"
-        )
-        for (name, shots) in [("The cavern", 2), ("The landing", 0), ("The balcony", 3), ("Out at sea", 2)] {
-            var scene = try project.createScene(named: name)
-            guard shots > 0 else { continue }
-            let template = scene.shots[0]
-            scene.shots = (1 ... shots).map { number in
-                var shot = template
-                shot.id = UUID().uuidString
-                shot.name = number == 1 ? "Wide" : "Closer \(number - 1)"
-                shot.canvas = ShotCanvas(width: 1024, height: 576)
-                return shot
-            }
-            scene = try saveShots(of: scene, in: &project)
-            for shot in scene.shots {
-                try project.addToScene(shotID: shot.id, sceneID: scene.id)
-                let take = try await Self.previewTake(
-                    in: project, scene: scene, shot: shot,
-                    image: movies.appendingPathComponent("cavern.png"), number: 1
-                )
-                try await project.commitChoice(project.prepareChoice(
-                    sceneID: scene.id, shotID: shot.id, takeID: take.id
-                ))
-            }
-        }
-        session.production = project
+        let scene = try #require(project.scenes.first { $0.name == "Rooftop scene" })
+        let arrival = scene.shots[1]
+        let takes = try project.takes(sceneID: scene.id, shotID: arrival.id)
+        let take = try #require(takes.last)
+        let clip = try #require(take.completedMovie)
+        let media = try #require(clip.media)
+        let marked = 12 ..< 48
+        let mask = try RepairMaskSheet.open(take, sceneID: scene.id, marked: marked, in: project)
+        try await captureWindow(output, "repair", RepairMaskSheet(
+            project: project, sceneID: scene.id, take: take, takeName: "Take 3",
+            movie: project.directory.appendingPathComponent(clip.relativePath), media: media,
+            marked: marked, mask: mask
+        ), width: 970, height: 760)
+        try await project.commitChoice(project.prepareChoice(sceneID: scene.id, shotID: arrival.id, takeID: take.id))
+        let before = try project.edit(for: scene.id)
+        var edit = before
+        edit.placements[1].outFrameExclusive = 100
+        try project.saveEdit(edit, replacing: before, for: scene.id)
+        try snapshot(project, "04 Screening", output)
+        let cut = try await project.resolveCut(scene: scene, edit: edit)
+        try await captureWindow(output, "export", SceneExportSheet(
+            session: session, cut: cut, mode: .movie, codec: .h264, project: project,
+            scene: scene, edit: edit, target: .constant(.noChange), didExport: { _ in }
+        ), width: 670, height: 640)
         try await captureWindow(output, "film", FilmSheet(session: session, project: project), width: 940, height: 620)
-        try await tokenScreen(session, &project, movies: movies, output: output)
     }
 
     private func tokenScreen(
-        _ session: StudioSession, _ project: inout ProductionProject, movies: URL, output: URL
+        _ session: StudioSession, _ project: inout ProductionProject, output: URL
     ) async throws {
-        func add(_ name: String, _ role: ReferenceAssetRole, _ description: String, _ picture: String) throws
-            -> ProductionAsset {
-            var asset = project.newAsset(name: name, role: role)
-            asset.description = description
-            try project.storeAsset(asset)
-            try project.addPictures([movies.appendingPathComponent(picture)], cuts: [:], to: asset.id)
-            return try #require(project.assets.first { $0.id == asset.id })
-        }
-        let amara = try add("Amara", .character, "A girl of ten with a high puff of dark curls", "amara.jpg")
-        let cloak = try add("Blue cloak", .outfit, "Blue wool with a silver clasp", "blue-cloak.jpg")
-        // One view of Amara wearing the cloak stands in for the two separate packs.
-        let look = try project.addAppearance(named: "Travelling cloak", copying: amara.id)
-        try project.storeAsset({ var empty = look; empty.pictures = []; return empty }())
-        try project.addPictures([movies.appendingPathComponent("amara-cloak.jpg")], cuts: [:], to: look.id)
-        let dressed = try #require(project.assets.first { $0.id == look.id })
+        let nora = try #require(project.assets.first { $0.name == "NORA7" })
+        let jacket = try #require(project.assets.first { $0.name == "Leather jacket" })
+        var dressed = try project.addAppearance(named: "Leather jacket", copying: nora.id)
+        dressed.pictures = dressed.pictures.filter { $0.name == "rooftop.jpg" }
         try #require(dressed.pictures.count == 1)
+        try project.storeAsset(dressed)
         let size = ReferenceTokenCalculator.estimateStill(width: 768, height: 1536)
         let columns = size.refPackWidth / 32, rows = size.refPackTokens / columns
-        for asset in [amara, cloak, dressed] {
+        for asset in [nora, jacket, dressed] {
             _ = try writeTestRefPackBuild(
                 in: project.directory, slug: asset.slug, name: asset.title, role: asset.role,
                 latentEdge: columns * 2, latentHeight: rows * 2, tokensPerImage: size.refPackTokens
             )
         }
-        var scene = try #require(project.scenes.first { $0.name == "The landing" })
-        let action = "kneels on the bottom step and dips a finger in the glowing water."
+        var scene = try #require(project.scenes.first { $0.name == "Rooftop scene" })
+        let action = "pauses by the railing and looks back."
         func shot(_ slugs: [String], _ text: String) -> Shot {
-            var shot = scene.shots[0]
+            var shot = scene.shots[1]
             shot.frameCount = 124
             shot.referenceAssetSlugs = slugs
             shot.prompt = ShotPrompt(text: text, sceneRevision: scene.revision, writtenBy: "manual")
             return shot
         }
-        let apart = shot([cloak.slug, amara.slug], "<Subject 1> wears the blue cloak from <Picture 1>. She " + action)
-        scene.shots[0] = apart
+        let apart = shot(
+            [jacket.slug, nora.slug],
+            "<Subject 1> wears the leather jacket from <Picture 1>. She " + action
+        )
+        scene.shots[1] = apart
         scene = try saveShots(of: scene, in: &project)
         let together = shot([dressed.slug], "<Subject 1> " + action)
         let one = try fiveSecondPlan(
             together, [.init(slug: dressed.slug, buildID: "build-1")], scene: scene, project: project
         )
         let two = try fiveSecondPlan(apart, [
-            .init(slug: cloak.slug, buildID: "build-1", wornBy: amara.slug), .init(
-                slug: amara.slug,
+            .init(slug: jacket.slug, buildID: "build-1", wornBy: nora.slug), .init(
+                slug: nora.slug,
                 buildID: "build-1"
             ),
         ], scene: scene, project: project)

@@ -87,8 +87,7 @@ struct FilmSetupTests {
 
     @Test func aKeylessPromptServerMustPassItsCheckBeforeItIsSaved() async throws {
         let session = makeTestSession()
-        session.shotPromptProvider = "vllm"
-        session.shotPromptModel = "writer"
+        session.choosePromptModel(.ownServer, "writer")
         let address = "http://127.0.0.1:8000/v1"
         session.customBaseURL = address
         #expect(session.filmSetup(for: .fl2va).outstanding(for: .prompt) == [.prompt])

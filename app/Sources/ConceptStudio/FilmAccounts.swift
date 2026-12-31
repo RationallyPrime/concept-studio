@@ -157,9 +157,10 @@ extension StudioSession {
         }
     }
 
+    /// Where the shot prompt model's key is saved; `chatgpt` signs in and has none.
     var promptKeyAccount: String {
-        let kind = promptModelRoute.kind
-        return kind.hasPrefix("gateway/") ? "gateway" : kind
+        let account = model(for: .writeShotPrompt).account
+        return account.keyName ?? account.rawValue
     }
 
     func filmSetup(for route: ServerlessRenderRoute) -> FilmSetup {
@@ -169,7 +170,7 @@ extension StudioSession {
         if !(gpu.provider is RunPodProvider) { setup.states[.runPod] = .missing }
         setup.states[.publishing] = huggingFace.isBusy ? .checking :
             (huggingFace.isConnected && huggingFace.username != nil ? .met : .missing)
-        if promptModelRoute.kind == "chatgpt" {
+        if promptKeyAccount == "chatgpt" {
             setup.states[.prompt] = chatGPTReady && hasPromptModel ? .met : .missing
         } else {
             let connected = promptKeyAccount == "vllm"
@@ -223,6 +224,9 @@ extension StudioSession {
             preferences.set(target, forKey: "vllmBaseURL")
         }
         if account == "openrouter" { await openRouter.load() }
+        if account != "runpod", !rendering {
+            adoptAccount(ModelAccount(rawValue: account == "gateway" ? "gateway/anthropic" : account))
+        }
         providerCredentialRevision += 1
     }
 }

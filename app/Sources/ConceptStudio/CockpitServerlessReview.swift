@@ -165,10 +165,10 @@ struct CockpitPromptReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Prepare shot prompts").font(.title2.bold())
-            let route = session.promptModelRoute
-            Text("Studio Prompt model · \(ProviderChoices.title(route.kind)) · \(route.model)").font(.headline)
+            let choice = session.model(for: .writeShotPrompt)
+            Text("Shot prompts · \(ProviderChoices.title(choice.account)) · \(choice.model)").font(.headline)
             if prompts.isEmpty {
-                Text("Send the scene text, timing, style and reference labels to the model selected in Settings. "
+                Text("Send the scene text, timing, style and reference labels to your shot prompt model. "
                     + "Your provider may charge for this. Pictures stay on the Mac. "
                     + "The ComfyUI writer settings apply only to your own ComfyUI server.")
                 if let reason = session.promptModelUnavailableReason {

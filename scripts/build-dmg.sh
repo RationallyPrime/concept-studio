@@ -25,6 +25,10 @@ dmg="$repo_dir/app/dist/ConceptStudio-$version-$(date -u +%Y%m%d).dmg"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/ConceptStudio.app"
+# Put an offline copy beside the app as well. Finder users need no tour of the app bundle.
+guide="$stage/Manual and exercises"
+ditto "$app/Contents/Resources/Manual" "$guide"
+test -s "$guide/ConceptStudio User Manual.pdf"
 ln -s /Applications "$stage/Applications"
 cp "$app/Contents/Resources/ConceptStudio.icns" "$stage/.VolumeIcon.icns"
 
