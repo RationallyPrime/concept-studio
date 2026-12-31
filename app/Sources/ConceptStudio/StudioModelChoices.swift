@@ -134,7 +134,7 @@ extension StudioSession {
     }
 
     /// Plan or key for `openai` work. A plan the user named is never traded for a key.
-    private var usesPlanForOpenAI: Bool {
+    var usesPlanForOpenAI: Bool {
         let named = [modelChoices[.caption]?.account, modelSetup.account].compactMap(\.self).first(where: \.isOpenAI)
         return named.map { $0 == .chatgpt } ?? preferences.bool(forKey: SavedModelChoices.planKey)
     }

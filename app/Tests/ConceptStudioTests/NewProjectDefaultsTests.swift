@@ -127,6 +127,24 @@ struct NewProjectDefaultsTests {
         await session.closeProject()
     }
 
+    @Test func newProjectPrefersASignedInPlanOverASavedKeyWhenNoAccountWasChosen() async throws {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let manager = try chatGPT(preferences: preferences.defaults)
+        let session = makeTestSession(
+            preferences: preferences.defaults, secrets: MemorySecretStore(["openrouter": "paid-key"]),
+            chatGPT: manager
+        )
+        let folder = temporaryTestDirectory("new-project-signed-in")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        session.createProject(at: folder)
+        await session.task?.value
+        #expect(session.errorMessage == nil)
+        #expect(session.mainAccount == .chatgpt)
+        #expect(try session.endpoint().client is ChatGPTModelClient)
+        await session.closeProject()
+    }
+
     /// ADR-0002: a plan the user chose is never swapped for a paid key, whichever provider captioned last.
     @Test func newProjectStaysOnASignedOutPlanWhenKeysAreSaved() async throws {
         let preferences = IsolatedDefaults()

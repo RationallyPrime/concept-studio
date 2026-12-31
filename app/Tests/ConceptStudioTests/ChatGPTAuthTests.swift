@@ -340,6 +340,19 @@ struct ChatGPTAuthTests {
         #expect(try f.store.saved().registrations.isEmpty)
     }
 
+    /// A sign-in made for one job may not move every other job, or an OpenAI key's work, onto the plan.
+    @Test(arguments: [nil, ModelAccount.anthropic, .openai])
+    func signingInKeepsTheChosenAccount(chosen: ModelAccount?) async throws {
+        let f = try ChatGPTFixture()
+        defer { f.cleanup() }
+        let studio = makeTestSession(preferences: f.preferences, chatGPT: f.manager)
+        if let chosen { studio.mainAccount = chosen }
+        await studio.connectChatGPT()
+        #expect(studio.chatGPTReady)
+        #expect(studio.modelSetup.account == chosen ?? .chatgpt)
+        #expect(studio.openAIUsesChatGPT == (chosen == nil))
+    }
+
     @Test(arguments: ["busy", "generation"])
     func successfulAuthCannotStartModelDiscoveryAfterStudioContextChanges(change: String) async throws {
         let f = try ChatGPTFixture()

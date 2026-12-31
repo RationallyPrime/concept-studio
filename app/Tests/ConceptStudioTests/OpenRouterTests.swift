@@ -347,9 +347,10 @@ struct OpenRouterTests {
         #expect(try !job.dump().contains("synthetic-new-key"))
     }
 
-    /// The rented GPU's address and its key belong together, so connecting an account may not drop one of them.
-    @Test(arguments: [ModelAccount.openrouter, .anthropic])
-    func connectingLeavesCaptioningOnTheRentedGPU(main: ModelAccount) async throws {
+    /// Connecting may not move jobs off a chosen account, which would bill OpenRouter instead. The rented GPU's
+    /// address and its key belong together, so it may not drop one of them either.
+    @Test(arguments: [nil, ModelAccount.anthropic])
+    func connectingKeepsTheChosenAccountAndCaptioningOnTheRentedGPU(chosen: ModelAccount?) async throws {
         let name = "ConceptStudio.tests.\(UUID().uuidString)"
         let preferences = try #require(UserDefaults(suiteName: name))
         defer { preferences.removePersistentDomain(forName: name) }
@@ -357,12 +358,12 @@ struct OpenRouterTests {
         let session = makeTestSession(
             preferences: preferences, openRouter: connection(secrets, OpenRouterFixture()), secrets: secrets
         )
-        session.mainAccount = main
+        if let chosen { session.mainAccount = chosen }
         session.requestBaseURL = "https://pod.example"
         session.usingPodCaptioner = true
         session.endpointKind = "vllm"
         await session.connectOpenRouter()
-        #expect(session.mainAccount == .openrouter)
+        #expect(session.modelSetup.account == chosen ?? .openrouter)
         #expect(session.usingPodCaptioner && session.endpointKind == "vllm")
         #expect(session.requestBaseURL == "https://pod.example")
     }

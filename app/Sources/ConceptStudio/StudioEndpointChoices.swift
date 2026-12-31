@@ -138,8 +138,9 @@ extension StudioSession {
         applySavedModelChoices()
     }
 
-    /// Only while no main account has ever been chosen. A plan the user chose is kept while it is signed out, so
-    /// the sign-in message appears instead of a charge to a key (ADR-0002).
+    /// Only while no main account has ever been chosen. A signed-in plan comes before any saved key, and a plan
+    /// the user chose is kept while it is signed out, so the sign-in message appears instead of a charge to a key
+    /// (ADR-0002).
     private func adoptFirstConnectedAccount() {
         guard modelSetup.account == nil else { return }
         let keyed = ProviderChoices.accounts.filter { account in
@@ -147,12 +148,10 @@ extension StudioSession {
             return (try? secrets.read(name))?.isBlank == false
         }
         let gateway = ModelAccount(rawValue: ProviderChoices.defaultKind)
-        if preferences.bool(forKey: SavedModelChoices.planKey) {
+        if preferences.bool(forKey: SavedModelChoices.planKey) || chatGPTReady {
             mainAccount = .chatgpt
         } else if keyed.contains(gateway) {
             mainAccount = gateway
-        } else if chatGPTReady {
-            mainAccount = .chatgpt
         } else if let first = keyed.first {
             mainAccount = first
         } else if !customBaseURL.isBlank {

@@ -7,8 +7,8 @@ extension StudioSession {
         let generation = chatGPTWorkGeneration
         guard await openRouter.connect(), generation == chatGPTWorkGeneration, !demoMode, !busy,
               !Task.isCancelled else { return }
-        // A ChatGPT plan stays the main account, so no job moves from it to paid credits.
-        if mainAccount != .chatgpt { mainAccount = .openrouter }
+        // A chosen account stays, so no job moves to paid credits by connecting.
+        adoptAccount(.openrouter)
         rememberChoices()
         await openRouter.refresh()
         guard generation == chatGPTWorkGeneration, !demoMode, !busy, !Task.isCancelled else { return }

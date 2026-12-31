@@ -56,8 +56,9 @@ extension StudioSession {
               generation == chatGPTWorkGeneration, !demoMode, !busy, !Task.isCancelled,
               chatGPT.errorMessage == nil, chatGPT.selectedAccount?.hasPlanPermission == true,
               chatGPT.selectedAccount?.isSignedIn == true else { return }
-        openAIUsesChatGPT = true
-        mainAccount = .chatgpt
+        // Signing in moves nothing that already has an account, an OpenAI key's work included.
+        adoptAccount(.chatgpt)
+        openAIUsesChatGPT = openAIUsesChatGPT || usesPlanForOpenAI
         await chatGPT.refreshModels()
         guard generation == chatGPTWorkGeneration, !demoMode, !busy, !Task.isCancelled else { return }
         replaceModelsOutsidePlan()
