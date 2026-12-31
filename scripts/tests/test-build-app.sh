@@ -10,7 +10,8 @@ cp "$repo/scripts/"{build-app.sh,build-manual.sh,capture-manual.sh,manual.py,com
 export CONCEPTSTUDIO_PREVIOUS_APP="$tmp/baseline.app"
 mkdir -p "$CONCEPTSTUDIO_PREVIOUS_APP/Contents"
 echo '<plist version="1.0"><dict/></plist>' > "$CONCEPTSTUDIO_PREVIOUS_APP/Contents/Info.plist"
-for input in Sources docs Packaging ConceptStudio.entitlements; do
+ditto "$repo/app/Connector" "$tmp/app/Connector"
+for input in Sources Tests docs Packaging ConceptStudio.entitlements; do
     ln -s "$repo/app/$input" "$tmp/app/$input"
 done
 export TEST_APP_PACKAGE="$repo/app" TEST_SWIFT="$(command -v swift)"
@@ -72,14 +73,24 @@ export CONCEPTSTUDIO_UPDATE_PUBLIC_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 for asset in index.html window.jpg rooftop.jpg studio.jpg "City Lights.zip"; do
     test -s "$bundle/Contents/Resources/Manual/$asset"
 done
-python3 - "$tmp/scripts" "$bundle/Contents/Resources/Manual" <<'CHECK_HELP'
+python3 - "$tmp/scripts" "$bundle/Contents/Resources/Manual" "$repo/app" <<'CHECK_HELP'
+import json
 import sys
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 import manual
 
 target = Path(sys.argv[2])
+app = Path(sys.argv[3])
+with zipfile.ZipFile(target / "City Lights.zip") as practice:
+    script = app / "Tests/Fixtures/Screenplay/City Lights.fountain"
+    assert practice.read("City Lights/City Lights.fountain") == script.read_bytes()
+with zipfile.ZipFile(target.parent / "ConceptStudio.mcpb") as connector:
+    manifest = json.loads(connector.read("manifest.json"))
+    assert manifest["version"] == (app / "Sources/ConceptStudio/Resources/Version.txt").read_text().strip()
+    assert (connector.getinfo(manifest["server"]["entry_point"]).external_attr >> 16) & 0o111
 manual.check_built_html(
     (target / "index.html").read_text(), target, (manual.MANUAL / "Manual.md").read_text()
 )
