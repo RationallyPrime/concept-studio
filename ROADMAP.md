@@ -63,7 +63,7 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 
 ## Faults found after 1.3
 
-[In review](https://github.com/RationallyPrime/concept-studio/pull/445), not merged or released. Decide by 2027-01-08. Checked with offline tests only, except where noted. The release, plain and debug packaging test passed locally.
+[Merged](https://github.com/RationallyPrime/concept-studio/pull/445), not released. Decide by 2027-01-08. Checked with offline tests only, except where noted. The release, plain and debug packaging test passed locally.
 
 - Staging a scene from a sentence sends a reply shape that strict structured output accepts. A live request to each language model lab remains.
 - The Claude connector package takes its tool list from the app, so the screenplay tool is listed. Installing the package in Claude remains.
@@ -73,6 +73,10 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 - The Cockpit writer's reference sections use the chosen writer. This needs the next Cockpit release. No image was built.
 
 Remaining before release: try the Cmd+Z and narrow window changes by hand in a signed build.
+
+## Setup and models release
+
+- **Model list.** Status: in review, not released. Review by 2027-01-05. One [list](app/Sources/ConceptCore/Resources/ModelList.json) names our model for each job at Claude, GPT, Gemini, Grok and Muse, and says how to ask each to think and what it takes in. It ships inside the app, so each model arrives with the code that asks it. Model settings saved by 1.0 to 1.3 are not carried over, so everyone starts on our picks. Started projects keep their model, also when opened from another project. A new project stays on a ChatGPT plan that is signed out and asks for the sign-in. Checked: offline fixtures for choosing, switching projects, a size change after captioning starts, plan and key separation, and the request sent to each lab. Remaining: a live request at each of the five labs with one caption and one shot prompt, and the menu, the size setting and the Grok and Muse accounts.
 
 ## Current documentation change
 

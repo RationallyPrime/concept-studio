@@ -21,6 +21,9 @@ These rules apply to the window and native caption commands. Changes to accepted
 - Use the selected provider, model and billing route. Refuse unsupported configurations before
   sending data. Inject credentials through `KeyStore`. Only send the configured vLLM key to its
   authorised origin. A downloaded job cannot redirect credentials.
+- [ModelList.json](../Sources/ConceptCore/Resources/ModelList.json) names our model for each job and says how to
+  ask a model to think and what it takes in. It ships inside the app, so a new model arrives together with the code
+  that asks it. It only names models: hosts, keys and billing routes stay in code. A started captioning run keeps its model.
 - Validate the response schema. Match every mapped trigger as a whole token and reject
   unmapped triggers. Keep other caption wording under the profile’s control. A second trigger
   failure leaves a rejection record. Never publish that reply as an accepted caption.

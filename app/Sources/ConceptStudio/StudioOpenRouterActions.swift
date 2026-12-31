@@ -9,7 +9,7 @@ extension StudioSession {
               !Task.isCancelled else { return }
         let changedProvider = endpointKind != "openrouter"
         endpointKind = "openrouter"
-        if changedProvider || modelName.isEmpty { modelName = ProviderChoices.defaultModel(for: "openrouter") }
+        if changedProvider || modelName.isEmpty { startOnOurCaptionModel() }
         usingPodCaptioner = false
         rememberChoices()
         await openRouter.refresh()

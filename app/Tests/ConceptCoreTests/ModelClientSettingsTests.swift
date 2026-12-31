@@ -5,6 +5,7 @@
 import ConceptCore
 import CoreGraphics
 import Foundation
+import Synchronization
 import Testing
 
 private extension JSONValue {
@@ -130,30 +131,35 @@ struct SettingsOnTheWireTests {
     @Test func openAICompatible() async throws {
         let base = try #require(URL(string: "http://pod:8000/v1"))
         let transport = try Support.replying([
-            "model": "gpt-5.2",
+            "model": "gpt-6.2-sol",
             "choices": [["message": [
                 "role": "assistant",
                 "content": NSNull(),
                 "tool_calls": [["type": "function", "function": ["name": "Caption", "arguments": Support.captionJSON]]],
             ]]],
         ])
-        _ = try await OpenAICompatibleClient(baseURL: base, apiKey: "sk-test", model: "gpt-5.2", transport: transport)
-            .request(
-                instructions: Support.instructions,
-                messages: Support.turn,
-                output: Support.output(.tool),
-                settings: RequestSettings(
-                    thinkingAtProviderDefault: true,
-                    topK: 40,
-                    stopSequences: ["\n\n"],
-                    presencePenalty: 0.1,
-                    frequencyPenalty: 0.2,
-                    logitBias: ["50256": -100],
-                    parallelToolCalls: false,
-                    serviceTier: "flex",
-                    extraHeaders: ["X-Title": "concept-captioner"]
-                )
+        _ = try await OpenAICompatibleClient(
+            baseURL: base,
+            apiKey: "sk-test",
+            model: "gpt-6.2-sol",
+            transport: transport
+        )
+        .request(
+            instructions: Support.instructions,
+            messages: Support.turn,
+            output: Support.output(.tool),
+            settings: RequestSettings(
+                thinkingAtProviderDefault: true,
+                topK: 40,
+                stopSequences: ["\n\n"],
+                presencePenalty: 0.1,
+                frequencyPenalty: 0.2,
+                logitBias: ["50256": -100],
+                parallelToolCalls: false,
+                serviceTier: "flex",
+                extraHeaders: ["X-Title": "concept-captioner"]
             )
+        )
         let request = await transport.requests[0]
         #expect(request.value(forHTTPHeaderField: "X-Title") == "concept-captioner")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test")
@@ -168,10 +174,10 @@ struct SettingsOnTheWireTests {
         #expect(body["top_k"] == nil, "not a Chat Completions parameter; pydantic-ai drops it too")
 
         let native = try Support.replying([
-            "model": "gpt-5.2",
+            "model": "gpt-6.2-sol",
             "choices": [["message": ["role": "assistant", "content": Support.captionJSON]]],
         ])
-        _ = try await OpenAICompatibleClient(baseURL: base, apiKey: nil, model: "gpt-5.2", transport: native)
+        _ = try await OpenAICompatibleClient(baseURL: base, apiKey: nil, model: "gpt-6.2-sol", transport: native)
             .request(
                 instructions: Support.instructions,
                 messages: Support.turn,
@@ -191,7 +197,7 @@ struct SettingsOnTheWireTests {
             "content": [["type": "text", "text": Support.captionJSON]],
         ]
         let sampling = try Support.replying(reply)
-        _ = try await AnthropicClient(apiKey: "ak-test", model: "claude-opus-5-5", transport: sampling).request(
+        _ = try await AnthropicClient(apiKey: "ak-test", model: "claude-sonnet-4-6", transport: sampling).request(
             instructions: Support.instructions,
             messages: Support.turn,
             output: Support.output(.native),
@@ -263,5 +269,62 @@ struct SettingsOnTheWireTests {
         #expect(generation?["logitBias"] == nil)
         #expect(body["serviceTier"] == nil)
         #expect(body["service_tier"] == nil)
+    }
+}
+
+@Suite("current Claude models")
+struct CurrentClaudeTests {
+    func client(_ transport: StubTransport, model: String = "claude-sonnet-5-6") -> AnthropicClient {
+        AnthropicClient(apiKey: "ak-test", model: model, transport: transport)
+    }
+
+    @Test(arguments: ["claude-opus-4-7", "claude-sonnet-5-6", "claude-unheard-of"])
+    func currentModelsAreNotSentSamplingTheyRefuse(model: String) async throws {
+        let transport = try Support.replying([
+            "stop_reason": "end_turn",
+            "content": [["type": "text", "text": Support.captionJSON]],
+        ])
+        _ = try await client(transport, model: model).request(
+            instructions: Support.instructions, messages: Support.turn, output: Support.output(.native),
+            settings: RequestSettings(temperature: 0.3, topP: 0.8, topK: 40)
+        )
+        let body = try await Support.body(transport)
+        #expect(body["temperature"] == nil && body["top_p"] == nil && body["top_k"] == nil)
+    }
+
+    @Test(arguments: [1, 2])
+    func aReplyThatMissesTheSchemaIsAskedForOnceMore(misses: Int) async throws {
+        let missed = try StubTransport.json([
+            "stop_reason": "schema_enforcement_failed", "content": [["type": "text", "text": "{\"caption\": \"A ph"]],
+            "usage": ["input_tokens": 100, "output_tokens": 7],
+        ])
+        let unfinished: [String: Any] = ["type": "text", "text": "{\"caption\": \"A ph"]
+        let answer = try StubTransport.json([
+            "stop_reason": "end_turn", "content": [unfinished, ["type": "text", "text": Support.captionJSON]],
+            "usage": ["input_tokens": 100, "output_tokens": 20],
+        ])
+        let asked = Mutex(0)
+        let transport = StubTransport { _ in
+            asked.withLock { count in
+                count += 1
+                return count > misses ? answer : missed
+            }
+        }
+        if misses == 1 {
+            let reply = try await client(transport).request(
+                instructions: Support.instructions, messages: Support.turn, output: Support.output(.native),
+                settings: RequestSettings()
+            )
+            #expect(reply.text == Support.captionJSON)
+            #expect(reply.usage == TokenUsage(inputTokens: 200, outputTokens: 27) && reply.requestCount == 2)
+        } else {
+            await #expect(throws: ModelError.self) {
+                try await client(transport).request(
+                    instructions: Support.instructions, messages: Support.turn, output: Support.output(.native),
+                    settings: RequestSettings()
+                )
+            }
+        }
+        #expect(await transport.requests.count == 2)
     }
 }

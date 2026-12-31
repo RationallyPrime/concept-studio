@@ -117,6 +117,8 @@ public struct PictureReceipt: Codable, Sendable {
     public let usage: [String: Int]
     public let estimatedUSD: Double?
     public let created: Date
+    /// The exact model that answered, when the provider says. `recipe.model` is the one asked for.
+    public var servedModel: String?
     /// The rehearsal frame the picture was made from, when it was made from one.
     public var staging: Staging?
 
@@ -203,7 +205,8 @@ public struct ImageModelClient: Sendable {
             seconds: Date().timeIntervalSince(start),
             usage: reply.usage,
             estimatedUSD: reply.cost(for: recipe),
-            created: start
+            created: start,
+            servedModel: reply.model
         )
         return GeneratedPicture(png: reply.png, receipt: receipt)
     }

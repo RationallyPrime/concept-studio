@@ -14,8 +14,10 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.0.2"),
         // Mirror of Microsoft's 1.24.2 bindings and checksum-verified release archives.
-        .package(url: "https://github.com/tryAGI/onnxruntime-swift-package-manager.git",
-                 revision: "39ec45a96a53b3cacbef38a6fbf0fb27fa6d5369"),
+        .package(
+            url: "https://github.com/tryAGI/onnxruntime-swift-package-manager.git",
+            revision: "39ec45a96a53b3cacbef38a6fbf0fb27fa6d5369"
+        ),
         .package(path: "PrevisCore"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "1.0.0"),
     ],
@@ -23,7 +25,7 @@ let package = Package(
         .target(
             name: "ConceptCore",
             dependencies: [.product(name: "Yams", package: "Yams")],
-            resources: [.copy("Resources/Skills")],
+            resources: [.copy("Resources/Skills"), .copy("Resources/ModelList.json")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .target(
@@ -48,7 +50,8 @@ let package = Package(
                 .product(name: "MCP", package: "swift-sdk"),
             ],
             resources: [
-                .copy("Resources/Demo"), .process("Resources/PictureGuides"), .process("Resources/OpenAI"), .copy("Resources/Training"),
+                .copy("Resources/Demo"), .process("Resources/PictureGuides"), .process("Resources/OpenAI"),
+                .copy("Resources/Training"),
                 .copy("Resources/compute_policy.py"), .copy("Resources/Version.txt"),
                 .copy("Resources/Glossary"), .copy("Resources/Fonts"), .copy("Resources/Cockpit"),
                 .copy("Resources/ShotPromptWriter.md"),

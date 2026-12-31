@@ -61,7 +61,7 @@ extension StudioSession {
         await chatGPT.refreshModels()
         guard generation == chatGPTWorkGeneration, !demoMode, !busy, !Task.isCancelled else { return }
         if !chatGPT.availableModels.contains(where: { $0.slug == modelName }) {
-            modelName = chatGPT.availableModels.first?.slug ?? ""
+            startOnOurCaptionModel()
         }
         rememberChoices()
         showChatGPTPlanNotice = !preferences.bool(forKey: "chatGPTUsageAcknowledged")
@@ -69,7 +69,7 @@ extension StudioSession {
 
     /// Choosing OpenAI for either role checks for a ChatGPT sign-in before falling back to an API key:
     /// with a signed-in account that allows plan use, OpenAI switches to the ChatGPT plan and any role
-    /// on OpenAI whose model the account does not offer moves to the account's first model. Without
+    /// on OpenAI whose model the account does not offer moves to our pick among those it does. Without
     /// one, nothing changes and the API key is used as before.
     func adoptChatGPTIfSignedIn() async {
         guard !demoMode, !busy, !openAIUsesChatGPT else { return }
@@ -81,11 +81,16 @@ extension StudioSession {
         openAIUsesChatGPT = true
         if chatGPT.availableModels.isEmpty { await chatGPT.refreshModels() }
         guard generation == chatGPTWorkGeneration, !Task.isCancelled else { return }
-        let offered = Set(chatGPT.availableModels.map(\.slug))
-        let first = chatGPT.availableModels.first?.slug ?? ""
-        if endpointKind == "openai", !offered.contains(modelName) { modelName = first }
-        if criticKind == "openai", !offered.contains(criticModel) { criticModel = first }
+        replaceModelsOutsidePlan()
         rememberChoices()
+    }
+
+    private func replaceModelsOutsidePlan() {
+        let offered = Set(chatGPT.availableModels.map(\.slug))
+        if endpointKind == "openai", !offered.contains(modelName) { startOnOurCaptionModel() }
+        if criticKind == "openai", !offered.contains(criticModel) {
+            criticModel = defaultModel(for: "openai", job: .captionReview)
+        }
     }
 
     func acknowledgeChatGPTPlan() {
@@ -104,9 +109,12 @@ extension StudioSession {
         let generation = chatGPTWorkGeneration
         await chatGPT.load()
         guard generation == chatGPTWorkGeneration, !demoMode, !busy || duringConnectionTest,
-              !Task.isCancelled, usesChatGPTForThisRun else { return }
-        if chatGPTReady, chatGPT.availableModels.isEmpty {
-            await chatGPT.refreshModels()
+              !Task.isCancelled, usesChatGPTForThisRun,
+              chatGPTReady, chatGPT.availableModels.isEmpty else { return }
+        await chatGPT.refreshModels()
+        // Until the plan's models are listed, ours is shown. The plan may not include it.
+        if endpointKind == "openai", captionModel.source == .ours, project?.job.endpoints == nil {
+            startOnOurCaptionModel()
         }
     }
 }

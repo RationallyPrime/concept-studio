@@ -280,7 +280,8 @@ public extension ShotPrompt {
             sections: c.value("sections", []),
             text: c.value("text", ""),
             sceneRevision: c.value("sceneRevision", 0),
-            writtenBy: c.value("writtenBy", "")
+            writtenBy: c.value("writtenBy", ""),
+            servedModel: c.optional("servedModel")
         )
     }
 }

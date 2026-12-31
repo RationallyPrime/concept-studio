@@ -228,7 +228,7 @@ final class GPUWorkspace {
     var profile: String
     var keepCaptionServer = false
     /// The model the caption server starts: Captioning's "My cloud GPU / custom server" model, remembered.
-    var captionModel = ProviderChoices.defaultModel(for: "vllm") {
+    var captionModel = ProviderChoices.defaultSelfHostedModel {
         didSet { if !demoMode { preferences.set(captionModel, forKey: Self.captionModelKey) } }
     }
 

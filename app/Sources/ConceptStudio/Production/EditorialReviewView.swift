@@ -121,7 +121,7 @@ struct EditorialReviewSheet: View {
                 edit: engine.edit,
                 cut: engine.cut,
                 placementID: placementID,
-                endpoint: session.promptEndpoint
+                endpoint: { try await session.promptEndpoint(for: .directorNote) }
             )
         }
     }
@@ -451,7 +451,7 @@ private extension EditorialReviewSheet {
         Task { @MainActor in
             defer { askingAssistant = false }
             do {
-                let endpoint = try await session.promptEndpoint()
+                let endpoint = try await session.promptEndpoint(for: .reviewCut)
                 let updated = try await EditorialReviewAssistant.reviewCut(
                     project: project,
                     scene: scene,

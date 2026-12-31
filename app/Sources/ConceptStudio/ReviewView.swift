@@ -491,7 +491,7 @@ extension ReviewView {
         }
         .onChange(of: choice.wrappedValue.kind) { _, new in
             guard !(new == "openai" && session.openAIUsesChatGPT) else { return }
-            choice.wrappedValue.model = ProviderChoices.defaultModel(for: new)
+            choice.wrappedValue.model = session.defaultModel(for: new)
         }
     }
 

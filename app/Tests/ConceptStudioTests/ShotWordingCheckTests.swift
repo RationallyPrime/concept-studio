@@ -29,8 +29,8 @@ struct ShotWordingCheckTests {
             preferences: preferences.defaults, secrets: MemorySecretStore(),
             computeURL: directory.appendingPathComponent("compute.json")
         )
-        session.shotPromptProvider = "openai"
-        session.shotPromptModel = ""
+        session.shotPromptProvider = "vllm"
+        session.customBaseURL = ""
         let view = try ShotWordingCheckView(input: check(), session: session)
         let controls = ShotControls(content: view)
         defer { controls.close() }

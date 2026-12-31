@@ -37,7 +37,7 @@ actor UnreachableAgentTransport: HTTPTransport {
     private var services: [String: String] = [:]
     private var unavailableServices: Set<String> = []
     private var runIDs: [String: String] = [:]
-    private var servedModel = ProviderChoices.defaultModel(for: "vllm")
+    private var servedModel = ProviderChoices.defaultSelfHostedModel
     private var listedPods: [String] = []
     private var podRemovedOutside = false
     private var runFiles: [RunFile] = []

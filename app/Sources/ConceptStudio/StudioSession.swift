@@ -266,7 +266,7 @@ final class StudioSession {
     var startupRestored = false
     var recentPaths: [String] = []
     var endpointKind = ""
-    var modelName = "" {
+    var captionModel = CaptionModel() {
         didSet { followSelfHostedModel() }
     }
 
@@ -276,13 +276,8 @@ final class StudioSession {
         didSet { preferences.set(rewriteShortShotPrompts, forKey: "rewriteShortShotPrompts") }
     }
 
-    var shotPromptProvider: String {
-        didSet { preferences.set(shotPromptProvider, forKey: "shotPromptProvider") }
-    }
-
-    var shotPromptModel: String {
-        didSet { preferences.set(shotPromptModel, forKey: "shotPromptModel") }
-    }
+    /// Which model each job uses and what the models can do. See StudioModelChoices.swift.
+    var modelSetup: ModelSetup
 
     var openAIUsesChatGPT = false
     var chatGPT: ChatGPTAccounts
@@ -338,8 +333,7 @@ final class StudioSession {
         self.telemetry = telemetry
         self.preferences = preferences
         rewriteShortShotPrompts = preferences.object(forKey: "rewriteShortShotPrompts") as? Bool ?? true
-        shotPromptProvider = preferences.string(forKey: "shotPromptProvider") ?? ""
-        shotPromptModel = preferences.string(forKey: "shotPromptModel") ?? ""
+        modelSetup = ModelSetup(preferences: preferences)
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
         voiceCastingAvailability = VoiceCastingAvailability.load(from: preferences)
         self.secrets = secrets

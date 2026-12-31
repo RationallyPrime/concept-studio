@@ -77,6 +77,8 @@ struct ReportMetric: Codable, Equatable {
     let base: Double?
     let lora: Double?
     let note: String?
+    /// The exact model that judged, when it says. The report's settings name the one asked for.
+    var servedModel: String?
 }
 
 struct ReportSample: Codable, Equatable, Identifiable {
