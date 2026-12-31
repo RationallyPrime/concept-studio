@@ -36,12 +36,12 @@ struct GatewayTests {
     @Test(arguments: [
         ("openrouter", "anthropic/claude-opus-5", "https://openrouter.ai/api/v1/chat/completions"),
         ("vercel", "anthropic/claude-opus-5", "https://ai-gateway.vercel.sh/v1/chat/completions"),
-        ("gateway/openai", "gpt-5.2", "https://gateway-us.pydantic.dev/proxy/openai/responses"),
-        ("gateway/openai-responses", "gpt-5.2", "https://gateway-us.pydantic.dev/proxy/openai/responses"),
-        ("gateway/openai-chat", "gpt-5.2", "https://gateway-us.pydantic.dev/proxy/openai/chat/completions"),
-        ("gateway/responses", "gpt-5.2", "https://gateway-us.pydantic.dev/proxy/openai/responses"),
-        ("gateway/chat", "gpt-5.2", "https://gateway-us.pydantic.dev/proxy/openai/chat/completions"),
-        ("openai", "gpt-5.2", "https://api.openai.com/v1/responses"),
+        ("gateway/openai", "gpt-6.2-sol", "https://gateway-us.pydantic.dev/proxy/openai/responses"),
+        ("gateway/openai-responses", "gpt-6.2-sol", "https://gateway-us.pydantic.dev/proxy/openai/responses"),
+        ("gateway/openai-chat", "gpt-6.2-sol", "https://gateway-us.pydantic.dev/proxy/openai/chat/completions"),
+        ("gateway/responses", "gpt-6.2-sol", "https://gateway-us.pydantic.dev/proxy/openai/responses"),
+        ("gateway/chat", "gpt-6.2-sol", "https://gateway-us.pydantic.dev/proxy/openai/chat/completions"),
+        ("openai", "gpt-6.2-sol", "https://api.openai.com/v1/responses"),
         ("xai", "grok-4.7", "https://api.grok.com/v1/responses"),
         ("meta", "muse-spark-1.3", "https://api.meta.ai/v1/chat/completions"),
         ("gateway/anthropic", "claude-opus-5", "https://gateway-us.pydantic.dev/proxy/anthropic/v1/messages"),
@@ -115,7 +115,8 @@ struct GatewayTests {
     func keyRegionChoosesFixedHost(_ region: String) async throws {
         let transport = try GatewayWire.transport()
         let resolved = try Endpoints.resolve(
-            "gateway/openai:gpt-5.2", keys: StaticKeyStore([.gateway: "pylf_v1_\(region)_test"]), transport: transport
+            "gateway/openai:gpt-6.2-sol", keys: StaticKeyStore([.gateway: "pylf_v1_\(region)_test"]),
+            transport: transport
         )
         _ = try await GatewayWire.request(resolved)
         #expect(await transport.requests.first?.url?.host() == "gateway-\(region).pydantic.dev")
@@ -141,15 +142,15 @@ struct GatewayTests {
     @Test(arguments: ["not-regional", "pylf_v1_evil_test", "pylf_vX_us_test", "pylf_v1_us_", "pylf_v1_us_test\n"])
     func invalidGatewayKeyIsConfigurationError(_ key: String) throws {
         let error = #expect(throws: ConfigurationError.self) {
-            try Endpoints.resolve("gateway/openai:gpt-5.2", keys: StaticKeyStore([.gateway: key]))
+            try Endpoints.resolve("gateway/openai:gpt-6.2-sol", keys: StaticKeyStore([.gateway: key]))
         }
         #expect(error?.message == "Pydantic AI Gateway key must encode the supported us or eu region")
     }
 
     @Test func requiresOwnKey() throws {
         for (spec, provider): (String, Provider) in [
-            ("vercel:openai/gpt-5.2", .vercel),
-            ("gateway/openai:gpt-5.2", .gateway),
+            ("vercel:openai/gpt-6.2-sol", .vercel),
+            ("gateway/openai:gpt-6.2-sol", .gateway),
         ] {
             let error = #expect(throws: ModelError.self) {
                 try Endpoints.resolve(spec, keys: StaticKeyStore([.openai: "direct", .anthropic: "direct"]))
@@ -163,7 +164,7 @@ struct GatewayTests {
     func openRouterReasoning(level: ThinkingLevel, effort: String) async throws {
         let transport = try GatewayWire.transport()
         let resolved = try Endpoints.resolve(
-            "openrouter:openai/gpt-5.2", thinking: level, keys: GatewayWire.keys, transport: transport
+            "openrouter:openai/gpt-6.2-sol", thinking: level, keys: GatewayWire.keys, transport: transport
         )
         _ = try await GatewayWire.request(resolved)
         let body = try JSONValue(parsing: #require(await transport.requests.first?.httpBody))
@@ -177,7 +178,7 @@ struct ResponsesGatewayTests {
     @Test(arguments: [OutputMode.native, .tool, .prompted])
     func outputModes(_ mode: OutputMode) async throws {
         let response = try StubTransport.json([
-            "model": "gpt-5.2-served",
+            "model": "gpt-6.2-sol-served",
             "output": mode == .tool
                 ? [["type": "function_call", "name": "Caption", "arguments": GatewayWire.caption]]
                 : [["type": "message", "content": [["type": "output_text", "text": GatewayWire.caption]]]],
@@ -185,14 +186,14 @@ struct ResponsesGatewayTests {
         ])
         let transport = StubTransport { _ in response }
         let resolved = try Endpoints.resolve(
-            EndpointSpec(kind: "gateway/openai", model: "gpt-5.2", outputMode: mode, settings: [
+            EndpointSpec(kind: "gateway/openai", model: "gpt-6.2-sol", outputMode: mode, settings: [
                 "max_tokens": .int(300), "top_p": .double(0.7), "extra_headers": .object(["X-Title": .string("test")]),
             ]),
             thinking: .low, keys: GatewayWire.keys, transport: transport
         )
         let reply = try await GatewayWire.request(resolved)
         #expect(reply.text == GatewayWire.caption)
-        #expect(reply.servedModel == "gpt-5.2-served")
+        #expect(reply.servedModel == "gpt-6.2-sol-served")
         #expect(reply.usage == TokenUsage(inputTokens: 8, outputTokens: 13))
         let request = try #require(await transport.requests.first)
         #expect(request.value(forHTTPHeaderField: "X-Title") == "test")
@@ -226,7 +227,7 @@ struct ResponsesGatewayTests {
 
     @Test func extraBodyCannotTurnRetentionBackOn() throws {
         let body = try OpenAIResponsesClient.body(
-            model: "gpt-5.2", instructions: "Caption.", messages: [.user("Image.")],
+            model: "gpt-6.2-sol", instructions: "Caption.", messages: [.user("Image.")],
             output: OutputRequest(name: Caption.schemaName, schema: Caption.jsonSchema, mode: .native),
             settings: RequestSettings(extraBody: ["store": .bool(true)]), thinking: ThinkingShape(ask: .never)
         )

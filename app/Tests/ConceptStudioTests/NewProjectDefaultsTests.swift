@@ -33,7 +33,6 @@ struct NewProjectDefaultsTests {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         preferences.defaults.set(savedKind, forKey: "endpointKind")
-        preferences.defaults.set("previous-pod-model", forKey: "modelName")
         preferences.defaults.set("https://old-server.example/v1", forKey: "vllmBaseURL")
         let manager = try chatGPT(preferences: preferences.defaults)
         let session = makeTestSession(preferences: preferences.defaults, chatGPT: manager)
@@ -95,7 +94,8 @@ struct NewProjectDefaultsTests {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         preferences.defaults.set(kind, forKey: "endpointKind")
-        preferences.defaults.set("chosen-model", forKey: "modelName")
+        let chosen = ModelChoice(account: ModelAccount(rawValue: kind), model: "chosen-model")
+        SavedModelChoices.save([.caption: chosen], to: preferences.defaults)
         let manager = try chatGPT(preferences: preferences.defaults)
         let session = makeTestSession(
             preferences: preferences.defaults, secrets: MemorySecretStore([kind: "fixture-key"]),

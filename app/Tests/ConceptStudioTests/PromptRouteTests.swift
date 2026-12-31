@@ -124,8 +124,8 @@ struct PromptRouteTests {
         session.endpointKind = ""
         session.modelName = ""
         session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-5.2"
-        #expect(session.promptModelRoute == .explicit(kind: "openai", model: "gpt-5.2"))
+        session.shotPromptModel = "gpt-6.2-sol"
+        #expect(session.promptModelRoute == .explicit(kind: "openai", model: "gpt-6.2-sol"))
         #expect(session.hasPromptModel)
 
         let store = try makeInspectorStore()
@@ -133,7 +133,7 @@ struct PromptRouteTests {
         store.onError = { reportedError = $0 }
         let wrote = await ShotsShotInspector.writePrompt(store: store, session: session, transport: transport)
         #expect(wrote && reportedError == nil)
-        #expect(store.currentShot?.prompt?.writtenBy == "gpt-5.2")
+        #expect(store.currentShot?.prompt?.writtenBy == "gpt-6.2-sol")
 
         let plateStore = try makePlateStore()
         let sceneID = try #require(plateStore.currentSceneID)
@@ -334,7 +334,7 @@ struct PromptRouteTests {
         )
         session.demoMode = true
         session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-5.2"
+        session.shotPromptModel = "gpt-6.2-sol"
         #expect(!session.hasPromptModel)
         #expect(session.takeRunNamer() == nil)
         await #expect(throws: ShotPromptWriter.Failure.demoMode) {
@@ -363,7 +363,7 @@ extension PromptRouteTests {
             secrets: MemorySecretStore(["openai": "openai-key"])
         )
         session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-5.2"
+        session.shotPromptModel = "gpt-6.2-sol"
 
         // Inspector cancellation preserves existing prompt and does not report an error.
         let inspectorTransport = CapturePromptTransport([], blockPOST: true)
@@ -461,7 +461,7 @@ extension PromptRouteTests {
             secrets: MemorySecretStore(["openai": "sk-proj-SECRET1234567890"])
         )
         session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-5.2"
+        session.shotPromptModel = "gpt-6.2-sol"
 
         func assertRedacted(_ message: String) {
             #expect(message.contains("[redacted]"), "\(message)")

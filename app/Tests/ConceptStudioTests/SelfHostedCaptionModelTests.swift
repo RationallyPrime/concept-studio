@@ -27,16 +27,6 @@ struct SelfHostedCaptionModelTests {
         let session = makeTestSession(preferences: preferences)
         #expect(session.modelName == "someone/custom-captioner")
         #expect(session.gpu.captionModel == "someone/custom-captioner")
-
-        // 1.0 to 1.3 also saved the caption model by itself, and that choice came first.
-        let released = IsolatedDefaults()
-        defer { released.remove() }
-        released.defaults.set("vllm", forKey: "endpointKind")
-        released.defaults.set("someone/custom-captioner", forKey: GPUWorkspace.captionModelKey)
-        released.defaults.set("Qwen/Qwen3-VL-8B-Instruct", forKey: "modelName")
-        let upgraded = makeTestSession(preferences: released.defaults)
-        #expect(upgraded.modelName == "Qwen/Qwen3-VL-8B-Instruct")
-        #expect(upgraded.gpu.captionModel == "Qwen/Qwen3-VL-8B-Instruct")
     }
 
     @Test func capQwenRequestDefaultsPreserveExplicitNestedOverridesAndOtherModels() {

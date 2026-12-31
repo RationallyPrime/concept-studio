@@ -1,65 +1,23 @@
 import ConceptCore
 import Foundation
 
-/// The user's model choices as they are saved, and the one move from what 1.0 to 1.3 saved.
+/// The user's model choices as they are saved.
 enum SavedModelChoices {
     static let choicesKey = "modelChoices"
     static let tierKey = "modelTier"
 
-    /// The starting models of 1.0 to 1.3, by endpoint kind. A saved model equal to one of these was never
-    /// chosen by anyone, so it follows our picks from now on.
-    private static let shipped: [String: Set<String>] = [
-        "openrouter": ["google/gemini-3.8-flash", "google/gemini-helium"],
-        "vercel": ["google/gemini-3.8-flash", "google/gemini-helium"],
-        "google": ["gemini-3.8-flash", "gemini-helium"],
-        "gateway/anthropic": ["claude-sonnet-4-6"],
-        "anthropic": ["claude-sonnet-4-6"],
-        "openai": ["gpt-5.2"],
-        "vllm": [ProviderChoices.defaultSelfHostedModel],
-    ]
-
-    static func wasStartingModel(_ model: String, kind: String) -> Bool {
-        shipped[kind]?.contains(model) == true
-    }
-
     static func load(from preferences: UserDefaults) -> [ModelJob: ModelChoice] {
-        if let data = preferences.data(forKey: choicesKey),
-           let saved = try? JSONDecoder().decode([String: ModelChoice].self, from: data) {
-            return Dictionary(uniqueKeysWithValues: saved.compactMap { key, choice in
-                ModelJob(rawValue: key).map { ($0, choice) }
-            })
-        }
-        let choices = fromReleasedSettings(preferences)
-        save(choices, to: preferences)
-        return choices
+        guard let data = preferences.data(forKey: choicesKey),
+              let saved = try? JSONDecoder().decode([String: ModelChoice].self, from: data) else { return [:] }
+        return Dictionary(uniqueKeysWithValues: saved.compactMap { key, choice in
+            ModelJob(rawValue: key).map { ($0, choice) }
+        })
     }
 
     static func save(_ choices: [ModelJob: ModelChoice], to preferences: UserDefaults) {
         let named = Dictionary(uniqueKeysWithValues: choices.map { ($0.key.rawValue, $0.value) })
         guard let data = try? JSONEncoder().encode(named) else { return }
         preferences.set(data, forKey: choicesKey)
-    }
-
-    private static func fromReleasedSettings(_ preferences: UserDefaults) -> [ModelJob: ModelChoice] {
-        func model(_ key: String, kind: String) -> String? {
-            let saved = preferences.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return saved.isEmpty || wasStartingModel(saved, kind: kind) ? nil : saved
-        }
-        var choices: [ModelJob: ModelChoice] = [:]
-        let kind = preferences.string(forKey: "endpointKind") ?? ProviderChoices.defaultKind
-        if let chosen = model("modelName", kind: kind) {
-            let plan = kind == "openai" && preferences.bool(forKey: "openAIUsesChatGPT")
-            choices[.caption] = ModelChoice(account: plan ? .chatgpt : ModelAccount(rawValue: kind), model: chosen)
-        }
-        if let kind = preferences.string(forKey: "shotPromptProvider"), !kind.isBlank {
-            let choice = ModelChoice(
-                account: ModelAccount(rawValue: kind), model: model("shotPromptModel", kind: kind)
-            )
-            for job in ModelJob.promptModelJobs {
-                choices[job] = choice
-            }
-        }
-        return choices
     }
 }
 
@@ -180,15 +138,11 @@ extension StudioSession {
 
     private var captionModelIsChosen: Bool {
         switch captionModel.source {
-        case .ours: return false
-        case .user: return true
+        case .ours: false
+        case .user: true
         case .project:
-            let model = captionModel.trimmedName
-            if modelChoices[.caption] == ModelChoice(account: mainAccount, model: model) { return true }
-            // Any pick of ours, old or new, that the project was captioned with.
-            return !SavedModelChoices.wasStartingModel(model, kind: endpointKind)
-                && !models.picks(for: .caption, account: mainAccount).contains(model)
-                && models.traits(for: model, on: mainAccount).takes == nil
+            // A project's model captions that project. Other jobs use it only when the user chose it for all work.
+            modelChoices[.caption] == ModelChoice(account: mainAccount, model: captionModel.trimmedName)
         }
     }
 

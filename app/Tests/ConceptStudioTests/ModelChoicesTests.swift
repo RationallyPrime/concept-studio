@@ -17,32 +17,15 @@ struct ModelChoicesTests {
         return makeTestSession(preferences: preferences.defaults, secrets: MemorySecretStore(secrets))
     }
 
-    @Test(arguments: [
-        ("openrouter", "google/gemini-3.8-flash"), ("vercel", "google/gemini-helium"),
-        ("google", "gemini-3.8-flash"), ("anthropic", "claude-sonnet-4-6"),
-        ("gateway/anthropic", "claude-sonnet-4-6"), ("openai", "gpt-5.2"),
-    ])
-    func aStartingModelOfAnOlderReleaseMovesToOurPick(kind: String, model: String) {
+    @Test func aSavedModelStaysChosenForTheJobsItDoes() {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = session([
-            "endpointKind": kind, "modelName": model, "shotPromptProvider": kind, "shotPromptModel": model,
-        ], in: preferences)
-        #expect(session.endpointKind == kind)
-        #expect(session.modelName == session.defaultModel(for: kind))
-        #expect(session.shotPromptProvider == kind)
-        #expect(session.model(for: .nameTake).model
-            == session.models.selection(for: .nameTake, account: ModelAccount(rawValue: kind))?.model)
-    }
-
-    @Test func anyOtherSavedModelStaysChosenForTheJobsItDid() {
-        let preferences = IsolatedDefaults()
-        defer { preferences.remove() }
-        let saved = [
-            "endpointKind": "anthropic", "modelName": "claude-opus-4-6",
-            "shotPromptProvider": "google", "shotPromptModel": "gemini-3.1-pro-preview",
-        ]
-        for session in [session(saved, in: preferences), session(in: preferences)] {
+        let first = session(["endpointKind": "anthropic"], in: preferences)
+        first.modelName = "claude-opus-4-6"
+        first.shotPromptProvider = "google"
+        first.shotPromptModel = "gemini-3.1-pro-preview"
+        first.rememberChoices()
+        for session in [first, session(in: preferences)] {
             #expect(session.modelName == "claude-opus-4-6")
             #expect(session.model(for: .datasetAdvice).model == "claude-opus-4-6")
             for job in ModelJob.promptModelJobs {
@@ -55,7 +38,8 @@ struct ModelChoicesTests {
     @Test func aCustomCaptionModelStillWritesPromptsThatFollowCaptioning() {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = session(["endpointKind": "openrouter", "modelName": "someone/own-model"], in: preferences)
+        let session = session(["endpointKind": "openrouter"], in: preferences)
+        session.modelName = "someone/own-model"
         #expect(session.promptModelRoute == .followCaptioning(kind: "openrouter", model: "someone/own-model"))
     }
 

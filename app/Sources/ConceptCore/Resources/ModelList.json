@@ -68,14 +68,13 @@
         "gpt-5.6*": "low-to-max",
         "gpt-5.5*": "low-to-xhigh",
         "gpt-5.4*": "low-to-xhigh",
-        "gpt-5.2*": "low-to-xhigh",
         "gpt-5": "minimal-to-high",
         "gpt-5-*": "minimal-to-high"
       }
     },
     "google": {
       "name": "Gemini",
-      "steps": ["gemini-3.5-flash-lite", "gemini-helium", "gemini-4-neon"],
+      "steps": ["gemini-helium", "gemini-4-neon"],
       "others": {
         "*": "low-to-high",
         "gemini-4-hydrogen*": "low-to-xhigh",
@@ -113,7 +112,6 @@
     "gpt-6-luna": {"lab": "openai", "name": "GPT-6 Luna", "takes": ["pictures"], "thinking": "low-to-max", "ids": {"openrouter": "openai/gpt-6-luna", "vercel": "openai/gpt-6-luna"}},
     "gpt-6.2-sol": {"lab": "openai", "name": "GPT-6.2 Sol", "takes": ["pictures"], "thinking": "low-to-max", "ids": {"openrouter": "openai/gpt-6.2-sol", "vercel": "openai/gpt-6.2-sol"}},
     "gpt-6.3-astra": {"lab": "openai", "name": "GPT-6.3 Astra", "takes": ["pictures"], "thinking": "low-to-max", "ids": {"openrouter": "openai/gpt-6.3-astra", "vercel": "openai/gpt-6.3-astra"}},
-    "gemini-3.5-flash-lite": {"lab": "google", "name": "Gemini 3.5 Flash-Lite", "takes": ["pictures", "clips", "sound"], "thinking": "minimal-to-high", "ids": {"openrouter": "google/gemini-3.5-flash-lite", "vercel": "google/gemini-3.5-flash-lite"}},
     "gemini-helium": {"lab": "google", "name": "Gemini Helium", "takes": ["pictures", "clips", "sound"], "thinking": "minimal-to-xhigh", "ids": {"openrouter": "google/gemini-helium", "vercel": "google/gemini-helium"}},
     "gemini-4-neon": {"lab": "google", "name": "Gemini Neon", "takes": ["pictures", "clips", "sound"], "thinking": "low-to-xhigh", "ids": {"openrouter": "google/gemini-4-neon", "vercel": "google/gemini-4-neon"}},
     "muse-ember-1.1": {"lab": "meta", "name": "Muse Ember 1.1", "takes": ["pictures", "clips", "sound"], "thinking": "minimal-to-max", "ids": {"openrouter": "meta/muse-ember-1.1", "vercel": "meta/muse-ember-1.1"}},
@@ -127,7 +125,7 @@
 
   "picks": {
     "small": {
-      "anthropic": "claude-haiku-5-5", "openai": "gpt-6-luna", "google": "gemini-3.5-flash-lite",
+      "anthropic": "claude-haiku-5-5", "openai": "gpt-6-luna", "google": "gemini-helium",
       "meta": "muse-ember-1.1", "xai": "grok-4.3"
     },
     "middle": {

@@ -131,30 +131,35 @@ struct SettingsOnTheWireTests {
     @Test func openAICompatible() async throws {
         let base = try #require(URL(string: "http://pod:8000/v1"))
         let transport = try Support.replying([
-            "model": "gpt-5.2",
+            "model": "gpt-6.2-sol",
             "choices": [["message": [
                 "role": "assistant",
                 "content": NSNull(),
                 "tool_calls": [["type": "function", "function": ["name": "Caption", "arguments": Support.captionJSON]]],
             ]]],
         ])
-        _ = try await OpenAICompatibleClient(baseURL: base, apiKey: "sk-test", model: "gpt-5.2", transport: transport)
-            .request(
-                instructions: Support.instructions,
-                messages: Support.turn,
-                output: Support.output(.tool),
-                settings: RequestSettings(
-                    thinkingAtProviderDefault: true,
-                    topK: 40,
-                    stopSequences: ["\n\n"],
-                    presencePenalty: 0.1,
-                    frequencyPenalty: 0.2,
-                    logitBias: ["50256": -100],
-                    parallelToolCalls: false,
-                    serviceTier: "flex",
-                    extraHeaders: ["X-Title": "concept-captioner"]
-                )
+        _ = try await OpenAICompatibleClient(
+            baseURL: base,
+            apiKey: "sk-test",
+            model: "gpt-6.2-sol",
+            transport: transport
+        )
+        .request(
+            instructions: Support.instructions,
+            messages: Support.turn,
+            output: Support.output(.tool),
+            settings: RequestSettings(
+                thinkingAtProviderDefault: true,
+                topK: 40,
+                stopSequences: ["\n\n"],
+                presencePenalty: 0.1,
+                frequencyPenalty: 0.2,
+                logitBias: ["50256": -100],
+                parallelToolCalls: false,
+                serviceTier: "flex",
+                extraHeaders: ["X-Title": "concept-captioner"]
             )
+        )
         let request = await transport.requests[0]
         #expect(request.value(forHTTPHeaderField: "X-Title") == "concept-captioner")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test")
@@ -169,10 +174,10 @@ struct SettingsOnTheWireTests {
         #expect(body["top_k"] == nil, "not a Chat Completions parameter; pydantic-ai drops it too")
 
         let native = try Support.replying([
-            "model": "gpt-5.2",
+            "model": "gpt-6.2-sol",
             "choices": [["message": ["role": "assistant", "content": Support.captionJSON]]],
         ])
-        _ = try await OpenAICompatibleClient(baseURL: base, apiKey: nil, model: "gpt-5.2", transport: native)
+        _ = try await OpenAICompatibleClient(baseURL: base, apiKey: nil, model: "gpt-6.2-sol", transport: native)
             .request(
                 instructions: Support.instructions,
                 messages: Support.turn,
