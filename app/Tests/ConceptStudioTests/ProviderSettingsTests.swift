@@ -45,6 +45,40 @@ struct ProviderSettingsTests {
         ])
     }
 
+    @Test(arguments: [
+        (
+            "xai",
+            "https://api.grok.com/v1/language-models",
+            #"{"models":[{"id":"sees","input_modalities":["image"]},{"id":"reads","input_modalities":["text"]}]}"#
+        ),
+        (
+            "meta",
+            "https://api.meta.ai/v1/models",
+            #"{"data":[{"id":"sees"},{"id":"muse-image-1.0"},{"id":"muse-voice-1.0"}]}"#
+        ),
+    ])
+    func grokAndMuseListTheirOwnModels(kind: String, url: String, reply: String) async throws {
+        let wire = ProviderSettingsWire(HTTPResponse(status: 200, body: Data(reply.utf8)))
+        let models = try await ProviderModelCatalog.list(for: kind, apiKey: "fixture-key", transport: wire)
+        let request = try #require(await wire.requests.first)
+        #expect(request.url?.absoluteString == url)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
+        #expect((request.httpMethod ?? "GET") == "GET")
+        #expect(ProviderModelCatalog.forCaptioning(models, includesVideo: false).map(\.id) == ["sees"])
+    }
+
+    /// A model that reads only pictures is still offered for clips where Studio sends it still frames.
+    @Test func clipWorkOffersModelsThatAreSentFrames() {
+        let models = ["anthropic/claude-sonnet-5.6", "somebody/pictures-only"].map {
+            ProviderModelChoice(id: $0, displayName: $0, inputModalities: ["text", "image"])
+        }
+        func offered(on account: ModelAccount) -> [String] {
+            ProviderModelCatalog.forCaptioning(models, includesVideo: true, on: account).map(\.id)
+        }
+        #expect(offered(on: .openrouter) == ["anthropic/claude-sonnet-5.6"])
+        #expect(offered(on: .xai) == models.map(\.id))
+    }
+
     @Test func anthropicFiltersOnlyTheCapabilityThatItsMetadataReports() async throws {
         let wire = ProviderSettingsWire(HTTPResponse(status: 200, body: Data(#"""
         {"data":[

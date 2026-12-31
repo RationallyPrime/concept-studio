@@ -136,19 +136,16 @@ struct StudioAssistantTests {
     }
 
     @MainActor
-    @Test func assistantNoticeUsesOnlyTheCaptioningAccount() {
+    @Test func theNoticeNamesTheAccountThatJobReallyUses() {
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
         let session = makeTestSession(preferences: defaults.defaults)
-        session.endpointKind = "openai"
-        session.openAIUsesChatGPT = true
-        #expect(session.assistantProviderNotice == "Uses your ChatGPT plan.")
-        session.useCritic = true
-        session.criticKind = "openai"
-        session.endpointKind = "anthropic"
-        #expect(session.assistantProviderNotice.contains("Anthropic Claude"))
-        session.endpointKind = "vllm"
-        #expect(session.assistantProviderNotice == "Uses your configured captioning server.")
+        session.mainAccount = .chatgpt
+        session.chooseAccount(.anthropic, for: .datasetAdvice)
+        #expect(session.providerNotice(for: .draftBoundary) == "Uses your ChatGPT plan.")
+        #expect(session.providerNotice(for: .datasetAdvice).contains("Claude"))
+        session.mainAccount = .ownServer
+        #expect(session.providerNotice(for: .draftBoundary) == "Uses your configured captioning server.")
     }
 
     private func checkStrictObjects(_ value: JSONValue) {

@@ -25,6 +25,8 @@ public struct ModelList: Sendable {
         /// Models a user may type that we do not pick, by exact name or by a start that ends in `*`.
         let others: [String: ThinkingShape]
         let othersThroughGateway: [String: ThinkingShape]
+        /// What the size setting's Small means here, when a smaller model isn't what a person would expect.
+        let smallNote: String?
     }
 
     struct Job {
@@ -100,7 +102,35 @@ public struct ModelList: Sendable {
         Set(ModelTier.allCases.compactMap { selection(for: job, account: account, tier: $0)?.model })
     }
 
+    /// What to tell someone whose size setting changes nothing, or something unexpected, on `account`.
+    public func sizeNote(_ tier: ModelTier, on account: ModelAccount) -> String? {
+        guard tier != .medium, let key = account.lab ?? gateways[account.rawValue], let lab = labs[key],
+              let medium = selection(for: .caption, account: account) else { return nil }
+        if selection(for: .caption, account: account, tier: tier) == medium {
+            let size = tier == .small ? "smaller" : "larger"
+            return "\(lab.name) has no \(size) model, so most jobs use the same one as Medium."
+        }
+        return tier == .small ? lab.smallNote : nil
+    }
+
     // MARK: What a model can do
+
+    /// The lab's own name for `model`, or the text itself when we don't list it.
+    public func name(of model: String, on account: ModelAccount) -> String {
+        let known = account.lab == nil
+            ? models.values.first { $0.gatewayIDs[account.rawValue] == model } : models[model]
+        return known?.name ?? model
+    }
+
+    /// Whether a clip reaches `model` as numbered still frames without its sound, not as video. Claude, GPT and
+    /// Grok read stills; so does any model on a gateway that can't carry video to it.
+    public func seesFrames(_ model: String, on account: ModelAccount) -> Bool {
+        if account == .ownServer { return false }
+        let watches = traits(for: model, on: account).takes?.contains(.clips)
+        if account == .openrouter { return watches == false }
+        if account.lab == "google" || account.lab == "meta" { return watches == false }
+        return true
+    }
 
     public func traits(for model: String, on account: ModelAccount) -> ModelTraits {
         guard let labKey = account.lab else {

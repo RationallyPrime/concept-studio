@@ -17,30 +17,24 @@ struct ModelChoicesTests {
         return makeTestSession(preferences: preferences.defaults, secrets: MemorySecretStore(secrets))
     }
 
-    @Test func aSavedModelStaysChosenForTheJobsItDoes() {
+    @Test func aModelChosenForOneJobAnswersNoOther() {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let first = session(["endpointKind": "anthropic"], in: preferences)
+        let first = session(["modelAccount": "anthropic"], in: preferences)
         first.modelName = "claude-opus-4-6"
-        first.shotPromptProvider = "google"
-        first.shotPromptModel = "gemini-3.1-pro-preview"
+        first.chooseAccount(.google, for: .writeShotPrompt)
+        first.chooseModel("gemini-4-carbon", for: .writeShotPrompt)
         first.rememberChoices()
         for session in [first, session(in: preferences)] {
             #expect(session.modelName == "claude-opus-4-6")
-            #expect(session.model(for: .datasetAdvice).model == "claude-opus-4-6")
-            for job in ModelJob.promptModelJobs {
-                #expect(session.model(for: job).account == .google)
-                #expect(session.model(for: job).model == "gemini-3.1-pro-preview")
+            #expect(session.model(for: .writeShotPrompt).account == .google)
+            #expect(session.model(for: .writeShotPrompt).model == "gemini-4-carbon")
+            for job in [ModelJob.datasetAdvice, .nameTake] {
+                #expect(session.model(for: job).account == .anthropic)
+                #expect(session.model(for: job).model
+                    == session.models.selection(for: job, account: .anthropic)?.model)
             }
         }
-    }
-
-    @Test func aCustomCaptionModelStillWritesPromptsThatFollowCaptioning() {
-        let preferences = IsolatedDefaults()
-        defer { preferences.remove() }
-        let session = session(["endpointKind": "openrouter"], in: preferences)
-        session.modelName = "someone/own-model"
-        #expect(session.promptModelRoute == .followCaptioning(kind: "openrouter", model: "someone/own-model"))
     }
 
     /// A project captioned with an old model finishes with it, and does not pass it on to the next project.
@@ -51,7 +45,7 @@ struct ModelChoicesTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         var project = try StudioProject.create(at: folder)
         project.job.endpoints = try Endpoints(captioner: EndpointSpec(kind: "anthropic", model: "claude-sonnet-4-6"))
-        let session = session(["endpointKind": "anthropic"], in: preferences)
+        let session = session(["modelAccount": "anthropic"], in: preferences)
         session.project = project
         session.applyJobChoices(project.job)
         session.modelTier = .large
@@ -102,6 +96,8 @@ struct ModelChoicesTests {
         host.layoutSubtreeIfNeeded()
         session.openProject(url: second)
         await session.task?.value
+        #expect(session.mainAccount == .openrouter)
+        #expect(session.model(for: .datasetAdvice).account == .openrouter)
         for _ in 0 ..< 5 {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(20))
@@ -119,7 +115,7 @@ struct ModelChoicesTests {
         defer { preferences.remove() }
         let folder = temporaryTestDirectory("started-then-resized")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let session = session(["endpointKind": "anthropic"], in: preferences)
+        let session = session(["modelAccount": "anthropic"], in: preferences)
         var project = try StudioProject.create(at: folder)
         project.job.concepts = try [Concept(trigger: "sks", targetConcept: .facialIdentity)]
         session.project = project
@@ -145,7 +141,7 @@ struct ModelChoicesTests {
     @Test func aModelTheUserPicksIsRememberedUntilTheyReturnToOurs() {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = session(["endpointKind": "google"], in: preferences)
+        let session = session(["modelAccount": "google"], in: preferences)
         let ours = session.modelName
         session.modelName = "gemini-4-carbon"
         session.rememberChoices()
@@ -159,16 +155,33 @@ struct ModelChoicesTests {
     @Test func aJobUsesOnlyTheAccountChosenForIt() async throws {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = session(["endpointKind": "openai"], secrets: ["openai": "paid-key"], in: preferences)
-        session.openAIUsesChatGPT = true
+        let session = session(["modelAccount": "chatgpt"], secrets: ["openai": "paid-key"], in: preferences)
         #expect(throws: StudioError.self) { try session.endpoint(for: .datasetAdvice) }
         await #expect(throws: ShotPromptWriter.Failure.self) { try await session.promptEndpoint(for: .nameTake) }
 
-        session.modelChoices[.datasetAdvice] = ModelChoice(account: .openai)
+        session.chooseAccount(.openai, for: .datasetAdvice)
         #expect(try session.endpoint(for: .datasetAdvice).client is OpenAIResponsesClient)
-        session.openAIUsesChatGPT = false
-        session.modelChoices[.datasetAdvice] = ModelChoice(account: .chatgpt)
+        session.mainAccount = .openai
+        session.chooseAccount(.chatgpt, for: .datasetAdvice)
         #expect(throws: StudioError.self) { try session.endpoint(for: .datasetAdvice) }
+    }
+
+    /// The reviewer's plan stays a plan while the captioner is on another account, also after a restart.
+    @Test func aReviewerOnThePlanNeverUsesTheOpenAIKey() throws {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let keys = ["anthropic": "key", "openai": "paid-key"]
+        let first = session(["modelAccount": "anthropic"], secrets: keys, in: preferences)
+        first.chooseCriticAccount(.chatgpt)
+        first.rememberChoices()
+        let session = session(secrets: keys, in: preferences)
+        #expect(session.captionerAccount == .anthropic)
+        #expect(session.reviewerAccount == .chatgpt)
+        #expect(throws: StudioError.self) {
+            try session.endpoint(
+                model: session.criticModel, kind: session.criticKind, account: session.reviewerAccount
+            )
+        }
     }
 
     @Test func requestSettingsMadeForTheCaptionerStayWithIt() throws {
@@ -181,7 +194,7 @@ struct ModelChoicesTests {
             kind: "anthropic", model: "claude-sonnet-4-6", outputMode: .tool, settings: ["temperature": .double(0.2)]
         ))
         let session = session(
-            ["endpointKind": "anthropic"], secrets: ["anthropic": "key"], in: preferences
+            ["modelAccount": "anthropic"], secrets: ["anthropic": "key"], in: preferences
         )
         session.project = project
         session.applyJobChoices(project.job)

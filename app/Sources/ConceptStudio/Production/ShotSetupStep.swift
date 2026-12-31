@@ -464,7 +464,7 @@ extension ShotSetupStep {
             .buttonStyle(.link).font(.caption)
             .disabled(ltxPromptTask != nil)
             .help(
-                "Write a native LTX-2.5 prompt from the current scene facts with the Prompt model in Settings."
+                "Write a native LTX-2.5 prompt from the current scene facts with your shot prompt model."
             )
         }
     }

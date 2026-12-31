@@ -82,6 +82,10 @@ extension View {
 
 enum PicturePurpose {
     case asset(ReferenceAssetRole), first, last, plate, training
+    static var all: [PicturePurpose] {
+        ReferenceAssetRole.allCases.map(asset) + [.first, .last, .plate, .training]
+    }
+
     var preference: String {
         let name = switch self {
         case let .asset(role): "asset." + role.rawValue

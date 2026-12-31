@@ -59,7 +59,8 @@ struct ImagesView: View {
                 ) {
                     Button("Ask for dataset advice", systemImage: "sparkles") { session.datasetCritique() }
                         .disabled(session.busy || images.isEmpty)
-                    Text(session.demoMode ? "Prepared demo advice; no model called." : session.assistantProviderNotice)
+                    Text(session.demoMode ? "Prepared demo advice; no model called."
+                        : session.providerNotice(for: .datasetAdvice))
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     if !session.datasetAdvice.isEmpty {
                         Text(session.datasetAdvice).textSelection(.enabled)

@@ -214,7 +214,10 @@ struct FilmSetupView: View {
                 if session.promptKeyAccount == "openrouter" {
                     OpenRouterSettingsSection(session: session)
                 }
-                key(session.promptKeyAccount, ProviderChoices.title(session.promptModelRoute.kind) + " API key")
+                key(
+                    session.promptKeyAccount,
+                    ProviderChoices.title(session.model(for: .writeShotPrompt).account) + " API key"
+                )
             }
         case .picture:
             Text("Choose one API provider. ChatGPT plan sign-in covers text only.")

@@ -33,12 +33,12 @@ struct ViewLogicTests {
         let session = makeTestSession()
         session.endpointKind = "openrouter"
         session.modelName = "gpt-6.1-sol"
-        session.chooseCaptionProvider("google")
+        session.chooseCaptionAccount(.google)
         #expect(session.modelName == session.defaultModel(for: "google"))
         session.modelName = "my/custom-model"
-        session.chooseCaptionProvider("google")
+        session.chooseCaptionAccount(.google)
         #expect(session.modelName == "my/custom-model")
-        session.chooseCaptionProvider("anthropic")
+        session.chooseCaptionAccount(.anthropic)
         #expect(session.modelName == session.defaultModel(for: "anthropic"))
     }
 

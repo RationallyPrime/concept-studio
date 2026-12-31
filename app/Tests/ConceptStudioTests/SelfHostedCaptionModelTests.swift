@@ -10,7 +10,7 @@ struct SelfHostedCaptionModelTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let session = makeTestSession(preferences: preferences)
-        session.chooseCaptionProvider("vllm")
+        session.chooseCaptionAccount(.ownServer)
         session.customBaseURL = "https://caption.example/v1"
         #expect(session.modelName == "RationallyPrime/CapQwen3.6-27B-BLIP3o-Long-Caption-Distilled-FP8-NVFP4")
         #expect(session.gpu.captionModel == session.modelName)
@@ -22,7 +22,7 @@ struct SelfHostedCaptionModelTests {
     @Test func rememberedSelfHostedChoiceSurvivesFreshProviderAndAppDefaults() throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        preferences.set("vllm", forKey: "endpointKind")
+        preferences.set("vllm", forKey: "modelAccount")
         preferences.set("someone/custom-captioner", forKey: GPUWorkspace.captionModelKey)
         let session = makeTestSession(preferences: preferences)
         #expect(session.modelName == "someone/custom-captioner")
@@ -74,14 +74,14 @@ struct SelfHostedCaptionModelTests {
         defer { preferences.remove() }
         let session = makeTestSession(preferences: preferences.defaults)
         session.project = try StudioProject.create(at: directory)
-        session.chooseCaptionProvider("vllm")
+        session.chooseCaptionAccount(.ownServer)
         session.customBaseURL = "https://caption.example/v1"
         let first = try session.endpoint(keys: StaticKeyStore([.vllm: "fixture"]))
         #expect(first.settings.extraBody["chat_template_kwargs"] != nil)
         let saved = try session.jobForCaptioning()
         try saved.save(to: directory.appendingPathComponent("job.yaml"))
         session.project = try await StudioProject.open(at: directory)
-        session.chooseCaptionProvider("openai")
+        session.chooseCaptionAccount(.openai)
         let switched = try session.endpoint(keys: StaticKeyStore([.openai: "fixture"]))
         #expect(switched.settings.extraBody["chat_template_kwargs"] == nil)
         #expect(session.project?.job.endpoints?.captioner.settings["extra_body"] == nil)
@@ -173,11 +173,11 @@ struct SelfHostedCaptionModelTests {
         #expect(session.gpu.captionModel == ProviderChoices.defaultSelfHostedModel)
         session.endpointKind = "vllm"
         session.modelName = "someone/unmeasured-vl"
-        session.chooseCaptionProvider("openrouter")
+        session.chooseCaptionAccount(.openrouter)
         #expect(session.modelName == session.defaultModel(for: "openrouter"))
         #expect(session.gpu.captionModel == "someone/unmeasured-vl")
         // Returning to the provider offers the self-hosted choice again, not the shipped default.
-        session.chooseCaptionProvider("vllm")
+        session.chooseCaptionAccount(.ownServer)
         #expect(session.modelName == "someone/unmeasured-vl")
         // An unmeasured model starts with the measured Qwen3-VL-8B server settings.
         let measured = GPUWorkspace.captionServerSettings(for: "Qwen/Qwen3-VL-8B-Instruct")

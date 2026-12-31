@@ -45,7 +45,7 @@ struct CockpitStationFields: View {
                     }
                     if !run.branches.contains(.manualPrompts) {
                         if run.usesCockpitQueue {
-                            Text("Prepare editable prompts with Studio’s Prompt model before rendering. "
+                            Text("Prepare editable prompts with your shot prompt model before rendering. "
                                 + "The ComfyUI writer settings below apply only to your own server.")
                                 .font(.caption).foregroundStyle(.secondary)
                         } else {

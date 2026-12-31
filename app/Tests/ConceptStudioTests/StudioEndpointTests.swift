@@ -179,7 +179,7 @@ struct StudioEndpointTests {
         defer { preferences.removePersistentDomain(forName: name) }
         preferences.set("https://user-server.example/v1", forKey: "vllmBaseURL")
         preferences.set("owner/real-dataset", forKey: "hubRepo")
-        preferences.set("openrouter", forKey: "endpointKind")
+        preferences.set("openrouter", forKey: "modelAccount")
         let session = makeTestSession(preferences: preferences)
         session.useDemo()
         await session.task?.value

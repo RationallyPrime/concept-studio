@@ -1,10 +1,13 @@
 import ConceptCore
 import Foundation
 
-/// The user's model choices as they are saved.
+/// The user's model choices as they are saved. Nothing else remembers which model does a job.
 enum SavedModelChoices {
     static let choicesKey = "modelChoices"
     static let tierKey = "modelTier"
+    static let accountKey = "modelAccount"
+    /// Whether work a project stores as `openai` last went to the ChatGPT plan or to an API key.
+    static let planKey = "openAIUsesChatGPT"
 
     static func load(from preferences: UserDefaults) -> [ModelJob: ModelChoice] {
         guard let data = preferences.data(forKey: choicesKey),
@@ -21,15 +24,24 @@ enum SavedModelChoices {
     }
 }
 
-extension ModelJob {
-    /// The jobs the Prompt model setting covers.
-    static let promptModelJobs: [ModelJob] = [
-        .writeShotPrompt, .checkWording, .directReveal, .stageScene, .nameTake, .reviewCut, .directorNote,
-        .improvePicturePrompt,
-    ]
+extension ModelAccount {
+    /// The endpoint kind a job file stores. A ChatGPT plan and an OpenAI key are both `openai` there.
+    var endpointKind: String {
+        self == .chatgpt ? Self.openai.rawValue : rawValue
+    }
+
+    var isOpenAI: Bool {
+        self == .openai || self == .chatgpt
+    }
+
+    /// The name its key is saved under. A plan has no key, and every Pydantic Gateway route shares one.
+    var keyName: String? {
+        if self == .chatgpt { return nil }
+        return rawValue.hasPrefix("gateway/") ? "gateway" : rawValue
+    }
 }
 
-/// The model captioning uses and who chose it. Only `user` is saved as a choice for the next project.
+/// The model captioning uses in the open work, and who chose it.
 struct CaptionModel: Equatable {
     enum Source {
         /// Our pick when it was set. The pick can move on while a started project keeps this model.
@@ -47,13 +59,16 @@ struct CaptionModel: Equatable {
     }
 }
 
-/// What the user chose from the model list.
+/// What the user chose under Models in Settings.
 struct ModelSetup {
     var tier: ModelTier
+    /// The account that does every job without an account of its own. nil until one is chosen or connected.
+    var account: ModelAccount?
     var choices: [ModelJob: ModelChoice]
 
     init(preferences: UserDefaults) {
         tier = preferences.string(forKey: SavedModelChoices.tierKey).flatMap(ModelTier.init) ?? .medium
+        account = preferences.string(forKey: SavedModelChoices.accountKey).map(ModelAccount.init)
         choices = SavedModelChoices.load(from: preferences)
     }
 }
@@ -63,11 +78,9 @@ struct JobModel: Equatable {
     let account: ModelAccount
     let model: String
     let thinking: ThinkingLevel
-    /// The job has a choice of its own. Otherwise it goes to the account that captions.
-    let hasOwnChoice: Bool
 
     var kind: String {
-        account == .chatgpt ? "openai" : account.rawValue
+        account.endpointKind
     }
 }
 
@@ -77,7 +90,6 @@ extension StudioSession {
         .bundled
     }
 
-    /// The user's own choice for a job. A job without one follows our picks.
     var modelChoices: [ModelJob: ModelChoice] {
         get { modelSetup.choices }
         set {
@@ -87,15 +99,52 @@ extension StudioSession {
         }
     }
 
-    /// The account that captions, and answers every job without a choice of its own.
+    // MARK: Accounts
+
+    /// Its own setting: opening a training project never changes it.
     var mainAccount: ModelAccount {
-        account(forKind: endpointKind.trimmingCharacters(in: .whitespacesAndNewlines))
+        get { modelSetup.account ?? ModelAccount(rawValue: ProviderChoices.defaultKind) }
+        set {
+            let was = mainAccount
+            modelSetup.account = newValue
+            preferences.set(newValue.rawValue, forKey: SavedModelChoices.accountKey)
+            if newValue != was { followSavedModels() }
+        }
+    }
+
+    /// The first account a person connects does every job until they choose another.
+    func adoptAccount(_ account: ModelAccount) {
+        if modelSetup.account == nil { mainAccount = account }
     }
 
     /// OpenAI is two accounts: the ChatGPT plan while it is in use, else the API key.
     private func account(forKind kind: String) -> ModelAccount {
-        kind == "openai" && openAIUsesChatGPT ? .chatgpt : ModelAccount(rawValue: kind)
+        kind == ModelAccount.openai.rawValue && openAIUsesChatGPT ? .chatgpt : ModelAccount(rawValue: kind)
     }
+
+    var captionerAccount: ModelAccount {
+        account(forKind: endpointKind.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// The reviewer's own choice of plan or key stands, whichever of the two the captioner uses.
+    var reviewerAccount: ModelAccount {
+        guard criticKind == ModelAccount.openai.rawValue else { return ModelAccount(rawValue: criticKind) }
+        let saved = model(for: .captionReview).account
+        return saved.isOpenAI ? saved : account(forKind: criticKind)
+    }
+
+    /// Plan or key for `openai` work. A plan the user named is never traded for a key.
+    var usesPlanForOpenAI: Bool {
+        let named = [modelChoices[.caption]?.account, modelSetup.account].compactMap(\.self).first(where: \.isOpenAI)
+        return named.map { $0 == .chatgpt } ?? preferences.bool(forKey: SavedModelChoices.planKey)
+    }
+
+    /// The name of the account that work stored as `kind` goes to now.
+    func accountTitle(forKind kind: String) -> String {
+        ProviderChoices.title(account(forKind: kind))
+    }
+
+    // MARK: Asking the list
 
     /// Our model for `job` on `account`. Empty when there is none to recommend.
     func recommendedModel(for job: ModelJob, on account: ModelAccount) -> String {
@@ -115,31 +164,77 @@ extension StudioSession {
         )
     }
 
-    /// The model `job` uses: its own choice, else our pick on the account that captions. A model the user chose
-    /// for captioning also answers the jobs without a choice, as it did before each job could have one.
+    /// The model `job` uses: its own account and model, else our pick on the main account.
     func model(for job: ModelJob) -> JobModel {
         let own = modelChoices[job]
         let account = own?.account ?? mainAccount
-        let captioning = captionModel.trimmedName
-        let follows = own == nil && (account == .ownServer || captioning.isEmpty || captionModelIsChosen)
-        let chosen = follows ? captioning : own?.model?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let blank = follows && captioning.isEmpty
-        let selection = blank ? nil : listed(job, on: account, override: chosen)
+        let typed = own?.model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selection = listed(job, on: account, override: typed)
         return JobModel(
             account: account,
-            model: blank ? "" : selection?.model ?? recommendedModel(for: job, on: account),
-            thinking: selection?.thinking ?? .none, hasOwnChoice: own != nil
+            model: selection?.model ?? recommendedModel(for: job, on: account),
+            thinking: selection?.thinking ?? .none
         )
     }
 
-    private var captionModelIsChosen: Bool {
-        switch captionModel.source {
-        case .ours: false
-        case .user: true
-        case .project:
-            // A project's model captions that project. Other jobs use it only when the user chose it for all work.
-            modelChoices[.caption] == ModelChoice(account: mainAccount, model: captionModel.trimmedName)
+    /// Who does `job` and who is billed, for the line beside the button that starts it.
+    func providerNotice(for job: ModelJob) -> String {
+        switch model(for: job).account {
+        case .chatgpt: "Uses your ChatGPT plan."
+        case .ownServer:
+            usingPodCaptioner ? "Uses the captioning server on your rented cloud GPU."
+                : "Uses your configured captioning server."
+        case let account: "Uses \(ProviderChoices.title(account)) and may spend account credits."
         }
+    }
+
+    // MARK: Choosing
+
+    /// nil gives the job back to the main account. An account of its own starts on our pick there.
+    func chooseAccount(_ account: ModelAccount?, for job: ModelJob) {
+        modelChoices[job] = account.map { ModelChoice(account: $0) }
+        if job == .caption || job == .captionReview { followSavedModels() }
+    }
+
+    /// Our own pick is not written down, so it stays current. A blank name is someone still typing.
+    func chooseModel(_ name: String, for job: ModelJob) {
+        let account = model(for: job).account
+        let ours = name == recommendedModel(for: job, on: account)
+        modelChoices[job] = ours && account == mainAccount
+            ? nil : ModelChoice(account: account, model: ours ? nil : name)
+        if job == .caption || job == .captionReview { followSavedModels() }
+    }
+
+    /// Small, medium or large for every job without a model of its own.
+    var modelTier: ModelTier {
+        get { modelSetup.tier }
+        set {
+            movingToPicks { modelSetup.tier = newValue }
+            preferences.set(newValue.rawValue, forKey: SavedModelChoices.tierKey)
+        }
+    }
+
+    // MARK: The open work
+
+    /// Puts the saved choices for captioning and its reviewer on the open work. A started project keeps its own.
+    func followSavedModels() {
+        guard !demoMode, !busy, project?.job.endpoints == nil, !usingPodCaptioner else { return }
+        applySavedModelChoices()
+    }
+
+    func applySavedModelChoices() {
+        let saved = modelChoices[.caption]
+        let account = saved?.account ?? mainAccount
+        openAIUsesChatGPT = usesPlanForOpenAI
+        endpointKind = account.endpointKind
+        if let name = saved?.model, !name.isBlank {
+            captionModel = CaptionModel(name: name, source: .user)
+        } else {
+            startOnOurCaptionModel()
+        }
+        let reviewer = model(for: .captionReview)
+        criticKind = reviewer.kind
+        criticModel = reviewer.model
     }
 
     /// The model captioning uses. Setting it is the user's choice, unless they return to our pick.
@@ -152,32 +247,50 @@ extension StudioSession {
         }
     }
 
-    /// Captioning uses our pick for the provider and plan in use.
+    /// Captioning uses our pick for the account in use.
     func startOnOurCaptionModel() {
         captionModel = CaptionModel(name: defaultModel(for: endpointKind), source: .ours)
     }
 
-    /// Keeps the caption model for the next project. Our own pick is not written down, so it stays current, and
-    /// a project that merely kept its model does not make that model everybody's. The cloud GPU remembers the
-    /// self-hosted model itself.
-    func rememberCaptionModel() {
-        switch captionModel.source {
-        case .project: return
-        case .ours: modelChoices[.caption] = nil
-        case .user:
-            let account = mainAccount, model = captionModel.trimmedName
-            modelChoices[.caption] = model.isEmpty || account == .ownServer
-                ? nil : ModelChoice(account: account, model: model)
-        }
+    /// The user picks another captioning account on Captions, which starts on our model there. Opening a project
+    /// sets `endpointKind` itself and keeps the project's model.
+    func chooseCaptionAccount(_ account: ModelAccount) {
+        guard account != captionerAccount else { return }
+        if account.isOpenAI { openAIUsesChatGPT = account == .chatgpt }
+        endpointKind = account.endpointKind
+        startOnOurCaptionModel()
     }
 
-    /// Small, medium or large for every job without a model of its own.
-    var modelTier: ModelTier {
-        get { modelSetup.tier }
-        set {
-            movingToPicks { modelSetup.tier = newValue }
-            preferences.set(newValue.rawValue, forKey: SavedModelChoices.tierKey)
-        }
+    func chooseCriticAccount(_ account: ModelAccount) {
+        guard account != reviewerAccount else { return }
+        criticKind = account.endpointKind
+        criticModel = recommendedModel(for: .captionReview, on: account)
+        rememberReviewer(on: account, model: nil)
+    }
+
+    func chooseCriticModel(_ name: String) {
+        guard name != criticModel else { return }
+        let account = reviewerAccount
+        criticModel = name
+        let ours = name.isBlank || name == recommendedModel(for: .captionReview, on: account)
+        rememberReviewer(on: account, model: ours || account == .ownServer ? nil : name)
+    }
+
+    private func rememberReviewer(on account: ModelAccount, model: String?) {
+        guard !demoMode else { return }
+        modelChoices[.captionReview] = model == nil && account == mainAccount
+            ? nil : ModelChoice(account: account, model: model)
+    }
+
+    /// Keeps the captioning choice for the next project. Our own pick is not written down, so it stays current,
+    /// and a project that merely kept its model does not make that model everybody's. The cloud GPU remembers
+    /// the self-hosted model itself.
+    func rememberCaptionModel() {
+        guard captionModel.source != .project else { return }
+        let account = captionerAccount, typed = captionModel.trimmedName
+        let name = captionModel.source == .user && account != .ownServer && !typed.isEmpty ? typed : nil
+        modelChoices[.caption] = name == nil && account == mainAccount
+            ? nil : ModelChoice(account: account, model: name)
     }
 
     /// Captioning follows a changed pick only while nothing has been captioned with the old one.
@@ -189,41 +302,9 @@ extension StudioSession {
         if criticModel == critic { criticModel = defaultModel(for: criticKind, job: .captionReview) }
     }
 
-    // MARK: The Prompt model setting
-
-    /// Empty while shot prompts use the account that captions.
-    var shotPromptProvider: String {
-        get { modelChoices[.writeShotPrompt]?.account.rawValue ?? "" }
-        set {
-            let choice = newValue.isBlank ? nil : ModelChoice(account: ModelAccount(rawValue: newValue))
-            setPromptModelChoice(choice)
-        }
-    }
-
-    /// Our pick for writing shot prompts until the user enters another. Then that model does every film job.
-    var shotPromptModel: String {
-        get {
-            guard let choice = modelChoices[.writeShotPrompt] else { return "" }
-            return choice.model ?? recommendedModel(for: .writeShotPrompt, on: choice.account)
-        }
-        set {
-            guard var choice = modelChoices[.writeShotPrompt] else { return }
-            let recommended = recommendedModel(for: .writeShotPrompt, on: choice.account)
-            choice.model = newValue.isBlank || newValue == recommended ? nil : newValue
-            setPromptModelChoice(choice)
-        }
-    }
-
-    private func setPromptModelChoice(_ choice: ModelChoice?) {
-        for job in ModelJob.promptModelJobs {
-            modelChoices[job] = choice
-        }
-    }
-
     // MARK: Asking
 
-    /// The endpoint for a job that uses the captioning setup. Captioning itself uses `endpoint()`, which keeps
-    /// the project's model.
+    /// The endpoint for a job other than captioning, which uses `endpoint()` and keeps the project's model.
     func endpoint(
         for job: ModelJob,
         settings: JSONObject? = nil,
@@ -232,12 +313,13 @@ extension StudioSession {
     ) throws -> ResolvedEndpoint {
         let choice = model(for: job)
         // Request settings and output mode were set for the project's captioner. Another model starts clean.
-        let isCaptioner = choice.account == mainAccount && choice.model == modelName
+        let isCaptioner = choice.account == captionerAccount && choice.model == modelName
+        let server = !isCaptioner && choice.account == .ownServer && !customBaseURL.isBlank ? customBaseURL : nil
         return try endpoint(
             model: choice.model, kind: choice.kind, account: choice.account,
             settings: settings ?? (isCaptioner ? nil : [:]),
             thinking: modelThinking == .none ? choice.thinking : modelThinking,
-            baseURL: baseURL, outputMode: isCaptioner ? nil : .native, transport: transport
+            baseURL: baseURL ?? server, outputMode: isCaptioner ? nil : .native, transport: transport
         )
     }
 }

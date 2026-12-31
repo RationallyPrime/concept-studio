@@ -146,7 +146,7 @@ struct GPUTrainingDisplayTests {
         session.endpointKind = "google"
         session.gpu.captionServerActive = false
         let hosted = session.trainingPlanExplanation
-        #expect(hosted.contains("Google Gemini") && hosted.contains("Training can use the GPU directly"))
+        #expect(hosted.contains("Gemini (Google)") && hosted.contains("Training can use the GPU directly"))
         #expect(!hosted.contains("Finish captioning") && !hosted.contains("stops that model"))
         session.gpu.captionServerActive = true
         #expect(session.trainingPlanExplanation.contains("A caption model is running"))
@@ -160,7 +160,7 @@ struct GPUTrainingDisplayTests {
         session.usingPodCaptioner = true
         session.useCritic = true
         session.criticKind = "vllm"
-        #expect(session.trainingPlanExplanation.contains("Captioning uses Google Gemini"))
+        #expect(session.trainingPlanExplanation.contains("Captioning uses Gemini (Google)"))
         #expect(session.trainingPlanExplanation.contains("caption reviewer uses this cloud GPU"))
         #expect(session.trainingPlanExplanation.contains("Finish captioning or review work"))
     }

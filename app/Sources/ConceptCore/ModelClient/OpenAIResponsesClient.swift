@@ -12,18 +12,21 @@ public struct OpenAIResponsesClient: ModelClient {
     public let requestedModel: String
     public let transport: any HTTPTransport
     let thinking: ThinkingShape
+    private let clipStills: ClipStills?
 
     public init(
         baseURL: URL,
         apiKey: String,
         model: String,
         transport: any HTTPTransport = URLSessionTransport(),
-        traits: ModelTraits? = nil
+        traits: ModelTraits? = nil,
+        clipStills: ClipStills? = nil
     ) {
         self.baseURL = baseURL
         self.apiKey = apiKey
         requestedModel = model
         self.transport = transport
+        self.clipStills = clipStills
         thinking = Self.thinking(traits ?? ModelList.bundled.traits(for: model, on: .openai))
     }
 
@@ -40,10 +43,12 @@ public struct OpenAIResponsesClient: ModelClient {
     ) async throws -> ModelReply {
         var headers = ["Authorization": "Bearer \(apiKey)"]
         settings.mergeExtraHeaders(into: &headers)
-        let body = try Self.body(
-            model: requestedModel, instructions: instructions, messages: messages, output: output,
-            settings: settings, thinking: thinking
+        let body = try await Self.body(
+            model: requestedModel, instructions: instructions,
+            messages: MediaInput.showing(messages, clipsAs: clipStills),
+            output: output, settings: settings, thinking: thinking
         )
+        try MediaInput.checkVideoRequest(body, messages: messages)
         let envelope: JSONValue
         do {
             envelope = try await ProviderHTTP.post(

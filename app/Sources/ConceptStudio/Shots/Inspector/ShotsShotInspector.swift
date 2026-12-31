@@ -92,7 +92,7 @@ struct ShotsShotInspector: View {
             }
             Button(writePromptTitle) { writePrompt() }
                 .disabled(promptTask != nil)
-                .help("Write the prompt from the blocking and notes with the Prompt model chosen in Settings.")
+                .help("Write the prompt from the blocking and notes with your shot prompt model.")
             if promptTask != nil {
                 ProgressView("Writing prompt…")
                 Button("Cancel") { promptTask?.cancel() }.accessibilityLabel("Cancel writing the prompt")

@@ -108,8 +108,7 @@ struct TakeRunNamerTests {
         )
         session.endpointKind = "openai"
         session.modelName = "caption-model"
-        session.shotPromptProvider = "anthropic"
-        session.shotPromptModel = "chosen-claude-prompt"
+        session.choosePromptModel(.anthropic, "chosen-claude-prompt")
 
         let namer = try #require(transport.namer(session: session))
         #expect(await namer.name(for: "Shot: The figure crosses the hall.") == "Hallway Crossing")
@@ -140,8 +139,7 @@ struct TakeRunNamerTests {
             signedInChatGPT: true,
             transport: transport
         )
-        session.shotPromptProvider = "anthropic"
-        session.shotPromptModel = "chosen-claude-prompt"
+        session.choosePromptModel(.anthropic, "chosen-claude-prompt")
 
         let namer = try #require(transport.namer(session: session))
         #expect(await namer.name(for: "Shot: The figure crosses the hall.") == nil)
@@ -161,8 +159,7 @@ struct TakeRunNamerTests {
             signedInChatGPT: true,
             transport: transport
         )
-        session.shotPromptProvider = "anthropic"
-        session.shotPromptModel = "chosen-claude-prompt"
+        session.choosePromptModel(.anthropic, "chosen-claude-prompt")
 
         let namer = try #require(transport.namer(session: session))
         #expect(await namer.name(for: "Shot: Private shot.") == nil)
@@ -187,8 +184,7 @@ struct TakeRunNamerTests {
             secrets: ["anthropic": "anthropic-key", "openai": "openai-key"],
             transport: transport
         )
-        session.shotPromptProvider = "anthropic"
-        session.shotPromptModel = "chosen-claude-prompt"
+        session.choosePromptModel(.anthropic, "chosen-claude-prompt")
 
         let namer = try #require(transport.namer(session: session))
         #expect(await namer.name(for: "Shot: The figure crosses the hall.") == nil)
@@ -206,8 +202,7 @@ struct TakeRunNamerTests {
             secrets: ["anthropic": "anthropic-key", "openai": "openai-key"],
             transport: transport
         )
-        session.shotPromptProvider = "anthropic"
-        session.shotPromptModel = "chosen-claude-prompt"
+        session.choosePromptModel(.anthropic, "chosen-claude-prompt")
 
         let now = ContinuousClock.now
         let namer = TakeRunNamer(
@@ -230,8 +225,7 @@ struct TakeRunNamerTests {
             secrets: MemorySecretStore(["anthropic": "anthropic-key"])
         )
         session.demoMode = true
-        session.shotPromptProvider = "anthropic"
-        session.shotPromptModel = "chosen-claude-prompt"
+        session.choosePromptModel(.anthropic, "chosen-claude-prompt")
         #expect(session.takeRunNamer() == nil)
     }
 }
