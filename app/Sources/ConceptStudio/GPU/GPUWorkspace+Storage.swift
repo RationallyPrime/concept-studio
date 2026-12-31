@@ -139,12 +139,14 @@ extension GPUWorkspace {
         recordRentalEnd(saved, at: now, reason: reason)
         let lastRunning = min(now, max(saved.started, saved.lastObservedRunningAt ?? saved.started))
         let observed = max(saved.lastObservedGPUCostUSD ?? 0, estimatedPodCost(at: lastRunning))
-        let gap = max(0, now.timeIntervalSince(lastRunning))
+        // RunPod ended it at its stop time, give or take its own delay, however late Studio found out.
+        let ended = pod?.stopDate.map { max(lastRunning, min(now, $0.addingTimeInterval(120))) } ?? now
+        let gap = max(0, ended.timeIntervalSince(lastRunning))
         let rate = max(saved.hourlyRate, stoppedRate ?? 0)
         let potential = gap / 3600 * rate
         if !demoMode, gap > 60, potential > 0 {
             saved.offlineGPUCharges = SavedPod.OfflineGPUCharges(
-                lastRunningAt: lastRunning, firstStoppedAt: now, costAtLastObservation: observed,
+                lastRunningAt: lastRunning, firstStoppedAt: ended, costAtLastObservation: observed,
                 previousReserve: saved.unconfirmedSpendReserve, hourlyRate: rate
             )
             saved.unconfirmedSpendReserve += potential
@@ -252,7 +254,9 @@ extension GPUWorkspace {
             self.pod = starting.pod
         }
         do {
-            receipt = try await provider.start(id: pod.id)
+            receipt = try await provider.start(id: pod.id, stopAt: plannedStopTime(
+                spendingLeft: cap - saved.accruedGPUCostUSD, hourlyRate: saved.hourlyRate
+            ).date)
         } catch {
             if Self.hostHasNoFreeGPU(error) {
                 if let compute {

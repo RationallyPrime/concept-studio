@@ -47,6 +47,8 @@ struct TrainingPoint: Identifiable, Codable, Equatable {
 
     let step: Int
     let loss: Double
+    /// When the trainer wrote this, in seconds since 1970: the run's real speed comes from these.
+    var wallTime: Double?
 }
 
 /// One file of a finished run, as the agent's `GET /runs/{id}/files` lists it (POD-SPEC 2.10):
@@ -394,7 +396,7 @@ struct PodAgentClient: PodAgent {
         let scalars = json.objectValue?["scalars"]?.objectValue
         let loss = scalars?["loss"]?.objectValue ?? scalars?["scraped/loss"]?.objectValue
         guard let step = loss?["step"]?.intValue, let value = loss?["value"]?.doubleValue else { return nil }
-        return TrainingPoint(step: step, loss: value)
+        return TrainingPoint(step: step, loss: value, wallTime: loss?["wall_time"]?.doubleValue)
     }
 
     func history(runID: String) async throws -> [TrainingPoint] {
@@ -411,7 +413,7 @@ struct PodAgentClient: PodAgent {
             return rows.compactMap { row in
                 guard let values = row.arrayValue, values.count == 3, let step = values[1].intValue,
                       let loss = values[2].doubleValue ?? values[2].intValue.map(Double.init) else { return nil }
-                return TrainingPoint(step: step, loss: loss)
+                return TrainingPoint(step: step, loss: loss, wallTime: values[0].doubleValue)
             }
         }
         return []

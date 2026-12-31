@@ -100,6 +100,7 @@ struct TrainingBudgetTests {
         let agent = H3TestAgent()
         let workspace = H3TrainingTests.connected(preferences, folder: project.directory, agent: agent)
         workspace.baseModel = GPUWorkspace.h3BaseModel
+        workspace.trainsFromPublishedDataset = true
         workspace.runBudget = 1
         await workspace.train(datasetRepo: "synthetic/data")
         workspace.updateResult(.pushed(repo: "synthetic/model"))

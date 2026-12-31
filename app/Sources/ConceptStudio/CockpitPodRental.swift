@@ -44,6 +44,7 @@ final class CockpitPodRental {
     private let isReady: @Sendable (URL, CockpitRentalProfile) async -> Bool
     private(set) var receipt: Receipt?
     private(set) var pod: RentedPod?
+    var stopTimeAttempt = StopTimeAttempt()
     private(set) var inventory: CockpitPodInventory?
     private(set) var readyURL: URL?
     private(set) var removedEndpoint: URL?
@@ -138,7 +139,7 @@ final class CockpitPodRental {
                 let rented = try await provider.createCockpitPod(
                     name: name, gpuID: verified.gpuID, protection: policy,
                     template: available.template, templateID: available.templateID,
-                    expectedImage: available.expectedImage
+                    expectedImage: available.expectedImage, stopAt: policy.stopTime(at: clock()).date
                 )
                 try await confirm(rented, provider: provider)
             } catch let rejection as CockpitPodRejection {
@@ -200,7 +201,8 @@ final class CockpitPodRental {
             try save(starting)
             pod = nil
             let updated: RentedPod?
-            do { updated = try await provider.start(id: id) } catch where GPUWorkspace.hostHasNoFreeGPU(error) {
+            do { updated = try await provider.start(id: id, stopAt: policy.stopTime(at: clock()).date) } catch
+                where GPUWorkspace.hostHasNoFreeGPU(error) {
                 try await settleRefusedResume(of: receipt, id: id, provider: provider, error: error)
             }
             if let updated { try await confirm(updated, provider: provider) }
@@ -406,6 +408,10 @@ extension CockpitPodRental {
         return RunPodProvider(key: key, transport: transport)
     }
 
+    func recordStopTime(_ stopAt: String?, of id: String) {
+        if pod?.id == id { pod?.stopAt = stopAt }
+    }
+
     func replaceInventory(_ updated: CockpitPodInventory?) {
         inventory = updated
     }
@@ -501,6 +507,7 @@ extension CockpitPodRental {
             throw StudioError.message("RunPod assigned a higher rate than approved. The pod was stopped.")
         }
         guard let policy = receipt.protection else { return }
+        await keepStopTime(current, provider: provider, policy: policy, spent: receipt.observedSpendUSD ?? 0)
         try await checkRenderProtection(current, provider: provider, policy: policy, receipt: &receipt, now: now)
     }
 

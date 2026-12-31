@@ -69,6 +69,7 @@ import Testing
         let project = try await captionedUploadProject(at: root.appendingPathComponent("adapter"))
         session.project = project
         session.gpu.projectFolder = project.directory
+        session.gpu.trainingModelChosen = true
         let view = GPUJourneyView(session: session, step: .training)
         let jobs = session.compute.jobs
         var shot = ComputeJob(kind: .render, origin: root, state: .running)

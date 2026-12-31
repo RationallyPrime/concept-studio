@@ -2,6 +2,20 @@
   "format": "conceptstudio-model-table",
   "version": 2,
   "default_model": "flux1-dev",
+  "uses": [
+    {
+      "id": "film",
+      "title": "A film",
+      "detail": "The adapter works in shots made with MiniMax H3.",
+      "model": "minimax-h3"
+    },
+    {
+      "id": "stills",
+      "title": "Still pictures",
+      "detail": "The adapter works in pictures made with MiniMax H3 Image. Studio's own pictures can't use it yet.",
+      "model": "minimax-h3-image"
+    }
+  ],
   "trainers": {
     "aitoolkit": {
       "min_cuda": "13.0",
@@ -258,7 +272,17 @@
             "min_vram_gb": 32,
             "verify_on_pod": false,
             "note": "Uses the LTX trainer's low-VRAM settings (int8 transformer, 8-bit text encoder). Verified on a 32 GB RTX 5090: 100 steps at 512 used 27.6 GB at peak (2026-10-15).",
-            "verify_message": null
+            "verify_message": null,
+            "measured_speeds": [
+              {
+                "media": "clips",
+                "low": 2.4,
+                "high": 3.8,
+                "frames": null,
+                "gpu": null,
+                "note": "Shown by the app since 0.5.0. The GPU, clip length and settings were not written down, so stop times double it and take it for a clip of 33 frames, the length the clip editor starts with."
+              }
+            ]
           },
           "preview": {
             "training_samples": true,
@@ -416,7 +440,17 @@
             "min_vram_gb": 32,
             "verify_on_pod": false,
             "note": "Uses the LTX trainer's low-VRAM settings (int8 transformer, 8-bit text encoder). Verified on a 32 GB RTX 5090: 100 steps at 512 used 27.6 GB at peak (2026-10-15).",
-            "verify_message": null
+            "verify_message": null,
+            "measured_speeds": [
+              {
+                "media": "clips",
+                "low": 2.8,
+                "high": 4.4,
+                "frames": null,
+                "gpu": null,
+                "note": "Shown by the app since 0.5.0. The GPU, clip length and settings were not written down, so stop times double it and take it for a clip of 33 frames, the length the clip editor starts with."
+              }
+            ]
           },
           "preview": {
             "training_samples": true,
@@ -570,7 +604,25 @@
             "min_vram_gb": 96,
             "verify_on_pod": true,
             "note": "H3's known training reference used a 96 GB GPU; recipe and resolution still affect fit.",
-            "verify_message": "This H3 recipe's known reference used a 96 GB GPU. Choose a cloud GPU with at least that memory before uploading inputs. Fit still depends on the recipe."
+            "verify_message": "This H3 recipe's known reference used a 96 GB GPU. Choose a cloud GPU with at least that memory before uploading inputs. Fit still depends on the recipe.",
+            "measured_speeds": [
+              {
+                "media": "images",
+                "low": 0.4,
+                "high": 0.65,
+                "frames": null,
+                "gpu": "RTX PRO 6000",
+                "note": "3000 steps at rank 16 took 21 to 26 minutes at 768 and 1024 px."
+              },
+              {
+                "media": "clips",
+                "low": 19,
+                "high": 31,
+                "frames": [73, 124],
+                "gpu": "RTX PRO 6000",
+                "note": "The steps on clips in a run that was mostly pictures, at 768 and 1024 px. No set of only clips, and no longer clip, has been timed."
+              }
+            ]
           },
           "preview": {
             "training_samples": true,
@@ -618,7 +670,8 @@
             "square_symmetry": true,
             "loss_mask": true,
             "note": "Horizontal flips preserve loss-mask alignment. Square, unmasked style images can use all eight symmetries. Other samples use horizontal flips only."
-          }
+          },
+          "training_notice": "Checked on how well it learns a person from 20 to 30 pictures, with an earlier version of these settings. Places, objects, styles and clips have not been compared yet."
         }
       }
     },
@@ -740,7 +793,7 @@
           "hooks": {},
           "notes": "AI Toolkit minimax_h3_image (added upstream in 5b1670a): the MiniMax H3 DiT without its audio stream, distilled to 6 steps without CFG. It trains only at its 6 distilled sigmas, each through its own output head. Pre-quantised weights load as shipped (transformer convrot8, text encoder nvfp4), with text embeddings cached. Ostris's H3 Image training adapter is frozen during training and left out at inference. adaln_proj is excluded from the LoRA, as in AI Toolkit's own preset. Recipe chosen for likeness from the published H3 Image runs and this project's H3 exposure measurements (2026-12-01): rank and alpha 32, 8-bit AdamW at 1e-4 constant, batch 1, 3000 steps (about 110 views per image for 27 images), checkpoints every 250 kept, 1024 px. Training previews draw at 6 steps and guidance 1. Comparison generation stays unconnected until shown to work.",
           "recipe_status": "unverified",
-          "training_notice": "This H3 Image recipe has not been measured yet: pick the checkpoint by eye from the saved series.",
+          "training_notice": "Compare the saved versions yourself and keep the one that looks best.",
           "regularization": {
             "mode": "folder",
             "default_on": false,
@@ -958,7 +1011,17 @@
             "min_vram_gb": 80,
             "verify_on_pod": false,
             "note": "Qwen-Image-2.1 trains in bf16 with no quantisation, so it needs a large card. At 1024 px it generally needs gradient checkpointing, which Advanced training can turn on, even on a 96 GB card.",
-            "verify_message": null
+            "verify_message": null,
+            "measured_speeds": [
+              {
+                "media": "images",
+                "low": 0.38,
+                "high": 0.62,
+                "frames": null,
+                "gpu": null,
+                "note": "Shown by the app since 0.5.0. The GPU and settings were not written down, so stop times double it."
+              }
+            ]
           },
           "preview": {
             "training_samples": false,

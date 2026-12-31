@@ -88,6 +88,9 @@ def load(path: Path | None = None) -> dict[str, Any]:
                 raise ValueError(f"{model['id']}: unknown trainer {trainer!r}")
             if set(settings) & (set(model) - {"trainers"}):
                 raise ValueError(f"{model['id']}: pairing duplicates a model field")
+    for use in table.get("uses", []):
+        if use["model"] not in seen_ids:
+            raise ValueError(f"use {use['id']!r} names no model: {use['model']!r}")
     return table
 
 

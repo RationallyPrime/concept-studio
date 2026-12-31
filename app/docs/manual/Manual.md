@@ -949,7 +949,7 @@ The render review names the dataset before anything is uploaded. Your worker’s
 
 The spending clock starts when the rental begins, including startup. The idle clock starts when the computer first answers Studio. Keeping a computer running while idle does not cancel its spending limit.
 
-On Secure Cloud, check that the computer’s own spending guard is active before closing your Mac. On Community Cloud, leave Studio open and your Mac awake and online so it can request a stop. If the connection drops, check the rental directly in RunPod.
+On Secure Cloud, check that the computer’s own spending guard is active before closing your Mac. On Community Cloud, leave Studio open and your Mac awake and online so it can request a stop when you reach your spending or idle limit. Either way, RunPod stops the computer at the time shown on the rental, even with Studio closed. Studio moves that time later while it can see work that needs it, but never past your spending limit. If the connection drops, check the rental directly in RunPod.
 
 1. Check **Compute** for running work and pending downloads. For a render, open the take on your Mac and confirm the movie plays. Save any work you produced outside Studio separately.
 2. Read the storage description on the rental. Older render rentals can have temporary disk space. Stopping erases anything left only on that machine. If you trained an adapter, [check the saved checkpoint](#bring-the-result-home) first. Retained storage can still cost money after a stop.
@@ -1164,14 +1164,15 @@ In **Review**, check each caption, edit the wording and click **Save caption**. 
 
 Turning on **Adult content** sets both the dataset and the trained model to private. You can change them separately in **Publish** and **Training**. Check both before sharing. If you edited the job file by hand, review any saved public destinations first.
 
-1. In **Publish**, check the destination and visibility if you are sharing a dataset. For a local dataset, follow the training setup checks for your chosen route.
-2. In **GPU pods**, refresh availability and prices. Check access to the base model and dataset, the storage choice and your spending limit. Confirm the rental when ready.
-3. In **Training**, check the recipe, dataset and model. Select **Start training**. In **Monitor**, watch progress and compare sample images when the recipe provides them.
-4. A **checkpoint** is a saved stage of training. Protect a promising one before older checkpoints are removed. Compare it with the unmodified model using the same prompt and seed.
+1. In **Publish**, choose **Check training data**. Training uploads your pictures from this Mac straight to the computer you rent, so you don’t need a Hugging Face account or a published dataset. To publish one anyway, sign in and set **Training reads your pictures from** to **A dataset you publish to Hugging Face**. Then check the destination and visibility.
+2. In **GPU pods**, answer **What is this adapter for?** An answer for films trains MiniMax H3, and one for still pictures trains MiniMax H3 Image. Studio’s own pictures can’t use an H3 Image adapter yet. You can also choose another training model. Read what has been checked for that model.
+3. Refresh availability and prices. Check the storage choice, your spending limit and **Stops by itself**, which shows when RunPod stops the computer and the most the rental can cost by then. Clips train much more slowly than pictures, so the time grows with the number of clips and their length. Nobody has timed MiniMax H3 on a set of only clips or on clips longer than 124 frames, about five seconds, so for those Studio makes a careful guess. If the run turns out slower than that, Studio must be open and your Mac awake to move the time later. Confirm the rental when ready.
+4. In **Training**, check the recipe, dataset and model. Select **Start training**. In **Monitor**, watch progress and compare sample images when the recipe provides them.
+5. A **checkpoint** is a saved stage of training. Protect a promising one before older checkpoints are removed. Compare it with the unmodified model using the same prompt and seed.
 
 ### Bring the result home
 
-On a training rental with temporary storage, Studio saves checkpoints to your Mac or publishes them to your chosen Hub repository as training progresses. Keep Studio open and the original project available. Check the name of the latest saved checkpoint before stopping the rental.
+On a training rental with temporary storage, Studio saves checkpoints to your Mac or publishes them to your chosen Hub repository as training progresses. Keep Studio open and the original project available. Saving to your Mac also needs the Mac awake. Stopping this rental erases what has not been saved. Check the name of the latest saved checkpoint before stopping the rental.
 
 For the finished adapter, choose **Save trained model to this Mac** or publish to your intended Hub repository. Check the saved files before stopping. Saving a copy lets you start on a different machine next time.
 

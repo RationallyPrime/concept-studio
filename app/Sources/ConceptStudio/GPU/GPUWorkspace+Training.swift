@@ -57,6 +57,13 @@ extension GPUWorkspace {
         if !runID.isEmpty { trainingState = state.state }
     }
 
+    private func checkedRunBudget() throws -> Double {
+        guard runBudget.isFinite, runBudget > 0 else {
+            throw StudioError.message("Choose a positive budget for this training run before preparing its inputs.")
+        }
+        return runBudget
+    }
+
     /// Starts a run on the rented computer. `output` is the open project's training destination: a
     /// non-empty repo with a Hub token pushes the LoRA there on finish; otherwise it is saved to the project.
     func train(
@@ -74,10 +81,7 @@ extension GPUWorkspace {
             }
             let origin = self.projectFolder, revisionAtStart = self.agentStartRevision
             let dataset = self.nextTrainingID
-            let cap = self.runBudget
-            guard cap.isFinite, cap > 0 else {
-                throw StudioError.message("Choose a positive budget for this training run before preparing its inputs.")
-            }
+            let cap = try self.checkedRunBudget()
             let preparationStart = self.estimatedPodCost
             let selectedTrainer = self.trainer, selectedModel = self.baseModel
             let plan = try await self.preflightNewRun(agent)
@@ -95,22 +99,25 @@ extension GPUWorkspace {
             let repo = repeated?.datasetRepo ?? datasetRepo
             let revision = repeated.map(\.datasetRevision)
                 ?? (self.datasetRevision.isEmpty ? nil : self.datasetRevision)
-            let containsVideo = local?.containsVideo ?? repeated?.datasetContainsVideo ?? self.datasetContainsVideo
+            let media = local?.media ?? self.nextTrainingMedia
+            let containsVideo = media.containsVideo
             let inputFacts = (profile: self.profile, triggers: self.triggerWords, video: containsVideo)
             let items = local?.itemCount ?? self.publishedRepeatItemCount ?? self.datasetItemCount
             try self.validateTrainingSettings(
                 local: local != nil, repo: repo, containsVideo: containsVideo, items: items
             )
+            var params = self.trainingParams(dataset: dataset, inputFacts: inputFacts, items: items)
+            try await self.requireStopTime(params: params, media: media, budget: (cap, baseline))
             let initialization = try self.trainingInitialization()
             let reportGroupID: String? = if self.reportUnavailableReason(selectedTrainer) == nil {
                 try await self.prepareTrainingReport()
             } else { nil }
             try self.verifyTrainingOrigin(origin, revision: revisionAtStart)
-            var params = self.trainingParams(dataset: dataset, inputFacts: inputFacts, items: items)
+            params = self.trainingParams(dataset: dataset, inputFacts: inputFacts, items: items)
             self.plan = plan
             params = self.admitNewRun(
                 dataset, params: params, repo: repo, local: local, revision: revision,
-                budget: (cap, baseline), inputs: (containsVideo, items), output: output
+                budget: (cap, baseline), inputs: (media, items), output: output
             )
             self.attachTrainingReport(runID: dataset, groupID: reportGroupID)
             let destination = self.result?.destination ?? .download
@@ -243,7 +250,7 @@ extension GPUWorkspace {
 
     private func admitNewRun(
         _ id: String, params: JSONObject, repo: String, local: LocalTrainingDataset?, revision: String?,
-        budget: (cap: Double, baseline: Double), inputs: (containsVideo: Bool, items: Int), output: HubDestination
+        budget: (cap: Double, baseline: Double), inputs: (media: TrainingMedia, items: Int), output: HubDestination
     ) -> JSONObject {
         var params = params
         runID = id
@@ -257,7 +264,8 @@ extension GPUWorkspace {
         }
         points = []
         regularizationProgress = nil
-        datasetContainsVideo = inputs.containsVideo
+        datasetContainsVideo = inputs.media.containsVideo
+        datasetMedia = inputs.media
         datasetRevision = local == nil ? (revision ?? "") : ""
         result = TrainingResult(
             runID: id,
@@ -274,6 +282,7 @@ extension GPUWorkspace {
             resumed: false,
             localInputDigest: local?.digest,
             itemCount: inputs.items,
+            media: inputs.media,
             budget: budget.cap,
             baseline: budget.baseline
         )

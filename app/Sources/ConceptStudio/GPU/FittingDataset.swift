@@ -251,7 +251,7 @@ struct FittingDataset: Sendable {
                 return LocalTrainingDataset.File(name: file.name, url: url, size: file.size, sha256: file.sha256)
             }
             return LocalTrainingDataset(
-                folder: folder, files: copies, digest: digest, containsVideo: false, itemCount: rows.count
+                folder: folder, files: copies, digest: digest, media: TrainingMedia(pictures: rows.count)
             )
         } catch {
             try? FileManager.default.removeItem(at: folder)

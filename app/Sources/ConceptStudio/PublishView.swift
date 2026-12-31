@@ -19,11 +19,12 @@ struct PublishView: View {
                     }
                 }
                 Divider()
+                if session.gpu.canTrainFromPublishedDataset { datasetSource }
                 if session.gpu.usesLocalDataset {
                     StudioSection(title: "Upload directly to your cloud GPU") {
                         Text("Check your saved training data here, then rent a "
                             + "cloud GPU and start training. The app uploads your included targets directly over its "
-                            + "authenticated connection. No dataset account is required.")
+                            + "authenticated connection. Nothing is published, and no dataset account is required.")
                         Text("Up to 2 GiB per file and 20 GiB per dataset. "
                             + "Some starting models still require their own account or license access.")
                             .font(.callout).foregroundStyle(StudioStyle.supportingText)
@@ -84,6 +85,18 @@ struct PublishView: View {
         .onChange(of: session.providerCredentialRevision) { _, _ in session.preparePublishing() }
     }
 
+    private var datasetSource: some View {
+        Form {
+            Picker("Training reads your pictures from", selection: Binding(
+                get: { session.gpu.trainsFromPublishedDataset }, set: { session.gpu.trainFromPublishedDataset($0) }
+            )) {
+                Text("This Mac").tag(false)
+                Text("A dataset you publish to Hugging Face").tag(true)
+            }
+            .disabled(session.busy || session.gpu.isBusy || session.gpu.isTraining)
+        }.formStyle(.columns)
+    }
+
     private var publishActionNote: String {
         if session.demoMode {
             return "Offline simulation: no files leave your Mac and no money is spent."
@@ -125,8 +138,11 @@ struct PublishView: View {
                     ForEach(omitted) { image in Text(image.id) }
                 }
             }
-            Text("\(session.publishingImages.count) samples ready to publish")
-                .font(.callout)
+            Text(
+                "\(session.publishingImages.count) samples ready to "
+                    + (session.gpu.usesLocalDataset ? "train on" : "publish")
+            )
+            .font(.callout)
             DisclosureGroup("What gets uploaded") {
                 Text(
                     "The upload contains your included training images or selected video segments, their saved "
