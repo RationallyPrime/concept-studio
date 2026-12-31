@@ -439,6 +439,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         session.restoreStartupComputer()
         session.restoreCockpitRental()
         self.session = session
+        StudioNotifications.shared.watch(session)
         openPendingProject()
     }
 

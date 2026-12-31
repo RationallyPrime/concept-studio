@@ -2,7 +2,7 @@ import Foundation
 
 /// One failure Studio knows: a pattern taken from a real message (the app's, a provider's or a worker's),
 /// and what to say about it. The first match wins, so the narrow ones come first.
-struct FailureRule {
+struct FailureRule: Sendable {
     /// A case-insensitive regular expression. Its first capture group is handed to `fix` and `what`.
     let match: String
     var what = ""
@@ -11,7 +11,7 @@ struct FailureRule {
     var charge: FailureCharge?
     /// The failure can happen anywhere, so the place it happened says who was billed.
     var billedByPlace = false
-    var fix: (String?) -> FailureFix? = { _ in nil }
+    var fix: @Sendable (String?) -> FailureFix? = { _ in nil }
     /// Empty means any place. A worker's traceback is never a model service refusing the Mac.
     var places: [FailureSource] = []
     var keepsText = false
@@ -34,21 +34,21 @@ struct FailureRule {
     private static let queuesURL = URL(string: "https://console.runpod.io/serverless")!
     private static let claudeBillingURL = URL(string: "https://platform.claude.com/spending/billing")!
 
-    private static let openRunPod: (String?) -> FailureFix? = { _ in .link("Open RunPod", queuesURL) }
-    private static let addMoney: (String?) -> FailureFix? = { _ in
+    private static let openRunPod: @Sendable (String?) -> FailureFix? = { _ in .link("Open RunPod", queuesURL) }
+    private static let addMoney: @Sendable (String?) -> FailureFix? = { _ in
         .link("Add money at RunPod", RunPodProvider.billingURL)
     }
 
-    private static let billing: (String?) -> FailureFix? = { _ in
+    private static let billing: @Sendable (String?) -> FailureFix? = { _ in
         .link("Open RunPod billing", RunPodProvider.billingURL)
     }
 
-    private static func settings(_ anchor: SettingsAnchor) -> (String?) -> FailureFix? {
+    private static func settings(_ anchor: SettingsAnchor) -> @Sendable (String?) -> FailureFix? {
         { _ in .settings(anchor) }
     }
 
-    private static let compute: (String?) -> FailureFix? = { _ in .compute }
-    private static let modelPage: (String?) -> FailureFix? = { repo in
+    private static let compute: @Sendable (String?) -> FailureFix? = { _ in .compute }
+    private static let modelPage: @Sendable (String?) -> FailureFix? = { repo in
         repo.flatMap { URL(string: "https://huggingface.co/" + $0.trimmingCharacters(in: ["."])) }
             .map { .link("Open the model’s page", $0) } ?? .settings(.huggingFace)
     }

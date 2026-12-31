@@ -83,8 +83,9 @@ struct FailureExplanation: Equatable, Identifiable {
             let charge = ran ?? rule.charge ?? placed
             if rule.keepsText {
                 // Studio's own sentence already says what happened. It only gains a button or a cost.
-                guard rule.fix != nil || charge != nil || source != .studio else { return nil }
-                return Self(what: text, charge: charge, next: rule.next, fix: rule.fix, details: text)
+                let fix = rule.fix(captured)
+                guard fix != nil || charge != nil || source != .studio else { return nil }
+                return Self(what: text, charge: charge, next: rule.next, fix: fix, details: text)
             }
             return Self(
                 what: rule.what, charge: charge, next: rule.next, fix: rule.fix(captured), details: text,

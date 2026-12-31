@@ -34,8 +34,8 @@ struct ShotStatusDetail: View {
     }
 }
 
-extension ComputeJob {
-    fileprivate var failureText: String {
+private extension ComputeJob {
+    var failureText: String {
         detail.isEmpty ? "No message came back with this failure." : detail
     }
 }

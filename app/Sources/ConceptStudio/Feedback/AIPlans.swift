@@ -66,7 +66,9 @@ struct AIPlan: Identifiable {
             name: "ChatGPT Plus",
             included: "No API credit.",
             inStudio: "Studio can use the plan itself for writing: choose Continue with ChatGPT.",
-            source: page("https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions")
+            source: page(
+                "https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions"
+            )
         ),
         AIPlan(
             id: "google-pro",
