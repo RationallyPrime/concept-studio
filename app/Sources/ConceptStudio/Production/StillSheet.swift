@@ -274,6 +274,29 @@ struct StillSheet: View {
         }
     }
 
+    private func filmstrip(_ picture: StillBatch.Picture) -> some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 8) {
+                ForEach(gallery) { group in
+                    ForEach(group.pictures) { item in
+                        Button {
+                            selected = item
+                            reuseCast = false
+                        } label: {
+                            PhotoView(url: project.directory.appendingPathComponent(item.path))
+                                .frame(width: 68, height: 83)
+                                .overlay(alignment: .bottomTrailing) {
+                                    Image(systemName: "sparkles").font(.caption).padding(3).background(.thinMaterial)
+                                }
+                                .overlay { if item == picture { Rectangle().stroke(StudioStyle.accent, lineWidth: 2) } }
+                        }.buttonStyle(.plain)
+                            .accessibilityLabel("Picture \(item.index + 1) in \(group.created.formatted())")
+                    }
+                }
+            }
+        }.frame(height: 91)
+    }
+
     @ViewBuilder private func preview(_ picture: StillBatch.Picture, batch: StillBatch) -> some View {
         PhotoView(url: project.directory.appendingPathComponent(picture.path))
             .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
@@ -296,26 +319,7 @@ struct StillSheet: View {
             Text(StillAdapterReview.summary(used, in: project)).font(.caption).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
         }
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 8) {
-                ForEach(gallery) { group in
-                    ForEach(group.pictures) { item in
-                        Button {
-                            selected = item
-                            reuseCast = false
-                        } label: {
-                            PhotoView(url: project.directory.appendingPathComponent(item.path))
-                                .frame(width: 68, height: 83)
-                                .overlay(alignment: .bottomTrailing) {
-                                    Image(systemName: "sparkles").font(.caption).padding(3).background(.thinMaterial)
-                                }
-                                .overlay { if item == picture { Rectangle().stroke(StudioStyle.accent, lineWidth: 2) } }
-                        }.buttonStyle(.plain)
-                            .accessibilityLabel("Picture \(item.index + 1) in \(group.created.formatted())")
-                    }
-                }
-            }
-        }.frame(height: 91)
+        filmstrip(picture)
         Divider()
         if let scene {
             HStack {
