@@ -10,6 +10,7 @@ struct CastAssetPage: View {
     let refresh: () -> Void
     var onOpenVoiceCasting: (() -> Void)?
 
+    @Environment(\.stillWorkerLoadsAdapters) private var loadsAdapters
     @State private var editing = false
     @State private var pictureStart: PictureStart?
     private enum BuildAction: String, Identifiable {
@@ -172,7 +173,11 @@ struct CastAssetPage: View {
                             fact("Delivery", result.summary)
                         }
                     }
-                    fact("Library", training == nil ? "Reconnect this adapter folder" : "Usable in any project")
+                    let limit = run?.adapterModel?.limit(loadsAdapters: loadsAdapters)
+                    fact(
+                        "Library",
+                        training == nil ? "Reconnect this adapter folder" : limit ?? "Usable in any project"
+                    )
                 }.font(.callout)
                 if training != nil {
                     ViewThatFits(in: .horizontal) {
@@ -188,6 +193,9 @@ struct CastAssetPage: View {
                     .font(.callout).lineLimit(2).help(adapter.source.repo + "/" + adapter.source.path)
                 if !adapter.trigger.isEmpty {
                     Text(adapter.trigger).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if let limit = adapter.renderModel.limit(loadsAdapters: loadsAdapters) {
+                    Text(limit).font(.caption).foregroundStyle(.secondary)
                 }
             }
             if asset.adapterID == nil { adapterPicker }

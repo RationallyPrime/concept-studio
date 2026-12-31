@@ -178,7 +178,9 @@ extension CockpitPodRental {
         let limit = receipt.id.map { effectiveSpendingLimit(for: $0, policy: policy) } ?? policy.spendingLimitUSD
         let idle = policy.keepsRunningWhenIdle == true ? "Keep running when idle."
             : "Idle stop after " + String(policy.idleMinutes) + " min."
-        let limits = "GPU cap " + StudioMoney.format(limit) + " · " + idle
+        let stop = pod?.stopDate.map { " RunPod stops it at \(RunPodTime.clock($0, now: clock())) at the latest." }
+        let limits = "GPU cap " + StudioMoney.format(limit) + " · " + idle + (stop ?? "")
+            + (stopTimeAttempt.problem.map { " " + $0 } ?? "")
         if let id = receipt.id, lastGuardStatus?.isArmed(for: id, protection: policy, now: clock()) == true {
             return limits + " The pod has confirmed these settings and can request a stop while the Mac is offline."
         }
@@ -242,10 +244,7 @@ extension CockpitPodRental {
 extension CockpitPodRental {
     func accountForRunningPod(_ current: RentedPod, receipt: inout Receipt, at now: Date) {
         if receipt.protection == nil {
-            let started = current.startedAt.flatMap {
-                (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0))
-                    ?? (try? Date.ISO8601FormatStyle().parse($0))
-            }
+            let started = RunPodTime.date(current.startedAt)
             receipt.protection = CockpitPodProtection(
                 spendingLimitUSD: spendingLimit, hourlyRateUSD: receipt.approvedRate, idleMinutes: idleMinutes,
                 startsAt: min(started ?? now, now)

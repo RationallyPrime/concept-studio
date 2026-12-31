@@ -6,6 +6,7 @@ struct CastWorldView: View {
     @Bindable var session: StudioSession
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.stillWorkerLoadsAdapters) private var loadsAdapters
     @State private var makingStills = false
     @State private var showingVoiceCasting = false
     @State private var castingRoleID: UUID?
@@ -140,13 +141,7 @@ struct CastWorldView: View {
                         adapterStates[id] = "Reconnect adapter"
                         continue
                     }
-                    switch training.latestAdapterResult?.state {
-                    case .pushed, .saved: adapterStates[id] = "Adapter ready"
-                    case .training: adapterStates[id] = "Adapter training"
-                    case .pending: adapterStates[id] = "Awaiting delivery"
-                    case .failed: adapterStates[id] = "Training failed"
-                    case nil: adapterStates[id] = "Linked adapter"
-                    }
+                    adapterStates[id] = AdapterModel.status(of: training, loadsAdapters: loadsAdapters)
                 }
                 if !project.assets
                     .contains(where: { $0.id == session.castSelection }) {
@@ -198,7 +193,7 @@ struct CastWorldView: View {
         let count = asset.picturesNeedingCut.count
         if count > 0 { return count == 1 ? "1 picture needs work" : "\(count) pictures need work" }
         if records.contains(where: { $0.slug == asset.slug && $0.hasRefPack }) { return "RefPack ready" }
-        if !asset.hubAdapters.isEmpty { return "Imported adapter ready" }
+        if let imported = AdapterModel.status(of: asset, loadsAdapters: loadsAdapters) { return imported }
         if let id = asset.adapterID { return adapterStates[id] ?? "Linked adapter" }
         return asset.pictures.isEmpty ? "Not built yet" : "Ready to build RefPack"
     }

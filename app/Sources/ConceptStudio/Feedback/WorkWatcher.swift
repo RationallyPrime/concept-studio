@@ -59,7 +59,8 @@ final class WorkWatcher {
         if gpu.hasRunningPod, let saved = gpu.saved {
             warn(saved.pod.id, RentalStop.date(
                 idleSince: gpu.stopsWhenIdle && !gpu.isTraining ? gpu.lastActivity : nil, idleMinutes: gpu.idleMinutes,
-                spent: gpu.elapsedCost, limit: saved.budget, hourlyRate: saved.hourlyRate, now: now
+                spent: gpu.elapsedCost, limit: saved.budget, hourlyRate: saved.hourlyRate,
+                stopTime: (gpu.pod ?? saved.pod).stopDate, now: now
             ), now: now)
         }
         let cockpit = session.compute.rental
@@ -67,7 +68,8 @@ final class WorkWatcher {
             warn(id, RentalStop.date(
                 idleSince: policy.keepsRunningWhenIdle == true ? nil : receipt.idleSince,
                 idleMinutes: policy.idleMinutes, spent: receipt.observedSpendUSD ?? 0,
-                limit: policy.spendingLimitUSD, hourlyRate: cockpit.hourlyRate, now: now
+                limit: policy.spendingLimitUSD, hourlyRate: cockpit.hourlyRate,
+                stopTime: cockpit.pod?.stopDate, now: now
             ), now: now)
         }
     }

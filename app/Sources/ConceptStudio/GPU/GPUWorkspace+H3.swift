@@ -325,6 +325,7 @@ extension GPUWorkspace {
         try FileManager.default.copyItem(at: source, to: original)
         trainer = recipeRow.trainer
         baseModel = recipeRow.modelRef
+        trainingModelChosen = true
         nativeRecipe = recipe
         nativeRecipeOriginal = original
         initialCheckpoint = nil

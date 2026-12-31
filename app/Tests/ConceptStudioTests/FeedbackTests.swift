@@ -157,7 +157,7 @@ struct FailureMoneyTests {
         for status in [409, 429, 503] {
             let renting = await [
                 refusal(status) { _ = try await $0.create(creation) },
-                refusal(status) { _ = try await $0.start(id: "p") },
+                refusal(status) { _ = try await $0.start(id: "p", stopAt: Date(timeIntervalSince1970: 4_000_000_000)) },
             ]
             for text in renting {
                 #expect(FailureExplanation.of(text)?.charge == .noGPU, "\(status): \(text)")
@@ -372,11 +372,18 @@ struct StudioNotificationsTests {
         let now = Date(timeIntervalSinceReferenceDate: 0)
         // $1 left at $6 an hour is ten minutes; idle for 12 of 15 minutes leaves three.
         #expect(RentalStop.date(
-            idleSince: now.addingTimeInterval(-720), idleMinutes: 15, spent: 4, limit: 5, hourlyRate: 6, now: now
+            idleSince: now.addingTimeInterval(-720), idleMinutes: 15, spent: 4, limit: 5, hourlyRate: 6,
+            stopTime: nil, now: now
         ) == now.addingTimeInterval(180))
         #expect(RentalStop.date(
-            idleSince: nil, idleMinutes: 15, spent: 4, limit: 5, hourlyRate: 6, now: now
+            idleSince: nil, idleMinutes: 15, spent: 4, limit: 5, hourlyRate: 6,
+            stopTime: nil, now: now
         ) == now.addingTimeInterval(600))
+        // RunPod's own stop time can come before both.
+        #expect(RentalStop.date(
+            idleSince: nil, idleMinutes: 15, spent: 4, limit: 5, hourlyRate: 6,
+            stopTime: now.addingTimeInterval(240), now: now
+        ) == now.addingTimeInterval(240))
     }
 }
 

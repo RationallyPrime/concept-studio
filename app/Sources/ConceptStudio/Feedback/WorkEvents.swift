@@ -121,16 +121,17 @@ struct JobLedger {
     }
 }
 
-/// When a rented GPU will next stop by itself: at its idle limit or its spending limit.
+/// When a rented GPU will next stop: at its idle limit, its spending limit or the time RunPod stops it.
 enum RentalStop {
     static func date(
-        idleSince: Date?, idleMinutes: Int, spent: Double, limit: Double?, hourlyRate: Double?, now: Date
+        idleSince: Date?, idleMinutes: Int, spent: Double, limit: Double?, hourlyRate: Double?,
+        stopTime: Date?, now: Date
     ) -> Date? {
         let idle = idleSince.map { $0.addingTimeInterval(Double(idleMinutes) * 60) }
         var budget: Date?
         if let limit, let hourlyRate, hourlyRate > 0 {
             budget = now.addingTimeInterval(max(0, limit - spent) / hourlyRate * 3600)
         }
-        return [idle, budget].compactMap(\.self).min()
+        return [idle, budget, stopTime].compactMap(\.self).min()
     }
 }

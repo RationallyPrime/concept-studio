@@ -323,10 +323,9 @@ extension StudioSession {
 
     func useCurrentTrainingDataset() {
         gpu.repeatSourceRunID = ""
-        if gpu.fittingDigest != nil {
-            gpu.fittingDigest = nil
-            gpu.saveProjectRecord()
-        }
+        if gpu.fittingDigest != nil { gpu.fittingDigest = nil }
+        gpu.trainsFromPublishedDataset = false
+        gpu.saveProjectRecord()
         updateTrainingProjectDefaults(preservingTrainer: true)
     }
 
@@ -342,9 +341,10 @@ extension StudioSession {
         gpu.datasetRevision = projectState.datasetRevision
         gpu.datasetContainsVideo = project?.images.contains { Sources.isVideo(Sources.suffix(of: $0.id)) } ?? false
         gpu.datasetItemCount = project?.images.count ?? 0
+        gpu.datasetMedia = project.map { $0.trainingMedia(of: $0.images) }
         // A chosen model that already writes the project's caption profile stays chosen: LTX-2.3 and
         // LTX-2.5 share one, and the profile alone would resolve to the first of them.
-        if !preservingTrainer, !gpu.hasRunningPod, !gpu.hasNativeRecipe,
+        if !preservingTrainer, !gpu.trainingModelChosen, !gpu.hasRunningPod, !gpu.hasNativeRecipe,
            let row = gpu.exactModelRow, row.followsProjectProfile,
            ![row.captions.imageProfile, row.captions.videoProfile].contains(gpu.profile) {
             // The model picker's path, so the project's model arrives with that model's checkpoint,

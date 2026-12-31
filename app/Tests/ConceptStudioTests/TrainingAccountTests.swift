@@ -24,6 +24,8 @@ import Testing
         let gpu = session.gpu
         gpu.chooseTrainingModel(GPUWorkspace.h3BaseModel)
         gpu.hubOAuthToken = { throw StudioError.message("Sign in again.") }
+        #expect(gpu.trainingOperation == .training(gated: false, publishedDataset: false))
+        gpu.trainsFromPublishedDataset = true
         #expect(gpu.trainingOperation == .training(gated: false, publishedDataset: true))
         let failed = await gpu.checkTrainingAccounts(transport: FilmAccountFixture())
         #expect(failed.outstanding(for: gpu.trainingOperation).contains(.publishing))

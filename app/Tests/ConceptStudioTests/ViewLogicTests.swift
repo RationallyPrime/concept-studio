@@ -156,11 +156,15 @@ struct ViewLogicTests {
 
 /// Polls `condition` until it holds or `seconds` of real time pass. A fixed number of yields is not enough
 /// when the parallel run keeps the main actor busy.
+/// On a busy machine the time can pass after only a few looks, before the work waited for has had its turn, so it
+/// looks at least 200 times before giving up.
 @MainActor
 func eventually(within seconds: Double = 30, _ condition: () -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(seconds)
+    var looks = 0
     while !condition() {
-        guard ContinuousClock.now < deadline else { return false }
+        guard ContinuousClock.now < deadline || looks < 200 else { return false }
+        looks += 1
         try? await Task.sleep(for: .milliseconds(5))
     }
     return true

@@ -68,6 +68,7 @@ actor LTXOnlyRentalWire: HTTPTransport {
     private var name: String?
     private var status = "RUNNING"
     private var removed = false
+    private var stopAt: JSONValue = .null
     private var ltxSecret: String? = "{{ RUNPOD_SECRET_hf_token }}"
     private var ltxTemplateImage: String? = LTXOnlyRentalWire.ltxImage
     private var ltxTemplateEntrypoint: [String]? = ["/opt/render/start-render.sh"]
@@ -114,6 +115,7 @@ actor LTXOnlyRentalWire: HTTPTransport {
             name = body?["name"]?.stringValue
             status = "RUNNING"
             removed = false
+            stopAt = body?["stopAt"] ?? .null
             if lostCreateResponse { throw URLError(.networkConnectionLost) }
             return json(podJSON(), status: 201)
         case ("GET", "/v2/pods"):
@@ -125,6 +127,10 @@ actor LTXOnlyRentalWire: HTTPTransport {
         case ("PATCH", "/v2/pods/ltxpod123"):
             let patchRaw = try #require(request.httpBody)
             var doc = try #require(JSONValue(parsing: patchRaw).objectValue)
+            if let moved = doc["stopAt"] {
+                stopAt = moved
+                return json(podJSON())
+            }
             doc["id"] = .string("ltxpod123")
             doc["status"] = .string(status)
             return json(JSONValue.object(doc).pythonDumps())
@@ -132,6 +138,7 @@ actor LTXOnlyRentalWire: HTTPTransport {
             let actionRaw = try #require(request.httpBody)
             let body = try JSONValue(parsing: actionRaw).objectValue
             status = body?["action"]?.stringValue == "stop" ? "EXITED" : "RUNNING"
+            stopAt = body?["stopAt"] ?? .null
             return json(podJSON())
         case ("DELETE", "/v2/pods/ltxpod123"):
             removed = true
@@ -174,7 +181,8 @@ actor LTXOnlyRentalWire: HTTPTransport {
         let imageField = ltxPodImage.map { #","image":"\#($0)""# } ?? ""
         return """
         {"id":"ltxpod123","name":"\(podName)","status":"\(status)","cost":1.39\(imageField),
-         "gpu":{"id":"\(CockpitPodInventory.compactGPU)","count":1}}
+         "gpu":{"id":"\(CockpitPodInventory.compactGPU)","count":1},
+         "stopAt":\(stopAt.pythonDumps())}
         """
     }
 

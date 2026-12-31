@@ -2,9 +2,9 @@ import ConceptCore
 import Foundation
 
 extension StudioSession {
-    func hubClient() -> HubClient {
+    func hubClient(transport: any HTTPTransport = URLSessionTransport()) -> HubClient {
         let connection = huggingFace
-        return HubClient(tokenProvider: { try await connection.optionalAccessToken() })
+        return HubClient(tokenProvider: { try await connection.optionalAccessToken() }, transport: transport)
     }
 
     func loadHuggingFace() async {

@@ -61,6 +61,11 @@ actor UnreachableAgentTransport: HTTPTransport {
     private(set) var secretRequests: [String] = []
     private(set) var deletedSecrets: [String] = []
     private(set) var createBodies: [JSONObject] = []
+    /// As RunPod keeps it: set by create, start and PATCH, cleared by any stop.
+    private(set) var stopAt: JSONValue = .null
+    private(set) var stopTimeBodies: [JSONObject] = []
+    private(set) var startBodies: [JSONObject] = []
+    private var stopTimeStatus = 200
     private var createdCloud: String?
     private var createdImage: String?
     private var modelFiles: [RunFile] = []
@@ -149,6 +154,20 @@ actor UnreachableAgentTransport: HTTPTransport {
         secretStore[name]?.value
     }
 
+    /// The status RunPod gives a changed stop time; 200 accepts it.
+    func answerStopTime(_ status: Int) {
+        stopTimeStatus = status
+    }
+
+    /// The pod reached its stop time, or someone stopped it, while Studio was away.
+    func stopOutside() {
+        (stopped, stopAt) = (true, .null)
+    }
+
+    func dropStopTime() {
+        stopAt = .null
+    }
+
     func failCreate(_ fail: Bool) {
         createFails = fail
     }
@@ -180,6 +199,7 @@ actor UnreachableAgentTransport: HTTPTransport {
             let unwrapped = try #require(created)
             createBodies.append(unwrapped)
             createdCloud = unwrapped["cloud"]?.stringValue
+            stopAt = unwrapped["stopAt"] ?? .null
             // RunPod resolves the template into the image it names, as `tag@digest`.
             createdImage = unwrapped["templateId"]?.stringValue.map(Self.image)
             // A pod that names a template inherits the template's disk unless it mounts something itself.
@@ -187,19 +207,15 @@ actor UnreachableAgentTransport: HTTPTransport {
                 ?? Self.templateDisk
             if createFails { return HTTPResponse(status: 500) }
         }
+        if url.path().hasSuffix("/v2/pods/test"), request.httpMethod == "PATCH" {
+            let sent = try #require(request.httpBody)
+            let body = try #require(JSONValue(parsing: sent).objectValue)
+            stopTimeBodies.append(body)
+            guard stopTimeStatus == 200, !stopped else { return HTTPResponse(status: stopped ? 409 : stopTimeStatus) }
+            stopAt = body["stopAt"] ?? .null
+        }
         if url.path().hasSuffix("action") {
-            let action = try JSONValue(parsing: #require(request.httpBody)).objectValue?["action"]?.stringValue
-            if action == "start" {
-                stopped = false
-                return HTTPResponse(status: 200, body: Data(provider(request, url: url).utf8))
-            }
-            stopCalls += 1
-            stoppedPods.append(url.deletingLastPathComponent().lastPathComponent)
-            if !failedFirstStop {
-                failedFirstStop = true
-                return HTTPResponse(status: 503)
-            }
-            if url.deletingLastPathComponent().lastPathComponent == "test" { stopped = true }
+            return try actionReply(request, url: url)
         }
         if podRemovedOutside, url.path().contains("/v2/pods/"), request.httpMethod == "GET" {
             return HTTPResponse(status: 404)
@@ -207,6 +223,25 @@ actor UnreachableAgentTransport: HTTPTransport {
         if listFails, url.path().hasSuffix("/v2/pods"), request.httpMethod != "POST" {
             return HTTPResponse(status: 500)
         }
+        return HTTPResponse(status: 200, body: Data(provider(request, url: url).utf8))
+    }
+
+    private func actionReply(_ request: URLRequest, url: URL) throws -> HTTPResponse {
+        let sent = try #require(request.httpBody)
+        let body = try #require(JSONValue(parsing: sent).objectValue)
+        let action = body["action"]?.stringValue
+        if action == "start" {
+            startBodies.append(body)
+            (stopped, stopAt) = (false, body["stopAt"] ?? .null)
+            return HTTPResponse(status: 200, body: Data(provider(request, url: url).utf8))
+        }
+        stopCalls += 1
+        stoppedPods.append(url.deletingLastPathComponent().lastPathComponent)
+        if !failedFirstStop {
+            failedFirstStop = true
+            return HTTPResponse(status: 503)
+        }
+        if url.deletingLastPathComponent().lastPathComponent == "test" { stopOutside() }
         return HTTPResponse(status: 200, body: Data(provider(request, url: url).utf8))
     }
 
@@ -358,7 +393,7 @@ actor UnreachableAgentTransport: HTTPTransport {
         let imageField = createdImage.map { ",\"image\":\"\($0)\"" } ?? ""
         return "{\"id\":\"test\",\"status\":\"\(stopped ? "EXITED" : "RUNNING")\",\"cost\":1,"
             + "\"gpu\":{\"count\":\(gpuCount)},\"name\":\"ConceptStudio-test\""
-            + cloudField + imageField
+            + cloudField + imageField + ",\"stopAt\":\(stopAt.pythonDumps())"
             + ",\"mounts\":\(createdMounts)}"
     }
 }
@@ -465,6 +500,8 @@ func makeWorkspace(
     )
     // These service fixtures test training lifecycle without a project captioner/class-image generation.
     workspace.regularizationOn = false
+    // Without a project there is nothing to upload from the Mac, so they train from a published dataset.
+    workspace.trainsFromPublishedDataset = true
     return workspace
 }
 

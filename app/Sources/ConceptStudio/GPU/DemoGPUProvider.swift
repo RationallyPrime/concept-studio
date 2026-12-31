@@ -24,11 +24,12 @@ actor DemoGPUProvider: GPUProvider {
 
     func create(_ request: PodCreation) -> RentedPod {
         nextID += 1
-        let pod = RentedPod(
+        var pod = RentedPod(
             id: "demo-\(nextID)", status: "RUNNING",
             cost: request.offer.price * Double(request.count), gpu: .init(count: request.count),
             name: request.name, cloud: request.offer.cloud.rawValue
         )
+        pod.stopAt = request.stopAt.map(RunPodTime.text)
         pods[pod.id] = pod
         return pod
     }
@@ -46,11 +47,19 @@ actor DemoGPUProvider: GPUProvider {
         Array(pods.values)
     }
 
-    func start(id: String) throws -> RentedPod? {
+    func start(id: String, stopAt: Date) throws -> RentedPod? {
         let pod = try status(id: id)
-        let updated = RentedPod(id: id, status: "RUNNING", cost: 1.5, gpu: pod.gpu, name: pod.name)
+        var updated = RentedPod(id: id, status: "RUNNING", cost: 1.5, gpu: pod.gpu, name: pod.name)
+        updated.stopAt = RunPodTime.text(stopAt)
         pods[id] = updated
         return updated
+    }
+
+    func setStopTime(id: String, at date: Date) throws -> RentedPod {
+        var pod = try status(id: id)
+        pod.stopAt = RunPodTime.text(date)
+        pods[id] = pod
+        return pod
     }
 
     func stop(id: String) throws {

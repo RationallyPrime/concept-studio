@@ -156,9 +156,75 @@ struct HubArtifactImportTests {
         #expect(try HubImportedAdapter.inspect(file, metadata: [
             .object(["model": .object(["model_kwargs": .object(["partition": .string("fl2va_pruned")])])]),
         ]) == .fl2va)
-        #expect(throws: StudioError.self) {
-            try HubImportedAdapter.inspect(file, metadata: [.object(["base_model": .string("MiniMax-H3-Image")])])
+    }
+
+    /// H3 video and H3 Image have the same layer sizes. Only what the adapter says about itself separates them.
+    @Test func onlyAnAdapterThatNamesH3ImageAndFitsItIsAcceptedForPictures() throws {
+        let folder = temporaryTestDirectory()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("adapter.safetensors")
+        let attention = Self.pair("diffusion_model.blocks.0.attn.qkv_proj", input: 5376, output: 21504)
+        let card: [JSONValue] = [.object(["base_model": .string("Comfy-Org/MiniMax-H3-Image")])]
+        func inspect(
+            _ extra: [String: SafetensorsTensor] = [:], header: [String: String] = [:], card: [JSONValue] = []
+        ) throws -> HubImportedAdapter.Inspection {
+            try SafetensorsFile(metadata: header, tensors: attention.merging(extra) { first, _ in first })
+                .serialized().write(to: file)
+            return try HubImportedAdapter.inspectAdapter(file, metadata: card)
         }
+        let image = HubImportedAdapter.Inspection(model: .h3Image, variant: .h3Image)
+        #expect(try inspect(card: card) == image)
+        #expect(try inspect(header: ["ss_base_model_version": "minimax_h3_image"]) == image)
+        #expect(try inspect().model == .h3)
+        // The file says video, its page says pictures.
+        #expect(throws: StudioError.self) { try inspect(header: ["ss_base_model_version": "minimax_h3"], card: card) }
+        // Trained on the full model, or on layers the image model doesn't have.
+        let full = Self.pair("diffusion_model.blocks.0.adaln_proj.linear", input: 2688, output: 96768)
+        #expect(throws: StudioError.self) { try inspect(full, card: card) }
+        let sound = Self.pair("diffusion_model.audio_patch_proj", input: 32, output: 5376)
+        #expect(try inspect(sound).model == .h3)
+        #expect(throws: StudioError.self) { try inspect(sound, card: card) }
+    }
+
+    @Test func aRefusalSuggestsAnH3ImageAdapterOnlyWhenPicturesCanUseIt() throws {
+        let folder = temporaryTestDirectory()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("adapter.safetensors")
+        try Self.adapterBytes(width: 8).write(to: file)
+        for card in ["black-forest-labs/FLUX.1-dev", "text-to-image"] {
+            for ready in [false, true] {
+                #expect {
+                    try HubImportedAdapter.inspectAdapter(
+                        file, metadata: [.object(["base_model": .string(card), "pipeline_tag": .string(card)])],
+                        loadsAdapters: ready
+                    )
+                } throws: {
+                    $0.localizedDescription.contains("Choose an H3 video, H3 Image or LTX-2.5") == ready
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [false, true]) @MainActor
+    func theImportSheetSaysWhenPicturesCanNotUseTheAdapter(ready: Bool) async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = try ProductionProject.create(at: root)
+        let session = makeTestSession()
+        session.production = project
+        let wire = try FixtureHub(files: ["nora.safetensors": SafetensorsFile(
+            metadata: ["ss_base_model_version": "minimax_h3_image"],
+            tensors: Self.pair("diffusion_model.blocks.0.attn.qkv_proj", input: 5376, output: 21504)
+        ).serialized()])
+        let controls = ShotControls(content: HubArtifactImportSheet(
+            session: session, project: project, start: .init(repo: "artist/nora"), transport: wire
+        ) { _, _ in }.environment(\.stillWorkerLoadsAdapters, ready))
+        defer { controls.close() }
+        try await controls.press("Inspect file")
+        try await controls.requireText("Trained for")
+        #expect(controls.containsText("Studio’s pictures can’t use H3 Image adapters yet.") == !ready)
     }
 
     @Test func checksEveryPairAgainstThePrunedCheckpoint() throws {
@@ -228,7 +294,7 @@ struct HubArtifactImportTests {
         )).serialized()
     }
 
-    private static func pair(
+    static func pair(
         _ stem: String, input: Int, output: Int, suffix: String = ".weight"
     ) -> [String: SafetensorsTensor] {
         [

@@ -78,7 +78,11 @@ extension GPUWorkspace {
                 name: name ?? PodNaming.name(project: projectFolder?.lastPathComponent ?? ""),
                 offer: offer, count: gpuCount, templateID: podTemplateID,
                 minCudaVersion: modelTable.minimumCUDA(trainer), volume: volume, env: env,
-                exposesComfy: selectedProductionTemplate != nil
+                exposesComfy: selectedProductionTemplate != nil,
+                stopAt: plannedStopTime(
+                    spendingLeft: budget - (compute?.store.records.replacementSpendFloor ?? 0),
+                    hourlyRate: quotedHourlyRate
+                ).date
             ))
         } catch {
             if compute?.store.records.pending == nil { try? await provider.deleteSecret(name: credentials.agentSecret) }

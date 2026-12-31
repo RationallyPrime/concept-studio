@@ -68,6 +68,7 @@ struct H3AudioTests {
         workspace.datasetContainsVideo = true
         workspace.profile = "h3-video"
         workspace.trainAudio = audio
+        workspace.trainsFromPublishedDataset = true
         await workspace.train(datasetRepo: "synthetic/clips")
         #expect(workspace.failure == nil)
         let start = try #require(await agent.starts.last { $0.service == "trainer-aitoolkit" })

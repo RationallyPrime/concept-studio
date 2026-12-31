@@ -7,6 +7,10 @@ import Foundation
 struct ProjectTrainingRecord: Codable, Equatable {
     var fittingDigest: String?
     var trainAudio = true
+    /// The training model someone chose for this project; nil until they have.
+    var trainingModel: String?
+    /// Train from the published dataset instead of uploading from this Mac.
+    var usesPublishedDataset = false
     var results: [TrainingResult] = []
     var runs: [TrainingRun] = []
     var comparisons: [GeneratedComparison] = []
@@ -22,6 +26,8 @@ struct ProjectTrainingRecord: Codable, Equatable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         fittingDigest = try values.decodeIfPresent(String.self, forKey: .fittingDigest)
         trainAudio = try values.decodeIfPresent(Bool.self, forKey: .trainAudio) ?? true
+        trainingModel = try values.decodeIfPresent(String.self, forKey: .trainingModel)
+        usesPublishedDataset = try values.decodeIfPresent(Bool.self, forKey: .usesPublishedDataset) ?? false
         results = try (values.decodeIfPresent([TrainingResult].self, forKey: .results) ?? [])
             .filter { RunArtifacts.validRunID($0.runID) }
         runs = try (values.decodeIfPresent([TrainingRun].self, forKey: .runs) ?? [])

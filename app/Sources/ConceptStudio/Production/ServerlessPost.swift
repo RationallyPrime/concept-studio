@@ -98,15 +98,7 @@ struct ServerlessPost: Equatable {
 
     @MainActor func pin(hub: RenderHub, client: () throws -> HubClient) async throws -> [String: RenderHubFile] {
         if !retainedPins.isEmpty {
-            let origins = try retainedPins.values.map { file -> HubArtifactOrigin in
-                let source = try HubArtifactLocation(file.url)
-                guard let path = source.file, source.revision.wholeMatch(of: /[0-9a-f]{40}/) != nil else {
-                    throw StudioError.message("Restore the frozen Hub links on the original take.")
-                }
-                return HubArtifactOrigin(
-                    kind: source.kind, repo: source.repo.id, commit: source.revision, path: path, sha256: file.sha256
-                )
-            }
+            let origins = try retainedPins.values.map { try $0.origin() }
             let resolved = try await hub.resolve(Set(retainedPins.keys), repositories: [], origins: origins)
             guard retainedPins == resolved else {
                 throw StudioError.message("The original adapter or RefPack no longer matches its pinned files.")

@@ -14,10 +14,12 @@ struct HubArtifactImportSheet: View {
     let session: StudioSession
     let project: ProductionProject
     var start: Start?
+    let transport: any HTTPTransport
     /// The asset, and the adapter that was picked. A RefPack has none.
     let onImport: (ProductionAsset, HubImportedAdapter?) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.stillWorkerLoadsAdapters) private var loadsAdapters
     @State private var link = ""
     @State private var kind = HubArtifactImport.Kind.adapter
     @State private var catalog: HubArtifactImport.Catalog?
@@ -35,11 +37,13 @@ struct HubArtifactImportSheet: View {
 
     init(
         session: StudioSession, project: ProductionProject, start: Start? = nil,
+        transport: any HTTPTransport = URLSessionTransport(),
         onImport: @escaping (ProductionAsset, HubImportedAdapter?) -> Void
     ) {
         self.session = session
         self.project = project
         self.start = start
+        self.transport = transport
         self.onImport = onImport
         _link = State(initialValue: start?.repo ?? "")
         _destination = State(initialValue: start?.asset)
@@ -141,6 +145,7 @@ struct HubArtifactImportSheet: View {
                 Text("Unknown").tag(nil as HubAdapterVariant?)
                 ForEach(choices) { Text($0.displayLabel).tag(Optional($0)) }
             }.disabled(detected != nil)
+            if let limit = item.adapterModel?.limit(loadsAdapters: loadsAdapters) { StudioNotice(limit) }
             TextField("Trigger phrase (optional)", text: $trigger).textFieldStyle(.roundedBorder)
         case let .refPack(pack):
             if !pack.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -156,7 +161,7 @@ struct HubArtifactImportSheet: View {
 
     private func load() {
         let input = link
-        let client = session.hubClient()
+        let client = session.hubClient(transport: transport)
         resetCatalog()
         run("Finding files…") {
             catalog = try await HubArtifactImport.catalog(input, client: client)
@@ -166,7 +171,7 @@ struct HubArtifactImportSheet: View {
 
     private func prepare() {
         guard let catalog, let path else { return }
-        let client = session.hubClient()
+        let client = session.hubClient(transport: transport)
         let type = kind
         clearPrepared()
         run("Downloading and checking files…") {

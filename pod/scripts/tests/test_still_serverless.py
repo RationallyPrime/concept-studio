@@ -6,6 +6,7 @@ import base64
 import hashlib
 import importlib
 import json
+import math
 import struct
 import subprocess
 import sys
@@ -66,7 +67,36 @@ def still(monkeypatch, tmp_path):
     return module
 
 
-def populate_cache(still, monkeypatch, *, nested_vae: bool = False):
+def zeros(**shapes: list[int]) -> dict[str, tuple[str, list[int], bytes]]:
+    return {
+        name.replace("__", "."): ("I8", shape, bytes(math.prod(shape)))
+        for name, shape in shapes.items()
+    }
+
+
+def lora(root: str, out: int, into: int, rank: int = 2) -> dict:
+    return {
+        f"{root}.lora_A.weight": ("I8", [rank, into], bytes(rank * into)),
+        f"{root}.lora_B.weight": ("I8", [out, rank], bytes(out * rank)),
+    }
+
+
+# A tiny H3 Image checkpoint: six output heads of three rows, and the pruned 8-wide AdaLN.
+CHECKPOINT = make_safetensors(
+    zeros(
+        blocks__0__attn__qkv_proj__weight=[12, 4],
+        blocks__0__adaln_proj__linear__weight=[10, 8],
+        final_layer__video_out__weight=[18, 4],
+        blocks__0__norm__weight=[4],
+    ),
+    metadata={"config": json.dumps({"transformer": {"pdd_steps": 6}})},
+)
+QKV = "diffusion_model.blocks.0.attn.qkv_proj"
+
+
+def populate_cache(
+    still, monkeypatch, *, nested_vae: bool = False, checkpoint: bytes | None = None
+):
     snap = still.snapshot()
     vae_path = f"vae/{still.DECODER}" if nested_vae else still.DECODER
     entries = []
@@ -77,7 +107,7 @@ def populate_cache(still, monkeypatch, *, nested_vae: bool = False):
     ]:
         target = snap / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        payload = rel.encode()
+        payload = checkpoint if checkpoint and still.CHECKPOINT in rel else rel.encode()
         target.write_bytes(payload)
         entries.append({"path": rel, "bytes": len(payload), "sha256": sha256(payload)})
     inv_bytes = json.dumps(entries).encode()
@@ -118,7 +148,13 @@ def test_qwen_mount_and_warm_image_weights_survive_input_eviction(still, monkeyp
     png = make_png(64, 64)
     digest = sha256(png)
     name = digest + ".png"
-    spec = {"source_kind": "edit", "source_name": name, "width": 64, "height": 64}
+    spec = {
+        "source_kind": "edit",
+        "source_name": name,
+        "adapters": [],
+        "width": 64,
+        "height": 64,
+    }
     assets = {name: {"sha256": digest, "data": base64.b64encode(png).decode()}}
     second = tmp_path / "second"
     still.stage_inputs(spec, assets, second, store)
@@ -454,3 +490,111 @@ def test_rejects_edit_png_with_wrong_dimensions_or_short_output_batch(still, mon
     )
     with pytest.raises(RuntimeError, match="Expected 4 H3 Image PNG"):
         list(still.handler({"input": {"graph": four_graph, "assets": {}}}))
+
+
+def adapter_job(still, *files: tuple[bytes, float]) -> dict:
+    names = [f"conceptstudio/{sha256(data)}.safetensors" for data, _ in files]
+    graph = still.build_graph(
+        prompt="A portrait by the window.",
+        width=64,
+        height=64,
+        seeds=[3],
+        source_kind="text",
+        source_name=None,
+        prefix=PREFIX,
+        adapters=[(name, strength) for name, (_, strength) in zip(names, files, strict=True)],
+    )
+    assets = {
+        name: {
+            "url": f"https://huggingface.co/artist/actor/resolve/{REV}/{sha256(data)}",
+            "sha256": sha256(data),
+            "bytes": len(data),
+        }
+        for name, (data, _) in zip(names, files, strict=True)
+    }
+    return {"input": {"graph": graph, "assets": assets}}
+
+
+def serve_adapters(still, monkeypatch, *files: bytes):
+    by_digest = {sha256(data): data for data in files}
+    monkeypatch.setattr(
+        still.worker,
+        "fetch",
+        lambda asset, target: target.write_bytes(by_digest[asset["url"].rsplit("/", 1)[1]]),
+    )
+
+
+def test_adapters_chain_in_order_and_reach_every_sampler(still, monkeypatch, tmp_path):
+    populate_cache(still, monkeypatch, checkpoint=CHECKPOINT)
+    face = make_safetensors(
+        lora(QKV, 12, 4) | {f"{QKV}.alpha": ("I8", [], b"\x01")},
+        metadata={"ss_base_model_version": "minimax_h3_image"},
+    )
+    coat = make_safetensors(lora("lora_unet_final_layer_video_out", 3, 4))
+    serve_adapters(still, monkeypatch, face, coat)
+    job = adapter_job(still, (face, 0.8), (coat, 1.0))
+    # The Mac writes whole strengths as 1.0.
+    graph = json.loads(json.dumps(job["input"]["graph"]))
+    assert graph["adapter0"]["inputs"]["model"] == ["model", 0]
+    assert graph["adapter1"]["inputs"]["model"] == ["adapter0", 0]
+    assert graph["sample0"]["inputs"]["model"] == ["adapter1", 0]
+
+    seen = {}
+
+    @contextmanager
+    def fake_comfy(root):
+        for name in job["input"]["assets"]:
+            seen[name] = (root / "models/loras" / name).read_bytes()
+        raise RuntimeError("Reached Comfy")
+        yield
+
+    monkeypatch.setattr(still.worker, "comfy", fake_comfy)
+    with pytest.raises(RuntimeError, match="Reached Comfy"):
+        list(still.handler(job, cache=tmp_path / "cache"))
+    assert list(seen.values()) == [face, coat]
+
+
+@pytest.mark.parametrize(
+    ("tensors", "metadata", "reason"),
+    [
+        # A LoRA trained on the full model: its AdaLN half can't land on the pruned weights.
+        (
+            lora(QKV, 12, 4) | lora("diffusion_model.blocks.0.adaln_proj.linear", 10, 2688),
+            None,
+            r"needs \[10, 8\]",
+        ),
+        # H3 video has the same block shapes, so only the declared base tells them apart.
+        (lora(QKV, 12, 4), {"ss_base_model_version": "minimax_h3"}, "not H3 Image"),
+        (lora(QKV, 12, 4) | lora("diffusion_model.audio_patch_proj", 12, 4), None, "no layer"),
+        (lora(QKV, 12, 4) | {f"{QKV}.dora_scale": ("I8", [1], b"\0")}, None, "dora_scale"),
+        ({f"{QKV}.lora_A.weight": ("I8", [2, 4], bytes(8))}, None, "broken weight pair"),
+        (lora(QKV, 12, 4) | lora("blocks.0.attn.qkv_proj", 12, 4), None, "twice"),
+    ],
+)
+def test_an_adapter_that_would_load_in_part_never_reaches_comfy(
+    still, monkeypatch, tmp_path, tensors, metadata, reason
+):
+    populate_cache(still, monkeypatch, checkpoint=CHECKPOINT)
+    data = make_safetensors(tensors, metadata=metadata)
+    serve_adapters(still, monkeypatch, data)
+    monkeypatch.setattr(still.worker, "comfy", lambda *a: pytest.fail("Comfy started"))
+    with pytest.raises(ValueError, match=reason):
+        list(still.handler(adapter_job(still, (data, 1)), cache=tmp_path / "cache"))
+
+
+def test_adapter_graph_and_files_must_agree(still, tmp_path):
+    data = make_safetensors(lora(QKV, 12, 4))
+    job = adapter_job(still, (data, 0.5))["input"]
+    spec = still.validate_graph(job["graph"])
+    with pytest.raises(ValueError, match="exactly the input assets"):
+        still.stage_inputs(spec, {}, tmp_path)
+    for strength in (-0.1, 101, float("nan"), True, "1"):
+        graph = deepcopy(job["graph"])
+        graph["adapter0"]["inputs"]["strength_model"] = strength
+        with pytest.raises(ValueError, match="strength"):
+            still.validate_graph(graph)
+    # The adapter is staged but the sampler ignores it.
+    unused = deepcopy(job["graph"])
+    unused["sample0"]["inputs"]["model"] = ["model", 0]
+    with pytest.raises(ValueError, match="approved H3ImageGraph"):
+        still.validate_graph(unused)

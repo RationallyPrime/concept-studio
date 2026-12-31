@@ -17,8 +17,12 @@ extension StudioSession {
         repositories: String = "",
         token: String,
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30),
-        publication: RefPackPublishing.Review? = nil
+        publication: RefPackPublishing.Review? = nil,
+        loadsAdapters: Bool = ServerlessRenderRoute.stillWorkerLoadsAdapters
     ) async throws {
+        if original.adapters != nil, let limit = AdapterModel.h3Image.limit(loadsAdapters: loadsAdapters) {
+            throw StudioError.message(limit + " Choose a RefPack. Nothing was sent.")
+        }
         let route = ServerlessRenderRoute.h3Image
         let image = try route.image()
         let jobs = compute.jobs
@@ -36,7 +40,7 @@ extension StudioSession {
         message = "Checking the model and frozen files…"
         let hub = try await RenderHub(
             token: token.trimmingCharacters(in: .whitespacesAndNewlines), transport: hubTransport
-        ).access(to: route, privateInputs: !original.requiredRefPackDigests.isEmpty)
+        ).access(to: route, privateInputs: !original.requiredHubDigests.isEmpty)
         let runpod = RunPodServerless(
             key: provider.key, transport: provider.transport, render: route, readsHub: !hub.token.isEmpty
         )
@@ -44,7 +48,8 @@ extension StudioSession {
         try requireServerlessAccount(account)
 
         let files = try await pinStillInputs(
-            &batch, in: project, hub: hub, repositories: repositories, publication: publication
+            &batch, in: project, hub: hub, repositories: repositories, publication: publication,
+            account: account
         )
         let payload = try batch.prepareHubStills(files: files, directory: project.directory)
         _ = try runpod.submission(payload)
@@ -74,45 +79,6 @@ extension StudioSession {
             batch, in: project, runpod: runpod, endpoint: endpoint, payload: payload
         )
         try await followServerlessStills(submitted, in: project)
-    }
-
-    private func pinStillInputs(
-        _ batch: inout StillBatch,
-        in project: ProductionProject,
-        hub: RenderHub,
-        repositories: String,
-        publication: RefPackPublishing.Review?
-    ) async throws -> [String: RenderHubFile] {
-        let digests = batch.requiredRefPackDigests
-        guard !digests.isEmpty else { return [:] }
-        let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-        let known = repos + [batch.input?.publishedRepo].compactMap(\.self)
-        var origins = batch.input?.hubSources ?? []
-        origins += project.refPackOrigins(holding: digests.subtracting(origins.map(\.sha256)))
-        var uploaded: String?
-        do {
-            let pins = try await hub.resolve(digests, repositories: known, origins: origins, allowMissing: true)
-            guard pins.count < digests.count else { return pins }
-            let missing = digests.subtracting(pins.keys)
-            let local = project.refPacksPendingPublication(for: batch.routes, matching: missing)
-            let added = local.isEmpty ? [] : try await publishRefPacks(local, approved: publication)
-            if let destination = added.first?.repo {
-                let names = local.map(\.record.name).joined(separator: ", ")
-                uploaded = "\(names) \(local.count == 1 ? "was" : "were") uploaded to your private repo \(destination) "
-                    + "and \(local.count == 1 ? "stays" : "stay") there."
-                origins += added
-                let existing = batch.input?.hubSources ?? []
-                batch.input?.hubSources = existing + added
-            }
-            return try await hub.resolve(digests, repositories: known, origins: origins)
-        } catch let blocked as RenderHubUnreadable {
-            guard let uploaded else {
-                throw StudioError.message("\(blocked.localizedDescription) Nothing was uploaded or rented.")
-            }
-            throw StudioError.message(
-                "\(uploaded) \(blocked.localizedDescription) Nothing uploads twice, and nothing was rented."
-            )
-        }
     }
 
     private func startHubStillJob(
