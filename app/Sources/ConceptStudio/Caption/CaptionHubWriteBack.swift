@@ -18,6 +18,8 @@ struct EnvironmentKeyStore: KeyStore {
         case .google: "GOOGLE_API_KEY"
         case .anthropic: "ANTHROPIC_API_KEY"
         case .openai: "OPENAI_API_KEY"
+        case .xai: "XAI_API_KEY"
+        case .meta: "META_API_KEY"
         case .openrouter: "OPENROUTER_API_KEY"
         case .vercel: "VERCEL_AI_GATEWAY_API_KEY"
         case .gateway: "PYDANTIC_AI_GATEWAY_API_KEY"

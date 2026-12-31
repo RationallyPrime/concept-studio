@@ -20,6 +20,7 @@ public struct GeminiClient: ModelClient {
     /// Also send the key as bearer `Authorization` (Pydantic AI Gateway). Independent of `api`.
     public let bearerAuth: Bool
     public let api: API
+    let thinking: ThinkingShape
 
     /// Google model resources use `models/<id>`; this client adds the resource prefix itself.
     public static func normalizedModel(_ model: String) -> String {
@@ -32,7 +33,8 @@ public struct GeminiClient: ModelClient {
         baseURL: URL = defaultBaseURL,
         transport: any HTTPTransport = URLSessionTransport(),
         bearerAuth: Bool = false,
-        api: API = .developer
+        api: API = .developer,
+        traits: ModelTraits? = nil
     ) {
         self.apiKey = apiKey
         requestedModel = Self.normalizedModel(model)
@@ -40,6 +42,9 @@ public struct GeminiClient: ModelClient {
         self.transport = transport
         self.bearerAuth = bearerAuth
         self.api = api
+        let account = api == .vertex ? ModelAccount(rawValue: "gateway/google") : .google
+        thinking = (traits ?? ModelList.bundled.traits(for: requestedModel, on: account)).thinking
+            ?? ThinkingShape(ask: .never)
     }
 
     public func request(
@@ -124,44 +129,14 @@ public struct GeminiClient: ModelClient {
     }
 
     private func thinkingConfig(_ settings: RequestSettings) -> JSONObject? {
-        guard settings.thinks else { return nil }
-        // Older non-thinking models do not accept thinkingConfig (pydantic-ai drops it).
-        if requestedModel.contains("gemma") || requestedModel == "gemini-pro" || requestedModel.hasPrefix("gemini-1")
-            || (requestedModel.hasPrefix("gemini-2.") && !requestedModel.hasPrefix("gemini-2.5")) {
-            return nil
-        }
+        // Older models do not accept thinkingConfig at all.
+        guard settings.thinks, thinking.ask != .never else { return nil }
         var config: JSONObject = ["includeThoughts": .bool(true)]
         guard let effort = settings.thinkingEffort else { return config }
-        if requestedModel.hasPrefix("gemini-2.5") {
-            let budget = switch effort {
-            case .none, .minimal: 128
-            case .low: 2048
-            case .medium: 8192
-            case .high, .xhigh: 24576
-            }
+        if thinking.ask == .budget, let budget = thinking.budget(for: effort) {
             config["thinkingBudget"] = .int(budget)
-        } else {
-            let scale = ["minimal", "low", "medium", "high"]
-            let levels: [Int] = if requestedModel.hasPrefix("gemini-3.1-flash-lite-image")
-                || (requestedModel.hasPrefix("gemini-3.1-flash-image") && api == .developer) {
-                [0, 3]
-            } else if requestedModel.hasPrefix("gemini-3-pro-preview") {
-                [1, 3]
-            } else if ["gemini-3.7-flash", "gemini-3.8-flash", "gemini-3.1-pro-preview"]
-                .contains(where: requestedModel.hasPrefix) {
-                [1, 2, 3]
-            } else {
-                [0, 1, 2, 3]
-            }
-            let requested = switch effort {
-            case .none, .minimal: 0
-            case .low: 1
-            case .medium: 2
-            case .high, .xhigh: 3
-            }
-            // Match Python's nearest supported level, preferring the lower one on a tie.
-            let chosen = levels.min { abs($0 - requested) < abs($1 - requested) }!
-            config["thinkingLevel"] = .string(scale[chosen])
+        } else if let level = thinking.level(for: effort) {
+            config["thinkingLevel"] = .string(level)
         }
         return config
     }

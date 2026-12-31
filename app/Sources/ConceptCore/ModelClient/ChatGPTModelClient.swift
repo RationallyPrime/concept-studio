@@ -74,6 +74,7 @@ public struct ChatGPTInferenceError: Error, LocalizedError, Sendable {
 public struct ChatGPTModelClient: ModelClient {
     public let requestedModel: String
     public let transport: any HTTPStreamingTransport
+    private let thinking: ThinkingShape
     private let accessToken: @Sendable () async throws -> String
     private let onUsageLimit: (@Sendable (ChatGPTInferenceError) async -> Void)?
     private let prepareVideo: (@Sendable (Data, String) async throws -> [UserContent])?
@@ -87,6 +88,7 @@ public struct ChatGPTModelClient: ModelClient {
         transport: any HTTPStreamingTransport = URLSessionTransport()
     ) {
         requestedModel = model
+        thinking = OpenAIResponsesClient.thinking(ModelList.bundled.traits(for: model, on: .chatgpt))
         self.accessToken = accessToken
         self.onUsageLimit = onUsageLimit
         self.prepareVideo = prepareVideo
@@ -148,7 +150,8 @@ public struct ChatGPTModelClient: ModelClient {
     ) throws -> JSONObject {
         try validateRequest(settings: settings, outputMode: output.mode)
         var body = try OpenAIResponsesClient.body(
-            model: requestedModel, instructions: instructions, messages: messages, output: output, settings: settings
+            model: requestedModel, instructions: instructions, messages: messages, output: output,
+            settings: settings, thinking: thinking
         )
         body["stream"] = .bool(true)
         return body

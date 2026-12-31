@@ -86,9 +86,9 @@ extension StudioSession {
             message =
                 "All remaining samples have suggestions. Review them or clear suggestions to request again."; return
         }
-        let assistant = try StudioAssistant(endpoint: endpoint(), demo: demoMode)
+        let assistant = try StudioAssistant(endpoint: endpoint(for: .assignConcepts), demo: demoMode)
         let batches = MappingRequests.batches(pending, size: mappingBatchSize)
-        let limit = endpointKind == "vllm" ? min(max(concurrency, 1), 4) : 1
+        let limit = model(for: .assignConcepts).account == .ownServer ? min(max(concurrency, 1), 4) : 1
         let started = Date()
         var failures: [String] = []
         gpu.beginAppWork()

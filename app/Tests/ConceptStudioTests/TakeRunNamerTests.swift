@@ -211,7 +211,7 @@ struct TakeRunNamerTests {
 
         let now = ContinuousClock.now
         let namer = TakeRunNamer(
-            endpoint: { try await session.resolvePromptEndpoint(transport: transport) },
+            endpoint: { try await session.promptEndpoint(for: .writeShotPrompt, transport: transport) },
             waitForDeadline: { deadline in
                 #expect(now.duration(to: deadline) >= .seconds(3))
                 #expect(ContinuousClock.now.duration(to: deadline) <= .seconds(3))

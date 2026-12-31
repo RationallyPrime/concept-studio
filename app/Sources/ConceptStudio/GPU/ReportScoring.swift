@@ -24,9 +24,9 @@ struct ReportJudge {
         )
     }
 
-    func score(file: URL, prompt: String) async throws -> PromptAdherence {
+    func score(file: URL, prompt: String) async throws -> StageRun<PromptAdherence> {
         let media = try MediaInput.content(data: Data(contentsOf: file), suffix: Sources.suffix(of: file.path))
-        let answer = try await stage.run(
+        return try await stage.run(
             instructions: "Judge only visible compliance with the supplied generation prompt. "
                 + "A score of 0 means none of its visible requirements are met; 0.5 means about half; "
                 + "1 means all are met. Ignore the literal spelling of unknown concept tokens: separate metrics "
@@ -36,7 +36,6 @@ struct ReportJudge {
             messages: [.user([.text("Generation prompt:\n" + prompt), media])],
             validate: { $0.score.isFinite && (0 ... 1).contains($0.score) ? [] : ["score must be between 0 and 1"] }
         )
-        return answer.output
     }
 }
 
@@ -178,8 +177,9 @@ extension GPUWorkspace {
             let original = try await judge.score(file: base, prompt: prompt)
             let trained = try await judge.score(file: lora, prompt: prompt)
             return ReportMetric(
-                base: original.score, lora: trained.score,
-                note: "Base: \(original.explanation) LoRA: \(trained.explanation)"
+                base: original.output.score, lora: trained.output.score,
+                note: "Base: \(original.output.explanation) LoRA: \(trained.output.explanation)",
+                servedModel: trained.servedModel ?? original.servedModel
             )
         } catch is CancellationError { throw CancellationError() } catch {
             return ReportMetric(base: nil, lora: nil, note: error.localizedDescription)

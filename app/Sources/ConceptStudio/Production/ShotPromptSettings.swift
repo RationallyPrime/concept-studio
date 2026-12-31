@@ -24,24 +24,27 @@ extension StudioSession {
         }
     }
 
+    /// The model that writes shot prompts.
     var promptModelRoute: PromptModelRoute {
-        let chosenProvider = shotPromptProvider.trimmingCharacters(in: .whitespacesAndNewlines)
-        if chosenProvider.isEmpty {
-            let captionKind = endpointKind.trimmingCharacters(in: .whitespacesAndNewlines)
-            let kind = captionKind == "openai" && openAIUsesChatGPT ? "chatgpt" : captionKind
-            return .followCaptioning(kind: kind, model: modelName.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return .explicit(
-            kind: chosenProvider,
-            model: shotPromptModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
+        promptModelRoute(for: .writeShotPrompt)
+    }
+
+    func promptModelRoute(for job: ModelJob) -> PromptModelRoute {
+        let choice = model(for: job)
+        return choice.hasOwnChoice
+            ? .explicit(kind: choice.account.rawValue, model: choice.model)
+            : .followCaptioning(kind: choice.account.rawValue, model: choice.model)
     }
 
     var promptModelUnavailableReason: String? {
+        promptModelUnavailableReason(for: .writeShotPrompt)
+    }
+
+    func promptModelUnavailableReason(for job: ModelJob) -> String? {
         if demoMode {
             return ShotPromptWriter.Failure.demoMode.localizedDescription
         }
-        switch promptModelRoute {
+        switch promptModelRoute(for: job) {
         case let .followCaptioning(kind, model):
             if kind == "vllm", usingPodCaptioner {
                 return ShotPromptWriter.Failure.podCaptionerUnsupported.localizedDescription
@@ -87,15 +90,12 @@ extension StudioSession {
         ShotPromptWriter.redact(StudioSession.describe(error))
     }
 
-    func promptEndpoint() async throws -> ResolvedEndpoint {
-        try await resolvePromptEndpoint(transport: URLSessionTransport())
-    }
-
-    func resolvePromptEndpoint(
+    func promptEndpoint(
+        for job: ModelJob,
         transport: any HTTPStreamingTransport = URLSessionTransport()
     ) async throws -> ResolvedEndpoint {
         if demoMode { throw ShotPromptWriter.Failure.demoMode }
-        switch promptModelRoute {
+        switch promptModelRoute(for: job) {
         case let .followCaptioning(kind, model):
             if kind == "vllm", usingPodCaptioner {
                 throw ShotPromptWriter.Failure.podCaptionerUnsupported
@@ -111,9 +111,7 @@ extension StudioSession {
                 )
             }
             if kind == "chatgpt" {
-                return try await resolveChatGPTPromptEndpoint(
-                    requestedModel: model, fallbackToFirst: false, transport: transport
-                )
+                return try await resolveChatGPTPromptEndpoint(for: job, transport: transport)
             }
             if kind == "vllm", vllmTargetURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 throw ShotPromptWriter.Failure.unconfigured(
@@ -125,16 +123,14 @@ extension StudioSession {
                 model: model,
                 kind: kind,
                 settings: [:],
-                thinking: ThinkingLevel.none,
+                thinking: self.model(for: job).thinking,
                 baseURL: vllmTargetURL,
                 transport: transport,
                 forShotPrompt: true
             )
         case let .explicit(kind, model):
             if kind == "chatgpt" {
-                return try await resolveChatGPTPromptEndpoint(
-                    requestedModel: model, fallbackToFirst: true, transport: transport
-                )
+                return try await resolveChatGPTPromptEndpoint(for: job, transport: transport)
             }
             guard !model.isEmpty else {
                 throw ShotPromptWriter.Failure.unconfigured(
@@ -152,7 +148,7 @@ extension StudioSession {
                 model: model,
                 kind: kind,
                 settings: [:],
-                thinking: ThinkingLevel.none,
+                thinking: self.model(for: job).thinking,
                 baseURL: customBaseURL,
                 transport: transport,
                 forShotPrompt: true
@@ -161,8 +157,7 @@ extension StudioSession {
     }
 
     private func resolveChatGPTPromptEndpoint(
-        requestedModel: String,
-        fallbackToFirst: Bool,
+        for job: ModelJob,
         transport: any HTTPStreamingTransport
     ) async throws -> ResolvedEndpoint {
         await loadShotPromptChatGPTModels()
@@ -172,13 +167,9 @@ extension StudioSession {
                 "Sign in with ChatGPT in Settings and allow use of your plan, or choose another Prompt model."
             )
         }
-        let chosen: String
-        if fallbackToFirst {
-            let refreshed = shotPromptModel.trimmingCharacters(in: .whitespacesAndNewlines)
-            chosen = refreshed.isEmpty ? (chatGPT.availableModels.first?.slug ?? "") : refreshed
-        } else {
-            chosen = requestedModel
-        }
+        // Read after the plan's models are listed, so our pick is one it includes.
+        let choice = model(for: job)
+        let chosen = choice.model
         let refreshError = chatGPT.errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !chosen.isEmpty else {
             if let refreshError, !refreshError.isEmpty {
@@ -202,7 +193,7 @@ extension StudioSession {
                     + "Choose an available model under Prompt model in Settings."
             )
         }
-        let requestSettings = try RequestSettings(settings: [:], thinking: ThinkingLevel.none)
+        let requestSettings = try RequestSettings(settings: [:], thinking: choice.thinking)
         try ChatGPTModelClient.validate(settings: requestSettings, outputMode: .native)
         return ResolvedEndpoint(
             client: ChatGPTModelClient(
@@ -234,7 +225,7 @@ extension StudioSession {
     ) -> TakeRunNamer? {
         guard !demoMode else { return nil }
         return TakeRunNamer(
-            endpoint: { try await self.resolvePromptEndpoint(transport: transport) },
+            endpoint: { try await self.promptEndpoint(for: .nameTake, transport: transport) },
             waitForDeadline: waitForDeadline
         )
     }
@@ -252,7 +243,8 @@ extension StudioSession {
             self.message = "Writing shot prompts…"
             defer { self.message = previous }
             return try await ShotPromptWriter.write(
-                input, using: endpoint ?? self.promptEndpoint, waitForDeadline: waitForDeadline
+                input, using: endpoint ?? { try await self.promptEndpoint(for: .writeShotPrompt) },
+                waitForDeadline: waitForDeadline
             )
         }
     }
@@ -300,18 +292,8 @@ struct ShotPromptSettings: View {
             .formStyle(.columns)
         }
         .disabled(session.demoMode)
-        .onChange(of: provider) { _, provider in
-            session.shotPromptModel = provider == "chatgpt"
-                ? session.chatGPT.availableModels.first?.slug ?? ""
-                : session.defaultModel(for: provider)
-        }
         .task(id: provider == "chatgpt" ? session.chatGPT.selectedAccountID ?? "" : nil) {
             if provider == "chatgpt" { await session.loadShotPromptChatGPTModels() }
-        }
-        .onChange(of: session.chatGPT.availableModels) { _, models in
-            if provider == "chatgpt", session.shotPromptModel.isEmpty, let first = models.first {
-                session.shotPromptModel = first.slug
-            }
         }
     }
 

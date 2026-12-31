@@ -197,19 +197,19 @@ struct ShotPromptModelSettingsTests {
         let session = makeTestSession(preferences: defaults.defaults, secrets: secrets)
         session.endpointKind = "anthropic"
         session.modelName = "caption-model"
-        #expect(try await session.promptEndpoint().requested == session.endpoint().requested)
-        #expect(try await session.promptEndpoint().client is AnthropicClient)
+        #expect(try await session.promptEndpoint(for: .writeShotPrompt).requested == session.endpoint().requested)
+        #expect(try await session.promptEndpoint(for: .writeShotPrompt).client is AnthropicClient)
         session.modelName = "new-caption-model"
-        #expect(try await session.promptEndpoint().requested == "new-caption-model")
+        #expect(try await session.promptEndpoint(for: .writeShotPrompt).requested == "new-caption-model")
         session.openAIUsesChatGPT = true
         session.shotPromptProvider = "openai"
         session.shotPromptModel = "prompt-model"
         session.rewriteShortShotPrompts = false
-        #expect(try await session.promptEndpoint().client is OpenAIResponsesClient)
-        #expect(try await session.promptEndpoint().requested == "prompt-model")
+        #expect(try await session.promptEndpoint(for: .writeShotPrompt).client is OpenAIResponsesClient)
+        #expect(try await session.promptEndpoint(for: .writeShotPrompt).requested == "prompt-model")
         #expect(try session.endpoint().requested == "new-caption-model")
         let reopened = makeTestSession(preferences: defaults.defaults, secrets: secrets)
-        #expect(try await reopened.promptEndpoint().requested == "prompt-model")
+        #expect(try await reopened.promptEndpoint(for: .writeShotPrompt).requested == "prompt-model")
         #expect(!reopened.rewriteShortShotPrompts)
     }
 

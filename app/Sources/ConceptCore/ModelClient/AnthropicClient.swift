@@ -1,5 +1,5 @@
 // Anthropic Messages API over URLSession. Structured output via output_config.format (JSON
-// Schema); tool mode via a strict tool with tool_choice auto; thinking follows the model family.
+// Schema); tool mode via a strict tool with tool_choice auto; thinking follows the model list.
 
 import Foundation
 
@@ -13,19 +13,23 @@ public struct AnthropicClient: ModelClient {
     public let requestedModel: String
     public let transport: any HTTPTransport
     public let bearerAuth: Bool
+    let thinking: ThinkingShape
 
     public init(
         apiKey: String,
         model: String,
         baseURL: URL = defaultBaseURL,
         transport: any HTTPTransport = URLSessionTransport(),
-        bearerAuth: Bool = false
+        bearerAuth: Bool = false,
+        traits: ModelTraits? = nil
     ) {
         self.apiKey = apiKey
         requestedModel = model
         self.baseURL = baseURL
         self.transport = transport
         self.bearerAuth = bearerAuth
+        thinking = (traits ?? ModelList.bundled.traits(for: model, on: .anthropic))
+            .thinking ?? ThinkingShape(ask: .never)
     }
 
     public func request(
@@ -38,13 +42,21 @@ public struct AnthropicClient: ModelClient {
         var headers = ["anthropic-version": Self.apiVersion]
         headers[bearerAuth ? "Authorization" : "x-api-key"] = bearerAuth ? "Bearer \(apiKey)" : apiKey
         settings.mergeExtraHeaders(into: &headers)
-        let envelope = try await ProviderHTTP.post(
-            requestBody(instructions: instructions, messages: messages, output: output, settings: settings),
-            to: baseURL.appendingPathComponent("v1/messages"),
-            headers: headers,
-            transport: transport
+        let body = try requestBody(
+            instructions: instructions, messages: messages, output: output, settings: settings
         )
-        return try Self.parse(envelope, mode: output.mode)
+        func ask() async throws -> JSONValue {
+            try await ProviderHTTP.post(
+                body, to: baseURL.appendingPathComponent("v1/messages"), headers: headers, transport: transport
+            )
+        }
+        let first = try await ask()
+        guard Self.missedSchema(first) else { return try Self.parse(first, mode: output.mode) }
+        // The API says to discard such a reply and send the same request again. Both are billed, so both count.
+        var reply = try await Self.parse(ask(), mode: output.mode)
+        reply.usage = Self.usage(first).adding(reply.usage)
+        reply.requestCount += 1
+        return reply
     }
 
     // MARK: Request
@@ -87,12 +99,8 @@ public struct AnthropicClient: ModelClient {
         for (key, value) in tools.pairs {
             body[key] = value
         }
-        if settings.thinks {
-            let family = Self.thinkingFamily(requestedModel)
-            if family != .budget, family != .budgetWithEffort {
-                body["thinking"] = .object(["type": .string("adaptive")])
-            } else {
-                let budget = Self.thinkingBudget(settings.thinkingEffort)
+        if settings.thinks, thinking.ask != .never {
+            if thinking.ask == .budget, let budget = thinking.budget(for: settings.thinkingEffort ?? .medium) {
                 guard settings.maxTokens.map({ $0 > budget }) ?? true else {
                     throw ConfigurationError(
                         "model '\(requestedModel)' thinking budget \(budget) needs max_tokens greater than \(budget)"
@@ -100,11 +108,13 @@ public struct AnthropicClient: ModelClient {
                 }
                 body["thinking"] = .object(["type": .string("enabled"), "budget_tokens": .int(budget)])
                 body["max_tokens"] = .int(settings.maxTokens ?? max(Self.defaultMaxTokens, budget + 4096))
+            } else {
+                body["thinking"] = .object(["type": .string("adaptive")])
             }
-            if family != .budget, family != .adaptiveOnly, let effort = settings.thinkingEffort {
-                outputConfig["effort"] = .string(Self.effort(effort, supportsXHigh: family == .adaptiveXHigh))
+            if let level = settings.thinkingEffort.flatMap(thinking.level) {
+                outputConfig["effort"] = .string(level)
             }
-        } else {
+        } else if !thinking.fixedSampling {
             // The API rejects sampling parameters (temperature, top_p, top_k) once thinking is on.
             if let temperature = settings.temperature { body["temperature"] = .double(temperature) }
             if let topP = settings.topP { body["top_p"] = .double(topP) }
@@ -126,44 +136,6 @@ public struct AnthropicClient: ModelClient {
         case "auto": "auto"
         case "default": "standard_only"
         default: nil
-        }
-    }
-
-    /// The finite family capabilities and budget map match pydantic-ai 2.55's Anthropic profile.
-    private enum ThinkingFamily {
-        case budget, budgetWithEffort, adaptiveOnly, adaptive, adaptiveXHigh
-    }
-
-    private static func thinkingFamily(_ model: String) -> ThinkingFamily {
-        let families: [(prefix: String, family: ThinkingFamily)] = [
-            ("claude-fable-5", .adaptiveXHigh), ("claude-mythos-5", .adaptiveXHigh),
-            ("claude-mythos-preview", .adaptiveOnly),
-            ("claude-opus-5", .adaptiveXHigh), ("claude-sonnet-5", .adaptiveXHigh),
-            ("claude-haiku-5-5", .adaptiveXHigh),
-            ("claude-opus-4-8", .adaptiveXHigh), ("claude-opus-4-7", .adaptiveXHigh),
-            ("claude-opus-4-6", .adaptive), ("claude-sonnet-4-6", .adaptive),
-            ("claude-opus-4-5", .budgetWithEffort),
-        ]
-        return families.first(where: { model.hasPrefix($0.prefix) })?.family ?? .budget
-    }
-
-    private static func thinkingBudget(_ level: ThinkingLevel?) -> Int {
-        switch level {
-        case nil: 10000
-        case .some(.none), .minimal: 1024
-        case .low: 2048
-        case .medium: 10000
-        case .high: 16384
-        case .xhigh: 32768
-        }
-    }
-
-    static func effort(_ level: ThinkingLevel, supportsXHigh: Bool) -> String {
-        switch level {
-        case .none, .minimal, .low: "low"
-        case .medium: "medium"
-        case .high: "high"
-        case .xhigh: supportsXHigh ? "xhigh" : "max"
         }
     }
 
@@ -197,7 +169,14 @@ public struct AnthropicClient: ModelClient {
 
     // MARK: Reply
 
+    private static func missedSchema(_ envelope: JSONValue) -> Bool {
+        envelope.field("stop_reason")?.stringValue == "schema_enforcement_failed"
+    }
+
     static func parse(_ envelope: JSONValue, mode: OutputMode) throws -> ModelReply {
+        if missedSchema(envelope) {
+            throw ModelError.malformedReply("Claude twice sent a reply that did not fit the form Studio needs")
+        }
         if envelope.field("stop_reason")?.stringValue == "refusal" {
             let explanation = envelope.field("stop_details")?.field("explanation")?.stringValue
             throw ModelError.malformedReply("refusal: \(explanation ?? "no explanation given")")
@@ -210,7 +189,7 @@ public struct AnthropicClient: ModelClient {
         let toolUse = blocks.first { $0.field("type")?.stringValue == "tool_use" }
         if mode == .tool, let input = toolUse?.field("input") {
             text = input.pythonDumps()
-        } else if let block = blocks.first(where: { $0.field("type")?.stringValue == "text" }),
+        } else if let block = blocks.last(where: { $0.field("type")?.stringValue == "text" }),
                   let content = block.field("text")?.stringValue, !content.isEmpty {
             text = ReplyText.unfenced(content)
         } else {
@@ -219,14 +198,14 @@ public struct AnthropicClient: ModelClient {
                 "reply has no \(mode == .tool ? "tool_use or " : "")text block (stop_reason \(stop))"
             )
         }
+        return ModelReply(text: text, servedModel: envelope.field("model")?.stringValue, usage: usage(envelope))
+    }
+
+    private static func usage(_ envelope: JSONValue) -> TokenUsage {
         let usage = envelope.field("usage")
-        return ModelReply(
-            text: text,
-            servedModel: envelope.field("model")?.stringValue,
-            usage: TokenUsage(
-                inputTokens: usage?.field("input_tokens")?.intValue,
-                outputTokens: usage?.field("output_tokens")?.intValue
-            )
+        return TokenUsage(
+            inputTokens: usage?.field("input_tokens")?.intValue,
+            outputTokens: usage?.field("output_tokens")?.intValue
         )
     }
 }

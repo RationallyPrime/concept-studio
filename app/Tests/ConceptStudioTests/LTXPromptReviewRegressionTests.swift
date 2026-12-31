@@ -85,7 +85,7 @@ struct LTXPromptReviewRegressionTests {
             secrets: MemorySecretStore(["openai": "ltx-fixture-key"])
         )
         session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-5.2"
+        session.shotPromptModel = "gpt-6.2-sol"
         session.production = project
         let catalog = try ContentCatalog.bundled()
         let replyJSON = #"{"prompt":"Late model prompt that must not overwrite manual edits."}"#

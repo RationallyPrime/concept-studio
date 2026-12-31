@@ -89,7 +89,10 @@ extension StudioSession {
             var settled = false
             defer { if !settled { onCancelled() } }
             do {
-                let assistant = try StudioAssistant(endpoint: self.endpoint(), demo: self.demoMode)
+                let assistant = try StudioAssistant(
+                    endpoint: self.endpoint(for: .describeReference),
+                    demo: self.demoMode
+                )
                 let drafted = try await assistant.writeRefPackDescription(
                     name: name, role: role, userNotes: userNotes, sampleURLs: sampleURLs,
                     audioURL: audioURL, traitsHint: traitsHint
@@ -243,7 +246,7 @@ extension StudioSession {
         message = writing
         onProgress(writing)
         let mediaURLs = resolved.visualInputs.map { approvedCuts?.files[$0.fileURL] ?? $0.fileURL }
-        let assistant = try StudioAssistant(endpoint: endpoint(), demo: demoMode)
+        let assistant = try StudioAssistant(endpoint: endpoint(for: .describeReference), demo: demoMode)
         do {
             resolved.config.referenceDescription = try await assistant.writeRefPackDescription(
                 name: resolved.name,

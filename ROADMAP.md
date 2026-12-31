@@ -63,7 +63,7 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 
 ## Faults found after 1.3
 
-[In review](https://github.com/RationallyPrime/concept-studio/pull/445), not merged or released. Decide by 2027-01-08. Checked with offline tests only, except where noted. The release, plain and debug packaging test passed locally.
+[Merged](https://github.com/RationallyPrime/concept-studio/pull/445), not released. Decide by 2027-01-08. Checked with offline tests only, except where noted. The release, plain and debug packaging test passed locally.
 
 - Staging a scene from a sentence sends a reply shape that strict structured output accepts. A live request to each language model lab remains.
 - The Claude connector package takes its tool list from the app, so the screenplay tool is listed. Installing the package in Claude remains.
@@ -74,6 +74,16 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 
 Remaining before release: try the Cmd+Z and narrow window changes by hand in a signed build.
 
+## Setup and models release
+
+- **Model list.** Status: in review, not released. Review by 2027-01-05. One [list](app/Sources/ConceptCore/Resources/ModelList.json) names our model for each job at Claude, GPT, Gemini, Grok and Muse, and says how to ask each to think and what it takes in. It ships inside the app, so each model arrives with the code that asks it. Model settings saved by 1.0 to 1.3 are not carried over, so everyone starts on our picks. Started projects keep their model, also when opened from another project. A new project stays on a ChatGPT plan that is signed out and asks for the sign-in. Checked: offline fixtures for choosing, switching projects, a size change after captioning starts, plan and key separation, and the request sent to each lab. Remaining: a live request at each of the five labs with one caption and one shot prompt, and the menu, the size setting and the Grok and Muse accounts.
+
+## City Lights manual and sample files
+
+Status for 2026-12-31. The [1.3 manual](https://github.com/RationallyPrime/concept-studio/releases/download/v1.3.0/ConceptStudio-1.3-User-Manual.pdf), four City Lights checkpoints, Nora’s source pictures and the [notarised companion disk image](https://github.com/RationallyPrime/concept-studio/releases/download/v1.3.0/ConceptStudio-1.3-City-Lights.dmg) are release assets. The original app and update feed are unchanged. [Lanternfall](https://huggingface.co/datasets/RationallyPrime/Lanternfall-World) is a separate World.
+
+For the next build, review by 2027-01-08. Generate Help, the printable PDF and exercises together. Check the same production ID from rehearsal to screening, two complete 24 fps exports of 496 and 472 frames, and all screen-help links. Local 1.3 checks passed for the native captures, both exports, linked screenplay, 28 Help destinations and mounted companion image. Check the integrated bundle on the next signed build. No paid jobs are part of this exercise.
+
 ## Current documentation change
 
-The 1.3 candidate moves the engineering map to [agent instructions](AGENTS.md#code-and-test-map), puts worked CLI examples in the [manual](app/docs/manual/Manual.md#optional-appendix-for-terminal-users), consolidates command help, maps source ownership to tests and removes 32 superseded plans and handoffs after review. [ConceptCore invariants](app/docs/CORE-SPEC.md) replace the implementation narrative. The [City Lights integration test](app/Tests/ConceptStudioTests/CityLightsManualChecksTests.swift) checks that a preview preserves the original cut and that accepting a take and trimming one placement survive reopening. Local checks cover a 284-frame edit. The [packaging check](scripts/tests/test-build-app.sh) passed locally for updater, plain release and debug variants. It verifies the bundled screenplay, connector version and launcher permission on the updater build. The ConceptStudio skill now owns release and recovery steps. Connector setup stays in the [manual](app/docs/manual/Manual.md#edit-with-an-ai-app). Signed installation, external clients and paid workers require separate verification.
+The 1.3 candidate moves the engineering map to [agent instructions](AGENTS.md#code-and-test-map), puts worked CLI examples in the [manual](app/docs/manual/Manual.md#optional-appendix-for-terminal-users), consolidates command help, maps source ownership to tests and removes 32 superseded plans and handoffs after review. [ConceptCore invariants](app/docs/CORE-SPEC.md) replace the implementation narrative. The [City Lights integration test](app/Tests/ConceptStudioTests/CityLightsManualChecksTests.swift) checks that a preview preserves the original cut and that accepting a take and trimming one placement survive reopening. Local checks cover a 284-frame edit. The [packaging check](scripts/tests/test-build-app.sh) passed locally for updater, plain release and debug variants. It verifies the bundled screenplay, connector version and launcher permission on the updater build. The ConceptStudio skill now owns release and recovery steps. Connector setup stays in the [manual](app/docs/manual/Manual.md#connect-an-ai-app). Signed installation, external clients and paid workers require separate verification.

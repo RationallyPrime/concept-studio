@@ -1,26 +1,34 @@
-// OpenAI Responses wire format: direct `openai`, Pydantic AI Gateway's default OpenAI route, and
+// OpenAI Responses wire format: direct `openai` and `xai`, Pydantic AI Gateway's default OpenAI route, and
 // (through the shared `body` encoder) the ChatGPT plan route.
 
 import Foundation
 
 public struct OpenAIResponsesClient: ModelClient {
     public static let openAIBaseURL = URL(string: "https://api.openai.com/v1")!
+    public static let xAIBaseURL = URL(string: "https://api.grok.com/v1")!
 
     public let baseURL: URL
     public let apiKey: String
     public let requestedModel: String
     public let transport: any HTTPTransport
+    let thinking: ThinkingShape
 
     public init(
         baseURL: URL,
         apiKey: String,
         model: String,
-        transport: any HTTPTransport = URLSessionTransport()
+        transport: any HTTPTransport = URLSessionTransport(),
+        traits: ModelTraits? = nil
     ) {
         self.baseURL = baseURL
         self.apiKey = apiKey
         requestedModel = model
         self.transport = transport
+        thinking = Self.thinking(traits ?? ModelList.bundled.traits(for: model, on: .openai))
+    }
+
+    static func thinking(_ traits: ModelTraits) -> ThinkingShape {
+        traits.thinking ?? ThinkingShape(ask: .never)
     }
 
     public func request(
@@ -33,7 +41,8 @@ public struct OpenAIResponsesClient: ModelClient {
         var headers = ["Authorization": "Bearer \(apiKey)"]
         settings.mergeExtraHeaders(into: &headers)
         let body = try Self.body(
-            model: requestedModel, instructions: instructions, messages: messages, output: output, settings: settings
+            model: requestedModel, instructions: instructions, messages: messages, output: output,
+            settings: settings, thinking: thinking
         )
         let envelope: JSONValue
         do {
@@ -57,7 +66,8 @@ public struct OpenAIResponsesClient: ModelClient {
         instructions: String,
         messages: [ChatMessage],
         output: OutputRequest,
-        settings: RequestSettings
+        settings: RequestSettings,
+        thinking: ThinkingShape
     ) throws -> JSONObject {
         let system = output.instructions(instructions)
         var input = try messages.map(encode)
@@ -79,7 +89,7 @@ public struct OpenAIResponsesClient: ModelClient {
             body["tool_choice"] = .object(["type": .string("function"), "name": .string(output.name)])
             if let parallel = settings.parallelToolCalls { body["parallel_tool_calls"] = .bool(parallel) }
         }
-        body["reasoning"] = reasoning(settings, model: model)
+        body["reasoning"] = reasoning(settings, thinking: thinking)
         if let temperature = settings.temperature { body["temperature"] = .double(temperature) }
         if let maxTokens = settings.maxTokens { body["max_output_tokens"] = .int(maxTokens) }
         if let topP = settings.topP { body["top_p"] = .double(topP) }
@@ -98,13 +108,9 @@ public struct OpenAIResponsesClient: ModelClient {
         return .object(["format": format])
     }
 
-    static func reasoning(_ settings: RequestSettings, model: String) -> JSONValue? {
-        guard settings.thinks else { return nil }
-        var effort = settings.thinkingEffort?.rawValue ?? "medium"
-        if effort == "minimal", model.hasPrefix("gpt-5.6") || model.hasPrefix("gpt-6") {
-            effort = "low"
-        }
-        return .object(["effort": .string(effort)])
+    static func reasoning(_ settings: RequestSettings, thinking: ThinkingShape) -> JSONValue? {
+        guard settings.thinks, let level = thinking.level(for: settings.thinkingEffort ?? .medium) else { return nil }
+        return .object(["effort": .string(level)])
     }
 
     static func encode(_ message: ChatMessage) throws -> JSONValue {

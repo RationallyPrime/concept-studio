@@ -87,7 +87,9 @@ extension StudioSession {
         guard !question.isEmpty else { throw StudioError.message("Enter a question before sending.") }
 
         // Use the configured account, separate from the project job's request overrides.
-        let endpoint = try endpoint(settings: [:], baseURL: customBaseURL, transport: transport)
+        let endpoint = try endpoint(
+            for: .explainControl, settings: [:], baseURL: customBaseURL, transport: transport
+        )
         return try await StudioAssistant(endpoint: endpoint, demo: demoMode)
             .explainCockpit(context, question: question)
     }

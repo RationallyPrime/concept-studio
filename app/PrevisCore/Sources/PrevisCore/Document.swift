@@ -487,13 +487,18 @@ public struct ShotPrompt: Codable, Sendable, Equatable {
     public var sections: [PromptSection] // in prompt order
     public var text: String // the full prompt, exactly as pasted into the graph
     public var sceneRevision: Int // revision it was written from; behind the scene = stale
-    public var writtenBy: String // "template" or the model name
+    public var writtenBy: String // "template" or the model name asked for
+    public var servedModel: String? // the exact model that answered, when the provider says
 
-    public init(sections: [PromptSection] = [], text: String, sceneRevision: Int, writtenBy: String) {
+    public init(
+        sections: [PromptSection] = [], text: String, sceneRevision: Int, writtenBy: String,
+        servedModel: String? = nil
+    ) {
         self.sections = sections
         self.text = text
         self.sceneRevision = sceneRevision
         self.writtenBy = writtenBy
+        self.servedModel = servedModel
     }
 }
 

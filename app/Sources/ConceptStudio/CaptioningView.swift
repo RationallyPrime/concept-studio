@@ -27,6 +27,14 @@ struct CaptioningView: View {
         )
     }
 
+    private var captionProvider: Binding<String> {
+        Binding(get: { session.endpointKind }, set: { session.chooseCaptionProvider($0) })
+    }
+
+    private var criticProvider: Binding<String> {
+        Binding(get: { session.criticKind }, set: { session.chooseCriticProvider($0) })
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 20) {
             ScrollView {
@@ -39,7 +47,7 @@ struct CaptioningView: View {
                         subtitle: "Choose a model and the format your training model needs."
                     ) {
                         Form {
-                            Picker("Captioning provider", selection: $session.endpointKind) {
+                            Picker("Captioning provider", selection: captionProvider) {
                                 ForEach(ProviderChoices.kinds, id: \.self) { Text(ProviderChoices.title($0)).tag($0) }
                             }.disabled(session.busy)
                             if session.endpointKind == "openai", session.openAIUsesChatGPT, !session.demoMode {
@@ -127,7 +135,7 @@ struct CaptioningView: View {
                             .disabled(session.busy)
                         if session.useCritic {
                             Form {
-                                Picker("Reviewer provider", selection: $session.criticKind) {
+                                Picker("Reviewer provider", selection: criticProvider) {
                                     ForEach(ProviderChoices.kinds, id: \.self) {
                                         Text(ProviderChoices.title($0)).tag($0)
                                     }
@@ -246,8 +254,6 @@ struct CaptioningView: View {
             Task { await session.prepareChatGPTModels() }
         }
         .onChange(of: session.openAIUsesChatGPT) { _, _ in session.rememberChoices() }
-        .onChange(of: session.endpointKind) { old, new in session.providerChanged(from: old, to: new) }
-        .onChange(of: session.criticKind) { old, new in session.criticProviderChanged(from: old, to: new) }
         .onChange(of: session
             .providerModelChoices[session.providerModelCacheKey(for: session.endpointKind)]) { _, models in
                 modelCatalogStatus = models.map { "\($0.count) models listed." }

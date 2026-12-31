@@ -77,7 +77,7 @@ struct CityLightsManualChecksTests {
     }
 
     @Test(.enabled(if: Self.shippingCityLightsZipURL != nil))
-    func shippingCityLightsZipCopyExercisesFirstAppearanceCutOmittedSceneAndRooftopExport() async throws {
+    func shippingCityLightsZipExercisesEditingAndExport() async throws {
         ManualCheckHarness.prohibitActivation()
         let zipURL = try #require(Self.shippingCityLightsZipURL)
         let work = temporaryTestDirectory("shipping-city-lights")
@@ -103,11 +103,21 @@ struct CityLightsManualChecksTests {
         let rooftop = try #require(project.scenes.first { $0.name == "Rooftop scene" })
         let nightMarket = try #require(project.scenes.first { $0.name == "Night market" })
 
-        try await verifySuppliedCutAndSpend(at: folder)
+        // Older installed copies had only the rooftop cut. The current build must ship both scenes.
+        let complete = expectedSize != nil && ProcessInfo.processInfo
+            .environment["CONCEPTSTUDIO_CITY_LIGHTS_ZIP"] != nil
+        let busPlaced = try !project.edit(for: nightMarket.id).placements.isEmpty
+        if complete {
+            #expect(busPlaced)
+            #expect(project.defaultShape == .landscape)
+            let review = try project.editorialReview(for: rooftop.id)
+            #expect(review?.notes.count == 2)
+        }
+        try await verifySuppliedCutAndSpend(at: folder, busPlaced: busPlaced)
         try await verifyExports(
             project: project,
             rooftop: rooftop,
-            nightMarket: nightMarket,
+            nightMarket: nightMarket, busPlaced: busPlaced,
             expectedSize: expectedSize
         )
         try await verifyNoraFirstAppearance(in: &project, folder: folder)
@@ -173,14 +183,14 @@ struct CityLightsManualChecksTests {
         #expect(reopened["durationFrames"] as? Int == 284)
     }
 
-    private func verifySuppliedCutAndSpend(at folder: URL) async throws {
+    private func verifySuppliedCutAndSpend(at folder: URL, busPlaced: Bool) async throws {
         let inspectJSON = try await ManualCheckHarness.jsonObject(ProductionCommand.run(["inspect", folder.path]))
         let scenes = try #require(inspectJSON["scenes"] as? [[String: Any]])
         let rooftopInspect = try #require(scenes.first { $0["name"] as? String == "Rooftop scene" })
         let nightInspect = try #require(scenes.first { $0["name"] as? String == "Night market" })
         #expect((rooftopInspect["placements"] as? [[String: Any]])?.count == 3)
         #expect(rooftopInspect["durationFrames"] as? Int == 372)
-        #expect((nightInspect["placements"] as? [[String: Any]])?.isEmpty == true)
+        #expect((nightInspect["placements"] as? [[String: Any]])?.count == (busPlaced ? 1 : 0))
 
         let rooftopShots = try #require(rooftopInspect["shots"] as? [[String: Any]])
         let arrivalInspect = try #require(rooftopShots.first { $0["name"] as? String == "Arrival" })
@@ -192,28 +202,35 @@ struct CityLightsManualChecksTests {
         #expect(spendJSON["perChosenTake"] == nil)
         #expect(spendJSON["incomplete"] as? Bool == false)
         let spendLines = try #require(spendJSON["lines"] as? [[String: Any]])
-        #expect(spendLines.count == 5)
+        #expect(spendLines.count == (busPlaced ? 6 : 5))
         #expect(spendLines.filter { $0["estimatedCost"] != nil }.count == 1)
     }
 
     private func verifyExports(
         project: ProductionProject,
         rooftop: PrevisScene,
-        nightMarket: PrevisScene,
+        nightMarket: PrevisScene, busPlaced: Bool,
         expectedSize: CGSize?
     ) async throws {
         let folder = project.directory
         let film = try await project.resolveFilm()
-        #expect(film.sections.map(\.scene.id) == [rooftop.id])
-        #expect(film.leftOut.map(\.name) == [nightMarket.name])
+        #expect(film.sections.map(\.scene.id) == (busPlaced ? [rooftop.id, nightMarket.id] : [rooftop.id]))
+        #expect(film.leftOut.map(\.name) == (busPlaced ? [] : [nightMarket.name]))
 
         let wholeOut = folder.appendingPathComponent("WholeExport")
         try FileManager.default.createDirectory(at: wholeOut, withIntermediateDirectories: true)
-        do {
-            _ = try await ProductionCommand.run(["export", folder.path, "--out", wholeOut.path])
-            Issue.record("Whole-film export should fail when Night market has an empty cut.")
-        } catch {
-            #expect(error.localizedDescription.contains("Night market"))
+        let command = ["export", folder.path, "--out", wholeOut.path]
+        if busPlaced {
+            let movie = try await ProductionCommand.run(command)
+            let duration = try await AVURLAsset(url: URL(fileURLWithPath: movie)).load(.duration)
+            #expect(Int(round(CMTimeGetSeconds(duration) * 24)) == 496)
+        } else {
+            do {
+                _ = try await ProductionCommand.run(command)
+                Issue.record("Whole-film export should fail when Night market has an empty cut.")
+            } catch {
+                #expect(error.localizedDescription.contains("Night market"))
+            }
         }
 
         let sceneOut = folder.appendingPathComponent("RooftopExport")
