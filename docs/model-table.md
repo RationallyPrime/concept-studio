@@ -20,6 +20,7 @@ names a **hook** (see [Hooks](#hooks)). Code may still branch on the trainer (`a
   "format": "conceptstudio-model-table",
   "version": 2,
   "default_model": "flux1-dev",
+  "uses": [{ "id": "film", "title": "A film", "detail": "...", "model": "minimax-h3" }, ...],
   "trainers": { "aitoolkit": {...}, "ltx": {...}, "musubi": {...} },
   "models": [{
     "id": "krea2",
@@ -36,6 +37,7 @@ names a **hook** (see [Hooks](#hooks)). Code may still branch on the trainer (`a
 | --- | --- |
 | `format`, `version` | `conceptstudio-model-table`, `2`. |
 | `default_model` | Row id a new project and an unknown caption profile start with. |
+| `uses` | The answers to "What is this adapter for?", in order: `id`, `title`, `detail` and the `model` row each leads to. Those models are offered without Advanced, whatever their recipe status. The app selects no model until someone answers or picks one, so `default_model` only fills the settings behind the question. |
 | `trainers.<name>.min_cuda` | Lowest host CUDA the trainer image needs, as `major.minor`. |
 | `trainers.<name>.default_model` | Row selected when the trainer changes, and the row a custom base model on that trainer borrows its defaults from. |
 | `trainers.<name>.resume` | `false`: runs on this trainer cannot be continued from a checkpoint. The app shows no Continue action for them and the agent refuses `resume: true` (musubi-tuner restarts its step counter on `--resume`). |
@@ -89,6 +91,7 @@ apply.
 | `recipe.checkpoints` | `every` (steps), `keep` (`max_step_saves_to_keep`; 0 keeps all), `dtype` (saved precision, `null` when the trainer has none) and `editable` (Advanced shows the three checkpoint controls and the app sends their values). |
 | `trainer_options` | Optional. `run_extra`: the exact `extra` object the app sends for an LTX run (key order matters). `process`: AI Toolkit `process` keys the typed fields do not cover; the pod deep-merges them over the generic config and under run.json `extra`, which still wins. The app does not read `process`. For musubi it is required and read only by the pod (see [musubi rows](#musubi-rows)). |
 | `gpu.min_vram_gb` | GPU offers with less memory are not shown. |
+| `gpu.measured_speeds` | Optional list of timed training speeds at the recipe's settings: `media` (`images` or `clips`), `low` and `high` seconds for one step at batch 1, `gpu` (part of RunPod's GPU id, or `null` when nobody wrote it down) and a `note` with the source. The app calculates the rental's stop time and the cost estimate from them. Without an entry, or on another GPU, the stop time uses cautious speeds. Add an entry only from a timed run. |
 | `gpu.verify_on_pod`, `verify_message` | `verify_on_pod` adds a reported-memory check before generation. Training and Resume always check every assigned training GPU against `min_vram_gb` before preparing inputs, including GPUs rented for captioning. `verify_message` supplies an optional model-specific refusal. |
 | `gpu.note` | The sentence after "These have at least N GB of memory per GPU." |
 | `video` | `null` for an image-only model, else the clip training support: `title` (media editor), `frame_law` (`first + k × step` frames), `fixed_fps` (or `null` for any constant rate), `min_frames`, `initial_frames`, `duration_choices` (a fixed list, or `null` for every count on the law) and `select_whole_clip`. |
@@ -363,10 +366,10 @@ must be a musubi row's `model_ref`.
 
 `recipe_status` is `verified` for recipes measured end to end (Krea 2 on musubi-tuner among them)
 and `unverified` for recipes copied from AI Toolkit's pinned UI. The app offers models whose default recipe is unverified only while Settings → Advanced user
-is on. An existing model with several trainers shows each trainer and its recipe status; the
+is on, except the models that `uses` names. An existing model with several trainers shows each trainer and its recipe status; the
 Krea 2 AI Toolkit pairing remains selectable with its unverified warning. Turning it off retains the selected model and all edited values; each affected screen
-reports the overrides still in force. `training_notice` is an optional visible sentence about
-the upstream issue check. An unverified recipe is not a measured training or quality result.
+reports the overrides still in force. `training_notice` is an optional visible sentence. On a verified
+recipe it says what was checked and what was not. On an unverified one it follows the warning. An unverified recipe is not a measured training or quality result.
 
 The additional AI Toolkit-only model recipes use per-architecture defaults from the `ui.tsx` registrations at
 `AI_TOOLKIT_COMMIT`, layered over `ui/src/app/jobs/new/jobConfig.ts`. `trainer_options.dataset`

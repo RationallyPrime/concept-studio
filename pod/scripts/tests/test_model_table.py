@@ -38,7 +38,7 @@ def test_model_is_unique_and_pairing_lookups_follow_the_requested_trainer():
     assert not table.supports_regularization(musubi, "generate")
 
 
-@pytest.mark.parametrize("change", ["duplicate", "default", "trainer", "shared"])
+@pytest.mark.parametrize("change", ["duplicate", "default", "trainer", "shared", "use"])
 def test_rejects_invalid_pairing_contract(tmp_path, change):
     document = table.load()
     model = document["models"][0]
@@ -48,6 +48,8 @@ def test_rejects_invalid_pairing_contract(tmp_path, change):
         model["default_trainer"] = "missing"
     elif change == "trainer":
         model["trainers"]["missing"] = model["trainers"]["aitoolkit"]
+    elif change == "use":
+        document["uses"][0]["model"] = "no-such-model"
     else:
         model["trainers"]["aitoolkit"]["model_ref"] = "duplicate/fact"
     path = tmp_path / "table.json"

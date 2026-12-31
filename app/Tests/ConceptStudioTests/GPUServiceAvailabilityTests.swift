@@ -175,6 +175,7 @@ struct GPUServiceAvailabilityTests {
         await transport.unavailable(["push-lora"])
         let gpu = connected(folder: project.directory, preferences: defaults.defaults, transport: transport)
         gpu.hubToken = "fixture"
+        gpu.trainsFromPublishedDataset = true
         gpu.datasetItemCount = project.images.count
         if resume {
             var run = savedRun()
