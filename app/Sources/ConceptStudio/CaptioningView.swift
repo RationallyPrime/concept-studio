@@ -44,6 +44,8 @@ struct CaptioningView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { results }.padding(.trailing, 4)
             }
+            // The prints give way first, so a narrow window never cuts off the settings beside them.
+            .frame(minWidth: 0, maxWidth: .infinity)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     StudioSection(

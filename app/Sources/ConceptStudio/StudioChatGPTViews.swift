@@ -92,22 +92,24 @@ struct ChatGPTCaptioningControls: View {
             if session.demoMode {
                 Text("Demo uses fake models and stays offline.")
             } else {
-                ChatGPTAccountPicker(session: session)
+                // The column is narrow: an account's full name needs a line of its own.
+                Text("ChatGPT account")
+                ChatGPTAccountPicker(session: session).labelsHidden()
                 if !session.chatGPTReady {
                     HStack {
                         Text("Connect ChatGPT and allow plan use in Settings.")
                         SettingsLink { Text("Open Settings") }
                     }
                 }
+                Label(
+                    session.chatGPTReady ? "Using ChatGPT plan" : "ChatGPT plan selected",
+                    systemImage: "person.crop.circle"
+                )
                 HStack {
-                    Label(
-                        session.chatGPTReady ? "Using ChatGPT plan" : "ChatGPT plan selected",
-                        systemImage: "person.crop.circle"
-                    )
-                    Spacer()
-                    ChatGPTUsageLink()
                     Button("Refresh models") { Task { await session.chatGPT.refreshModels() } }
                         .disabled(session.busy || !session.chatGPTReady)
+                    Spacer()
+                    ChatGPTUsageLink()
                 }
                 if let error = session.chatGPT.errorMessage {
                     Label(error, systemImage: "exclamationmark.triangle")
