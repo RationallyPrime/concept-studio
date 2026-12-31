@@ -75,9 +75,6 @@ struct StudioRootView: View {
         .background(WindowCloseGuard(session: session))
         .modifier(StudioSessionHooks(session: session))
         .failureAlert($session.errorMessage)
-        .onChange(of: session.errorMessage) { _, message in
-            if message == nil { session.chatGPTUsageLimitReached = false }
-        }
         .modifier(StudioPromptPresenter(session: session))
         .modifier(ComputeSwapAlert(compute: session.compute))
     }

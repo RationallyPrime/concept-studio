@@ -99,7 +99,6 @@ extension StudioSession {
     }
 
     func stopForChatGPTUsageLimit(_ error: ChatGPTInferenceError) {
-        chatGPTUsageLimitReached = true
         errorMessage = error.localizedDescription
         cancel()
     }

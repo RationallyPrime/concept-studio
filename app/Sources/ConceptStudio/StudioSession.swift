@@ -284,7 +284,6 @@ final class StudioSession {
     var openRouter: OpenRouterConnection
     var huggingFace: HuggingFaceConnection
     var showChatGPTPlanNotice = false
-    var chatGPTUsageLimitReached = false
     @ObservationIgnored var chatGPTWorkGeneration = 0
     var useCritic = false
     var modelThinking = ThinkingLevel.none

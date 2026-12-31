@@ -47,12 +47,27 @@ final class ManualWindow: NSObject, WKNavigationDelegate {
     func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         if url.isFileURL, url.path == index?.path { return .allow }
-        // Web pages open in the browser. Pictures and the practice project open with the Mac.
+        // Web pages open in the browser and pictures with the Mac.
         if url.isFileURL, url.pathExtension == "zip" {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            saveCopy(of: url)
         } else {
             NSWorkspace.shared.open(url)
         }
         return .cancel
+    }
+
+    /// The practice project is inside the app, which must not be changed, so it is copied out.
+    private func saveCopy(of file: URL) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = file.lastPathComponent
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        do {
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            try FileManager.default.copyItem(at: file, to: destination)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
     }
 }
