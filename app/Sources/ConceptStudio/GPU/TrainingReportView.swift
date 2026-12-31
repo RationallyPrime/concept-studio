@@ -149,7 +149,7 @@ struct TrainingReportResultsView: View {
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 ForEach(reports) { report in
                     if let failure = report.failure {
-                        StudioNotice("\(report.runID): \(failure)")
+                        StudioNotice("\(report.runID): \(FailureExplanation.summary(failure))")
                     }
                     if report.state == .failed || report.state == .waiting {
                         Button("Continue report for \(report.runID)") {

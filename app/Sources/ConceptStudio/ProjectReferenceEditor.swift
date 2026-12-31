@@ -129,7 +129,7 @@ struct ProjectReferenceEditor: View {
                 )
                 ReferenceBuildOptions(config: $config)
                 if let notice = restoration?.settingsNotice { StudioNotice(notice) }
-                if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
+                if !errorText.isEmpty { FailureNotice(errorText) }
             }
             .disabled(building)
             .padding(24)

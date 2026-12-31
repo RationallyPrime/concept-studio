@@ -68,7 +68,7 @@ struct LTXIdentityComparisonSheet: View {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            if let errorMessage { StudioNotice(errorMessage, symbol: "exclamationmark.triangle") }
+            if let errorMessage { FailureNotice(errorMessage) }
             if let statusMessage {
                 Text(statusMessage).font(.callout).foregroundStyle(StudioStyle.supportingText)
             }

@@ -39,8 +39,7 @@ struct ChatGPTSettingsSection: View {
                     ChatGPTUsageLink()
                 }
                 if let error = session.chatGPT.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .fixedSize(horizontal: false, vertical: true)
+                    FailureNotice(error)
                 } else if !session.chatGPT.message.isEmpty {
                     Text(session.chatGPT.message).fixedSize(horizontal: false, vertical: true)
                 }
@@ -112,8 +111,7 @@ struct ChatGPTCaptioningControls: View {
                     ChatGPTUsageLink()
                 }
                 if let error = session.chatGPT.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .fixedSize(horizontal: false, vertical: true)
+                    FailureNotice(error)
                 }
                 if let issue = session.chatGPTConfigurationIssue {
                     Text(issue).fixedSize(horizontal: false, vertical: true)
@@ -181,10 +179,10 @@ struct ChatGPTSignInButtonStyle: ButtonStyle {
 extension View {
     func chatGPTPlanNotice(_ session: StudioSession) -> some View {
         @Bindable var session = session
-        return alert("You’re using your ChatGPT plan", isPresented: $session.showChatGPTPlanNotice) {
+        return alert("Your ChatGPT plan is connected", isPresented: $session.showChatGPTPlanNotice) {
             Button("Got it") { session.acknowledgeChatGPTPlan() }
         } message: {
-            Text("Eligible OpenAI requests in ConceptStudio count toward your ChatGPT plan or credits balance. "
+            Text("Eligible requests that use this account count toward your ChatGPT plan or credits balance. "
                 + "Use Manage usage to review your allowance and set an app limit in ChatGPT settings.")
         }
     }

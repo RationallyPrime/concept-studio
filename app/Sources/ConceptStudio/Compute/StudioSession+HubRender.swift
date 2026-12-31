@@ -426,7 +426,10 @@ extension StudioSession {
             guard unsubmitted || (row.state == .unknown && row.serverlessExpiry.map { $0 <= Date() } == true) else {
                 throw StudioError.message("No job ID received. Check RunPod before retrying. This take may be billing.")
             }
-            let detail = unsubmitted ? "Interrupted before submitting the take."
+            // After a paid preparation, only the render itself is known not to have been sent.
+            let interrupted = take.execution.encoderJob == nil ? "Interrupted before submitting the take."
+                : "Preparation ended before rendering. Review the shot again."
+            let detail = unsubmitted ? interrupted
                 : "The submission expired without a job ID. RunPod may have billed one run."
             if take.cost.gpuCost == nil, let encoderCost = take.cost.encoderCost {
                 take.cost.gpuCost = encoderCost

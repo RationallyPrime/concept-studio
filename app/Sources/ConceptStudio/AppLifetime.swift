@@ -432,6 +432,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private weak var session: StudioSession?
     private var pendingOpenURLs: [URL] = []
     var showStudioWindow: (() -> Void)?
+    var notifications = StudioNotifications.shared
 
     func attach(_ session: StudioSession) {
         // A cold file-open event can arrive before the window. Recover billing state before
@@ -439,6 +440,10 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         session.restoreStartupComputer()
         session.restoreCockpitRental()
         self.session = session
+        notifications.watch(session) { [weak self] in
+            self?.showStudioWindow?()
+            NSApp?.activate()
+        }
         openPendingProject()
     }
 

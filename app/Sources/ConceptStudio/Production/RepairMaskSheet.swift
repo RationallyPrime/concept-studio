@@ -69,7 +69,7 @@ struct RepairMaskSheet: View {
             frameControls
             Divider()
             approval
-            if let problem { Text(problem).foregroundStyle(InstantPrint.attentionText).textSelection(.enabled) }
+            if let problem { FailureNotice(problem) }
             HStack {
                 if work != nil {
                     ProgressView().controlSize(.small)

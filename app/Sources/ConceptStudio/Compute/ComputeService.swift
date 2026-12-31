@@ -44,7 +44,7 @@ final class ComputeService {
         didSet { refreshAwake() }
     }
 
-    @ObservationIgnored var automaticCollections: [UUID: Int] = [:]
+    var automaticCollections: [UUID: Int] = [:]
     @ObservationIgnored var lostRenderConnection: String?
     var leaveServerlessRendering = false
 

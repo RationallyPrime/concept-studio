@@ -116,7 +116,7 @@ struct CharacterCutReview: View {
                 picture("Original", url: input.fileURL)
                 picture("On white", url: preview)
             }
-            if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
+            if !errorText.isEmpty { FailureNotice(errorText) }
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()

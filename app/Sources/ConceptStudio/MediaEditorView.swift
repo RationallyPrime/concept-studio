@@ -78,7 +78,7 @@ struct MediaEditorView: View {
                         )
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     }
-                    if !error.isEmpty { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+                    if !error.isEmpty { FailureNotice(error) }
                 }
             }
             Divider()

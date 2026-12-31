@@ -424,7 +424,7 @@ extension GPUJourneyView {
             TrainingResultSection(
                 state: workspace.monitoredResultState, busy: workspace.isBusy,
                 localFolder: workspace.monitoredResult?.localFolder, showsRetrieveButton: false,
-                failureExplanation: workspace.hubDownloadIssue
+                failureExplanation: workspace.trainingFailureText
             ) {
                 Task { await workspace.collectMonitoredRun() }
             }
@@ -477,10 +477,7 @@ struct TrainingResultSection: View {
             case let .saved(folder)?:
                 savedCopy(in: folder)
             case .failed?:
-                Label(
-                    failureExplanation ?? "The run ended without a trained model. Read the training log for the cause.",
-                    systemImage: "exclamationmark.triangle"
-                )
+                FailureNotice(failureExplanation ?? "The run ended without a trained model.", source: .training)
             }
             StudioTermsHelp(terms: [.loss, .tensorBoard, .checkpoint, .safetensors])
         }

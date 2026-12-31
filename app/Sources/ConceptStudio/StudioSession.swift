@@ -284,7 +284,6 @@ final class StudioSession {
     var openRouter: OpenRouterConnection
     var huggingFace: HuggingFaceConnection
     var showChatGPTPlanNotice = false
-    var chatGPTUsageLimitReached = false
     @ObservationIgnored var chatGPTWorkGeneration = 0
     var useCritic = false
     var modelThinking = ThinkingLevel.none
@@ -526,11 +525,4 @@ final class StudioSession {
     var monitorTab = MonitorTab.progress
 
     // MARK: - End lane ui stored state
-}
-
-extension StudioSession {
-    static func describe(_ error: any Error) -> String {
-        if let error = error as? StudioError { return error.localizedDescription }
-        return error.localizedDescription
-    }
 }

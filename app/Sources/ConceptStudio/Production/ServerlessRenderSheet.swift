@@ -169,7 +169,11 @@ struct ServerlessRenderSheet: View {
         let missingKeys = variant == .ltx25 && (draft?.ltxKeyframeMode ?? .none) != .none && keys == nil
         let remaining = session.filmSetup(for: accessRoute).outstanding(for: operation)
         VStack(alignment: .leading, spacing: 14) {
-            Text(selected.count > 1 ? "Render a sequence on RunPod" : "Render one take on RunPod").font(.title2)
+            HStack(alignment: .firstTextBaseline) {
+                Text(selected.count > 1 ? "Render a sequence on RunPod" : "Render one take on RunPod").font(.title2)
+                Spacer()
+                ScreenHelpButton(screen: .renderReview)
+            }
             nativeOptions
             if let previous = Self.lastTiming(priorTakes, endpoint: session.gpu.renderEndpoint(accessRoute)) {
                 Text(previous).font(.callout).foregroundStyle(.secondary)
@@ -327,7 +331,7 @@ struct ServerlessRenderSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             if owner == nil, !session.huggingFace.isBusy {
                 if let issue = session.huggingFace.errorMessage {
-                    Text(issue).foregroundStyle(.red)
+                    FailureNotice(issue)
                 }
             }
         }

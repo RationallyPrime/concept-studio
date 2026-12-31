@@ -29,7 +29,7 @@ struct CockpitWriterPicker: View {
                 isRefreshing: refreshing, refresh: { Task { await refresh(reporting: true) } }
             )
             .labelsHidden().textFieldStyle(.roundedBorder)
-            if let problem { Text(problem).font(.caption).foregroundStyle(.secondary) }
+            if let problem { FailureNotice(problem) }
         }
         .task { if choices.isEmpty { await refresh(reporting: false) } }
     }

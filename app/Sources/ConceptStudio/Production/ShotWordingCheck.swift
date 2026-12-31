@@ -107,7 +107,7 @@ struct ShotWordingCheckView: View {
                         + "Charges may apply."
                 )
             }
-            if let problem { Text(problem).foregroundStyle(InstantPrint.attentionText) }
+            if let problem { FailureNotice(problem) }
             if let conflicts {
                 if conflicts.isEmpty { Text("The model found no direct contradictions.") }
                 ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in

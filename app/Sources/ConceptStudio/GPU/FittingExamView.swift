@@ -30,7 +30,7 @@ struct FittingExamSheet: View {
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             StudioNotice(FittingExam.limitsNotice, symbol: "info.circle")
-            if let error = model.errorMessage { StudioNotice(error, symbol: "exclamationmark.triangle") }
+            if let error = model.errorMessage { FailureNotice(error) }
             if let status = model.statusMessage {
                 Text(status).font(.callout).foregroundStyle(StudioStyle.supportingText)
             }

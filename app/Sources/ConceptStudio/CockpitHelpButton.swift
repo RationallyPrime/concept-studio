@@ -94,7 +94,7 @@ struct CockpitHelpButton: View {
             if let answer {
                 Text(verbatim: answer).textSelection(.enabled)
             }
-            if let problem { StudioNotice(problem, symbol: "exclamationmark.triangle") }
+            if let problem { FailureNotice(problem) }
         }
     }
 

@@ -386,7 +386,7 @@ struct ConceptEditor: View {
                     }
                 }.padding(.trailing, 8)
             }
-            if !error.isEmpty { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+            if !error.isEmpty { FailureNotice(error) }
             Divider()
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)

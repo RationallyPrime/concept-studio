@@ -62,7 +62,7 @@ struct CockpitServerlessReview: View {
             } else if failure == nil {
                 ProgressView("Checking the Cockpit run, files and price…")
             }
-            if let failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
+            if let failure { FailureNotice(failure) }
             Divider()
             HStack {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -186,7 +186,7 @@ struct CockpitPromptReview: View {
                 Text("Using these prompts replaces My shot prompts and its style settings. "
                     + "Review and edit them in Cockpit before rendering.")
             }
-            if let failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
+            if let failure { FailureNotice(failure) }
             HStack {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()

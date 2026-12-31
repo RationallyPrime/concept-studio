@@ -89,7 +89,7 @@ struct DirectorNoteSheet: View {
                     }
                 }
             }
-            if let problem { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
+            if let problem { FailureNotice(problem) }
         }
         .padding(20).frame(width: 960, height: 690)
         .interactiveDismissDisabled(planning)

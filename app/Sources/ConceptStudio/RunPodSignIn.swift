@@ -227,7 +227,7 @@ struct RunPodConnectView: View {
                 }.disabled(signIn.busy)
             }
             if let problem = signIn.problem {
-                Text(problem).foregroundStyle(.red).textSelection(.enabled)
+                FailureNotice(problem)
             }
         }
         .fixedSize(horizontal: false, vertical: true)

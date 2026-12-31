@@ -87,7 +87,7 @@ struct H3CockpitView: View {
                     ContentUnavailableView(
                         "Cockpit could not open",
                         systemImage: "movieclapper",
-                        description: Text(run.problem)
+                        description: Text(FailureExplanation.summary(run.problem))
                     )
                 }
             }
@@ -163,7 +163,7 @@ struct H3CockpitView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !run.problem.isEmpty { StudioNotice(run.problem, symbol: "exclamationmark.triangle") }
+            if !run.problem.isEmpty { FailureNotice(run.problem) }
             if let original = run.pendingServer, original != run.server {
                 HStack {
                     Text("Pending job on " + original).font(.caption).textSelection(.enabled)
@@ -295,7 +295,7 @@ struct H3CockpitView: View {
                 }
                 .disabled(run.loadingServer || run.working || run.server.isEmpty)
             }
-            if !run.problem.isEmpty { Text(run.problem).font(.callout).textSelection(.enabled) }
+            if !run.problem.isEmpty { FailureNotice(run.problem) }
         }
         .padding(16).frame(width: 340)
     }

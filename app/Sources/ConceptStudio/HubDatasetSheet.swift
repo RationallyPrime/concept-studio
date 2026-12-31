@@ -22,8 +22,7 @@ struct HubDatasetSheet: View {
             TextField("Subfolder (optional)", text: $subfolder)
             Text("A subfolder entered here replaces the folder in the URL.")
                 .font(.caption).foregroundStyle(StudioStyle.supportingText)
-            if let errorMessage { Text(errorMessage).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
-            }
+            if let errorMessage { FailureNotice(errorMessage) }
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()

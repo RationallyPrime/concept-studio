@@ -43,7 +43,7 @@ struct ComputeView: View {
                 }
             }
             if let problem = session.compute.store.failure ?? session.compute.problem {
-                StudioNotice(problem, symbol: "exclamationmark.triangle")
+                FailureNotice(problem)
             }
             if trainingStep != nil || showTrainingControls {
                 if showTrainingControls {

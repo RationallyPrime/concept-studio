@@ -69,8 +69,18 @@ extension RunPodServerlessTests {
         f.session.busy = false
 
         jobs.resolveBookmark = { _ in throw StudioError.message("The project folder is missing.") }
-        for _ in 0 ..< 5 {
+        var ledger = JobLedger()
+        var told: [WorkEvent.Kind] = []
+        func look() {
+            let waiting = Set(jobs.records.filter { f.session.compute.needsCollecting($0) }.map(\.id))
+            told += ledger.events(from: jobs.records, waiting: waiting).map(\.kind)
+        }
+        look()
+        for attempt in 1 ... 5 {
             await f.session.collectFinishedServerlessRenders()
+            look()
+            // The person hears about it once, and only when Studio has stopped trying.
+            #expect(told == (attempt < 3 ? [] : [.takeToCollect]))
         }
         #expect(await wire.statusRequests == 4)
         #expect(await wire.streamRequests == 0)
@@ -93,6 +103,9 @@ extension RunPodServerlessTests {
         try compute.jobs.update(row.id, state: .retained)
         #expect(compute.keepsMacAwake)
         row = try #require(compute.jobs.records.first)
+        #expect(!compute.needsCollecting(row))
+        row.finishedAt = Date(timeIntervalSinceNow: -1260)
+        #expect(compute.needsCollecting(row))
         row.finishedAt = Date(timeIntervalSinceNow: -1801)
         compute.jobs.restore([row])
         #expect(!compute.keepsMacAwake)

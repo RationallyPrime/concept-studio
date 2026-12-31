@@ -127,7 +127,7 @@ struct ServerlessPostSheet: View {
             } else if failure == nil {
                 ProgressView("Verifying the source, range and price…")
             }
-            if let failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
+            if let failure { FailureNotice(failure) }
             Divider()
             HStack {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)

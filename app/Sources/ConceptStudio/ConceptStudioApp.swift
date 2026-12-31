@@ -141,6 +141,8 @@ struct ConceptStudioApp: App {
             CommandGroup(replacing: .help) {
                 Button("ConceptStudio Help") { openWindow(id: "help") }
                     .keyboardShortcut("?", modifiers: .command)
+                Button("Help for This Screen") { ManualWindow.shared.show(session.screenHelp.anchor) }
+                    .keyboardShortcut("/", modifiers: [.command, .option])
                 Divider()
                 ProblemReportCommands()
             }

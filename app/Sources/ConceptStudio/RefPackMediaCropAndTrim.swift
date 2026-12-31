@@ -54,7 +54,7 @@ struct RefPackPictureCropSheet: View {
                 cropToolbar(for: image)
                 cropSliders
             } else if !errorText.isEmpty {
-                StudioNotice(errorText, symbol: "exclamationmark.triangle")
+                FailureNotice(errorText)
             } else {
                 ProgressView("Loading picture…").frame(maxWidth: .infinity, minHeight: 240)
             }
@@ -302,12 +302,12 @@ struct RefPackVideoTrimSheet: View {
                     StudioNotice("This clip is shorter than 0.5 s and cannot be trimmed further.")
                 }
             } else if !errorText.isEmpty {
-                StudioNotice(errorText, symbol: "exclamationmark.triangle")
+                FailureNotice(errorText)
             } else {
                 ProgressView("Loading video…").frame(maxWidth: .infinity, minHeight: 240)
             }
             if !errorText.isEmpty, info != nil {
-                StudioNotice(errorText, symbol: "exclamationmark.triangle")
+                FailureNotice(errorText)
             }
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)

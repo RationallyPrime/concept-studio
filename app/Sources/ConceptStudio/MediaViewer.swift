@@ -178,6 +178,7 @@ struct MediaViewer: View {
                 .labelStyle(.iconOnly).disabled(selection.index == 0)
             Button("Next item", systemImage: "chevron.right") { selection.move(1); focused = true }
                 .labelStyle(.iconOnly).disabled(selection.index == selection.items.count - 1)
+            ScreenHelpButton(screen: .mediaViewer)
         }.padding(14)
     }
 }
