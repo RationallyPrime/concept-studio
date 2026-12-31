@@ -21,6 +21,13 @@ enum VoiceProviderFilter: String, CaseIterable, Identifiable {
     }
 }
 
+extension VoiceCastingView {
+    static let deskWidth: CGFloat = 400
+    static let browserWidth: CGFloat = 300
+    /// The two panes, the gap between them and the page's padding.
+    static let minimumWidth = deskWidth + 16 + browserWidth + 40
+}
+
 struct VoiceCastingBrowser: View {
     let roleName: String
     let casting: CharacterVoiceCasting

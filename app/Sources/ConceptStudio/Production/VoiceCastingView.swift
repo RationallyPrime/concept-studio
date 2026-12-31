@@ -129,7 +129,8 @@ struct VoiceCastingView: View {
                         onDeleteRecording: { deleteRecording($0, role: role) },
                         onRefreshKeys: refreshProviders
                     )
-                    .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: Self.deskWidth, maxWidth: .infinity, maxHeight: .infinity)
+                    .layoutPriority(1) // Without it the browser takes half and the page overflows.
 
                     VoiceCastingBrowser(
                         roleName: role.name,
@@ -146,7 +147,7 @@ struct VoiceCastingView: View {
                         onSelect: { selectVoice($0, autoStartPlayback: true) },
                         onToggleShortlist: { toggleShortlist($0) }
                     )
-                    .frame(minWidth: 300, idealWidth: 350, maxWidth: 410, maxHeight: .infinity)
+                    .frame(minWidth: Self.browserWidth, maxWidth: 410, maxHeight: .infinity)
                 }
             } else {
                 ContentUnavailableView {
