@@ -1610,7 +1610,7 @@
       "aliases": [
         "training checkpoint"
       ],
-      "plain_language": "A saved point in your training run. You can compare its results with earlier or later saves and choose which one to keep.",
+      "plain_language": "A saved stage of a project or training run. A City Lights checkpoint lets you start at a particular lesson. A training checkpoint holds the weights learned so far.",
       "good_stuff": "A snapshot of learned weights at a particular training step, optionally accompanied by the state needed to resume optimization. A weights-only checkpoint can be usable for generation without being an exact resume point. In Concept Studio, a downloaded domain-specialized model is called a model variant instead.",
       "related_terms": [
         "model-variant",

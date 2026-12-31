@@ -1483,7 +1483,7 @@
     "term": "Cockpit",
     "section_id": "using-conceptstudio",
     "aliases": [],
-    "plain_language": "The controls for running a shot on your own ComfyUI server.",
+    "plain_language": "The controls for running a shot on RunPod Serverless or your own ComfyUI server.",
     "good_stuff": "Use them to inspect the workflow and choose how the shot is run.",
     "related_terms": [],
     "source_ids": [],
