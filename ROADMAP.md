@@ -86,6 +86,8 @@ Remaining before release: try the Cmd+Z and narrow window changes by hand in a s
 
 Status for 2026-12-31. The [1.3 manual](https://github.com/RationallyPrime/concept-studio/releases/download/v1.3.0/ConceptStudio-1.3-User-Manual.pdf), four City Lights checkpoints, Nora’s source pictures and the [notarised companion disk image](https://github.com/RationallyPrime/concept-studio/releases/download/v1.3.0/ConceptStudio-1.3-City-Lights.dmg) are release assets. The original app and update feed are unchanged. [Lanternfall](https://huggingface.co/datasets/RationallyPrime/Lanternfall-World) is a separate World.
 
+Reader corrections in review for the next build, due 2027-01-08. The [manual](app/docs/manual/Manual.md) distinguishes the finished bus rehearsal from an empty set and starts the connector exercise from a fresh edit. Both local PDF variants kept the numbering across Figure 27, all 27 chapter destinations and all 30 figures. The public files and installed Help still contain the earlier text.
+
 For the next build, review by 2027-01-08. Generate Help, the printable PDF and exercises together. Check the same production ID from rehearsal to screening, two complete 24 fps exports of 496 and 472 frames, and all screen-help links. Local 1.3 checks passed for the native captures, both exports, linked screenplay, 28 Help destinations and mounted companion image. Check the integrated bundle on the next signed build. No paid jobs are part of this exercise.
 
 ## Current documentation change

@@ -67,12 +67,12 @@ Use a Mac with Apple silicon running macOS 15 or later. Open the disk image and 
 
 ### Make your first cut for free
 
-1. Download [03 · Edit](City%20Lights.zip). Double-click the ZIP in Finder. Choose File → **Open project…** and select the unpacked *City Lights* folder containing *production.json*. Open *Rooftop scene*.
+1. Download [03 · Edit](City%20Lights.zip). Double-click the ZIP in Finder. Choose **File → Open project…** and select the unpacked *City Lights* folder containing *production.json*. Open *Rooftop scene*.
 2. In *Arrival → Takes*, select *Take 3*. Choose **Compare in Take review**. Put Take 1 on A and Take 3 on B. Choose **Side by side**. Did you look at Nora first or at the city?
 3. Return to **Takes**, select Take 3 and click **Choose**. Open **Edit**. Play from *Skyline* through *Railing*. Drag the right edge of *Arrival* one second earlier. The three shots now last 14½ seconds. Play again. Which cut makes you wait for her to turn?
 4. Under **Export**, choose **One movie**. Click **Export scene**, then **Choose folder…**. Open the movie and watch the join. If Nora looks away too soon, put half a second back.
 
-### What's new in 1.3
+### What’s new in 1.3
 
 [Follow a screenplay into the cut](#follow-the-script-through-the-cut), [connect an AI app](#connect-an-ai-app), or try [Full scene](#carry-movement-into-the-take) to guide a new render with your rehearsal. [ReFrame](#rebuild-a-detail-with-reframe) can repair a moving detail.
 
@@ -106,7 +106,7 @@ The rooftop takes use different crops of one photograph. The bus clip is a silen
 
 ### Help while you work
 
-Choose **Definitions** on a shot or training screen, or open Help → **ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
+Choose **Definitions** on a shot or training screen, or open **Help → ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
 
 [Contents](#contents)
 
@@ -120,7 +120,7 @@ Choose **Definitions** on a shot or training screen, or open Help → **ConceptS
 
 A night bus passes without stopping. Nora watches it go, checks the timetable and sets off for the market. We’ll stage this ending first, then build the rooftop scene that leads to it.
 
-1. Choose **Start a scene** on Welcome or File → **New scene**. Enter *Night market* in **Name**. This is the scene title.
+1. Choose **Start a scene** on Welcome or **File → New scene**. Enter *Night market* in **Name**. This is the scene title.
 2. Under **Project**, choose **New project**. Name it *City Lights*. If you tried the free edit, put your own version in a different parent folder, such as *My films*.
 3. Keep *City Lights* selected. **Shape** starts on **9:16**, for a phone held upright. Change it to **16:9** so the bus has room to cross the frame. Leave **Style** on **Photorealistic**. Every new shot in the film starts with them.
 4. Choose **Start scene**.
@@ -170,13 +170,15 @@ In the scene sidebar, select *The wait*. Open **Staging** and choose **Open Bloc
 
 ![Night market in Scene view with Nora selected at frame 82 in front of the bus shelter. The inspector offers Add mark here.](Images/blockout.png)
 
-*Select Nora in Scene view before choosing Add mark here in the inspector. Switch to Shot camera to check the framing.*
+*The finished rehearsal at frame 82. Nora has taken one step. Select her in Scene view to see her marks, then switch to Shot camera to check the framing.*
 
 ### Place the passenger
 
-1. From **Library**, place a woman on the ground and name her *Nora* in the inspector. Add a bus shelter behind her. The bus at the edge of the frame and the bench help you judge distances.
-2. Use a 24 mm lens. Give the bus two marks, one off the left edge at the start and one beyond the right edge at frame 60. Let it cross between Nora and the camera.
-3. Select Nora at the start and click **Add mark here**. Hold her there for 2.5 seconds. Move the playhead to frame 82. Select Nora, move her one step towards the timetable and click **Add mark here** again.
+The film runs at 24 frames per second. In [01 · Rehearsal](01%20Rehearsal.zip), the set and marks are ready. Play the shot and check the timing. To build it yourself, start with an empty shot.
+
+1. In **Library**, add *Woman* and name her *Nora* in the inspector. Place *Bus Shelter* behind her and *Park bench* to her right. Add *Bus* between Nora and the camera. Name it *Night bus*.
+2. Set the lens to 24 mm. Select the bus. At frame 0, place it just off the left edge and click **Add mark here**. At frame 60 (2.5 seconds), move it past the right edge and add another mark.
+3. Select Nora at the start and click **Add mark here**. Hold her there for 2.5 seconds. Move the playhead to frame 82. Select Nora, move her one step toward the timetable and click **Add mark here** again.
 4. Play through the marks. To cancel a drag in camera view, press Escape before releasing the mouse.
 5. Choose **Return to shot**. Play the placement in **Edit**. A storyboard follows the staged action. A selected opening picture stays still.
 
@@ -186,7 +188,7 @@ Select the subject. Choose a **Camera move** and check the name in the inspector
 
 ### Check the rehearsal
 
-The large block crossing the lens is the bus. Nora waits for it to clear before she moves. At frame 82 she should be one step closer to the timetable. If you want to join here, open [01 · Rehearsal](01%20Rehearsal.zip). To continue free, skip the next two chapters and [build the rooftop scene](#build-the-rooftop-scene).
+The large block crossing the lens is the bus. Nora waits for it to clear before she moves. At frame 82 she should be one step closer to the timetable. To continue free, skip the next two chapters and [build the rooftop scene](#build-the-rooftop-scene).
 
 [Contents](#contents)
 
@@ -206,7 +208,7 @@ Planning, Blockout, comparing the supplied takes, cutting and exporting cost not
 
 ### Set up a serverless take
 
-If you need a key, open [RunPod Credentials](https://docs.runpod.io/get-started/credentials) in the console, select *API Keys → Create API Key*, name it and choose the permissions needed for your jobs. Copy it when you create it. Keep it in a password manager and out of screenshots.
+If you use an API key, open [RunPod Credentials](https://docs.runpod.io/get-started/credentials) and choose *API Keys → Create API Key*. Name the key and choose *Restricted*. Studio needs read/write access to set up the worker (templates, endpoints and secrets) and to submit, check and cancel Serverless jobs. A read-only key cannot start a take. Copy the key into a password manager when you create it.
 
 1. **RunPod · Render and build RefPacks**. Serverless means RunPod provides a computer for the job and handles shutdown. Type your email address, choose **Email me a code** and type the six digits RunPod sends you. This works for a new or an existing account. New to RunPod? You can instead choose **Sign up for RunPod** and sign up with Google. RunPod then adds bonus credit once you load $10. An account made with an email code does not get that bonus. If you already have an **API key**, the private code that connects Studio to your RunPod account, paste it below.
 2. **Hugging Face · Give the worker read access**. Studio asks for this when the render model needs an account, or when a take uses RefPacks, adapters or other private files. The worker is the computer that renders the shot. Create a *read-only token* on Hugging Face so it can download files without changing them. Enter the token and choose **Check and save**.
@@ -241,7 +243,7 @@ Hugging Face has two separate jobs in Studio, so it has two separate connections
 | **Hugging Face read token** | Lets the worker download the render model and your private reference files. | Read access only. If you limit the token to certain repositories, include the render model, **conceptstudio-refpacks** and **conceptstudio-h3-cache**. [Sequences and rerolls](#render-several-shots-or-reroll-one) need two more models. |
 | **Hugging Face · Publish local assets** | Uploads files from your Mac and creates the private datasets. | Your own sign-in, with permission to write. |
 
-Studio saves credentials in macOS Keychain. The worker needs the read token too, so when you render, Studio also stores that one as a secret on your RunPod account. If you replace or delete the token on Hugging Face, enter the new one in Studio before the next render.
+Studio saves credentials in macOS Keychain. The worker needs the read token too, so when you render, Studio also stores that one as a secret on your RunPod account. If you revoke the token on Hugging Face, create a new read-only token. Enter the replacement in Studio before rendering again.
 
 Collaborators connect their own accounts.
 
@@ -310,9 +312,9 @@ Stay in *City Lights*. In **Production**, choose **New scene**, call it *Rooftop
 
 ### Describe the turn
 
-*NORA7* is Nora’s short identifier. It also becomes the word you use to call up her likeness if you train an adapter. You can write the action before adding a single picture.
+*NORA7* is Nora’s short identifier. It also becomes the word you use to call up her likeness if you train an adapter, a small model that teaches the renderer her likeness. You can write the action before adding a single picture.
 
-In *City Lights*, select *Arrival* and open **Setup**. Under **Production**, check the **16:9** frame. Read the direction in **Shot**. *NORA7 wears a black leather jacket on the rooftop. She pauses by the railing and looks back at the camera. The low sun catches the city skyline.*
+In *City Lights*, select *Arrival* and open **Setup**. Under **Production**, check the **16:9** frame. Check the direction in **Shot**. If you created *Arrival* yourself, enter this now, even if you haven’t added Nora yet. *NORA7 wears a black leather jacket on the rooftop. She pauses by the railing and looks back at the camera. The low sun catches the city skyline.*
 
 ![Arrival in Setup. The shot describes Nora in a black leather jacket. Soundscape and Music are below the action.](Images/setup.png)
 
@@ -344,10 +346,13 @@ To see what was sent, select the take and open **Submitted prompts**.
 
 ### Find Nora in Cast & World
 
-If you started from scratch, unzip [Nora’s pictures](Nora.zip). Add *NORA7* with *studio.jpg*, *smiling.jpg*, *rooftop.jpg* and *window.jpg*. Add *Leather jacket* and *Burgundy turtleneck* as outfits, using *rooftop.jpg* and *window.jpg* respectively. For the *Rooftop* location use the separate *skyline.png* in the download. If these four entries already exist, open them instead.
+Open **Cast & World**. If you see *NORA7* under **People**, select her and inspect her pictures. If you started from scratch, unzip [Nora’s pictures](Nora.zip) and create the four entries below. Skip any you already have.
 
-1. In *City Lights*, open **Cast & World** and select **NORA7** under **People**. To create your own character, choose **Add…**, enter a name, set **Role** to **Character (human)** and choose **Save**.
-2. Look at Nora’s pictures. For your own character, use **Add pictures** to include a clear front view, a three-quarter view and a full-length picture for walking shots.
+1. Choose **Add…**, name the entry *NORA7*, set **Role** to **Character (human)** and choose **Save**. With **Add pictures**, select *studio.jpg*, *smiling.jpg*, *rooftop.jpg* and *window.jpg* in *Nora/images*.
+2. Repeat with **Role** set to **Outfit**. Create *Leather jacket* with *rooftop.jpg*, then *Burgundy turtleneck* with *window.jpg*.
+3. Choose **Add…** again. Name the **Location** *Rooftop*, save it and add *Nora/skyline.png*. This gives the roof a picture without an actor.
+
+For your own character, include a clear front view, a three-quarter view and a full-length picture for walking shots.
 
 ![Cast & World shows NORA7 selected alongside four portraits and a request for a front view. The outfits and locations are separate entries.](Images/cast.png)
 
@@ -355,7 +360,7 @@ If you started from scratch, unzip [Nora’s pictures](Nora.zip). Add *NORA7* wi
 
 ### Give each look its own appearance
 
-A character, a location or an artifact can have several *appearances*. Nora can have her hair down on the roof and cut short in the next scene and still be Nora. Each appearance has its own pictures, description and RefPack, and a shot uses the one you add to it.
+A character, a location, a prop or an outfit can have several *appearances*. Nora can have her hair down on the roof and cut short in the next scene and still be Nora. Each appearance has its own pictures, description and RefPack, and a shot uses the one you add to it.
 
 1. Select *NORA7*. In *City Lights* she has one look, so the page offers just **New appearance…**. Choose it and name the look *Short hair*, for what the audience sees.
 2. Now that she has two looks, the **Appearance** menu is there. Use it to switch between them. Her first look is called **Default** until you name it.
@@ -397,14 +402,14 @@ In **Cast & World**, choose **Voice casting…** and select *NORA7*. Try a line 
 
 1. Enter the line and language. In **Direction**, write *She’s been waiting all night. She hardly dares to raise her voice.* Choose **Save lines & direction**.
 2. Use **Import…** to bring in a recording from your Mac. To hear a new reading, connect Gemini or OpenAI in **Settings**, choose a voice and click the audition button bearing its name. Your provider can charge for each new reading.
-3. Turn on **Matched level (−16 LUFS)** so a louder voice doesn’t win by accident. Use **Auto-play** to hear saved readings in sequence. Star the voices you want to hear again for Nora.
+3. Turn on **Matched level (−16 LUFS)** so a louder voice doesn’t win by accident. LUFS measures perceived loudness. Use **Auto-play** to hear saved readings in sequence. Star the voices you want to hear again for Nora.
 4. Choose the voice you want for Nora. Try a second reading with different direction. On the recording you want to keep, choose **Approve performance**.
 
 ![Voice casting for NORA7. The line and direction are written under the player. Zephyr is marked as the chosen voice and its reading as the approved performance.](Images/casting-room.png)
 
 *The reading in this example is a silent stand-in, so there is nothing to listen to.*
 
-The voice is your casting choice. The approved performance is one particular reading. Both stay with the project. If you share Nora through a World, her chosen voice goes with her. The auditions and the approved reading stay in this film.
+The voice is your casting choice. The approved performance is one particular reading. Both stay with the project. If you share Nora through a [World](#share-the-cast-with-your-next-film), your library of cast and places, her chosen voice goes with her. The auditions and the approved reading stay in this film.
 
 Approving a reading doesn’t put it in a take. H3 and LTX make the voice and the picture together, so Nora’s voice in a finished take can differ from the reading you chose. To use the recording itself:
 
@@ -414,7 +419,7 @@ Approving a reading doesn’t put it in a take. H3 and LTX make the voice and th
 
 When importing the JSON file on another Mac, choose the containing folder if Studio asks for access to the recording.
 
-In **Settings**, set **Voice casting** to **Enabled**, **Advanced only** or **Disabled**. With **Advanced only**, turn on **Advanced user** to see the controls. Hiding them keeps your recordings and choices.
+In **Settings**, set **Voice casting** to **Enabled**, **Advanced only** or **Disabled**. With **Advanced only**, turn on **Advanced user** in **Settings**. The same switch is called **Advanced** in the main window. Hiding them keeps your recordings and choices.
 
 [Contents](#contents)
 
@@ -460,7 +465,7 @@ When the next scene has the same people, open **New scene** and pick *Rooftop sc
 
 ### Set the look for the whole film
 
-**New shots start with** on the production page sets the film’s shape and style. Shots you have already set up keep theirs.
+On the production page, use **New shots start with** to set the film’s shape and style. Shots you have already set up keep theirs.
 
 One scene can look different, such as a dream in **3D CG**. Choose its **Style** in **New scene**. In a scene you already have, set the style on a shot in **Setup**, then choose **Use for new shots in this scene**.
 
@@ -474,9 +479,9 @@ One scene can look different, such as a dream in **3D CG**. Choose its **Style**
 
 ### What a RefPack does
 
-A RefPack is a set of reference pictures, with a short description, prepared for H3. It tells the model what Nora, her jacket or the roof looks like without training anything.
+A RefPack holds reference pictures or clips and a short description prepared for H3. It tells the model what Nora, her jacket or the roof looks like without training anything.
 
-Build as many as you find useful. Studio encodes the pictures once, when you build the pack, and every shot can use the result. A large library costs a shot nothing. Only the packs you add to a shot count towards it, because the worker reads those pictures alongside your description each time.
+Build as many as you find useful. Studio encodes the material once, when you build the pack, and every shot can use the result. A large library costs a shot nothing. Only the packs you add to a shot count toward it, because the worker uses those references alongside your description each time.
 
 ### Build Nora’s first pack
 
@@ -541,7 +546,7 @@ Sign in to Hugging Face in **Settings**. In a supported H3 shot with RefPacks, s
 
 - If you see only **Render one take**, Studio is ready to make this shot, and there is nothing else to choose.
 - **Through** appears when the next shot can join this one. Start on the first shot and choose the last one you want. Check the names in order and the total price before you confirm. The list stops at the first shot that needs a different setup. Studio prepares the next shot while the current one renders. Each movie appears in its own **Takes** list.
-- **Reroll last take with a new seed** appears when your latest take was made this way and nothing in the shot has changed since. It repeats the same directions and references for a new performance. You keep the original movie. If you change the words, pictures or settings, the choice goes away and the shot renders as a new take.
+- **Reroll last take with a new seed** appears when your latest take was made this way and nothing in the shot has changed since. The seed sets the starting point for random variation. Changing it gives you a new performance with the same directions and references. You keep the original movie. If you change the words, pictures or settings, the choice goes away and the shot renders as a new take.
 
 ![Two render reviews for Arrival. On the left, Render is set to Through Railing and lists Arrival, then Railing. On the right it is set to Reroll last take with a new seed. Both show the graphics card, a time estimate and the highest rendering charge.](Images/render-review.png)
 
@@ -575,7 +580,7 @@ Do you need the same roof in the rain? Choose **A picture** and pick a photograp
 
 In **Cast & World**, choose **H3 Image…**. Describe the picture and choose **One** or **Four variations**. For a familiar face or outfit, select its saved visual RefPack. Leave the packs unchecked for a picture from words alone. Audio stays out.
 
-Choose **Review inputs and price…**. Check the RunPod Serverless charge and any private RefPack uploads before choosing **Make one picture** or **Make four pictures**. You can do this while an adapter trains. If you have a separate render pod running, stop it in **Compute** first.
+Choose **Review inputs and price…**. Check the RunPod Serverless charge and any private RefPack uploads before choosing **Make one picture** or **Make four pictures**. You can do this while an adapter trains. If you have a separate rented computer (pod) running for renders, stop it in **Compute** first.
 
 Select a result and choose **Edit this one** to send a copy with new directions. The original stays in the project. Choose a scene and shot, then **Set first frame**. This replaces the opening guide. Rendering the video is a separate decision.
 
@@ -587,7 +592,7 @@ For this portrait, leave **Follow the blocking** off. To try a guided move, use 
 
 For a camera move through a set, try **Full scene** in your own H3 project. First make a picture in the first-frame well with Sunburst or Nano Banana 3, or use a picture you already have. Check the faces, costumes and light before paying for motion. Set the cast to **Text only** for the move. Leave the last frame empty.
 
-In **Staging**, choose **Follow the blocking → Full scene**. A five-second shot at 16:9 and 1 MP is a good first try. The render uses the whole rehearsal, your shot description and the opening picture you kept. Full scene supports up to 158 frames, about six and a half seconds. For longer shots choose **Pose** or **Layout boxes**. In **Setup**, **Lower cost** and **Faster** use the same picture settings. Check the price and proposed uploads before starting.
+In **Staging**, choose **Follow the blocking → Full scene**. A five-second shot at 16:9 and 1 megapixel (1 MP) is a good first try. The render uses the whole rehearsal, your shot description and the opening picture you kept. Full scene supports up to 158 frames, about six and a half seconds. For longer shots, choose **Pose** or **Layout boxes**. In **Setup**, **Lower cost** and **Faster** use the same picture settings. Check the price and proposed uploads before starting.
 
 Full scene makes silent pictures. In **Take review**, stop where a sound should start and choose **Add sound…**. Pick an approved voice recording, bring in your timed Blockout recordings, add your own effects or score, or place the sound of a cup touching a table. Adjust the frame and level, then **Save as new take**. You can compare the mix with the original without another GPU render. Placing a voice here leaves the actor’s mouth movement unchanged. For a visible speaker, see [Give an actor a recorded line](#give-an-actor-a-recorded-line).
 
@@ -605,7 +610,7 @@ To continue free, use [03 · Edit](City%20Lights.zip). If you want to render you
 
 Open [03 · Edit](City%20Lights.zip) for the supplied clips, or keep working in your film if you have rendered your own. In the checkpoint, *Skyline*, *Arrival* and *Railing* each have a chosen take. *The wait* has the Blockout movie. The two saved review notes refer to this first cut. Read them before changing it if you want to see the alternatives exactly as illustrated.
 
-On the production home screen, **Waiting on you** lists takes to review, choices between takes and failed renders to check. Select **Review takes** to compare the results. When nothing needs you, the list disappears and you see your scenes. All your takes are still in **Takes**.
+On the production home screen, **Waiting on you** lists pending decisions and failed renders. Choose **Review takes** to compare results. Once the list clears, you see your scenes. Your movies stay in **Takes**.
 
 Open the menu beside a reminder to put it away.
 
@@ -660,9 +665,9 @@ Duplicate, Use these settings and Restyle make drafts. Nothing is rendered until
 
 ### Try a different look
 
-On a chosen original H3 take, click **Restyle…**. Describe the medium you want, such as *cut paper with soft shadows between the layers*. Click **Create draft**. Studio opens a new shot at the end of the scene. The original stays in your cut.
+Choose **Restyle…** on the original H3 take. Try *cut paper with soft shadows between the layers*. **Create draft** adds a shot at the end of the scene and keeps the original in your cut.
 
-Read the shot description and change any words or references that call for the old look. Studio keeps the seed and clears the opening and closing pictures. When you render, it traces the outlines of each frame in the original movie to guide the movement. Keep the full shot length. To direct the movement yourself, go to Staging and click **Remove edge guide**.
+Replace any references or words that call for the old look. Studio keeps the seed, clears both key pictures and traces each frame to guide movement. Keep the original length. To direct the movement yourself, choose **Remove edge guide** in **Staging**.
 
 ### Read the comparison
 
@@ -674,7 +679,10 @@ Press `Space` to play or pause. Step through the shared timeline with the arrow 
 
 ### Compare two takes blind
 
-When a shot has at least two saved movies, choose **Blind A/B…** in **Take review** to compare them as *Clip A* and *Clip B* in randomized order without seeing take numbers, recipes, seeds, timings or costs. Play either clip with **Listen** (never both soundtracks at once), switch views with **Flip** or **Flip A/B** at the same instant, and use **Replay** to restart from the beginning or the marked span. Record which clip is usable and preferred (including tie or neither), judge picture, motion, identity and sound separately, and choose **Save verdict**. Studio saves the assignment and verdict privately beside the shot so reopening keeps them intact, without changing your chosen take or original movies. Choose **Reveal settings & costs** after saving to lock the verdict and inspect each clip’s settings (**As made**), recorded timings and costs.
+1. With two or more saved movies, open **Take review** and choose **Blind A/B…**. Studio shuffles the takes and hides the numbers, settings, timings and costs.
+2. Use **Listen** for one soundtrack at a time. Switch between *Clip A* and *Clip B* at the same instant with **Flip** or **Flip A/B**. **Replay** starts again from the beginning or the marked span.
+3. Judge picture, motion, identity and sound separately. Record which clip you can use and which you prefer. You can choose a tie or neither. Choose **Save verdict**.
+4. Choose **Reveal settings & costs** to lock the verdict. Compare **As made**, timings and costs. Studio keeps the pairing and verdict privately with the shot. Your chosen take and both movies stay as they were.
 
 ### Save part of a take
 
@@ -743,11 +751,12 @@ For a finished movie, choose a delivered take for every placement.
 Studio reads screenplays in *Fountain*, a plain-text format most screenwriting apps can export. On **Production**, choose **Add screenplay…** and pick the file. The film gets an exact copy and Studio never writes to it.
 
 To follow the example, choose *City Lights.fountain* in the unpacked *City Lights* folder.
-Link *EXT. ROOFTOP - DUSK* to *Rooftop scene*. Find the three *CLICK* cues in the script. Link the second, just after Nora feels the cold metal, to *Railing*. Leave the first and the library cue unlinked. To match the coverage example, link the sticking door to *Arrival* and the cold metal to *Railing*. The bus stop follows the roof in the script. The café and library are ideas for a longer film.
 
 1. Open **Screenplay**. Select a scene heading, choose **Link to the film…** and tick **The whole scene**. Everything under that heading now knows its scene.
 2. Select a line and choose **Link to the film…** again. Tick each shot that covers it. A click on a character’s name selects what they say, and Shift-click selects several passages. The `Up` and `Down` arrows move through the script, a whole speech at a time.
 3. Choose **Play what’s in the cut** to watch only those shots, trimmed as they are in the edit. The times under a shot open **Edit** at that placement.
+
+In *City Lights*, link *EXT. ROOFTOP - DUSK* to *Rooftop scene*. Find the three *CLICK* cues in the script. Link the second, just after Nora feels the cold metal, to *Railing*. Leave the first and the library cue unlinked. To match the coverage example, link the sticking door to *Arrival* and the cold metal to *Railing*. The bus stop follows the roof in the script. The café and library are ideas for a longer film.
 
 ![City Lights in Screenplay. The second CLICK is selected and the column beside it shows Railing, its chosen take and its time in the cut. The first CLICK has no mark.](Images/screenplay.png)
 
@@ -775,7 +784,7 @@ To ask for a second opinion from another app, see [Connect an AI app](#connect-a
 
 ### Repair one area in H3
 
-Skip to [Finish and export](#finish-and-export) for the free cut. The sample framings let you practise selecting an area. The paid repair exercises need a compatible generated take.
+Practise selecting an area on the sample framings for free, or skip to [Finish and export](#finish-and-export). The paid repair exercises need a compatible generated take.
 
 Use a delivered 24 fps **MiniMax H3** take of *Arrival*. A repair creates another take, so you can compare the revised picture with the original before changing your edit.
 
@@ -799,11 +808,11 @@ Use this on a 24 fps H3 take up to 1 MP. Mark up to 158 frames. For a moving out
 | Replace the soundtrack between two marks and keep every picture | **Audio only → Repair dialogue line** | RunPod |
 | Redraw the speaker’s mouth using a recorded performance | **Perform line → Perform recorded line** | RunPod |
 
-Mark one line on a 24 fps H3 take up to 1 MP. For **Perform line**, choose a clear, nearly still face looking toward the camera. Mark up to 158 frames. Draw from cheek to cheek, just below the nose to the chin. Keep the eyes above the box. Studio sends the whole take and recording, then returns a new take with the picture re-encoded. Choose **Use an approved performance** from Voice casting or choose a mono or stereo PCM WAV. Check the words and the sound together. The recording starts at the first mark. A performance can be shorter than the marked range. Audio only requires an exact fit.
+Mark one line on a 24 fps H3 take up to 1 MP. For **Perform line**, choose a clear, nearly still face looking toward the camera. Mark up to 158 frames. Draw from cheek to cheek, just below the nose to the chin. Keep the eyes above the box. Studio sends the whole take and recording, then returns a new take with the picture re-encoded. Choose **Use an approved performance** from Voice casting or choose an uncompressed mono or stereo audio file in PCM WAV format. Check the words and the sound together. The recording starts at the first mark. A performance can be shorter than the marked range. Audio only requires an exact fit.
 
 Both line edits replace everything you hear between the marks, including music and room tone. A shorter performance ends in silence. Add the background sounds after the repair. Keep the original take for comparison. Look for the lips closing between words, especially when the actor starts speaking immediately. These controls can guide a performance but cannot guarantee a match on every syllable.
 
-The 26-frame mug repair took about 40 seconds of execution, roughly four cents. A recorded line in a 90-frame test took 26 seconds on the first run and about five on a repeat, roughly a cent and a fraction of a cent respectively. Worker startup and idle time cost extra. Check the current quote before sending.
+The 26-frame mug repair took about 40 seconds of execution, roughly four cents. A recorded line in a 90-frame test took 26 seconds on the first run and about five on a repeat, roughly a cent and a fraction of a cent, respectively. Worker startup and idle time cost extra. Check the current quote before sending.
 
 ### Follow a moving edge
 
@@ -835,7 +844,7 @@ Continue with your own cut or open [04 · Screening](04%20Screening.zip). The sc
 
 Open **Edit** and play the cut from the beginning. Check the first and last frame of each placement. Listen across every join. Under **Export**, choose a delivery format.
 
-- **One movie** gives you a single file. It is H.264 unless you pick ProRes for further finishing under **Output settings**. Check **Canvas** before exporting.
+- **One movie** gives you a single file. It is H.264 unless you pick ProRes for further finishing under **Output settings**. Check **Canvas** for the frame size of the exported movie.
 - **Each shot as its own finished clip** gives you separate files if another editor wants to work shot by shot.
 - **Edit list for Final Cut or Resolve** gives you a timeline and media to take into another editor. Keep the folder together. If you deliberately leave a shot unfinished, use the named, timed gap option when offered.
 
@@ -865,15 +874,13 @@ Click **Choose folder…** and wait for the export to finish. Then add the movie
 
 ### Watch and export the whole film
 
-Choose **Play film** beside the scenes on the production page. Every scene's cut plays in story order. Choose a scene under the player to jump to it. A scene with nothing in its cut stays out, and Studio lists it with any shot that still needs a take.
+Choose **Play film** beside the scenes on the production page. Every scene’s cut plays in story order. Choose a scene under the player to jump to it. A scene with nothing in its cut stays out, and Studio lists it with any shot that still needs a take.
 
 ![Play film in City Lights with Rooftop scene followed by Night market.](Images/film.png)
 
 *Watch the light on the rail give way to the bus shelter. The player reads 0:19.16 for 472 frames at 24 fps. The header rounds this to 0:20. If you trimmed differently, your time will differ.*
 
-This differs from [exporting one scene](#write-and-check-the-files). There, Studio writes only the scene you have open. **Export film…** joins every scene that has a cut.
-
-**Export film…** writes one movie for the whole film. Each scene keeps the loudness you set in Edit. The film takes the shape most of its running time has, and a scene with another shape gets black bars. When the file is ready, choose **Add to Photos**, **Share…** or **Show in Finder**. To put the film on YouTube, upload the H.264 file there.
+[Exporting a scene](#write-and-check-the-files) writes only the scene you have open. **Export film…** joins every scene that has a cut into one movie. Each scene keeps the loudness you set in Edit. The film takes the shape most of its running time has, and a scene with another shape gets black bars. When the file is ready, choose **Add to Photos**, **Share…** or **Show in Finder**. To put the film on YouTube, upload the H.264 file there.
 
 [Contents](#contents)
 
@@ -987,7 +994,7 @@ If neither is in place, Studio stops before the render and tells you. Check the 
 
 ### Adjust the timing
 
-Turn on **Advanced**. The frame controls move to **Generation** on the right, alongside **Megapixels** and **Speed**. **New shots** on the left sets the project default. **Render model** on the right changes the selected shot. For a long H3 take, check where the sections overlap. Look at Nora’s jacket, stride and sound on either side of the join.
+Turn on **Advanced**. The frame controls move to **Generation** on the right, alongside **Megapixels** and **Speed**. In **Setup**, the **New shots** menu on the left sets the default render model. **Render model** on the right changes the selected shot. For a long H3 take, check where the sections overlap. Look at Nora’s jacket, stride and sound on either side of the join.
 
 Under **Beat cues for the prompt writer**, set a beat where you want the action to change. The writing model uses your timing as direction. Check the delivered frame before relying on an exact cue. To place a picture, movement or sound at a specific frame, use a single-section shot on a managed H3 pod.
 
@@ -1011,9 +1018,9 @@ Render the draft with **Render…**. In **Takes**, select the completed 24 fps d
 
 ### Continue the shot in Blender
 
-**Export shot for Blender…** in Blockout's export area saves the selected shot as a folder and shows it in Finder. In Blender's Scripting workspace, open set-up-in-blender.py from that folder and run it. The shot opens as a new scene and leaves the rest of the Blender file alone.
+**Export shot for Blender…** in Blockout’s export area saves the selected shot as a folder and shows it in Finder. In Blender’s Scripting workspace, open set-up-in-blender.py from that folder and run it. The shot opens as a new scene and leaves the rest of the Blender file alone.
 
-The scene has the set, everyone in it by name, the camera with its lens and framing, and the shot's length at 24 frames a second. Movement is keyed on every frame, so you can change it. Marks, dialogue and guide frames become timeline markers, and scratch recordings play with the picture. A plate comes along as the camera's background when the camera stays still. Changes made in Blender do not come back to Blockout yet.
+The scene has the set, everyone in it by name, the camera with its lens and framing, and the shot’s length at 24 frames a second. Movement is keyed on every frame, so you can change it. Marks, dialogue and guide frames become timeline markers, and scratch recordings play with the picture. For a stationary camera, Blender also imports the plate, the background image behind the action. Changes made in Blender do not come back to Blockout yet.
 
 ### Share the cast with your next film
 
@@ -1078,7 +1085,7 @@ An **adapter**, often called a LoRA, teaches a model a recurring subject or beha
 
 Keep your *City Lights* folder. Studio stores training in a separate adapter folder. [Nora’s picture set](Nora.zip) contains the same 24 portraits as the built-in demo under *Nora/images*. Use that subfolder alone for training. The skyline alongside it is a set reference. You can inspect the demo and return to your film without training anything.
 
-1. Choose File → **Try the demo** to inspect Nora’s 24 photographs. For your own project, choose **Train an adapter** on Welcome or File → **New adapter** and save it in a separate folder.
+1. Choose **File → Try the demo** to inspect Nora’s 24 photographs. For your own project, choose **Train an adapter** on Welcome or **File → New adapter** and save it in a separate folder.
 2. In **Images**, compare the subjects, angles and settings. For your own material, use **Choose images or clips…** or **Import folder**. Vary the clothes and setting so the model can distinguish the person from the outfit.
 
 ![Images shows 24 included, none excluded and one warning. The Include in training box on eyes-closed.jpg is still ticked.](Images/images.png)
@@ -1114,7 +1121,7 @@ Face matching can run on the Mac. A request to a hosted captioning or review mod
 
 ### Review a small batch first
 
-Choose File → **Try the demo**. Open **Captioning**, read **How captions are written** and choose **Start captioning**. Then open **Review** to work through the 24 examples.
+Choose **File → Try the demo**. Open **Captioning**, read **How captions are written** and choose **Start captioning**. Then open **Review** to work through the 24 examples.
 
 ![Captioning in the demo project, with Start captioning on the left and How captions are written on the right.](Images/captions.png)
 
@@ -1180,7 +1187,7 @@ If publication is still waiting when you reopen Studio, reconnect the account us
 
 ### Repeat a run or resume training
 
-In **Saved runs**, choose **Use these settings for a new run** to start a new run from the recorded settings and dataset revision. If you edited the examples since then, choose **Use this project's current dataset instead** to include those changes.
+In **Saved runs**, choose **Use these settings for a new run** to start a new run from the recorded settings and dataset revision. If you edited the examples since then, choose **Use this project’s current dataset instead** to include those changes.
 
 To carry on from a saved training state, start with **Find saved checkpoints** on the original storage. Under **Continue this run**, set **Continue to total steps** to the new total, including the steps already completed. Check the budget before you choose **Continue training this run**. A downloaded adapter lets you use what the model learned. Resuming also needs the trainer’s saved state.
 
@@ -1206,7 +1213,7 @@ Older results are in **Adapter library**. Check the checkpoint, trigger and stre
 
 ### Use an LTX identity in another shot
 
-Reopen the same *City Lights* folder from **Recent** or File → **Open project…**. If you skipped ahead, use [04 · Screening](04%20Screening.zip). The download contains no trained weights.
+Reopen the same *City Lights* folder from **Recent** or **File → Open project…**. If you skipped ahead, use [04 · Screening](04%20Screening.zip). The download contains no trained weights.
 
 An identity adapter can carry Nora’s appearance across scenes. A useful test is to change her clothes, the light and the camera angle. Check whether you still recognise her without relying on the burgundy turtleneck.
 
@@ -1249,11 +1256,11 @@ Ask a compatible AI app to look through your takes, choose one, trim the cut or 
 
 1. Open **Settings** and scroll to **Connect an AI app**.
 2. For Claude, choose **Add to Claude…** and approve the installation there.
-3. For another app, open its settings for local MCP servers. Add a server of type *STDIO* with the **Command** and **Argument** Studio shows.
+3. For another app, open its settings for local MCP servers. Choose *STDIO* (standard input and output). This local connection starts Studio’s connector with the **Command** and **Argument** shown in Studio.
 
 ### Check the connection on City Lights
 
-Open [03 · Edit](City%20Lights.zip) in Studio. Ask “List the films you can open. In City Lights, compare the pictures from Takes 1 and 3 of Arrival. Leave the cut untouched.” If several copies appear, check the last-opened time before asking for changes.
+Unpack a fresh copy of [03 · Edit](City%20Lights.zip) in a separate folder and open it in Studio. The timing below assumes the original, untrimmed scene. Ask “List the films you can open. In City Lights, compare the pictures from Takes 1 and 3 of Arrival. Leave the cut untouched.” If several copies appear, check the last-opened time before asking for changes.
 
 Then ask “Preview a trim of 24 frames from the end of Arrival. Tell me the new duration without saving.” The preview should take the original cut from 372 to 348 frames. Ask the app to save only after checking its answer. With **Edit** open, the cut changes while you watch, and **Undo** takes it back. Undo is offered only while **Edit** is showing that scene, so ask for a dry run first when it isn’t.
 
@@ -1279,9 +1286,9 @@ Disable or remove the ConceptStudio extension or local server in the AI app that
 
 ### The screen differs from the illustration
 
-Check the checkpoint first. A single bus shot means you are in rehearsal. Four assets with no takes means direction. Three framings of *Arrival* means you can edit. If you see an old cut, reopen the intended folder through File → **Open project…**. Several copies can have the same production name.
+Check the checkpoint first. A single bus shot means you are in rehearsal. Four assets with no takes means direction. If *Arrival* has three framings, you can edit. If you see an old cut, reopen the intended folder through **File → Open project…**. Several copies can have the same production name.
 
-If an export lists missing media, unpack the whole checkpoint again in a separate folder. Moving *production.json* alone leaves the movies behind. For a missing connection, see [If it doesn’t connect](#if-it-doesnt-connect).
+If an export lists missing media, unpack the whole checkpoint again in a separate folder. Moving *production.json* alone leaves the movies behind. For connection problems, see [If it doesn’t connect](#if-it-doesnt-connect).
 
 ### Enable Render for a shot
 
@@ -1333,6 +1340,7 @@ Choose **Help → Report a problem on GitHub…** to write it up where others ca
 - In **Screenplay**, select a passage and press the `Up` or `Down` arrow for the one before or after. `Command-F` finds words in the script.
 - In **Review**, click a picture and press an arrow key for the one before or after.
 - In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, `I` and `O` to mark the range, and `Command-Return` to choose the active take.
+- In Blockout’s camera view, press `Escape` before releasing the mouse to cancel a drag.
 - In **Edit**, `Space` plays or pauses, `J` plays backwards, `K` pauses and `L` plays forwards. Repeat `J` or `L` to increase speed up to 4×. If the clip cannot play in reverse, `J` steps back one frame. `Command-B` splits, `Command-Z` undoes and `Command-Shift-Z` redoes the edit.
 - `Command-Shift-W` closes the project. Check unfinished work first.
 
@@ -1348,7 +1356,7 @@ Save, close the project and copy the whole folder. Open the copy and play a chos
 
 ## Glossary
 
-Choose **Definitions** on a shot or training screen for terms used there. For more detail, open Help → **ConceptStudio Help → Glossary**.
+Choose **Definitions** on a shot or training screen for terms used there. For more detail, open **Help → ConceptStudio Help → Glossary**.
 
 ### Access token – Concept
 
@@ -1380,13 +1388,13 @@ Choose **Definitions** on a shot or training screen for terms used there. For mo
 
 **Caption skill**  The instructions that tell the captioning model which details to describe and how to format the text.
 
-**Checkpoint**  A saved stage of training. Compare two checkpoints to see when a subject became recognisable and whether it stayed flexible.
+**Checkpoint**  A saved stage of a project or training run. A City Lights checkpoint lets you start at a particular lesson. A training checkpoint holds the weights learned so far.
 
 **Clip**  One continuous stretch of picture or sound. In H3, Clip is the standard recipe for rendering a take.
 
 **Cloud GPU**  A graphics processor in a remote computer that does the rendering or training and charges for the time you use.
 
-**Cockpit**  The controls for running a shot on your own ComfyUI server. Use them to inspect the workflow and choose how the shot is run.
+**Cockpit**  The controls for running a shot on RunPod Serverless or your own ComfyUI server. Use them to inspect the workflow and choose how the shot is run.
 
 **Concept**  What an adapter should learn from the examples, such as Nora’s appearance or the cut of her jacket.
 
@@ -1414,9 +1422,9 @@ Choose **Definitions** on a shot or training screen for terms used there. For mo
 
 **Frame rate**  The number of pictures shown each second, abbreviated to fps. It sets the length of a single frame.
 
-**Gait**  The movement or pose an actor uses at a mark, such as walking, running or sitting.
-
 **Full scene**  A way to guide H3 with the rendered action from Blockout. It uses your staged view, including the set, camera and movement.
+
+**Gait**  The movement or pose an actor uses at a mark, such as walking, running or sitting.
 
 **GPU**  A chip that does much of the calculation behind a render. Your Mac can play and edit takes created on a cloud GPU.
 
@@ -1550,7 +1558,7 @@ Choose **Definitions** on a shot or training screen for terms used there. For mo
 
 ### Inspect a saved cut
 
-Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Choose File → **Open project…** in Studio and select the folder once to grant access. If the project stays open, Studio reloads the cut after a change. Use a disposable copy of [03 · Edit](City%20Lights.zip) and its absolute path. When using the signed app from Terminal, create the export folder inside that copy. Run `"$APP" production --help` after the first example for the commands available in your version.
+Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Choose **File → Open project…** in Studio and select the folder once to grant access. If the project stays open, Studio reloads the cut after a change. Use a disposable copy of [03 · Edit](City%20Lights.zip) and its absolute path. When using the signed app from Terminal, create the export folder inside that copy. Run `"$APP" production --help` after the first example for the commands available in your version.
 
 ```
 APP="/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio"

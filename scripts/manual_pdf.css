@@ -87,3 +87,12 @@ figure .production {height:155pt}
 #ch18 .world-versions img {max-height:59mm}
 #ch18 {font-size:10.45pt;line-height:1.29}
 #ch18 p,#ch18 ol {margin-bottom:6pt}
+
+#ch04 .blockout {overflow:hidden;height:217pt}
+#ch04 .blockout img {width:181%;max-height:none;margin-left:-81%;margin-top:-28%}
+#know-which-key-does-what, #make-a-starting-picture-with-h3-image,
+#give-an-actor-a-recorded-line, #choose-a-take-or-trim-from-terminal {break-before:page}
+#before-you-close-studio + p, #ch26 h3 + p {break-after:avoid}
+#ch13 .takes img {max-height:94mm}
+#ch13 p {margin-bottom:5pt}
+#ch14 .screenplay img {max-height:86mm}
