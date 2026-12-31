@@ -20,7 +20,8 @@ Mac notifications about finished work are made on your Mac. Their wording is fix
 name a film, project or file, and hold no caption or prompt.
 
 **Report a problem** opens a draft on GitHub, in your browser, or in your mail app. It is filled
-in with the app and macOS versions. Nothing is posted until you send it.
+in with the app and macOS versions. Nothing is posted until you send it. Opening the GitHub draft
+shows GitHub those versions.
 
 ## 2. What goes to services you choose
 
@@ -33,10 +34,11 @@ under its own terms, in your account.
   - *Captioning* sends each picture or clip you caption, with the captioning instructions, your
     concept descriptions and your trigger words.
   - *Clips* reach a model in one of two ways, here and wherever else a clip is sent. Google's
-    Gemini, Meta's Muse, models on OpenRouter and your own server receive the video file itself,
-    which can carry its sound and the file's metadata. Anthropic, OpenAI (by key or ChatGPT
-    plan), xAI, Vercel AI Gateway, Pydantic AI Gateway and any model Studio knows takes no video
-    receive numbered still frames from the clip, without its sound.
+    Gemini (also through Pydantic AI Gateway), Meta's Muse, models on OpenRouter and your own
+    server receive the video file itself, which can carry its sound and the file's metadata.
+    Anthropic, OpenAI (by key or ChatGPT plan), xAI, Vercel AI Gateway, Pydantic AI Gateway's
+    other routes and any model Studio knows takes no video receive numbered still frames from
+    the clip, without its sound.
   - *Dataset advice* sends a sample of your pictures at reduced size, or a few frames of each
     sampled clip, with your concept descriptions, the samples' file names and the app's own
     warnings about them.
@@ -46,14 +48,15 @@ under its own terms, in your account.
     such as your shot text, directions and the names of the film, scene, shot and cast.
   - *Director's notes and cut review* send still frames from your takes, with your note, the
     shot's words and its names.
-  - *Reading training samples* sends sample pictures or clips with the prompts that made them.
+  - *Reading training samples* sends sample pictures, or the first frame of sample clips, with the
+    prompts that made them.
   - *Voice auditions* send the line and your voice direction to Gemini or OpenAI.
   - *Make or edit with AI* sends your direction, selected pictures and any markup to the
     image provider you choose. Keeping a result saves a receipt beside the picture in your
     project, including the prompt, input names and hashes, settings, markup and usage.
-  - *Improve prompt* sends your direction and text instructions to your shot prompt model.
-    It includes the number of pictures, frame shape and whether markup is present. It sends
-    no pictures or markup.
+  - *Improve prompt* sends your direction and text instructions to the model shown for
+    **Improve a picture direction** under Models in Settings. It includes the number of pictures,
+    frame shape and whether markup is present. It sends no pictures or markup.
   - *Concept drafting* sends the description you type.
   - *Reference mapping* sends the picture, your reference pictures and your concepts.
 - **An AI app you connect to Studio** (for example Claude or ChatGPT, from **Accounts & settings

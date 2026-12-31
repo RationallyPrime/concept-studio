@@ -221,17 +221,17 @@ Planning, Blockout, comparing the supplied takes, cutting and exporting cost not
 
 ### Paste a RunPod key instead
 
-After a wrong code, Studio says how many tries you have left. When a code stops working, ask for a new one with **Send a new code**. RunPod does not send keys by email to accounts with two-factor sign-in, a company sign-in or an organisation. Paste a key instead.
+After a wrong code, Studio says how many tries you have left. If the email doesn’t arrive, choose **Send a new code**. When a code has expired or you’ve used your last try, Studio goes back to your email address. Choose **Email me a code** again. RunPod does not send keys by email to accounts with two-factor sign-in, a company sign-in or an organisation. Paste a key instead.
 
 To paste a key, open [RunPod Credentials](https://docs.runpod.io/get-started/credentials) and choose *API Keys → Create API Key*. Name the key and choose *Restricted*. Studio needs read/write access to set up the worker (templates, endpoints and secrets) and to submit, check and cancel Serverless jobs. A read-only key cannot start a take. Copy the key into a password manager when you create it. In setup, enter it under **RunPod API key** and choose **Check and save**.
 
-After an email sign-in, Studio reads what the new key can open and names anything it can’t. It can’t try making a queue without changing your account, so only your first render shows that. **Check key again** repeats the check. If you change the key later, Studio keeps your Hugging Face token and, for the same account, the queues it made. It won’t change the key while work is running on RunPod.
+After an email sign-in, Studio reads what the new key can open and names anything it can’t. It can’t try making a queue without changing your account, so only your first render shows that. **Check key again** repeats the check. If you change the key later, Studio keeps your Hugging Face token and, for the same account, the queues it made. Studio won’t connect a new key by email or in setup while work is running on RunPod. **Save and check key** and **Remove saved key** in **Settings** don’t check that, so finish or stop the work before you use them.
 
 ### Choose a model for each job
 
 Language models write captions and shot prompts, check wording and review your cut. H3 or LTX makes the video. Changing one doesn’t change the other.
 
-Connect an account in **Settings** under **Connect a model account**. Choose **Continue with ChatGPT** for a ChatGPT plan, connect OpenRouter, or paste a key for Claude, Gemini, GPT, Grok, Muse, a gateway or your own server. A Grok plan doesn’t pay for what a Grok key uses, and a Muse Code plan’s key doesn’t work in Studio.
+Connect an account in **Settings** under **Connect a model account**. Choose **Continue with ChatGPT** for a ChatGPT plan, connect OpenRouter, or paste a key for Claude, Gemini, GPT, Grok, Muse or a gateway. For your own server, turn on **Advanced user** and enter its address under **Advanced: custom servers and cloud GPU**. A Grok plan doesn’t pay for what a Grok key uses, and a Muse Code plan’s key doesn’t work in Studio.
 
 Some AI plans include credit for a key. Before you pay, open **Do you already pay for an AI plan?** and tick yours. Studio says what each one includes, as read on 31 December 2026, and links to the page where you claim it. In setup, Studio asks this before it offers to save a new paid key. Your answer only changes what Studio shows. It never chooses a model or an account.
 
@@ -260,7 +260,7 @@ Hugging Face has two separate jobs in Studio, so it has two separate connections
 | Connection | What it can do | What it needs |
 |---|---|---|
 | **RunPod API key** | Starts and stops the computers you pay for. | The key from your email sign-in, or one you paste. |
-| **Hugging Face read token** | Lets the worker download the render model and your private reference files. A plain take from an open model needs none. | Read access only. If you limit the token to certain repositories, include the render model, **conceptstudio-refpacks**, **conceptstudio-h3-cache** and `conceptstudio-takes`. [Sequences and rerolls](#render-several-shots-or-reroll-one) need two more models. |
+| **Hugging Face read token** | Lets the worker download the render model and your private reference files. A plain take from an open model needs none. | Read access only. If you limit the token to certain repositories, include the render model, **conceptstudio-refpacks**, **conceptstudio-h3-cache**, `conceptstudio-takes` and the repository of any private adapter you use. [Sequences and rerolls](#render-several-shots-or-reroll-one) need two more models. |
 | **Hugging Face · Publish local assets** | Uploads files from your Mac and creates the private datasets. | Your own sign-in, with permission to write. |
 
 Studio saves credentials in macOS Keychain. The worker needs the read token too, so when you render, Studio also stores that one as a secret on your RunPod account. If you revoke the token on Hugging Face, create a new read-only token. Enter the replacement in Studio before rendering again.
@@ -756,7 +756,7 @@ If the film has a screenplay, **Script coverage** shows how much of the scene’
 
 *What the scene still needs, passage by passage.*
 
-For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends opening frames, trims, prompts and the list of unused takes to your writing service. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
+For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends opening frames, trims, prompts and the list of unused takes to the model shown for **Review your cut** under **Models** in **Settings**. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
 
 ### Give a note at the cut
 
