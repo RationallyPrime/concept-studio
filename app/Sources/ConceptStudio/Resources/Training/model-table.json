@@ -12,7 +12,7 @@
     {
       "id": "stills",
       "title": "Still pictures",
-      "detail": "The adapter works in pictures made with MiniMax H3 Image.",
+      "detail": "The adapter works in pictures made with MiniMax H3 Image. Studio's own pictures can't use it yet.",
       "model": "minimax-h3-image"
     }
   ],
@@ -278,8 +278,9 @@
                 "media": "clips",
                 "low": 2.4,
                 "high": 3.8,
+                "frames": null,
                 "gpu": null,
-                "note": "Shown by the app since 0.5.0. The GPU and settings were not written down, so stop times double it."
+                "note": "Shown by the app since 0.5.0. The GPU, clip length and settings were not written down, so stop times double it and take it for a clip of 33 frames, the length the clip editor starts with."
               }
             ]
           },
@@ -445,8 +446,9 @@
                 "media": "clips",
                 "low": 2.8,
                 "high": 4.4,
+                "frames": null,
                 "gpu": null,
-                "note": "Shown by the app since 0.5.0. The GPU and settings were not written down, so stop times double it."
+                "note": "Shown by the app since 0.5.0. The GPU, clip length and settings were not written down, so stop times double it and take it for a clip of 33 frames, the length the clip editor starts with."
               }
             ]
           },
@@ -608,15 +610,17 @@
                 "media": "images",
                 "low": 0.4,
                 "high": 0.65,
+                "frames": null,
                 "gpu": "RTX PRO 6000",
                 "note": "3000 steps at rank 16 took 21 to 26 minutes at 768 and 1024 px."
               },
               {
                 "media": "clips",
-                "low": 1.6,
-                "high": 2.0,
+                "low": 19,
+                "high": 31,
+                "frames": [73, 124],
                 "gpu": "RTX PRO 6000",
-                "note": "One rank 32 run of 6000 steps on pictures and clips took about 3 hours."
+                "note": "The steps on clips in a run that was mostly pictures, at 768 and 1024 px. No set of only clips, and no longer clip, has been timed."
               }
             ]
           },
@@ -1013,6 +1017,7 @@
                 "media": "images",
                 "low": 0.38,
                 "high": 0.62,
+                "frames": null,
                 "gpu": null,
                 "note": "Shown by the app since 0.5.0. The GPU and settings were not written down, so stop times double it."
               }

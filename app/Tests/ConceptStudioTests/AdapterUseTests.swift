@@ -1,6 +1,7 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import PrevisCore
 import Testing
 
 @MainActor
@@ -68,6 +69,13 @@ struct AdapterUseTests {
         json["uses"] = [["id": "film", "title": "A film", "detail": "", "model": "no-such-model"]]
         let broken = try JSONSerialization.data(withJSONObject: json)
         #expect(throws: ModelTableError.self) { try ModelTable(parsing: broken) }
+    }
+
+    /// People pay for training on the strength of this answer.
+    @Test func anAnswerSaysWhenStudioCannotUseItsAdapterYet() {
+        for use in ModelTable.shared.uses where ShotRenderModel(rawValue: use.model) == nil {
+            #expect(use.detail.contains("can't use it yet"))
+        }
     }
 
     /// Signed in to Hugging Face on a Secure Cloud GPU, which used to require publishing the pictures first.
