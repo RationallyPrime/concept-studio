@@ -4,10 +4,17 @@ Generation and H3 latent refinement return MP4 takes. Repairs and pixel or frame
 Each job runs one frozen graph. Cut assembly stays in the project.
 
 In a shot choose **Render…**. A new take goes to Serverless. A previously submitted rental job can still be collected. An unsent rental job needs a fresh price review in its project. The app checks the current
-rate, the configured RunPod account and read access before submitting a paid
-job. Supply a Hugging Face read token with access to the gated model and your
-selected files. The app stores it in Keychain and as a separate RunPod account
-secret. The worker never needs write access. Each render queue appears alongside
+rate, the configured RunPod account and the model files before submitting a paid
+job. A take whose model is open and that uses no RefPack, adapter or other private
+file needs no Hugging Face token, and its worker gets none. Otherwise supply a read
+token with access to the gated model and your selected files. The app stores it in
+Keychain and as a separate RunPod account secret. The worker never needs write access.
+The model licence is accepted in the app before the first H3 take.
+
+RunPod limits the sum of every queue's maximum workers. When a queue has to be made or
+woken and the account is full, the app sets its own least recently used idle queue to
+zero workers. It never changes a queue it did not make or one with a queued or running
+job. A queue at zero keeps its settings, and the next job wakes it. Each render queue appears alongside
 the RefPack build endpoint in Settings and can be removed independently.
 
 Enter extra model repositories as `owner/name` or `owner/name@revision`, separated
@@ -158,7 +165,7 @@ Grant the worker read access to the model used by the shot.
 
 The pinned native images can be pulled anonymously. Studio creates a
 private RunPod template on the filmmaker’s account without open ports, SSH
-or a notebook. Access to the gated model and private media uses a separate
+or a notebook. Access to a gated model and private media uses a separate
 read-only Hub secret. No registry account is needed.
 
 | Route | Revision | Weight bytes |
