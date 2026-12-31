@@ -66,10 +66,12 @@ public struct OpenAICompatibleClient: ModelClient {
         }
         settings.mergeExtraHeaders(into: &headers)
         let shown = try await MediaInput.showing(messages, clipsAs: acceptsVideo ? nil : clipStills)
+        let body = try requestBody(instructions: instructions, messages: shown, output: output, settings: settings)
+        try MediaInput.checkVideoRequest(body, messages: messages)
         let envelope: JSONValue
         do {
             envelope = try await ProviderHTTP.post(
-                requestBody(instructions: instructions, messages: shown, output: output, settings: settings),
+                body,
                 to: baseURL.appendingPathComponent("chat/completions"),
                 headers: headers,
                 transport: transport
@@ -141,7 +143,6 @@ public struct OpenAICompatibleClient: ModelClient {
             body["parallel_tool_calls"] = .bool(parallel)
         }
         settings.mergeExtraBody(into: &body)
-        try MediaInput.checkVideoRequest(body, messages: messages)
         return body
     }
 

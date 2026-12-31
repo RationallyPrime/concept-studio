@@ -347,6 +347,26 @@ struct OpenRouterTests {
         #expect(try !job.dump().contains("synthetic-new-key"))
     }
 
+    /// The rented GPU's address and its key belong together, so connecting an account may not drop one of them.
+    @Test(arguments: [ModelAccount.openrouter, .anthropic])
+    func connectingLeavesCaptioningOnTheRentedGPU(main: ModelAccount) async throws {
+        let name = "ConceptStudio.tests.\(UUID().uuidString)"
+        let preferences = try #require(UserDefaults(suiteName: name))
+        defer { preferences.removePersistentDomain(forName: name) }
+        let secrets = OpenRouterSecrets()
+        let session = makeTestSession(
+            preferences: preferences, openRouter: connection(secrets, OpenRouterFixture()), secrets: secrets
+        )
+        session.mainAccount = main
+        session.requestBaseURL = "https://pod.example"
+        session.usingPodCaptioner = true
+        session.endpointKind = "vllm"
+        await session.connectOpenRouter()
+        #expect(session.mainAccount == .openrouter)
+        #expect(session.usingPodCaptioner && session.endpointKind == "vllm")
+        #expect(session.requestBaseURL == "https://pod.example")
+    }
+
     @Test func stopEverythingDrainsBrowserApprovalBeforeAnyGatewayContinuation() async throws {
         let name = "ConceptStudio.tests.\(UUID().uuidString)"
         let preferences = try #require(UserDefaults(suiteName: name))

@@ -49,6 +49,7 @@ public struct AnthropicClient: ModelClient {
             instructions: instructions, messages: MediaInput.showing(messages, clipsAs: clipStills),
             output: output, settings: settings
         )
+        try MediaInput.checkVideoRequest(body, messages: messages)
         func ask() async throws -> JSONValue {
             try await ProviderHTTP.post(
                 body, to: baseURL.appendingPathComponent("v1/messages"), headers: headers, transport: transport

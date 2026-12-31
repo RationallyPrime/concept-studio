@@ -7,7 +7,6 @@ extension StudioSession {
         let generation = chatGPTWorkGeneration
         guard await openRouter.connect(), generation == chatGPTWorkGeneration, !demoMode, !busy,
               !Task.isCancelled else { return }
-        usingPodCaptioner = false
         // A ChatGPT plan stays the main account, so no job moves from it to paid credits.
         if mainAccount != .chatgpt { mainAccount = .openrouter }
         rememberChoices()

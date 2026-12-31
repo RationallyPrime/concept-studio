@@ -46,6 +46,24 @@ struct ClipStillsTests {
         #expect(!body.contains(clip.base64EncodedString()))
     }
 
+    @Test(arguments: ["anthropic:claude-sonnet-5-6", "openai:gpt-6.2-sol", "openrouter:anthropic/claude-sonnet-5.6"])
+    func framesTooLargeToSendAreRefusedOnTheMac(spec: String) async throws {
+        let wire = ClipStillsWire()
+        let large = Data(count: MediaInput.maximumVideoRequestBytes)
+        let endpoint = try Endpoints.resolve(
+            spec, keys: StaticKeyStore([.anthropic: "k", .openai: "k", .openrouter: "k"]),
+            transport: wire, clipStills: { _, _ in [.image(data: large, mediaType: "image/jpeg")] }
+        )
+        await #expect(throws: ConfigurationError.self) {
+            try await endpoint.client.request(
+                instructions: "Caption it.", messages: [.user([.video(data: clip, mediaType: "video/mp4")])],
+                output: OutputRequest(name: Caption.schemaName, schema: Caption.jsonSchema, mode: .native),
+                settings: endpoint.settings
+            )
+        }
+        #expect(await wire.requests.isEmpty)
+    }
+
     @Test func aModelThatWatchesClipsGetsTheClip() async throws {
         let wire = ClipStillsWire()
         let endpoint = try Endpoints.resolve(

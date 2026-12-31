@@ -48,6 +48,7 @@ public struct OpenAIResponsesClient: ModelClient {
             messages: MediaInput.showing(messages, clipsAs: clipStills),
             output: output, settings: settings, thinking: thinking
         )
+        try MediaInput.checkVideoRequest(body, messages: messages)
         let envelope: JSONValue
         do {
             envelope = try await ProviderHTTP.post(
