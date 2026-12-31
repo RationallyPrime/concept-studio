@@ -47,6 +47,12 @@ extension PreviewRenderTests {
             GPUJourneyView(session: session, step: .pods)
         }
         try await show("training-question", pods().pods, height: 1100)
+        // A list already in hand, so the captioning screen asks no provider for one.
+        session.providerModelChoices[session.providerModelCacheKey(for: session.endpointKind)] = []
+        try await capture(
+            "training-captioning", view: CaptioningView(session: session).padding(24), output: output, filter: [],
+            captures: &captures, renderSizes: [("page", CGSize(width: 1100, height: 800))]
+        )
         let film = try #require(gpu.modelTable.uses.first)
         session.chooseAdapterUse(film)
         gpu.selectAvailableOffer()
@@ -68,6 +74,6 @@ extension PreviewRenderTests {
         try await show(
             "training-plan", GPUJourneyView(session: session, step: .training).training, height: 1500
         )
-        #expect(captures.count == 12)
+        #expect(captures.count == 14)
     }
 }

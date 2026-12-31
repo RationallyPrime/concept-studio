@@ -64,7 +64,7 @@ struct CaptioningView: View {
                                     refresh: { Task { await refreshModels(force: true) } }
                                 ).disabled(session.busy)
                             }
-                            if !session.demoMode { AdapterUsePicker(session: session) }
+                            if !session.demoMode { AdapterUsePicker(session: session, title: "Adapter is for") }
                             Picker("Caption format", selection: captionFormatSelection) {
                                 ForEach(profiles, id: \.self) { Text(Self.profileTitle($0)).tag($0) }
                             }.disabled(session.demoMode)

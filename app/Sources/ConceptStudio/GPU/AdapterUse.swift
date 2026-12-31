@@ -80,12 +80,13 @@ extension StudioSession {
 
 struct AdapterUsePicker: View {
     let session: StudioSession
+    var title = "What is this adapter for?"
     var workspace: GPUWorkspace {
         session.gpu
     }
 
     var body: some View {
-        Picker("What is this adapter for?", selection: Binding<String?>(
+        Picker(title, selection: Binding<String?>(
             get: { workspace.adapterUse?.id },
             set: { id in
                 if let use = workspace.modelTable.uses.first(where: { $0.id == id }) { session.chooseAdapterUse(use) }
