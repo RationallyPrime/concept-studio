@@ -144,3 +144,17 @@ func makeLocalAdapterLibrary(in folder: URL) -> AdapterLibrary {
         return (url, stale)
     })
 }
+
+@MainActor
+extension StudioSession {
+    /// One account and model for every job that writes about the film.
+    func choosePromptModel(_ account: ModelAccount, _ model: String? = nil) {
+        let jobs: [ModelJob] = [
+            .writeShotPrompt, .checkWording, .directReveal, .stageScene, .nameTake, .reviewCut, .directorNote,
+            .improvePicturePrompt,
+        ]
+        for job in jobs {
+            modelChoices[job] = ModelChoice(account: account, model: model)
+        }
+    }
+}

@@ -40,9 +40,9 @@ struct ShotsBlockingSheet: View {
             Toggle("Read the description with the language model", isOn: $usesModel)
                 .disabled(unavailable != nil)
                 .help(unavailable == nil
-                    ? "On: the Prompt model chosen in Settings reads the description. Off: Shots reads it itself, "
+                    ? "On: your model for this reads the description. Off: Shots reads it itself, "
                     + "which needs the frame words spelled out, such as \"frame left\" and \"behind the\"."
-                    : "\(unavailable ?? "No Prompt model is chosen in Settings.") "
+                    : "\(unavailable ?? "No model is connected for this.") "
                     + "Shots reads the description itself instead; spell out the frame words, such as "
                     + "\"frame left\" and \"behind the\".")
             FilmSetupButton(session: session, operation: .prompt, label: "Set up prompt writing…")

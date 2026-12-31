@@ -56,6 +56,8 @@ struct CockpitHelpTests {
         ))
         session.project = project
         session.applyJobChoices(project.job)
+        // Opening a project does not change the main account, which is what help asks.
+        session.mainAccount = .ownServer
         session.customBaseURL = "https://assistant.example/v1"
         let wire = CockpitHelpWire()
         let question = "What changes when I lower the steps?"

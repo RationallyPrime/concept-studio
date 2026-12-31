@@ -446,6 +446,7 @@ extension StudioSession {
             let critic = self.useCritic ? try self.endpoint(
                 model: self.criticModel,
                 kind: self.criticKind,
+                account: self.reviewerAccount,
                 settings: project.job.endpoints?.critic?.settings ?? [:],
                 thinking: self.criticThinking,
                 baseURL: self.criticTargetURL
@@ -567,9 +568,8 @@ extension StudioSession {
     /// training destinations are per project (`projectState`), never app-wide.
     func rememberChoices() {
         guard !demoMode else { return }
-        preferences.set(openAIUsesChatGPT, forKey: "openAIUsesChatGPT")
+        preferences.set(openAIUsesChatGPT, forKey: SavedModelChoices.planKey)
         for (key, value) in [
-            "endpointKind": endpointKind,
             "vllmBaseURL": customBaseURL,
             "podImage": podImageName,
             "volumeID": volumeID,

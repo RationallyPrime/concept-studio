@@ -194,11 +194,11 @@ extension StudioSession {
         }
         let captionerOnPod = usingPodCaptioner && endpointKind == "vllm"
         let reviewerOnPod = usingPodCaptioner && useCritic && criticKind == "vllm"
-        let provider = endpointKind == "vllm" ? "your custom server" : ProviderChoices.title(endpointKind)
+        let provider = endpointKind == "vllm" ? "your custom server" : ProviderChoices.title(captionerAccount)
         var source = captionerOnPod ? "Captioning is set to use this cloud GPU."
             : "Captioning uses \(provider), separately from this cloud GPU."
         if useCritic {
-            let reviewer = criticKind == "vllm" ? "your custom server" : ProviderChoices.title(criticKind)
+            let reviewer = criticKind == "vllm" ? "your custom server" : ProviderChoices.title(reviewerAccount)
             source += reviewerOnPod ? " The caption reviewer uses this cloud GPU."
                 : " The caption reviewer uses \(reviewer)."
         }

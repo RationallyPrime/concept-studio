@@ -27,12 +27,16 @@ struct CaptioningView: View {
         )
     }
 
-    private var captionProvider: Binding<String> {
-        Binding(get: { session.endpointKind }, set: { session.chooseCaptionProvider($0) })
+    private var captionAccount: Binding<ModelAccount> {
+        Binding(get: { session.captionerAccount }, set: { session.chooseCaptionAccount($0) })
     }
 
-    private var criticProvider: Binding<String> {
-        Binding(get: { session.criticKind }, set: { session.chooseCriticProvider($0) })
+    private var criticAccount: Binding<ModelAccount> {
+        Binding(get: { session.reviewerAccount }, set: { session.chooseCriticAccount($0) })
+    }
+
+    private var criticModel: Binding<String> {
+        Binding(get: { session.criticModel }, set: { session.chooseCriticModel($0) })
     }
 
     var body: some View {
@@ -40,6 +44,8 @@ struct CaptioningView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { results }.padding(.trailing, 4)
             }
+            // The prints give way first, so a narrow window never cuts off the settings beside them.
+            .frame(minWidth: 0, maxWidth: .infinity)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     StudioSection(
@@ -47,10 +53,12 @@ struct CaptioningView: View {
                         subtitle: "Choose a model and the format your training model needs."
                     ) {
                         Form {
-                            Picker("Captioning provider", selection: captionProvider) {
-                                ForEach(ProviderChoices.kinds, id: \.self) { Text(ProviderChoices.title($0)).tag($0) }
+                            Picker("Captioning account", selection: captionAccount) {
+                                ForEach(ProviderChoices.accounts, id: \.self) {
+                                    Text(ProviderChoices.title($0)).tag($0)
+                                }
                             }.disabled(session.busy)
-                            if session.endpointKind == "openai", session.openAIUsesChatGPT, !session.demoMode {
+                            if session.captionerAccount == .chatgpt, !session.demoMode {
                                 ChatGPTModelPicker(
                                     title: "Model", model: $session.modelName, models: session.chatGPT.availableModels
                                 ).disabled(session.busy)
@@ -73,7 +81,9 @@ struct CaptioningView: View {
                             H3AudioControls(workspace: session.gpu).disabled(session.busy)
                             StudioTermsHelp(terms: [.trainAudio, .captionFormat])
                         }
-                        if !session.demoMode, !(session.endpointKind == "openai" && session.openAIUsesChatGPT) {
+                        SettingsLink { Text("Choose models for every job…") }
+                            .help("Opens Settings, where Models lists what each job uses.")
+                        if !session.demoMode, session.captionerAccount != .chatgpt {
                             if let modelCatalogStatus {
                                 Text(modelCatalogStatus)
                                     .font(.callout)
@@ -112,7 +122,8 @@ struct CaptioningView: View {
                                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if session.endpointKind == "openai" || (session.useCritic && session.criticKind == "openai") {
+                        if session.captionerAccount == .chatgpt
+                            || (session.useCritic && session.reviewerAccount == .chatgpt) {
                             ChatGPTCaptioningControls(session: session)
                         }
                         Text(
@@ -134,18 +145,18 @@ struct CaptioningView: View {
                             .disabled(session.busy)
                         if session.useCritic {
                             Form {
-                                Picker("Reviewer provider", selection: criticProvider) {
-                                    ForEach(ProviderChoices.kinds, id: \.self) {
+                                Picker("Reviewer account", selection: criticAccount) {
+                                    ForEach(ProviderChoices.accounts, id: \.self) {
                                         Text(ProviderChoices.title($0)).tag($0)
                                     }
                                 }.disabled(session.busy)
-                                if session.criticKind == "openai", session.openAIUsesChatGPT, !session.demoMode {
+                                if session.reviewerAccount == .chatgpt, !session.demoMode {
                                     ChatGPTModelPicker(
-                                        title: "Reviewer model", model: $session.criticModel,
+                                        title: "Reviewer model", model: criticModel,
                                         models: session.chatGPT.availableModels
                                     ).disabled(session.busy)
                                 } else {
-                                    TextField("Reviewer model", text: $session.criticModel)
+                                    TextField("Reviewer model", text: criticModel)
                                 }
                                 if session.criticKind == "vllm" {
                                     TextField(
@@ -405,7 +416,7 @@ private extension CaptioningView {
         }
         if session.demoMode { return "Shows prepared captions. No model request or charge." }
         if session.usesChatGPTForThisRun {
-            return "OpenAI requests use your ChatGPT plan. Any other provider uses its own account credits."
+            return "Requests to ChatGPT use your plan. Any other account uses its own credits."
         }
         return "Uses your provider account credits. Hosted captioning needs no rented GPU."
     }
@@ -413,10 +424,13 @@ private extension CaptioningView {
     var availableModels: [ProviderModelChoice] {
         ProviderModelCatalog.forCaptioning(
             session.providerModelChoices[session.providerModelCacheKey(for: session.endpointKind)] ?? [],
-            includesVideo: session.project?.images.contains {
-                Sources.isVideo(Sources.suffix(of: $0.id))
-            } == true
+            includesVideo: projectHasClips,
+            on: session.captionerAccount
         )
+    }
+
+    var projectHasClips: Bool {
+        session.project?.images.contains { Sources.isVideo(Sources.suffix(of: $0.id)) } == true
     }
 
     var profiles: [String] {
@@ -429,10 +443,10 @@ private extension CaptioningView {
     }
 
     var clipCaptioningNote: String? {
-        guard !session.demoMode, session.usesChatGPTForThisRun,
-              session.project?.images.contains(where: { Sources.isVideo(Sources.suffix(of: $0.id)) }) == true
-        else { return nil }
-        var note = "ChatGPT follows the clip through numbered frames in time order. Audio is not sent."
+        let account = session.captionerAccount, model = session.modelName
+        guard !session.demoMode, projectHasClips, session.models.seesFrames(model, on: account) else { return nil }
+        var note = "\(session.models.name(of: model, on: account)) follows the clip through numbered frames in "
+            + "time order. It does not hear it."
         if session.hasH3Clips {
             note += session.gpu.trainAudio
                 ? " For H3 clips with sound, turn off Train audio to caption their picture and motion, "
@@ -451,7 +465,7 @@ private extension CaptioningView {
 
     @MainActor
     func refreshModels(force: Bool = false) async {
-        guard !session.demoMode, !(session.endpointKind == "openai" && session.openAIUsesChatGPT) else { return }
+        guard !session.demoMode, session.captionerAccount != .chatgpt else { return }
         let kind = session.endpointKind
         let cacheKey = session.providerModelCacheKey(for: kind)
         let requestID = modelCatalogTaskID
@@ -490,7 +504,7 @@ private extension CaptioningView {
                     connectionTestStatus = "Demo connection works locally; no key or network used."
                     return
                 }
-                if session.endpointKind == "openai", session.openAIUsesChatGPT {
+                if session.captionerAccount == .chatgpt {
                     await session.prepareChatGPTModels(duringConnectionTest: true)
                     try Task.checkCancellation()
                     guard generation == session.chatGPTWorkGeneration, !session.demoMode else {
@@ -536,7 +550,7 @@ extension CaptioningView {
                     session.step = .pods
                 }
                 Text("The caption server starts \(session.gpu.captionModel). "
-                    + "Choose this model above, with the provider My cloud GPU / custom server.")
+                    + "Choose this model above, with the account My cloud GPU / custom server.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Start caption server and use this cloud GPU") { session.usePodCaptionServer() }

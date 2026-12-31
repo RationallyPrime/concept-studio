@@ -190,24 +190,20 @@ extension CockpitComfyClientTests {
 @Suite("Shot prompt model settings")
 @MainActor
 struct ShotPromptModelSettingsTests {
-    @Test func defaultsToCaptioningThenSavesIndependentProviderAndModel() async throws {
+    @Test func followsTheMainAccountThenKeepsItsOwnAccountAndModel() async throws {
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
         let secrets = MemorySecretStore(["anthropic": "caption-key", "openai": "prompt-key"])
         let session = makeTestSession(preferences: defaults.defaults, secrets: secrets)
-        session.endpointKind = "anthropic"
+        session.mainAccount = .anthropic
         session.modelName = "caption-model"
-        #expect(try await session.promptEndpoint(for: .writeShotPrompt).requested == session.endpoint().requested)
         #expect(try await session.promptEndpoint(for: .writeShotPrompt).client is AnthropicClient)
-        session.modelName = "new-caption-model"
-        #expect(try await session.promptEndpoint(for: .writeShotPrompt).requested == "new-caption-model")
         session.openAIUsesChatGPT = true
-        session.shotPromptProvider = "openai"
-        session.shotPromptModel = "prompt-model"
+        session.choosePromptModel(.openai, "prompt-model")
         session.rewriteShortShotPrompts = false
         #expect(try await session.promptEndpoint(for: .writeShotPrompt).client is OpenAIResponsesClient)
         #expect(try await session.promptEndpoint(for: .writeShotPrompt).requested == "prompt-model")
-        #expect(try session.endpoint().requested == "new-caption-model")
+        #expect(try session.endpoint().requested == "caption-model")
         let reopened = makeTestSession(preferences: defaults.defaults, secrets: secrets)
         #expect(try await reopened.promptEndpoint(for: .writeShotPrompt).requested == "prompt-model")
         #expect(!reopened.rewriteShortShotPrompts)

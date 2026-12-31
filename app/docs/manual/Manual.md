@@ -324,7 +324,7 @@ At 24 frames per second, the 124 frames of *Arrival* play for about 5.17 seconds
 
 Try changing the last sentence in **Shot**. What if only one window catches the sun? Any takes already on disk stay as they are.
 
-Studio can also write for you, with the **Prompt model** you pick in **Settings → Shot prompts**. Your provider can charge for each draft.
+Studio can also write for you, with the model shown for **Write shot prompts** under **Models** in **Settings**. Your provider can charge for each draft.
 
 - *You’ve staged the shot in Blockout.* Choose **Write H3 prompt** in the Blockout shot inspector. The draft describes who moves where. If you have already typed your own words in **Setup**, they stay. Choose **Use Blockout draft** above them to switch to the new draft.
 - *You’re making an LTX shot.* Choose **Write LTX prompt** above the text in **Setup**.
@@ -967,9 +967,9 @@ On Secure Cloud, check that the computer’s own spending guard is active before
 
 ### Time a long H3 performance
 
-H3 makes a shot longer than 15 seconds in overlapping sections, and each section needs its own text. Studio always asks your **Prompt model** to write them, even with **Rewrite short shot prompts** turned off. Connect it before you start.
+H3 makes a shot longer than 15 seconds in overlapping sections, and each section needs its own text. Studio always asks a model to write them, even with **Rewrite short shot prompts** turned off. Connect it before you start.
 
-1. Open **Settings → Shot prompts** and choose a **Prompt model** that is connected and working.
+1. Open **Settings** and, under **Models**, check that **Write shot prompts** uses an account that is connected and working.
 2. Set **Duration** and write the whole performance in **Shot**, in the order it happens.
 3. Open **What each window sees** in **Setup**. A window is one section. The list shows the frames it covers and which references it carries. Neighbouring windows can share references across the overlap.
 4. After the render, open **Submitted prompts** on the take. Read what each section was told to do before you judge the performance.
@@ -980,7 +980,7 @@ Name a character, outfit or place in the part of the shot where it matters. A re
 
 When a shot changes a source clip or picks up where it ended, H3 also needs to be told who is in the clip, what happens in it and what must stay the same. Studio doesn’t guess at these. Do one of the following.
 
-- Let the **Prompt model** write them. For a short shot, turn on **Rewrite short shot prompts** in **Settings**.
+- Let a model write them. For a short shot, turn on **Rewrite short shot prompts** in **Settings**.
 - Write all six H3 sections yourself in the shot text. Studio then sends your words.
 
 If neither is in place, Studio stops before the render and tells you. Check the result in **Submitted prompts**.
@@ -1122,7 +1122,7 @@ Choose File → **Try the demo**. Open **Captioning**, read **How captions are w
 
 ### Write captions for your own project
 
-Open your training project from **Recent**. In **Captioning**, select the provider and model. Check the instructions for the description, then choose **Start captioning**. An optional reviewer can make a second provider request for each sample.
+Open your training project from **Recent**. In **Captioning**, select the account and model. Check the instructions for the description, then choose **Start captioning**. An optional reviewer can make a second provider request for each sample.
 
 Check **Caption format** too. The choices follow the model you plan to train, because each one learns from a different style of caption.
 
@@ -1138,9 +1138,9 @@ It names the trigger once, then covers the framing, the pose, the clothes, the r
 
 ### Caption a clip from a contact sheet
 
-With a ChatGPT plan, Studio sends a *contact sheet* in place of the clip. It’s a grid of still frames taken at intervals. The model can see who is in the frame, how the pose and camera change from one picture to the next, and roughly when. It can miss a quick gesture between two frames.
+With a ChatGPT plan, or a Claude, GPT or Grok model, Studio sends a *contact sheet* in place of the clip. It’s a grid of still frames taken at intervals. The model can see who is in the frame, how the pose and camera change from one picture to the next, and roughly when. It can miss a quick gesture between two frames.
 
-It can’t hear anything. The sheet doesn’t show whether anybody spoke, what they said or whether the clip was silent. If your clip has sound, play it and add the words and sounds yourself in **Review**. Correct any caption that calls it silent. A connected model that takes video can work from the clip itself.
+It can’t hear anything. The sheet doesn’t show whether anybody spoke, what they said or whether the clip was silent. If your clip has sound, play it and add the words and sounds yourself in **Review**. Correct any caption that calls it silent. A connected model that takes video, such as Gemini, can work from the clip itself.
 
 Here is a caption in *H3 · video captions* for an imagined five-second clip, checked against nine frames. The file has no audio track, so *N/A* is right for both kinds of sound.
 

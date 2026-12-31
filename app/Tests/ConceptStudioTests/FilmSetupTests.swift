@@ -87,8 +87,7 @@ struct FilmSetupTests {
 
     @Test func aKeylessPromptServerMustPassItsCheckBeforeItIsSaved() async throws {
         let session = makeTestSession()
-        session.shotPromptProvider = "vllm"
-        session.shotPromptModel = "writer"
+        session.choosePromptModel(.ownServer, "writer")
         let address = "http://127.0.0.1:8000/v1"
         session.customBaseURL = address
         #expect(session.filmSetup(for: .fl2va).outstanding(for: .prompt) == [.prompt])
@@ -149,11 +148,13 @@ struct FilmSetupTests {
         let session = StudioSession(
             preferences: prefs.defaults, secrets: MemorySecretStore(), computeURL: root.appendingPathComponent("jobs")
         )
+        let wire = FilmAccountFixture(inventory: 403)
+        // The access link needs this answer. On a busy machine it can take longer than a wait for text allows.
+        await session.filmAccounts.refresh(session, route: .fl2va, transport: wire)
         var opened: [URL] = []
         let view = ShotControls(
             content: FilmSetupView(
-                session: session, operation: .take(publish: false, long: false), route: .fl2va,
-                transport: FilmAccountFixture(inventory: 403)
+                session: session, operation: .take(publish: false, long: false), route: .fl2va, transport: wire
             )
             .environment(\.openURL, OpenURLAction { opened.append($0); return .handled })
         )

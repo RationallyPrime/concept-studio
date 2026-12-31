@@ -6,10 +6,10 @@ import ImageIO
 import Testing
 
 @Suite("ChatGPT native clip sheets")
-struct ChatGPTClipSheetTests {
+struct ClipFrameSheetTests {
     @Test(arguments: [(4.0, 9), (12.0, 9), (24.0, 9), (24.01, 16), (48.0, 16)])
     func defaultSamplingFollowsClipLength(duration: Double, count: Int) {
-        #expect(ChatGPTClipSheet.defaultFrameCount(duration: duration) == count)
+        #expect(ClipFrameSheet.defaultFrameCount(duration: duration) == count)
     }
 
     @Test(arguments: [9, 16])
@@ -20,7 +20,7 @@ struct ChatGPTClipSheetTests {
         let clip = directory.appendingPathComponent("source.mp4")
         try await MediaFixtures.video(at: clip, width: 96, height: 64)
         let bytes = try Data(contentsOf: clip)
-        let sheet = try await ChatGPTClipSheet.prepare(
+        let sheet = try await ClipFrameSheet.prepare(
             data: bytes, mediaType: "video/mp4", frameCount: count, temporaryDirectory: directory
         )
         let expected = try await MediaEditor.frames(url: clip, count: count).map(\.seconds)
@@ -50,7 +50,7 @@ struct ChatGPTClipSheetTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let clip = try await audiovisualPortrait(in: directory)
-        let sheet = try await ChatGPTClipSheet.prepare(data: Data(contentsOf: clip), mediaType: "video/quicktime")
+        let sheet = try await ClipFrameSheet.prepare(data: Data(contentsOf: clip), mediaType: "video/quicktime")
         #expect(sheet.hasAudio)
         let image = try decoded(sheet.jpeg)
         // A rotated 2:1 source fits as a portrait: the left part of its tile remains a dark gutter.
@@ -68,7 +68,7 @@ struct ChatGPTClipSheetTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let clip = directory.appendingPathComponent("source.mp4")
         try await MediaFixtures.video(at: clip, times: [0, 0.04])
-        let sheet = try await ChatGPTClipSheet.prepare(
+        let sheet = try await ClipFrameSheet.prepare(
             data: Data(contentsOf: clip), mediaType: "video/mp4", frameCount: 16, temporaryDirectory: directory
         )
         #expect(sheet.frameTimes.count == 16)
@@ -81,14 +81,14 @@ struct ChatGPTClipSheetTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         await #expect(throws: (any Error).self) {
-            try await ChatGPTClipSheet.prepare(
+            try await ClipFrameSheet.prepare(
                 data: Data([1, 2, 3]), mediaType: "video/mp4", temporaryDirectory: directory
             )
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return try await ChatGPTClipSheet.prepare(
+            return try await ClipFrameSheet.prepare(
                 data: Data([1, 2, 3]), mediaType: "video/mp4", temporaryDirectory: directory
             )
         }
