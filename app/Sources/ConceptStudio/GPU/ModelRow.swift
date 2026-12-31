@@ -79,6 +79,13 @@ struct ModelRow: Sendable, Identifiable, Equatable {
         let verifyOnPod: Bool
         let note: String
         let verifyMessage: String?
+        /// Timed training speeds at the recipe's own settings; none where nobody has measured one.
+        let speeds: [Speed]
+
+        /// A clip speed also covers pictures, which are quicker. A picture speed says nothing about clips.
+        func speed(clips: Bool) -> Speed? {
+            speeds.first { $0.clips == clips } ?? (clips ? nil : speeds.first)
+        }
     }
 
     /// Clip training support: valid frame counts are `first + k × step`.
@@ -440,6 +447,10 @@ extension ModelRow.GPU {
         verifyOnPod = try object.bool("verify_on_pod")
         note = try object.string("note")
         verifyMessage = try object.optionalString("verify_message")
+        let measured = object.object["measured_speeds"]?.arrayValue ?? []
+        speeds = try measured.enumerated().map { index, value in
+            try ModelRow.Speed(TableObject(value, path: "\(object.path).measured_speeds[\(index)]"))
+        }
     }
 }
 

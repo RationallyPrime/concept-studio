@@ -71,10 +71,21 @@ struct ModelTable: Sendable {
         let resume: Bool
     }
 
+    /// What someone wants an adapter for, and the model that answers it.
+    struct Use: Sendable, Equatable, Identifiable {
+        let id: String
+        let title: String
+        let detail: String
+        /// The id of the row it leads to.
+        let model: String
+    }
+
     static let format = "conceptstudio-model-table"
     static let version = 2
 
     let defaultModelID: String
+    /// The answers to "What is this adapter for?", in the order they are offered.
+    let uses: [Use]
     let trainers: [Trainer]
     /// In table order: the picker order, the order of video formats and of names in messages.
     var models: [ModelRow] {
@@ -109,6 +120,13 @@ struct ModelTable: Sendable {
             throw ModelTableError("this app reads version \(Self.version) of the table")
         }
         defaultModelID = try root.string("default_model")
+        uses = try (root.object["uses"]?.arrayValue ?? []).enumerated().map { index, value in
+            let use = try TableObject(value, path: "uses[\(index)]")
+            return try Use(
+                id: use.string("id"), title: use.string("title"), detail: use.string("detail"),
+                model: use.string("model")
+            )
+        }
         let trainerTable = try root.child("trainers")
         trainers = try trainerTable.object.keys.map { name in
             let trainer = try trainerTable.child(name)
@@ -149,6 +167,9 @@ struct ModelTable: Sendable {
         }
         guard models.contains(where: { $0.id == defaultModelID }) else {
             throw ModelTableError("default_model names no row")
+        }
+        for use in uses where !models.contains(where: { $0.id == use.model }) {
+            throw ModelTableError("uses.\(use.id).model names no row")
         }
         for trainer in trainers {
             guard pairings.contains(where: { $0.id == trainer.defaultModel && $0.trainer == trainer.name }) else {
@@ -232,8 +253,15 @@ struct ModelTable: Sendable {
         return selected
     }
 
+    /// A model that answers "What is this adapter for?" is offered to everyone, with what is known about it.
     func selectableRows(advancedUser: Bool) -> [ModelRow] {
-        models.filter { advancedUser || $0.recipeStatus == .verified }
+        models.filter { row in
+            advancedUser || row.recipeStatus == .verified || uses.contains { $0.model == row.id }
+        }
+    }
+
+    func use(ofModel modelRef: String) -> Use? {
+        row(modelRef: modelRef).flatMap { row in uses.first { $0.model == row.id } }
     }
 
     var videoRows: [ModelRow] {

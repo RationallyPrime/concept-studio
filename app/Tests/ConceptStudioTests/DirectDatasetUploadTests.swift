@@ -277,6 +277,8 @@ extension DirectDatasetUploadTests {
         let session = makeTestSession(preferences: preferences, secrets: secrets)
         #expect(session.gpu.hubToken.isEmpty)
         session.preparePublishing()
+        #expect(session.gpu.usesLocalDataset)
+        session.gpu.trainsFromPublishedDataset = true
         #expect(session.gpu.usesLocalDataset == !configured)
         #expect(session.gpu.hubToken == (configured ? "fixture-hub" : ""))
         #expect(secrets.readAccounts == ["huggingface.oauth", "huggingface"])
@@ -293,7 +295,7 @@ extension DirectDatasetUploadTests {
         ])
         let session = makeTestSession(preferences: preferences, secrets: secrets)
         session.preparePublishing()
-        #expect(session.gpu.usesHubOAuth && !session.gpu.usesLocalDataset)
+        #expect(session.gpu.usesHubOAuth && session.gpu.usesLocalDataset)
         #expect(session.gpu.hubToken.isEmpty)
         #expect(secrets.readAccounts == ["huggingface.oauth"])
         #expect(session.gpu.provider == nil && session.gpu.agent == nil && session.gpu.pod == nil)

@@ -81,6 +81,8 @@ struct CleanAccountWalkthroughTests {
         let pods = ShotControls(content: GPUJourneyView(session: session, step: .pods), size: size)
         defer { pods.close() }
         try await pods.requireText("Set up training…")
+        try await pods.requireText("Choose what to train first")
+        session.gpu.pickTrainingModel(session.gpu.baseModel)
         try await pods.requireText("Choose a cloud GPU first")
         let training = ShotControls(content: GPUJourneyView(session: session, step: .training), size: size)
         defer { training.close() }

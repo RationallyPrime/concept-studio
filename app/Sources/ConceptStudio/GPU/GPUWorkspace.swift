@@ -139,6 +139,10 @@ final class GPUWorkspace {
     }
 
     var baseModel: String
+    /// Someone chose `baseModel` for this project. Until then it is only where the settings start.
+    var trainingModelChosen = false
+    /// Train from the dataset this project published, instead of uploading from this Mac.
+    var trainsFromPublishedDataset = false
     /// The training length in the selected model's unit: steps, or passes over each item for an epochs row.
     var steps: Int
     var rank: Int
@@ -213,6 +217,8 @@ final class GPUWorkspace {
     var datasetContainsVideo = false
     /// How many images and clips the next run trains on; an epochs row turns passes into steps with it.
     var datasetItemCount = 0
+    /// Those pictures and the length of each clip; nil when only the two facts above are known.
+    var datasetMedia: TrainingMedia?
     var runHistory: [TrainingRun] = []
     var selectedHistoryRunID = ""
     var repeatSourceRunID = ""
@@ -310,6 +316,8 @@ final class GPUWorkspace {
     var undeliveredCheckpoint: RunFile?
     var checkpointDeliveryFailure: String?
     var erasedStorageNote: String?
+    /// The last request to move RunPod's stop time for the running GPU.
+    var stopTimeAttempt = StopTimeAttempt()
     /// Minimum gap between automatic retrieval attempts after one fails.
     @ObservationIgnored var automaticRetrievalInterval: TimeInterval = 60
     @ObservationIgnored var historyRunID: String?

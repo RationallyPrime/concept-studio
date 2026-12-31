@@ -62,7 +62,7 @@ enum RegularizationImages {
             }
             return LocalTrainingDataset(
                 folder: folder, files: files, digest: LocalTrainingDataset.inputDigest(files),
-                containsVideo: false, itemCount: rows.count
+                media: TrainingMedia(pictures: rows.count)
             )
         } catch {
             try? FileManager.default.removeItem(at: folder)

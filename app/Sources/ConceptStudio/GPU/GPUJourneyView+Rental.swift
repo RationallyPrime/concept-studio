@@ -47,12 +47,17 @@ extension GPUJourneyView {
                     }
                 } else if !workspace.demoMode {
                     FilmSetupButton(session: session, operation: workspace.trainingOperation, label: "Set up training…")
-                    if let row = workspace.exactModelRow, row.source.gated {
+                    if !workspace.needsTrainingModel, let row = workspace.exactModelRow, row.source.gated {
                         Text("\(row.displayName) requires Hugging Face access on Secure Cloud. "
                             + "Check access before renting a GPU.").font(.callout).foregroundStyle(.secondary)
                     }
                 }
-                CloudGPUList(workspace: workspace)
+                if waitsForModel {
+                    Text("Say what the adapter is for first. Studio then lists the GPUs that fit.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                } else {
+                    CloudGPUList(workspace: workspace)
+                }
                 Button("Refresh prices and availability") { Task { await workspace.refreshOffers() } }
                     .disabled(workspace.isBusy)
                 StudioTermsHelp(terms: [
@@ -81,8 +86,9 @@ extension GPUJourneyView {
                 }.formStyle(.columns)
                 if workspace.selectedVolume.isEmpty, !workspace.hasRunningPod {
                     Text("Stopping the cloud GPU deletes its files, and storage billing ends with it. Each checkpoint "
-                        + "is published to Hugging Face or copied to this Mac as it finishes. Choose saved storage "
-                        + "if you want to stop and continue a run later.")
+                        + "is published to Hugging Face or copied to this Mac as it finishes. Copying needs this Mac "
+                        + "awake with Studio open. Choose saved storage if you want to close Studio while a run saves "
+                        + "to this Mac, or to stop and continue it later.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -136,6 +142,36 @@ extension GPUJourneyView {
         }
     }
 
+    /// A rental for training waits until someone has said what to train. A captioning rental doesn't need it.
+    private var waitsForModel: Bool {
+        !workspace.rentsCaptionServer && !workspace.hasRunningPod && workspace.needsTrainingModel
+    }
+
+    private var datasetItems: Int {
+        workspace.datasetItemCount > 0 ? workspace.datasetItemCount : session.publishingImages.count
+    }
+
+    /// When RunPod will stop the GPU and the most it can cost by then, before the person rents it.
+    @ViewBuilder private var stopTimeBeforeRenting: some View {
+        let rate = workspace.quotedHourlyRate
+        if !workspace.hasRunningPod, !workspace.demoMode, !waitsForModel, rate > 0, workspace.budget > 0 {
+            let stop = workspace.plannedStopTime(spendingLeft: workspace.budget, hourlyRate: rate)
+            LabeledContent("Stops by itself") {
+                VStack(alignment: .leading, spacing: 2) {
+                    let hours = GPUWorkspace.hours(stop.date.timeIntervalSince(workspace.billingDate()))
+                    Text("After \(hours) at the latest · at most \(StudioMoney.format(stop.mostUSD))")
+                        .font(.headline).monospacedDigit()
+                    Text(workspace.stopTimeReason(stop))
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let warning = workspace.spendingLimitWarning(
+                hourlyRate: rate, limit: workspace.budget, items: datasetItems
+            ) { StudioNotice(warning, symbol: "exclamationmark.triangle") }
+        }
+    }
+
     private var keptComputers: some View {
         StudioSection(
             title: "Stopped, kept",
@@ -177,7 +213,7 @@ extension GPUJourneyView {
                 + "sign-up links in the app use a referral link."
         ) {
             Form {
-                if workspace.quotedHourlyRate > 0 || workspace.hasRunningPod {
+                if (workspace.quotedHourlyRate > 0 && !waitsForModel) || workspace.hasRunningPod {
                     let rate = workspace.hasRunningPod
                         ? workspace.pod?.cost ?? workspace.quotedHourlyRate
                         : workspace.quotedHourlyRate
@@ -202,6 +238,7 @@ extension GPUJourneyView {
                 } else {
                     TextField("Spending limit (USD)", value: $workspace.budget, format: .number)
                 }
+                stopTimeBeforeRenting
                 Toggle("Keep this cloud GPU running while idle", isOn: $workspace.keepsRunningWhenIdle)
                     .help("ConceptStudio won't stop it for sitting idle, for example while you map or review. "
                         + "The spending limit still applies.")
@@ -216,6 +253,10 @@ extension GPUJourneyView {
                     + "the spending limit still applies.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let summary = workspace.stopTimeSummary { StudioNotice(summary, symbol: "clock") }
+            if workspace.hasRunningPod, let problem = workspace.stopTimeAttempt.problem {
+                StudioNotice(problem, symbol: "exclamationmark.triangle")
             }
             if workspace.hasRunningPod, !workspace.demoMode {
                 StudioNotice(
@@ -361,13 +402,14 @@ extension GPUJourneyView {
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
-                Button(workspace.quotedHourlyRate > 0
+                Button(waitsForModel ? "Choose what to train first" : workspace.quotedHourlyRate > 0
                     ? "Rent cloud GPU · \(StudioMoney.perHour(workspace.quotedHourlyRate))"
                     : "Choose a cloud GPU first") {
                         Task { await workspace.rent() }
                     }
                     .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                    .disabled(workspace.isBusy || workspace.hasRunningPod || workspace.quotedHourlyRate <= 0)
+                    .disabled(workspace.isBusy || workspace.hasRunningPod || waitsForModel
+                        || workspace.quotedHourlyRate <= 0)
                     .help("Renting starts GPU billing, so it has no keyboard shortcut.")
                 if workspace.hasRunningPod {
                     Text("A cloud GPU is already running.")
@@ -389,8 +431,8 @@ extension GPUJourneyView {
     }
 
     private func estimatedRunCost(hourlyRate: Double) -> MeasuredRunCostEstimate? {
-        let itemCount = workspace.datasetItemCount > 0 ? workspace.datasetItemCount : session.publishingImages.count
-        return MeasuredRunCostEstimate.estimate(for: workspace, hourlyRate: hourlyRate, itemCount: itemCount)
+        guard !waitsForModel else { return nil }
+        return MeasuredRunCostEstimate.estimate(for: workspace, hourlyRate: hourlyRate, itemCount: datasetItems)
     }
 
     private func raiseBudget() {
@@ -402,39 +444,5 @@ extension GPUJourneyView {
             else { return }
             if workspace.raiseBudget(to: target) { newBudget = nil }
         }
-    }
-}
-
-struct MeasuredRunCostEstimate: Equatable {
-    let lowUSD: Double
-    let highUSD: Double
-
-    private static let secondsPerStep: [String: (low: Double, high: Double)] = [
-        "qwen-image-2.1/aitoolkit": (0.38, 0.62),
-        "minimax-h3/aitoolkit": (0.40, 0.65),
-        "ltx-2.3/ltx": (2.40, 3.80),
-        "ltx-2.5/ltx": (2.80, 4.40),
-    ]
-
-    @MainActor
-    static func estimate(for workspace: GPUWorkspace, hourlyRate: Double, itemCount: Int) -> Self? {
-        guard !workspace.rentsCaptionServer,
-              hourlyRate.isFinite, hourlyRate > 0,
-              workspace.gpuCount <= 2,
-              let row = workspace.exactModelRow,
-              row.recipeStatus == .verified,
-              let rate = secondsPerStep["\(row.id)/\(row.trainer)"] else { return nil }
-        let steps = workspace.trainerSteps(items: itemCount)
-        guard steps > 0 else { return nil }
-        let low = max(0.01, (Double(steps) * rate.low / 3600) * hourlyRate)
-        let high = max(low, (Double(steps) * rate.high / 3600) * hourlyRate)
-        return Self(lowUSD: low, highUSD: high)
-    }
-
-    var summary: String {
-        let lowText = StudioMoney.format(lowUSD)
-        let highText = StudioMoney.format(highUSD)
-        let range = lowText == highText ? "~\(highText)" : "\(lowText)–\(highText)"
-        return "Estimated training compute \(range) · excludes setup, class-image generation and storage"
     }
 }

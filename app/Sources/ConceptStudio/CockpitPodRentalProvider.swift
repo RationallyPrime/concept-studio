@@ -267,7 +267,8 @@ extension RunPodProvider {
         protection: CockpitPodProtection,
         template: CockpitPodInventory.Template,
         templateID: String = CockpitPodInventory.templateID,
-        expectedImage: String? = nil
+        expectedImage: String? = nil,
+        stopAt: Date
     ) async throws -> RentedPod {
         let profile = protection.resolvedProfile
         guard CockpitPodInventory.profile(for: gpuID) != nil else {
@@ -275,7 +276,7 @@ extension RunPodProvider {
         }
         var payload: JSONObject = [
             "name": .string(name), "templateId": .string(templateID),
-            "mounts": .object([:]),
+            "mounts": .object([:]), "stopAt": .string(RunPodTime.text(stopAt)),
             "cloud": .string(GPUCloud.secure.rawValue),
             "gpu": .object([
                 "id": .string(gpuID), "count": .int(1),

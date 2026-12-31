@@ -94,9 +94,12 @@ extension GPUWorkspace {
         if !(compute != nil ? providerStatus.mayBeBilling : providerStatus.isRunning) {
             saved?.stopAwaitingReadback = nil
             let costUncertain = freezePodCost(stoppedRate: providerStatus.cost)
+            let stopTimePassed = pod?.stopDate.map { $0 <= billingDate() } == true
             pod = providerStatus
             persist()
-            notePodStoppedExternally(wasSelfStopArmed: wasSelfStopArmed, costUncertain: costUncertain)
+            notePodStoppedExternally(
+                wasSelfStopArmed: wasSelfStopArmed, costUncertain: costUncertain, stopTimePassed: stopTimePassed
+            )
             await refreshStoppedGPUCharges()
             clearRefreshFailure()
             return
@@ -112,6 +115,7 @@ extension GPUWorkspace {
             try await stopUnapprovedRate(providerStatus, provider: provider)
             try await enforceLimits()
             guard hasRunningPod else { clearRefreshFailure(); return }
+            await keepStopTime(provider: provider)
             guard let agent else {
                 if podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
                 throw StudioError.message("This cloud GPU is running, but no RunPod API key is saved to reach it. "

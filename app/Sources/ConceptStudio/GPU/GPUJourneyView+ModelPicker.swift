@@ -6,18 +6,33 @@ extension GPUJourneyView {
     /// bare picker.
     @ViewBuilder var trainerPicker: some View {
         let options = workspace.trainingModelOptions(advancedUser: session.advancedUser)
+        let chosen = workspace.needsTrainingModel ? nil
+            : options.first { $0.tag == workspace.baseModel }?.tag
+        if !workspace.demoMode {
+            AdapterUsePicker(session: session)
+            Text(workspace.adapterUse?.promise()
+                ?? "Studio picks the training model from your answer. You can also choose one yourself below.")
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         Picker("Training model", selection: Binding<String?>(
-            get: { options.contains { $0.tag == workspace.baseModel } ? workspace.baseModel : nil },
-            set: { if let model = $0 { workspace.chooseTrainingModel(model) } }
+            get: { chosen }, set: { if let model = $0 { workspace.pickTrainingModel(model) } }
         )) {
-            if !options.contains(where: { $0.tag == workspace.baseModel }) {
-                Text("Choose a verified recipe").tag(String?.none)
+            if chosen == nil {
+                // A model chosen with Advanced on stays named after Advanced is off again.
+                Text(workspace.needsTrainingModel ? "Choose a model"
+                    : workspace.exactModelRow?.displayName ?? workspace.baseModel).tag(String?.none)
             }
             ForEach(options, id: \.tag) { option in
                 Text(option.label).tag(Optional(option.tag))
             }
         }
         .disabled(workspace.isBusy || workspace.isTraining)
+        if !workspace.needsTrainingModel { modelFacts }
+    }
+
+    /// What is known about the chosen model: its trainers, how far the recipe was checked, the GPU, and its licence.
+    @ViewBuilder private var modelFacts: some View {
         let pairings = workspace.modelTable.pairings(modelRef: workspace.baseModel)
         if pairings.count > 1 {
             Picker("Trainer", selection: Binding(
@@ -31,13 +46,19 @@ extension GPUJourneyView {
             }
             .disabled(workspace.isBusy || workspace.isTraining)
         }
-        if let row = workspace.exactModelRow, row.recipeStatus == .unverified {
-            StudioNotice(
-                "Unverified recipe. This model and trainer pairing has not completed an in-app comparison. "
-                    + (row.trainingNotice ?? ""),
-                symbol: "exclamationmark.triangle"
-            )
+        if let row = workspace.exactModelRow {
+            if row.recipeStatus == .unverified {
+                StudioNotice(
+                    "Unverified recipe. Nobody has measured these settings in Studio yet. " +
+                        (row.trainingNotice ?? ""),
+                    symbol: "exclamationmark.triangle"
+                )
+            } else if let known = row.trainingNotice {
+                fact(known)
+            }
+            if !workspace.demoMode { fact(workspace.gpuRequirement(for: row)) }
         }
+        if let mismatch = session.captionFormatMismatch { StudioNotice(mismatch, symbol: "text.bubble") }
         if let row = workspace.selectedLicenceRow, row.firstUseLicence != nil || row.license.showNotice {
             ModelLicenceNotice(licence: row.license)
             if row.license.showNotice {
@@ -54,6 +75,11 @@ extension GPUJourneyView {
             Text(note).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func fact(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(StudioStyle.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func trainerTitle(_ trainer: String) -> String {

@@ -127,6 +127,8 @@ struct RentedPod: Identifiable, Codable {
     var cloud: String?
     var image: String?
     var startedAt: String?
+    /// When RunPod stops this pod by itself; nil once it has stopped.
+    var stopAt: String?
 
     init(
         id: String, status: String, cost: Double, gpu: GPUs,
@@ -200,6 +202,8 @@ struct PodCreation {
     let volume: GPUVolume?
     let env: [String: String]
     var exposesComfy = false
+    /// RunPod stops the pod at this time, whatever happens to Studio.
+    var stopAt: Date?
 }
 
 enum PodSecrets {
@@ -236,7 +240,9 @@ protocol GPUProvider: Sendable {
     func status(id: String) async throws -> RentedPod
     func exists(id: String) async throws -> Bool
     func list() async throws -> [RentedPod]
-    func start(id: String) async throws -> RentedPod?
+    /// A stop clears the stop time, so a restart brings its own.
+    func start(id: String, stopAt: Date) async throws -> RentedPod?
+    func setStopTime(id: String, at date: Date) async throws -> RentedPod
     func stop(id: String) async throws
     func terminate(id: String) async throws
     func url(for pod: RentedPod, port: Int) -> URL
@@ -312,6 +318,7 @@ struct RunPodProvider: GPUProvider {
                 request.env.sorted { $0.key < $1.key }.map { ($0.key, JSONValue.string($0.value)) }
             )),
         ]
+        if let stopAt = request.stopAt { payload["stopAt"] = .string(RunPodTime.text(stopAt)) }
         if let volume = request.volume {
             payload["dataCenterIds"] = .array([.string(volume.dataCenter)])
             payload["mounts"] = .object(["network": .array([.object([
@@ -402,10 +409,19 @@ struct RunPodProvider: GPUProvider {
         return entries
     }
 
-    func start(id: String) async throws -> RentedPod? {
-        let data = try await call("pods/\(id)/action", method: "POST", body: ["action": .string("start")])
+    func start(id: String, stopAt: Date) async throws -> RentedPod? {
+        let data = try await call("pods/\(id)/action", method: "POST", body: [
+            "action": .string("start"), "stopAt": .string(RunPodTime.text(stopAt)),
+        ])
         guard let updated = try? JSONDecoder().decode(RentedPod.self, from: data), updated.id == id else { return nil }
         return updated
+    }
+
+    /// Changes only the stop time: RunPod neither restarts the pod nor resets its disk for this.
+    func setStopTime(id: String, at date: Date) async throws -> RentedPod {
+        try await JSONDecoder().decode(RentedPod.self, from: call(
+            "pods/\(id)", method: "PATCH", body: ["stopAt": .string(RunPodTime.text(date))]
+        ))
     }
 
     func stop(id: String) async throws {

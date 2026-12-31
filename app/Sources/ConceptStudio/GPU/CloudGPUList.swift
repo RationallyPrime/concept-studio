@@ -14,7 +14,8 @@ struct CloudGPUList: View {
             }
             Text("Community Cloud GPUs run on independent hosts, so ConceptStudio keeps your Hugging Face credentials "
                 + "off them and saves the trained model to your Mac instead of publishing it. Automatic spending and "
-                + "idle stops on Community Cloud only work while ConceptStudio is open and online.")
+                + "idle stops on Community Cloud only work while ConceptStudio is open and online. "
+                + "RunPod still stops the GPU at the time shown below.")
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
             list
