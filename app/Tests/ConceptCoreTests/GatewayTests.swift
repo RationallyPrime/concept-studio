@@ -96,6 +96,21 @@ struct GatewayTests {
         #expect(client.bearerAuth == bearer)
     }
 
+    /// Google's own names for its models start with `models/`. The way to ask for thinking must not change with it.
+    @Test(arguments: ["google", "gateway/google", "gateway/google-cloud"])
+    func googleResourceNamesKeepTheirThinkingFormat(kind: String) async throws {
+        let transport = try GatewayWire.transport()
+        let resolved = try Endpoints.resolve(
+            EndpointSpec(kind: kind, model: "models/gemini-2.5-flash"),
+            thinking: .medium, keys: GatewayWire.keys, transport: transport
+        )
+        _ = try await GatewayWire.request(resolved)
+        let body = try JSONValue(parsing: #require(await transport.requests.first?.httpBody))
+        let config = body.field("generationConfig")?.field("thinkingConfig")
+        #expect(config?.field("thinkingBudget") == .int(8192))
+        #expect(config?.field("thinkingLevel") == nil)
+    }
+
     @Test(arguments: ["us", "eu"])
     func keyRegionChoosesFixedHost(_ region: String) async throws {
         let transport = try GatewayWire.transport()

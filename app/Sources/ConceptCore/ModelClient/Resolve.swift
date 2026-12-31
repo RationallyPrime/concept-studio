@@ -126,8 +126,9 @@ public extension Endpoints {
         if apiKey == nil, provider != .vllm {
             throw ModelError.missingKey(provider)
         }
-        let model = provider == .google ? GeminiClient.normalizedModel(spec.model) : spec.model
-        let traits = models.traits(for: model, on: ModelAccount(rawValue: spec.kind))
+        let account = ModelAccount(rawValue: spec.kind)
+        let model = account.lab == ModelAccount.google.lab ? GeminiClient.normalizedModel(spec.model) : spec.model
+        let traits = models.traits(for: model, on: account)
         let client = try makeClient(
             provider: provider, spec: spec, apiKey: apiKey, traits: traits, transport: transport
         )
