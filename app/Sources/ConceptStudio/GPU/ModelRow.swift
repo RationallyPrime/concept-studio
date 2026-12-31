@@ -88,15 +88,6 @@ struct ModelRow: Sendable, Identifiable, Equatable {
         }
     }
 
-    /// Seconds for one step at batch 1, as a range over the measured runs.
-    struct Speed: Sendable, Equatable {
-        let clips: Bool
-        let low: Double
-        let high: Double
-        /// Part of RunPod's GPU id, or nil when the GPU was not written down.
-        let gpu: String?
-    }
-
     /// Clip training support: valid frame counts are `first + k × step`.
     struct Video: Sendable, Equatable {
         let title: String
@@ -458,13 +449,7 @@ extension ModelRow.GPU {
         verifyMessage = try object.optionalString("verify_message")
         let measured = object.object["measured_speeds"]?.arrayValue ?? []
         speeds = try measured.enumerated().map { index, value in
-            let speed = try TableObject(value, path: "\(object.path).measured_speeds[\(index)]")
-            let media = try speed.string("media")
-            let low = try speed.double("low"), high = try speed.double("high")
-            guard ["images", "clips"].contains(media), low > 0, high >= low else {
-                throw ModelTableError("\(speed.path) needs images or clips and a range above zero")
-            }
-            return try ModelRow.Speed(clips: media == "clips", low: low, high: high, gpu: speed.optionalString("gpu"))
+            try ModelRow.Speed(TableObject(value, path: "\(object.path).measured_speeds[\(index)]"))
         }
     }
 }

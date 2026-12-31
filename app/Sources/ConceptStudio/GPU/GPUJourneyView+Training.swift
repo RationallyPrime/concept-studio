@@ -67,8 +67,8 @@ extension GPUJourneyView {
             return "Saved settings are loaded. Training captures the current included media and saved captions."
         }
         guard let published = workspace.publishedRepeatRun else {
-            return "Saved settings are loaded. That run uploaded its inputs directly, so training uses this "
-                + "project's published dataset."
+            return "Saved settings are loaded. That run uploaded its pictures from this Mac, so training uploads "
+                + "this project's current pictures again."
         }
         return published.datasetRevision == nil
             ? "Saved settings are loaded. This run did not record a dataset revision; the latest revision of "

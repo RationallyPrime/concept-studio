@@ -101,7 +101,7 @@ struct GPUJourneyView: View {
 
     // MARK: Training
 
-    private var training: some View {
+    var training: some View {
         VStack(alignment: .leading, spacing: StudioStyle.contentSpacing) {
             StudioSection(title: "Your training plan", paper: true) {
                 Text(session.trainingPlanExplanation)
@@ -109,7 +109,8 @@ struct GPUJourneyView: View {
                 VStack(spacing: 0) {
                     receiptRow(
                         "Training model",
-                        workspace.needsTrainingModel ? "Not chosen yet" : workspace.trainingModelOptions(advancedUser: session.advancedUser)
+                        workspace.needsTrainingModel ? "Not chosen yet" : workspace
+                            .trainingModelOptions(advancedUser: session.advancedUser)
                             .first { $0.tag == workspace.baseModel }?.label ?? workspace.baseModel
                     )
                     receiptRow(
@@ -152,8 +153,8 @@ struct GPUJourneyView: View {
                             get: { workspace.baseModel },
                             set: { workspace.baseModel = $0; workspace.trainingModelChosen = true }
                         ))
-                            .help("Base diffusion model to train. Choose a compatible model for these images or clips.")
-                            .disabled(workspace.isBusy || workspace.isTraining)
+                        .help("Base diffusion model to train. Choose a compatible model for these images or clips.")
+                        .disabled(workspace.isBusy || workspace.isTraining)
                     }
                     trainingDestinationFields
                 }.formStyle(.columns)

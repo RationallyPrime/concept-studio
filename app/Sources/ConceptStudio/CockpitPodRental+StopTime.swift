@@ -21,7 +21,9 @@ extension CockpitPodRental {
         _ current: RentedPod, provider: RunPodProvider, policy: CockpitPodProtection, spent: Double
     ) async {
         let now = clock()
-        guard let date = policy.stopTime(at: now, spent: spent).change(from: current.stopDate, need: policy.need),
+        // A rental out of money is about to be stopped by the spending check.
+        guard spent < policy.spendingLimitUSD,
+              let date = policy.stopTime(at: now, spent: spent).change(from: current.stopDate, need: policy.need),
               stopTimeAttempt.mayAsk(at: now) else { return }
         do {
             let updated = try await provider.confirmStopTime(id: current.id, at: date)

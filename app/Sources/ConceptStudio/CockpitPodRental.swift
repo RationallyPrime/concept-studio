@@ -201,7 +201,8 @@ final class CockpitPodRental {
             try save(starting)
             pod = nil
             let updated: RentedPod?
-            do { updated = try await provider.start(id: id, stopAt: policy.stopTime(at: clock()).date) } catch where GPUWorkspace.hostHasNoFreeGPU(error) {
+            do { updated = try await provider.start(id: id, stopAt: policy.stopTime(at: clock()).date) } catch
+                where GPUWorkspace.hostHasNoFreeGPU(error) {
                 try await settleRefusedResume(of: receipt, id: id, provider: provider, error: error)
             }
             if let updated { try await confirm(updated, provider: provider) }

@@ -41,8 +41,8 @@ extension GPUWorkspace {
         let length = stop.endsAtSpendingLimit ? "Your spending limit ends it then. "
             : plannedNeed == .attended ? ""
             : "That covers the run with half as much time again to spare. "
-        return length + "RunPod stops it even with Studio closed or this Mac asleep. Studio moves the time later if the "
-            + "work needs it, never past your limit. Saved storage is billed separately."
+        return length + "RunPod stops it even with Studio closed or this Mac asleep. Studio moves the time later if "
+            + "the work needs it, never past your limit. Saved storage is billed separately."
     }
 
     /// Nil when the limit covers the run as estimated; otherwise what is likely to happen.
@@ -95,7 +95,10 @@ extension GPUWorkspace {
     }
 
     /// Training starts only on a GPU whose stop time RunPod has confirmed for this run.
-    func requireStopTime(params: JSONObject, containsVideo: Bool, budget: (cap: Double, baseline: Double)) async throws {
+    func requireStopTime(params: JSONObject, containsVideo: Bool, budget: (
+        cap: Double,
+        baseline: Double
+    )) async throws {
         guard !demoMode, let provider, let pod, let saved else { return }
         let estimate = TrainingTimeEstimate(
             row: effectiveModelRow, params: params, containsVideo: containsVideo, gpuID: pod.gpu.id
@@ -112,9 +115,11 @@ extension GPUWorkspace {
         do { try await setStopTime(date, on: pod, provider: provider) } catch is CancellationError {
             throw CancellationError()
         } catch {
-            throw StudioError.message("Training did not start, because RunPod could not set a stop time that covers it. "
-                + "Without one this GPU could stop too early or keep billing. Try again. "
-                + error.localizedDescription)
+            throw StudioError.message(
+                "Training did not start, because RunPod could not set a stop time that covers it. "
+                    + "Without one this GPU could stop too early or keep billing. Try again. "
+                    + error.localizedDescription
+            )
         }
     }
 

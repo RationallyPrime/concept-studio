@@ -197,6 +197,7 @@ struct H3TrainingTests {
         workspace.learningRate = 0.00005
         workspace.batchSize = 2
         workspace.accumulation = 3
+        workspace.trainsFromPublishedDataset = true
         await workspace.train(datasetRepo: "synthetic/current-data")
         let starts = await agent.starts
         let params = try #require(starts.first { $0.service == "trainer-aitoolkit" }?.params)

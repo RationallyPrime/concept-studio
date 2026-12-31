@@ -113,7 +113,8 @@ struct StopTimeAttempt {
     mutating func failed(_ error: any Error, stop: Date?, at now: Date) {
         retryAt = now.addingTimeInterval(Self.retryInterval)
         problem = (stop.map { "RunPod still stops this GPU at \(RunPodTime.clock($0, now: now)), "
-                + "but Studio could not move that time. " }
+                + "but Studio could not move that time. "
+        }
             ?? "This GPU has no stop time at RunPod yet. Keep Studio open and this Mac awake. ")
             + "Studio tries again every minute. " + error.localizedDescription
     }

@@ -158,8 +158,8 @@ extension GPUJourneyView {
             let stop = workspace.plannedStopTime(spendingLeft: workspace.budget, hourlyRate: rate)
             LabeledContent("Stops by itself") {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("After \(GPUWorkspace.hours(stop.date.timeIntervalSince(workspace.billingDate()))) at the latest"
-                        + " · at most \(StudioMoney.format(stop.mostUSD))")
+                    let hours = GPUWorkspace.hours(stop.date.timeIntervalSince(workspace.billingDate()))
+                    Text("After \(hours) at the latest · at most \(StudioMoney.format(stop.mostUSD))")
                         .font(.headline).monospacedDigit()
                     Text(workspace.stopTimeReason(stop))
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)

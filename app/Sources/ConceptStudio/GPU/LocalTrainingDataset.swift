@@ -130,6 +130,16 @@ extension GPUWorkspace {
         !demoMode && (fittingDigest != nil || !cloudGPUHoldsHubToken || !trainsFromPublishedDataset)
     }
 
+    /// Publishing first is offered only where the rented GPU could read the dataset.
+    var canTrainFromPublishedDataset: Bool {
+        !demoMode && fittingDigest == nil && cloudGPUHoldsHubToken
+    }
+
+    func trainFromPublishedDataset(_ published: Bool) {
+        trainsFromPublishedDataset = published
+        saveProjectRecord()
+    }
+
     func currentLocalDataset(
         capture: (@MainActor () async throws -> LocalTrainingDataset)? = nil
     ) async throws -> LocalTrainingDataset? {

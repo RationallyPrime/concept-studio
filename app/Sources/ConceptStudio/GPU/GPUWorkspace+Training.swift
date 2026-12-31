@@ -57,6 +57,13 @@ extension GPUWorkspace {
         if !runID.isEmpty { trainingState = state.state }
     }
 
+    private func checkedRunBudget() throws -> Double {
+        guard runBudget.isFinite, runBudget > 0 else {
+            throw StudioError.message("Choose a positive budget for this training run before preparing its inputs.")
+        }
+        return runBudget
+    }
+
     /// Starts a run on the rented computer. `output` is the open project's training destination: a
     /// non-empty repo with a Hub token pushes the LoRA there on finish; otherwise it is saved to the project.
     func train(
@@ -74,10 +81,7 @@ extension GPUWorkspace {
             }
             let origin = self.projectFolder, revisionAtStart = self.agentStartRevision
             let dataset = self.nextTrainingID
-            let cap = self.runBudget
-            guard cap.isFinite, cap > 0 else {
-                throw StudioError.message("Choose a positive budget for this training run before preparing its inputs.")
-            }
+            let cap = try self.checkedRunBudget()
             let preparationStart = self.estimatedPodCost
             let selectedTrainer = self.trainer, selectedModel = self.baseModel
             let plan = try await self.preflightNewRun(agent)

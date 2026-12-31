@@ -206,10 +206,12 @@ extension GPUWorkspace {
         saved?.lastWatchdogTrigger = confirmed
     }
 
-    func notePodStoppedExternally(wasSelfStopArmed: Bool, costUncertain: Bool) {
+    func notePodStoppedExternally(wasSelfStopArmed: Bool, costUncertain: Bool, stopTimePassed: Bool) {
         confirmWatchdogStoppedIfTriggered()
         if let trigger = lastWatchdogTrigger {
             message = trigger.summary
+        } else if stopTimePassed {
+            message = "RunPod stopped this cloud GPU at its stop time. " + stoppedFilesSentence
         } else if wasSelfStopArmed {
             message = "This cloud GPU stopped while ConceptStudio was away. Its watchdog was armed at the last "
                 + "check. " + stoppedFilesSentence

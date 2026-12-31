@@ -105,3 +105,25 @@ struct MeasuredRunCostEstimate: Equatable {
         return "Estimated training compute \(range) · excludes setup, class-image generation and storage"
     }
 }
+
+extension ModelRow {
+    /// Seconds for one step at batch 1, as a range over the measured runs.
+    struct Speed: Sendable, Equatable {
+        let clips: Bool
+        let low: Double
+        let high: Double
+        /// Part of RunPod's GPU id, or nil when the GPU was not written down.
+        let gpu: String?
+
+        init(_ entry: TableObject) throws {
+            let media = try entry.string("media")
+            low = try entry.double("low")
+            high = try entry.double("high")
+            gpu = try entry.optionalString("gpu")
+            clips = media == "clips"
+            guard clips || media == "images", low > 0, high >= low else {
+                throw ModelTableError("\(entry.path) needs images or clips and a range above zero")
+            }
+        }
+    }
+}

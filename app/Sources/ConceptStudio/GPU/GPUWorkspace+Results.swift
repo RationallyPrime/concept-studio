@@ -533,9 +533,7 @@ extension GPUWorkspace {
         repeatSourceRunID = ""
         let record = projectFolder.map(ProjectTrainingRecord.load(from:)) ?? ProjectTrainingRecord()
         fittingDigest = record.fittingDigest
-        trainAudio = record.trainAudio
-        trainsFromPublishedDataset = record.usesPublishedDataset
-        restoreTrainingModel(record.trainingModel)
+        restoreTrainingChoices(record)
         runHistory = record.runs
         guard let projectFolder else { return }
         do { try computeJobs?.adoptTrainingHistory(
@@ -568,9 +566,7 @@ extension GPUWorkspace {
         guard !demoMode, let projectFolder else { return false }
         var record = ProjectTrainingRecord.load(from: projectFolder)
         record.fittingDigest = fittingDigest
-        record.trainAudio = trainAudio
-        record.trainingModel = trainingModelChosen ? baseModel : nil
-        record.usesPublishedDataset = trainsFromPublishedDataset
+        recordTrainingChoices(in: &record)
         if let result, projectOwnsRun(result.runID) {
             record.results.removeAll { $0.runID == result.runID }
             record.results.append(result)

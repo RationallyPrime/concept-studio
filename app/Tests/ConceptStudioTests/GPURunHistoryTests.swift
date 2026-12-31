@@ -135,6 +135,8 @@ struct GPURunHistoryTests {
         #expect(session.gpu.learningRate == 0.0002)
         #expect(session.gpu.resolution == 768)
         #expect(session.gpu.seed == 314)
+        #expect(session.gpu.usesLocalDataset)
+        session.gpu.trainsFromPublishedDataset = true
         await session.gpu.train(datasetRepo: "me/current-data")
         if containsVideo {
             #expect(await transport.starts.isEmpty)
@@ -353,6 +355,7 @@ struct GPURunHistoryTests {
         let agent = HistoryAgent()
         let workspace = connected(folder, preferences: preferences, agent: agent)
         workspace.datasetContainsVideo = true
+        workspace.trainsFromPublishedDataset = true
         await workspace.train(datasetRepo: "me/clips")
         #expect(await agent.starts.isEmpty)
         #expect(workspace.message.contains("LTX"))
@@ -520,7 +523,7 @@ extension GPURunHistoryTests {
 @MainActor
 extension GPURunHistoryTests {
     @Test
-    func repeatOfADirectUploadRunTrainsOnTheProjectsPublishedDataset() async throws {
+    func repeatOfADirectUploadRunUploadsThisProjectsPicturesAgain() throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let folder = try temporaryFolder()
@@ -529,12 +532,13 @@ extension GPURunHistoryTests {
         let workspace = connected(folder, preferences: preferences, agent: agent)
         let run = fixtureRun(datasetRepo: "") // recorded by a direct upload: settings only
         workspace.runHistory = [run]
-        workspace.datasetRevision = "project-sha" // the project's publish, loaded before Repeat is chosen
+        workspace.trainsFromPublishedDataset = true // the choice an earlier published run left behind
         workspace.repeatSettings(from: run)
-        await workspace.train(datasetRepo: "me/current-data")
-        let pull = try #require(await agent.starts.first { $0.service == "pull-dataset" })
-        #expect(pull.params["repo_id"]?.stringValue == "me/current-data")
-        #expect(pull.params["revision"]?.stringValue == "project-sha")
+        #expect(workspace.usesLocalDataset && workspace.publishedRepeatRun == nil)
+        let published = fixtureRun()
+        workspace.runHistory = [run, published]
+        workspace.repeatSettings(from: published)
+        #expect(workspace.publishedRepeatRun?.runID == published.runID)
     }
 }
 

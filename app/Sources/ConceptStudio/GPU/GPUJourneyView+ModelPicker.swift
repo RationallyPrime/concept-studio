@@ -18,7 +18,11 @@ extension GPUJourneyView {
         Picker("Training model", selection: Binding<String?>(
             get: { chosen }, set: { if let model = $0 { workspace.pickTrainingModel(model) } }
         )) {
-            if chosen == nil { Text("Choose a model").tag(String?.none) }
+            if chosen == nil {
+                // A model chosen with Advanced on stays named after Advanced is off again.
+                Text(workspace.needsTrainingModel ? "Choose a model"
+                    : workspace.exactModelRow?.displayName ?? workspace.baseModel).tag(String?.none)
+            }
             ForEach(options, id: \.tag) { option in
                 Text(option.label).tag(Optional(option.tag))
             }
@@ -45,7 +49,8 @@ extension GPUJourneyView {
         if let row = workspace.exactModelRow {
             if row.recipeStatus == .unverified {
                 StudioNotice(
-                    "Unverified recipe. Nobody has measured these settings in Studio yet. " + (row.trainingNotice ?? ""),
+                    "Unverified recipe. Nobody has measured these settings in Studio yet. " +
+                        (row.trainingNotice ?? ""),
                     symbol: "exclamationmark.triangle"
                 )
             } else if let known = row.trainingNotice {

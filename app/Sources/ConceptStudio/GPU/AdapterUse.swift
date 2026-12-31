@@ -19,9 +19,17 @@ extension GPUWorkspace {
         saveProjectRecord()
     }
 
-    func restoreTrainingModel(_ model: String?) {
+    func recordTrainingChoices(in record: inout ProjectTrainingRecord) {
+        record.trainAudio = trainAudio
+        record.usesPublishedDataset = trainsFromPublishedDataset
+        record.trainingModel = trainingModelChosen ? baseModel : nil
+    }
+
+    func restoreTrainingChoices(_ record: ProjectTrainingRecord) {
+        trainAudio = record.trainAudio
+        trainsFromPublishedDataset = record.usesPublishedDataset
         trainingModelChosen = false
-        guard let model, modelTable.row(modelRef: model) != nil else { return }
+        guard let model = record.trainingModel, modelTable.row(modelRef: model) != nil else { return }
         chooseTrainingModel(model)
         trainingModelChosen = baseModel == model
     }

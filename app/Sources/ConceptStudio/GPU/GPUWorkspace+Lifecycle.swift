@@ -94,9 +94,12 @@ extension GPUWorkspace {
         if !(compute != nil ? providerStatus.mayBeBilling : providerStatus.isRunning) {
             saved?.stopAwaitingReadback = nil
             let costUncertain = freezePodCost(stoppedRate: providerStatus.cost)
+            let stopTimePassed = pod?.stopDate.map { $0 <= billingDate() } == true
             pod = providerStatus
             persist()
-            notePodStoppedExternally(wasSelfStopArmed: wasSelfStopArmed, costUncertain: costUncertain)
+            notePodStoppedExternally(
+                wasSelfStopArmed: wasSelfStopArmed, costUncertain: costUncertain, stopTimePassed: stopTimePassed
+            )
             await refreshStoppedGPUCharges()
             clearRefreshFailure()
             return
