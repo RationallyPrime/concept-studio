@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 25
     env:
       UI_CASES: >-
-        earlyPlayWaitsForBothReelsUnlessScrubbed|SceneEditLayoutTests|ExternalProjectOpenTests|RunPodSignUpLinkTests|theSheetFollowsStopsAtTheLostFrameAndApprovesWhatHolds|onlyThePreviewedSetIsUsedAndTheSameFileCanBeChosenAgain|approveJustThePauseInTheSheetThenUndoWithNoComputeJobs|ingredientsSheet|pixelSheet|TakeExcerptTests|ShotRevealTests|SolarBlockingTests
+        earlyPlayWaitsForBothReelsUnlessScrubbed|SceneEditLayoutTests|ExternalProjectOpenTests|RunPodSignUpLinkTests|theSheetFollowsStopsAtTheLostFrameAndApprovesWhatHolds|onlyThePreviewedSetIsUsedAndTheSameFileCanBeChosenAgain|approveJustThePauseInTheSheetThenUndoWithNoComputeJobs|ingredientsSheet|pixelSheet|TakeExcerptTests|ShotRevealTests|SolarBlockingTests|PublishingPolicyTests
       MEDIA_CASES: 'ShotsMediaTests[.]'
       LATE_CASES: 'ConceptStudioTests[.][S-Z]'
     defaults:
@@ -43,20 +43,20 @@ jobs:
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
       - run: swift --version
-      # A pull request starts from main's newest build and compiles only what it changed. Main always compiles from
-      # scratch, so nothing left over in a restored build can reach it.
+      # Reuse incremental builds only with the same test sources. A changed test bundle
+      # must not inherit another suite's compiled discovery records. Main always builds clean.
       - run: python3 ../.github/scripts/stable-mtimes.py .
       - id: key
         run: |
-          echo "xcode=swift-build-xcode$XCODE_VERSION-" >> "$GITHUB_OUTPUT"
+          echo "prefix=swift-build-xcode$XCODE_VERSION-$(git rev-parse HEAD:app/Tests)-" >> "$GITHUB_OUTPUT"
           echo "app=$(git rev-parse HEAD:app)" >> "$GITHUB_OUTPUT"
       - id: build
         uses: actions/cache/restore@v6
         if: github.event_name == 'pull_request'
         with:
           path: app/.build
-          key: ${{ steps.key.outputs.xcode }}${{ steps.key.outputs.app }}
-          restore-keys: ${{ steps.key.outputs.xcode }}
+          key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.app }}
+          restore-keys: ${{ steps.key.outputs.prefix }}
       # Tests are built here, outside the watchdog: compiling everything takes about seven minutes on this runner,
       # and the watchdog's five minutes are for a hung test run, not a slow compile.
       # Nothing here reads debug info, and leaving it out takes a quarter off a full build.
@@ -67,7 +67,7 @@ jobs:
         continue-on-error: true
         with:
           path: app/.build
-          key: ${{ steps.key.outputs.xcode }}${{ steps.key.outputs.app }}
+          key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.app }}
       # Keep real-time playback and window transitions off the main actor used by the plate exports.
       # Several suites encode real H.264. The runner's encoder fails when many tests share it, so they also run alone.
       # Use the same patterns for inclusion and exclusion so every test still runs exactly once.

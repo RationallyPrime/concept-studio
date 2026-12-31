@@ -416,6 +416,8 @@ Today [Blockout imports its own project JSON](app/Sources/ConceptStudio/Shots/Mo
 
 A visual RefPack can contain [recognisable RGB pictures](pod/scripts/build_reference_asset.py). Explain that before upload. Publish missing files automatically at render time to the signed-in user's private `conceptstudio-refpacks` dataset or publish ahead of time. Keep write access on the Mac. Pin the commit and SHA-256, reject a public destination, and check that the worker can read the assets and gated checkpoint before paid work.
 
+**Private first, then your call.** Turning on **Adult content** makes the dataset and the trained model private. The person can then [change either one](app/Sources/ConceptStudio/StudioSessionPresentation.swift). It used to lock them. The test checks each choice after saving and reopens the project. PublishingPolicyTests encodes a real clip, so it runs in the serial media group after two parallel runs crashed with signal 10. The remaining parallel tests still crashed after the serial suite passed. The [failed run](https://github.com/RationallyPrime/concept-studio/actions/runs/52879977961) reused a build from a different test tree. A clean local build passed the 1,367 remaining tests. CI now matches test sources before restoring build products. The crash cause is unconfirmed. Publishing an adult project publicly has not been tried on Hugging Face.
+
 ### Postcards from Step 500
 
 One row for the base model, then one per saved checkpoint. At a 500-step interval the first five rows after the base are 500, 1,000, 1,500, 2,000 and 2,500. Keep prompts, seeds and settings fixed down each column. Show real samples as they arrive, including gaps when one fails.

@@ -403,7 +403,8 @@ publication and direct GPU uploads use the same selection of saved captions.
 Turn on **Adult content** on Concepts for an adult dataset. Person defaults describe dress or
 undress in every project. Adult projects also describe sexual activity and other people
 involved, with neutral guidance in the bundled skill. Captioning recommends a self-hosted
-model; Publish keeps Private dataset on and checks that the destination is private. The
+model. Turning the setting on makes the dataset and the trained model private. Either can be changed
+afterwards, in Publish and Training. The
 shared `adult_content` job setting applies identically in Swift and Python.
 
 With Hugging Face connected, Publish sends the selected targets, saved sidecars, imagefolder metadata and
