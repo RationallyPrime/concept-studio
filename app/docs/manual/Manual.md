@@ -106,7 +106,9 @@ The rooftop takes use different crops of one photograph. The bus clip is a silen
 
 ### Help while you work
 
-Choose **Definitions** on a shot or training screen, or open **Help → ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
+Every main screen has **Help** at the top right. It opens this manual in its own window, at the part about that screen. Welcome, Settings, account setup, the render review, take review, the viewer for pictures and clips and most failure messages that open their own window have the same button. **Help → Help for This Screen**, or `Command-Option-/`, does the same from the menu bar.
+
+**Definitions**, with a book icon, explains the words on a shot or training screen. For the whole list, open **Help → ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
 
 [Contents](#contents)
 
@@ -208,10 +210,8 @@ Planning, Blockout, comparing the supplied takes, cutting and exporting cost not
 
 ### Set up a serverless take
 
-If you use an API key, open [RunPod Credentials](https://docs.runpod.io/get-started/credentials) and choose *API Keys → Create API Key*. Name the key and choose *Restricted*. Studio needs read/write access to set up the worker (templates, endpoints and secrets) and to submit, check and cancel Serverless jobs. A read-only key cannot start a take. Copy the key into a password manager when you create it.
-
-1. **RunPod · Render and build RefPacks**. Serverless means RunPod provides a computer for the job and handles shutdown. Type your email address, choose **Email me a code** and type the six digits RunPod sends you. This works for a new or an existing account. New to RunPod? You can instead choose **Sign up for RunPod** and sign up with Google. RunPod then adds bonus credit once you load $10. An account made with an email code does not get that bonus. If you already have an **API key**, the private code that connects Studio to your RunPod account, paste it below.
-2. **Hugging Face · Give the worker read access**. Studio asks for this when the render model needs an account, or when a take uses RefPacks, adapters or other private files. The worker is the computer that renders the shot. Create a *read-only token* on Hugging Face so it can download files without changing them. Enter the token and choose **Check and save**.
+1. **RunPod · Render and build RefPacks**. Serverless means RunPod provides a computer for the job and handles shutdown. Type your email address and choose **Email me a code**. Type the six digits from RunPod’s email and choose **Connect**. This works for a new or an existing account. Studio receives an **API key**, the private code that connects it to your account, and keeps it in your Mac’s Keychain. RunPod charges against money you add first, so use **Add money at RunPod** once you’re connected. You can close setup to read your email and come back. New to RunPod? You can instead choose **Sign up for RunPod** and sign up with Google. RunPod then adds bonus credit once you load $10. An account made with an email code does not get that bonus.
+2. **Hugging Face · Give the worker read access**. Studio asks for this only when the render model needs an account, or when a take uses RefPacks, adapters or other private or large files, including sequences and rerolls. A plain H3 take asks for no token once its model is open to everyone. The worker is the computer that renders the shot. Create a *read-only token* on Hugging Face so it can download files without changing them. Enter the token and choose **Check and save**.
 3. **Access to the render model**. If Studio says the model is open, there is nothing to do. Otherwise open its page from setup. Sign in with the same Hugging Face account and check that you can download the files.
 4. Return to Studio and choose **Check again**. Expand any outstanding row. When every listed row shows **Connected**, choose **Done**.
 
@@ -219,11 +219,31 @@ If you use an API key, open [RunPod Credentials](https://docs.runpod.io/get-star
 
 *Open any unfinished row. You can leave the other services for later.*
 
-### Check your model choices after upgrading
+### Paste a RunPod key instead
 
-When moving from 1.3 or earlier, check your choices before sending work. Studio ships with model suggestions for each job. Writing a shot, checking its wording and reviewing the cut can use different models. Existing captioning projects keep their own model. Check the provider, the model and whether you’re using a subscription or a paid key. If a plan asks you to sign in, sign in to that plan or explicitly choose a different account.
+After a wrong code, Studio says how many tries you have left. When a code stops working, ask for a new one with **Send a new code**. RunPod does not send keys by email to accounts with two-factor sign-in, a company sign-in or an organisation. Paste a key instead.
 
-The model writing the words is separate from H3 or LTX making the video. Changing one doesn’t switch the other. Cockpit’s writer, image generation and voice casting have their own settings.
+To paste a key, open [RunPod Credentials](https://docs.runpod.io/get-started/credentials) and choose *API Keys → Create API Key*. Name the key and choose *Restricted*. Studio needs read/write access to set up the worker (templates, endpoints and secrets) and to submit, check and cancel Serverless jobs. A read-only key cannot start a take. Copy the key into a password manager when you create it. In setup, enter it under **RunPod API key** and choose **Check and save**.
+
+After an email sign-in, Studio reads what the new key can open and names anything it can’t. It can’t try making a queue without changing your account, so only your first render shows that. **Check key again** repeats the check. If you change the key later, Studio keeps your Hugging Face token and, for the same account, the queues it made. It won’t change the key while work is running on RunPod.
+
+### Choose a model for each job
+
+Language models write captions and shot prompts, check wording and review your cut. H3 or LTX makes the video. Changing one doesn’t change the other.
+
+Connect an account in **Settings** under **Connect a model account**. Choose **Continue with ChatGPT** for a ChatGPT plan, connect OpenRouter, or paste a key for Claude, Gemini, GPT, Grok, Muse, a gateway or your own server. A Grok plan doesn’t pay for what a Grok key uses, and a Muse Code plan’s key doesn’t work in Studio.
+
+Some AI plans include credit for a key. Before you pay, open **Do you already pay for an AI plan?** and tick yours. Studio says what each one includes, as read on 31 December 2026, and links to the page where you claim it. In setup, Studio asks this before it offers to save a new paid key. Your answer only changes what Studio shows. It never chooses a model or an account.
+
+Under **Models** in **Settings**, every job has the model it uses now and the account that pays.
+
+- **Account for every job** starts as the first account you connect. After that, only you change it.
+- **Size** starts on Medium, our pick for each job. Small and Large move every job one step down or up at the same lab. A job with a model of its own stays on it. Where a lab has no smaller or larger model, Studio says so.
+- **Change…** gives one job its own account and model. **Use our pick** takes that back.
+
+Once you’ve chosen, a job never moves from a plan to a paid key by itself. If the plan is signed out, you’re asked to sign in. A project that has started captioning keeps its captioner and reviewer when your choices change. Your own server runs one model, so other jobs sent there use the captioning model. Voices are chosen for each voice in **Cast & World**. A picture model chosen under **Models** applies to every picture screen. The Cockpit writer can be changed there while a film is open.
+
+After upgrading from 1.3 or earlier, open **Models** before you send any work. Model choices saved by those versions aren’t carried over. Until you choose, **Account for every job** can show OpenRouter even if you used something else before. Your films, training projects and adapters open as before.
 
 ### Save the other connections for later
 
@@ -239,8 +259,8 @@ Hugging Face has two separate jobs in Studio, so it has two separate connections
 
 | Connection | What it can do | What it needs |
 |---|---|---|
-| **RunPod API key** | Starts and stops the computers you pay for. | A key from your own RunPod account. |
-| **Hugging Face read token** | Lets the worker download the render model and your private reference files. | Read access only. If you limit the token to certain repositories, include the render model, **conceptstudio-refpacks** and **conceptstudio-h3-cache**. [Sequences and rerolls](#render-several-shots-or-reroll-one) need two more models. |
+| **RunPod API key** | Starts and stops the computers you pay for. | The key from your email sign-in, or one you paste. |
+| **Hugging Face read token** | Lets the worker download the render model and your private reference files. A plain take from an open model needs none. | Read access only. If you limit the token to certain repositories, include the render model, **conceptstudio-refpacks**, **conceptstudio-h3-cache** and `conceptstudio-takes`. [Sequences and rerolls](#render-several-shots-or-reroll-one) need two more models. |
 | **Hugging Face · Publish local assets** | Uploads files from your Mac and creates the private datasets. | Your own sign-in, with permission to write. |
 
 Studio saves credentials in macOS Keychain. The worker needs the read token too, so when you render, Studio also stores that one as a secret on your RunPod account. If you revoke the token on Hugging Face, create a new read-only token. Enter the replacement in Studio before rendering again.
@@ -260,9 +280,11 @@ Collaborators connect their own accounts.
 1. In *The wait*, open **Setup**. Read the shot aloud once. Does the passenger look down only after the headlights pass?
 2. If Studio flags a problem, choose **Review shot issues** or **Fix 1 issue** to return to the relevant control. Check the duration and frame shape before continuing.
 3. Choose **Render…** at the bottom of the window. Check the rate and the shot details. If you see only **Render one take**, Studio is ready to make this shot. Choose **Cancel** to leave the review without starting a job.
-4. To confirm the charge and start the job, choose **Render one take**. Follow progress in **Compute**. When the movie arrives, open **Takes**.
+4. To confirm the charge and start the job, choose **Render one take**. The first H3 take you send to RunPod brings up MiniMax’s **Model licence**, and so does the first H3 Image picture. Read it and choose **Accept**. If you choose **Cancel**, the job doesn’t start. Follow progress in **Compute**. When the movie arrives, open **Takes**.
 
 While the worker starts, the job waits in a queue. Wait for the movie to finish downloading before closing the project. If you have to leave, read [Before you close Studio](#before-you-close-studio) first. If the connection drops, use **Check job** before trying another render.
+
+You don’t have to watch. While another app is in front, Studio sends a Mac notification when a take, sequence, set of pictures, RefPack, upscale, training run or captioning run ends or needs you, and about five minutes before a rented GPU stops. macOS asks your permission when the first long job starts. A notification never names a film, project or file. Click it to go back to Studio. Studio has to be running. To turn notifications off, open **Settings** and, under **Notifications**, untick **Tell me when long work finishes or needs me**.
 
 Leave speed and quality alone for this take. Once you have a shot with reference pictures, [Choose serverless quality](#choose-serverless-quality) explains what they change.
 
@@ -578,11 +600,11 @@ Do you need the same roof in the rain? Choose **A picture** and pick a photograp
 
 ### Make a starting picture with H3 Image
 
-In **Cast & World**, choose **H3 Image…**. Describe the picture and choose **One** or **Four variations**. For a familiar face or outfit, select its saved visual RefPack. Leave the packs unchecked for a picture from words alone. Audio stays out.
+In **Cast & World**, choose **H3 Image…**. Describe the picture and choose **One** or **Four variations**. For a familiar face or outfit, select its saved visual RefPack. Leave the packs unchecked for a picture from words alone. Audio stays out. Studio can train adapters on H3 Image, but these pictures can’t use them yet.
 
 Choose **Review inputs and price…**. Check the RunPod Serverless charge and any private RefPack uploads before choosing **Make one picture** or **Make four pictures**. You can do this while an adapter trains. If you have a separate rented computer (pod) running for renders, stop it in **Compute** first.
 
-Select a result and choose **Edit this one** to send a copy with new directions. The original stays in the project. Choose a scene and shot, then **Set first frame**. This replaces the opening guide. Rendering the video is a separate decision.
+Select a result and choose **Edit this one** to send a copy with new directions. The original stays in the project. **Make again…** repeats a picture with the same direction, cast and settings and new seeds. You see the price again before anything runs. Choose a scene and shot, then **Set first frame**. This replaces the opening guide. Rendering the video is a separate decision.
 
 If you lose the connection, reopen the same project with the same RunPod account and check **Compute**. Choose **Collect** before sending another batch. Studio keeps the queue while pictures are waiting. After the 30-minute collection window, **Collect** still saves a complete local copy. If part of the batch never arrived, Studio marks it failed. Review a new batch separately to try again.
 
@@ -904,11 +926,15 @@ Small pictures and clips can go directly to the worker. For local adapters and l
 
 For **Direct a reveal**, choose **Review two takes on Serverless…**. Check the frame where each version first shows the actor and the price for both. Studio checks the first movie before requesting the second. If Studio closes, it can collect the job you already sent. Review any remaining take before spending more.
 
-If you use Cockpit under Advanced, look for **RunPod Serverless**. Write your own shot prompts or choose **Prepare prompts…**, read the result and choose **Use these prompts**. Choose **Review render…** to check the files and price. When you use a RefPack, Studio uses your reference notes or prepares them from the pack on your Mac. Keep the project’s saved run if you want to reroll a shot, enhance it or assemble it later. For a connection to a ComfyUI server you run yourself, choose **Use my ComfyUI…**. There, the OpenRouter model under the scene box sets which model writes the prompts. It starts on Grok 4.7. Choose **List models** if no list appears, pick another, or choose **Other model…** to type one in. The project remembers your choice.
+If you use Cockpit under Advanced, look for **RunPod Serverless**. Write your own shot prompts or choose **Prepare prompts…**, read the result and choose **Use these prompts**. Choose **Review render…** to check the files and price. When you use a RefPack, Studio uses your reference notes or prepares them from the pack on your Mac. Keep the project’s saved run if you want to reroll a shot, enhance it or assemble it later. For a connection to a ComfyUI server you run yourself, choose **Use my ComfyUI…**. There, the OpenRouter model under the scene box sets which model writes the prompts. It starts on Grok 4.7. Choose **List models** if no list appears, pick another, or choose **Other model…** to type one in. With a film open, you can also change it under **Models** in **Settings**. The project remembers your choice.
 
 ![In this example, a training job is running and the first take of Arrival is complete. The rental estimate is $2.14 against a $5.00 limit.](Images/compute.png)
 
 *In this simulation, the running rental is estimated at $2.14. This month shows $0.18 for Take 1 of Arrival.*
+
+### Worker places
+
+RunPod limits how many workers all the queues on your account may have between them. Studio keeps a queue for each kind of job, so a new account can fill up. When a job needs a place and none is free, Studio sets one of its own idle queues to no workers, starting with the one used longest ago. That queue gets a place again the next time it’s needed. Studio never changes a queue it didn’t make. If none of its queues is idle, it says so and sends nothing. Wait for a running job to finish, or lower Max Workers on another queue at RunPod.
 
 ### Why can two five-second shots cost different amounts?
 
@@ -957,6 +983,8 @@ The render review names the dataset before anything is uploaded. Your worker’s
 The spending clock starts when the rental begins, including startup. The idle clock starts when the computer first answers Studio. Keeping a computer running while idle does not cancel its spending limit.
 
 On Secure Cloud, check that the computer’s own spending guard is active before closing your Mac. On Community Cloud, leave Studio open and your Mac awake and online so it can request a stop when you reach your spending or idle limit. Either way, RunPod stops the computer at the time shown on the rental, even with Studio closed. Studio moves that time later while it can see work that needs it, but never past your spending limit. If the connection drops, check the rental directly in RunPod.
+
+The stop time depends on the work. A training run gets the time Studio estimates for it, with half as much again to spare, and Studio corrects it once the run shows its real speed. Captioning and waiting get two hours, and pictures or clips that the computer finishes by itself get four. Studio keeps the two and four hours ahead while it’s open. With **Keep this cloud GPU running while idle**, only your spending limit ends the rental.
 
 1. Check **Compute** for running work and pending downloads. For a render, open the take on your Mac and confirm the movie plays. Save any work you produced outside Studio separately.
 2. Read the storage description on the rental. Older render rentals can have temporary disk space. Stopping erases anything left only on that machine. If you trained an adapter, [check the saved checkpoint](#bring-the-result-home) first. Retained storage can still cost money after a stop.
@@ -1129,9 +1157,9 @@ Choose **File → Try the demo**. Open **Captioning**, read **How captions are w
 
 ### Write captions for your own project
 
-Open your training project from **Recent**. In **Captioning**, select the account and model. Check the instructions for the description, then choose **Start captioning**. An optional reviewer can make a second provider request for each sample.
+Open your training project from **Recent**. In **Captioning**, select the account and model. They don’t change the models for your other jobs, and once captioning starts the project keeps them. Check the instructions for the description, then choose **Start captioning**. An optional reviewer can make a second provider request for each sample.
 
-Check **Caption format** too. The choices follow the model you plan to train, because each one learns from a different style of caption.
+Check **Caption format** too. The choices follow the model you plan to train, because each one learns from a different style of caption. **Adapter is for** asks whether you want the adapter for a film or for still pictures. Answer it before you caption, and the format follows while the project has no captions.
 
 Describe what changes from picture to picture. If the trigger means Nora, the clothes, the room and the light belong in the caption. That tells the model that they can change. Leave out the features that make her Nora, such as the shape of her face. Her name stands for those.
 
@@ -1145,9 +1173,9 @@ It names the trigger once, then covers the framing, the pose, the clothes, the r
 
 ### Caption a clip from a contact sheet
 
-With a ChatGPT plan, or a Claude, GPT or Grok model, Studio sends a *contact sheet* in place of the clip. It’s a grid of still frames taken at intervals. The model can see who is in the frame, how the pose and camera change from one picture to the next, and roughly when. It can miss a quick gesture between two frames.
+Claude, GPT and Grok models get a *contact sheet* in place of the clip, whether you use a key or a ChatGPT plan. So does every model on the Vercel AI Gateway. It’s a grid of still frames taken at intervals. The model can see who is in the frame, how the pose and camera change from one picture to the next, and roughly when. It can miss a quick gesture between two frames.
 
-It can’t hear anything. The sheet doesn’t show whether anybody spoke, what they said or whether the clip was silent. If your clip has sound, play it and add the words and sounds yourself in **Review**. Correct any caption that calls it silent. A connected model that takes video, such as Gemini, can work from the clip itself.
+It can’t hear anything. The sheet doesn’t show whether anybody spoke, what they said or whether the clip was silent. If your clip has sound, play it and add the words and sounds yourself in **Review**. Correct any caption that calls it silent. Gemini takes the clip itself, with its sound. Muse Spark, our pick for Muse, takes the clip but doesn’t hear it, so add the sounds yourself. **Models** says when the model for a job won’t see or hear a clip.
 
 Here is a caption in *H3 · video captions* for an imagined five-second clip, checked against nine frames. The file has no audio track, so *N/A* is right for both kinds of sound.
 
@@ -1171,10 +1199,10 @@ In **Review**, check each caption, edit the wording and click **Save caption**. 
 
 Turning on **Adult content** sets both the dataset and the trained model to private. You can change them separately in **Publish** and **Training**. Check both before sharing. If you edited the job file by hand, review any saved public destinations first.
 
-1. In **Publish**, choose **Check training data**. Training uploads your pictures from this Mac straight to the computer you rent, so you don’t need a Hugging Face account or a published dataset. To publish one anyway, sign in and set **Training reads your pictures from** to **A dataset you publish to Hugging Face**. Then check the destination and visibility.
-2. In **GPU pods**, answer **What is this adapter for?** An answer for films trains MiniMax H3, and one for still pictures trains MiniMax H3 Image. Studio’s own pictures can’t use an H3 Image adapter yet. You can also choose another training model. Read what has been checked for that model.
-3. Refresh availability and prices. Check the storage choice, your spending limit and **Stops by itself**, which shows when RunPod stops the computer and the most the rental can cost by then. Clips train much more slowly than pictures, so the time grows with the number of clips and their length. Nobody has timed MiniMax H3 on a set of only clips or on clips longer than 124 frames, about five seconds, so for those Studio makes a careful guess. If the run turns out slower than that, Studio must be open and your Mac awake to move the time later. Confirm the rental when ready.
-4. In **Training**, check the recipe, dataset and model. Select **Start training**. In **Monitor**, watch progress and compare sample images when the recipe provides them.
+1. In **Publish**, choose **Check training data**. Training uploads your pictures from this Mac straight to the computer you rent, so you don’t need a Hugging Face account or a published dataset. To publish one anyway, sign in to Hugging Face and set **Training reads your pictures from** to **A dataset you publish to Hugging Face**. The choice isn’t offered for Community Cloud, which never gets your sign-in. Then check the destination and visibility.
+2. In **GPU pods**, answer **What is this adapter for?** *A film* trains MiniMax H3, and *Still pictures* trains MiniMax H3 Image. Studio’s own pictures can’t use an H3 Image adapter yet. You can also choose a model yourself under **Training model**. Nothing is chosen for you, so renting and starting wait until you have answered or chosen. A project from an earlier version asks once. Then read what has been checked for the model, how much GPU memory it needs and what the cheapest GPU that fits costs now.
+3. Choose a computer. **Refresh prices and availability** updates the list. Check the storage choice, **Spending limit (USD)** and **Stops by itself**, which shows when RunPod stops the computer at the latest and the most it can cost by then. RunPod keeps that time, even with Studio closed or your Mac asleep. The time includes half as much again to spare, and Studio warns you if your limit may not cover the run. Clips train much more slowly than pictures, so the time grows with the number of clips and their length. Nobody has timed H3 Image training, or MiniMax H3 on a set of only clips or on clips longer than 124 frames, about five seconds, so for those Studio makes a careful guess. If the run turns out slower than that, Studio must be open and your Mac awake to move the time later. It never moves it past your limit. Choose **Rent cloud GPU** when ready.
+4. In **Training**, check the recipe, dataset and model. Select **Start training**. Nothing is uploaded and training doesn’t start until RunPod has confirmed a stop time that covers the run. In **Monitor**, watch progress and compare sample images when the recipe provides them.
 5. A **checkpoint** is a saved stage of training. Protect a promising one before older checkpoints are removed. Compare it with the unmodified model using the same prompt and seed.
 
 ### Bring the result home
@@ -1199,6 +1227,8 @@ Keep the film open while you train. When a video model has finished, choose **Us
 2. Under **Asset**, pick the character or create a new one. Then choose **Import**. A model saved only on this Mac needs just the character and **Use model**.
 3. Add the character to a shot. In **Cast & References**, set **Method** to **Adapter** if the character also has a RefPack.
 
+A finished H3 Image run has no **Use in** button yet. Studio says that its pictures can’t use the adapter.
+
 A character that is already linked to the training project offers its published runs there too. Choose **Get** followed by the repository’s name.
 
 Older results are in **Adapter library**. Check the checkpoint, trigger and strength. For a blind comparison, use matching scenes with the adapter switched off and on. Score the pictures before revealing which is which.
@@ -1210,6 +1240,10 @@ Older results are in **Adapter library**. Check the checkpoint, trigger and stre
 **V  /  Adapter training**  ·  Chapter 22
 
 ## Import and compare adapters
+
+### Match an adapter to its model
+
+An adapter works only with the model it was trained on. When you import one, Studio reads its base model from the file or its Hugging Face page. In a shot or a picture, Studio refuses an adapter trained for a different model. You can import an H3 Image adapter, but Studio’s pictures can’t use it yet. The import sheet says so, and **Cast & World** shows *Adapter can’t be used yet* for a character who has only that one.
 
 ### Use an LTX identity in another shot
 
@@ -1284,6 +1318,12 @@ Disable or remove the ConceptStudio extension or local server in the AI app that
 
 ## Resolve common issues
 
+### Read a failure message
+
+When something fails, Studio says what happened, what it cost when it knows, and what to do next. When one place fixes it, a button such as **Open Settings** or **Open Compute** takes you there. **Details** holds the original text, and **Copy details** copies it. When Studio doesn’t recognise a failure, it says so and offers **Report a problem…**. Remove private names from the copied text before you share it.
+
+Studio says that nothing was sent or charged only when the message shows it. After a lost connection, assume that work already running at RunPod may still be billing. If RunPod has no free worker place for you, see [Worker places](#worker-places).
+
 ### The screen differs from the illustration
 
 Check the checkpoint first. A single bus shot means you are in rehearsal. Four assets with no takes means direction. If *Arrival* has three framings, you can edit. If you see an old cut, reopen the intended folder through **File → Open project…**. Several copies can have the same production name.
@@ -1337,6 +1377,7 @@ Choose **Help → Report a problem on GitHub…** to write it up where others ca
 - `Command-N` opens New scene. `Command-O` opens a project folder. `Command-S` saves the project or the caption you are editing.
 - `Command-Option-1` opens Production. `Command-Option-2` opens Cast & World. With a scene selected, `Command-Option-3` opens Scene Shots and `Command-Option-4` opens Scene Edit. `Command-Option-5` opens Screenplay when the film has one.
 - In adapter training, `Command-[` goes back and `Command-]` goes forward. `Command-?` opens ConceptStudio Help.
+- `Command-Option-/` opens this manual at the screen you’re on.
 - In **Screenplay**, select a passage and press the `Up` or `Down` arrow for the one before or after. `Command-F` finds words in the script.
 - In **Review**, click a picture and press an arrow key for the one before or after.
 - In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, `I` and `O` to mark the range, and `Command-Return` to choose the active take.
