@@ -42,23 +42,13 @@ enum EditorialReviewAssistant {
         let summary: String
         let notes: [DraftNote]
 
-        /// Every property is required and an optional one may be null: OpenAI's strict structured output
-        /// rejects a schema that leaves a declared property out of `required`.
         static let schema: JSONValue = {
             func optional(_ type: String) -> JSONValue {
-                .object(["type": .array([.string(type), .string("null")])])
-            }
-            func strictObject(_ fields: [(String, JSONValue)]) -> JSONValue {
-                .object([
-                    "type": .string("object"),
-                    "properties": .object(JSONObject(fields)),
-                    "required": .array(fields.map { .string($0.0) }),
-                    "additionalProperties": .bool(false),
-                ])
+                .nullable(.object(["type": .string(type)]))
             }
             let string: JSONValue = .object(["type": .string("string")])
             let integer: JSONValue = .object(["type": .string("integer")])
-            let alternative = strictObject([
+            let alternative = JSONValue.strictObject([
                 ("kind", .object([
                     "type": .string("string"),
                     "enum": .array(DraftAlternativeKind.allCases.map { .string($0.rawValue) }),
@@ -71,13 +61,13 @@ enum EditorialReviewAssistant {
                 ("cropY", optional("number")),
                 ("cropWidth", optional("number")),
                 ("cropHeight", optional("number")),
-                ("repairOperation", .object([
-                    "type": .array([.string("string"), .string("null")]),
-                    "enum": .array(["region", "span", "dialogue"].map(JSONValue.string) + [.null]),
-                ])),
+                ("repairOperation", .nullable(.object([
+                    "type": .string("string"),
+                    "enum": .array(["region", "span", "dialogue"].map(JSONValue.string)),
+                ]))),
                 ("repairChange", optional("string")),
             ])
-            let note = strictObject([
+            let note = JSONValue.strictObject([
                 ("placementIndex", integer),
                 ("title", string),
                 ("body", string),
@@ -85,7 +75,7 @@ enum EditorialReviewAssistant {
                 ("endOffsetFrames", optional("integer")),
                 ("alternatives", .object(["type": .string("array"), "items": alternative])),
             ])
-            return strictObject([
+            return .strictObject([
                 ("summary", string),
                 ("notes", .object(["type": .string("array"), "items": note])),
             ])

@@ -16,6 +16,7 @@ struct ShotSetupStep: View {
     @State private var proposedName = ""
     @State private var ltxPromptTask: Task<Void, Never>?
     @State private var ltxPromptRequestID: UUID?
+    @State private var shotTextRewriter = ShotWritingRewriter()
     @FocusState private var editingName: Bool
 
     private var bound: [ProductionAsset] {
@@ -211,7 +212,8 @@ struct ShotSetupStep: View {
                     get: { plan.shotText(for: shot) },
                     set: { cancelLTXPromptWrite(); plan.writtenShot = $0 }
                 ),
-                readOnly: store.isReadOnly, names: bound.map(\.name), triggers: triggers + importedTriggers
+                readOnly: store.isReadOnly, names: bound.map(\.name), triggers: triggers + importedTriggers,
+                rewriter: shotTextRewriter
             )
             .field(height: 174)
         }
@@ -492,6 +494,7 @@ extension ShotSetupStep {
         let adapterTriggers = project.adapterTriggers(for: plan, library: session.adapterLibrary)
         let currentPlan = plan
         ltxPromptRequestID = requestID
+        shotTextRewriter.focus()
         ltxPromptTask = Task { @MainActor in
             defer {
                 if ltxPromptRequestID == requestID {
@@ -514,9 +517,19 @@ extension ShotSetupStep {
             guard written, ltxPromptRequestID == requestID,
                   store.currentShot?.id == targetShotID,
                   plan.writtenShot == capturedWrittenShot else { return }
-            plan.writtenShot = draft.writtenShot
+            applyWritten(draft.writtenShot, over: capturedWrittenShot)
             AccessibilityNotification.Announcement("LTX-2.5 prompt written.").post()
         }
+    }
+
+    /// Cmd+Z in the shot text takes the written prompt back, and a shot that followed Blockout follows it again.
+    private func applyWritten(_ written: String?, over earlier: String?) {
+        let replaced = written.map { text in
+            shotTextRewriter.replace(
+                with: text, undo: { plan.writtenShot = earlier }, redo: { plan.writtenShot = text }
+            )
+        }
+        if replaced != true { plan.writtenShot = written }
     }
 
     @MainActor

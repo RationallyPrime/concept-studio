@@ -44,8 +44,6 @@ struct CastAssetPage: View {
     @State private var routes: [ShotRoute] = []
     @State private var progress = ""
     @State private var refPackText = ""
-    @State private var writingText = false
-    @State private var textError = ""
     @State private var buildEntry: ReferenceLibraryEntry?
     /// Bumped when the build sheet closes: restoring source media changes the files the entry is derived
     /// from without changing the build record.
@@ -70,7 +68,9 @@ struct CastAssetPage: View {
                     adapterSection.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 CastAssetVoiceSection(session: session, asset: asset, project: project, onOpen: onOpenVoiceCasting)
-                refPackTextSection
+                CastRefPackText(
+                    session: session, project: project, asset: asset, buildEntry: buildEntry, text: $refPackText
+                )
                 if let clip = asset.clip {
                     CastClipPrint(clip: clip, project: project)
                 }
@@ -123,9 +123,6 @@ struct CastAssetPage: View {
             buildEntry = await Task.detached(priority: .userInitiated) { [build, directory = project.directory] in
                 build.map { ReferenceLibraryEntry(asset: $0, in: directory) }
             }.value
-        }
-        .onChange(of: asset.description, initial: true) { _, newValue in
-            refPackText = newValue
         }
         .task(id: asset.adapterID) { await loadAdapter() }
         .task(id: project.scenes) { loadUsage() }
@@ -319,37 +316,6 @@ struct CastAssetPage: View {
         }
     }
 
-    private var refPackTextSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("RefPack text").font(.headline)
-                Text("Reused automatically whenever this RefPack is attached to a shot.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            TextField(
-                "Leave empty to write from scratch with the captioner, or add notes to rewrite",
-                text: $refPackText,
-                axis: .vertical
-            )
-            .lineLimit(3...).textFieldStyle(.roundedBorder)
-            HStack(spacing: 10) {
-                let isBlank = refPackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                let hasMedia = !captionerMedia.visuals.isEmpty || captionerMedia.audio != nil
-                Button(isBlank ? "Write with captioner" : "Rewrite with captioner", systemImage: "sparkles") {
-                    rewriteRefPackText()
-                }
-                .disabled(writingText || session.busy || !hasMedia)
-                if refPackText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    != asset.description.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    Button("Save text") { saveRefPackText(refPackText, byCaptioner: false) }
-                        .disabled(writingText)
-                }
-                if writingText { ProgressView().controlSize(.small) }
-            }
-            if !textError.isEmpty { StudioNotice(textError, symbol: "exclamationmark.triangle") }
-        }
-    }
-
     private var usedScenes: [PrevisScene] {
         project.scenes.filter { !asset.usedShots(in: $0).isEmpty }
     }
@@ -425,53 +391,6 @@ struct CastAssetPage: View {
 }
 
 private extension CastAssetPage {
-    var captionerMedia: (visuals: [URL], audio: URL?) {
-        let pictures = asset.pictures.compactMap { try? $0.source(in: project.directory) }
-        let visuals = pictures.isEmpty
-            ? (buildEntry?.rebuildRequest?.visualInputs.map(\.fileURL) ?? [])
-            : pictures
-        if visuals.isEmpty, let clip = asset.clip, let url = try? clip.source(in: project.directory) {
-            return clip.excerpt.kind == .sound ? ([], url) : ([url], nil)
-        }
-        return (visuals, buildEntry?.rebuildRequest?.audioInput?.fileURL)
-    }
-
-    func rewriteRefPackText() {
-        textError = ""
-        writingText = true
-        let media = captionerMedia
-        session.writeRefPackDescription(
-            name: asset.name,
-            role: asset.role,
-            userNotes: refPackText,
-            sampleURLs: media.visuals,
-            audioURL: media.audio,
-            apply: { written in
-                writingText = false
-                refPackText = written
-                saveRefPackText(written, byCaptioner: true)
-            },
-            onFailure: { error in
-                writingText = false
-                textError = error
-            },
-            onCancelled: { writingText = false }
-        )
-    }
-
-    func saveRefPackText(_ text: String, byCaptioner: Bool) {
-        guard var current = session.production, current.id == project.id,
-              var updated = current.assets.first(where: { $0.id == asset.id }) else { return }
-        updated.description = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.descriptionByCaptioner = byCaptioner
-        do {
-            try current.storeAsset(updated)
-            session.production = current
-        } catch {
-            textError = StudioSession.describe(error)
-        }
-    }
-
     func reconnect(_ id: UUID) {
         if let folder = ProjectAccess.chooseFolder(prompt: "Link adapter") { session.relinkAdapter(id, to: folder) }
     }

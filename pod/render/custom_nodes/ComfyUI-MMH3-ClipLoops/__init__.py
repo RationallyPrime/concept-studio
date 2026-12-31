@@ -1397,7 +1397,7 @@ class MMH3GenerateTakes:
 
         if refs and pending:
             bodies, sections = reference_prompts_for(
-                shots, [p["spec"] for p in pending], refs, "relay"
+                shots, [p["spec"] for p in pending], refs, "relay", prompt
             )
             for p, body, shared in zip(pending, bodies, sections, strict=True):
                 p.update(prompt=body, sections=shared)
@@ -1700,7 +1700,7 @@ class MMH3GenerateTakes:
             }
 
         if refs:
-            bodies, (sections,) = reference_prompts_for(shots, beats, refs, "one take")
+            bodies, (sections,) = reference_prompts_for(shots, beats, refs, "one take", prompt)
             beats = [{**beat, "prompt": body} for beat, body in zip(beats, bodies, strict=True)]
         # Recorded as encoded: without reference assets, take_condition turns each beat into detailed_description.
         texts = [beat["prompt"] for beat in beats]

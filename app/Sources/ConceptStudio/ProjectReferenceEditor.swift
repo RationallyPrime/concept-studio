@@ -122,7 +122,11 @@ struct ProjectReferenceEditor: View {
                     .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 form
                 mediaSection
-                refPackTextSection
+                ReferenceBuildText(
+                    session: session, config: $config, drafting: $draftingText, errorText: $errorText, name: name,
+                    visualInputs: visualInputs, audioInput: audioInput, building: building,
+                    sources: media + [companionAudio]
+                )
                 ReferenceBuildOptions(config: $config)
                 if let notice = restoration?.settingsNotice { StudioNotice(notice) }
                 if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
@@ -133,8 +137,6 @@ struct ProjectReferenceEditor: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .frame(width: 650, height: 590)
         .interactiveDismissDisabled(building)
-        .onChange(of: media) { _, _ in config.descriptionAuthoredByCaptioner = false }
-        .onChange(of: companionAudio) { _, _ in config.descriptionAuthoredByCaptioner = false }
         .sheet(isPresented: $reviewingCuts) {
             CharacterCutReview(role: config.role, inputs: inputsNeedingCut) { submit($0) }
         }
@@ -229,36 +231,6 @@ struct ProjectReferenceEditor: View {
         }
     }
 
-    private var refPackTextSection: some View {
-        StudioSection(
-            title: "RefPack text (optional notes)",
-            subtitle: "Leave blank to have the captioner write it from the media on build, or enter notes for the "
-                + "captioner to rewrite. Reused automatically in every shot."
-        ) {
-            TextField("Optional notes for the captioner", text: descriptionBinding, axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(3...)
-            HStack(spacing: 10) {
-                let isBlank = config.referenceDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Button(isBlank ? "Write with captioner" : "Rewrite with captioner", systemImage: "sparkles") {
-                    draftWithCaptioner()
-                }
-                .disabled(draftingText || building || session.busy || (visualInputs.isEmpty && audioInput == nil))
-                if draftingText { ProgressView().controlSize(.small) }
-            }
-        }
-    }
-
-    private var descriptionBinding: Binding<String> {
-        Binding(
-            get: { config.referenceDescription },
-            set: { newValue in
-                guard newValue != config.referenceDescription else { return }
-                config.referenceDescription = newValue
-                config.descriptionAuthoredByCaptioner = false
-            }
-        )
-    }
-
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
             if building {
@@ -344,29 +316,6 @@ struct ProjectReferenceEditor: View {
         panel.allowsMultipleSelection = multiple
         panel.message = "Supported files: \(suffixes.sorted().joined(separator: ", "))"
         return panel.runModal() == .OK ? panel.urls : []
-    }
-
-    private func draftWithCaptioner() {
-        draftingText = true
-        errorText = ""
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        session.writeRefPackDescription(
-            name: trimmedName.isEmpty ? config.role.displayName : trimmedName,
-            role: config.role,
-            userNotes: config.referenceDescription,
-            sampleURLs: visualInputs.map(\.fileURL),
-            audioURL: audioInput?.fileURL,
-            apply: { written in
-                draftingText = false
-                config.referenceDescription = written
-                config.descriptionAuthoredByCaptioner = true
-            },
-            onFailure: { error in
-                draftingText = false
-                errorText = error
-            },
-            onCancelled: { draftingText = false }
-        )
     }
 
     private func submit(_ cuts: ApprovedCharacterCuts? = nil) {

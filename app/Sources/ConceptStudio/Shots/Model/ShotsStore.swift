@@ -59,6 +59,7 @@ final class ShotsStore {
     private struct HistoryEntry {
         let document: ShotsDocument
         let restorePlan: RestorePlan?
+        var order = 0
         /// Whether running the restore the other way puts the plans back when the document can't be saved.
         var isReversible = false
     }
@@ -124,6 +125,14 @@ final class ShotsStore {
 
     var canRedo: Bool {
         !isReadOnly && !redoDocuments.isEmpty
+    }
+
+    var lastDone: Int? {
+        undoDocuments.last?.order
+    }
+
+    var lastUndone: Int? {
+        redoDocuments.last?.order
     }
 
     var problems: [ShotsProblem] {
@@ -216,6 +225,7 @@ final class ShotsStore {
             ))
             if undoDocuments.count > 200 { undoDocuments.removeFirst() }
         }
+        undoDocuments[undoDocuments.count - 1].order = UndoOrder.next()
         lastEdit = key.map { ($0, now) }
         redoDocuments.removeAll()
         document = candidate
@@ -294,7 +304,7 @@ final class ShotsStore {
             return
         }
         let reverse = HistoryEntry(
-            document: document, restorePlan: entry.restorePlan, isReversible: entry.isReversible
+            document: document, restorePlan: entry.restorePlan, order: entry.order, isReversible: entry.isReversible
         )
         if undo {
             undoDocuments.removeLast()

@@ -28,7 +28,12 @@ enum ConceptStudioLaunch {
         }
         if arguments.first == "mcp" {
             do {
-                try await StudioConnector(recents: RecentProjects(preferences: .standard)).serve()
+                let connector = StudioConnector(recents: RecentProjects(preferences: .standard))
+                if arguments.contains("--list-tools") {
+                    try await print(connector.packageTools())
+                } else {
+                    try await connector.serve()
+                }
                 return
             } catch {
                 FileHandle.standardError.write(Data((StudioSession.describe(error) + "\n").utf8))

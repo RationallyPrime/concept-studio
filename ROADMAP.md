@@ -61,6 +61,19 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 - [Take files and Review keys](https://github.com/RationallyPrime/concept-studio/pull/438) are on main. The demo verified arrow navigation and caption cursor behaviour. Screens were inspected. Opening a file in Finder remains a manual check.
 - [Cockpit writer](https://github.com/RationallyPrime/concept-studio/pull/440) defaults to Grok 4.7 on the user's ComfyUI server. Existing choices persist. The sample picker and offline tests passed. The OpenRouter list and live writing need a separate check. Serverless retains its own prompt model.
 
+## Faults found after 1.3
+
+[In review](https://github.com/RationallyPrime/concept-studio/pull/445), not merged or released. Decide by 2027-01-08. Checked with offline tests only, except where noted. The release, plain and debug packaging test passed locally.
+
+- Staging a scene from a sentence sends a reply shape that strict structured output accepts. A live request to each language model lab remains.
+- The Claude connector package takes its tool list from the app, so the screenplay tool is listed. Installing the package in Claude remains.
+- Cmd+Z brings back text replaced by **Write with captioner** or **Write LTX prompt**.
+- Voice casting fits a narrow window and hides the Cast & World list there. Checked on offscreen renders.
+- Cmd+Z on a shot page takes back the latest shot change or take choice. It no longer reaches steps taken in Blockout or Edit, which are undone there. After a cut changes elsewhere, it passes over a take choice it can no longer take back and does not stick. One saved history per film is not built.
+- The Cockpit writer's reference sections use the chosen writer. This needs the next Cockpit release. No image was built.
+
+Remaining before release: try the Cmd+Z and narrow window changes by hand in a signed build.
+
 ## Current documentation change
 
 The 1.3 candidate moves the engineering map to [agent instructions](AGENTS.md#code-and-test-map), puts worked CLI examples in the [manual](app/docs/manual/Manual.md#optional-appendix-for-terminal-users), consolidates command help, maps source ownership to tests and removes 32 superseded plans and handoffs after review. [ConceptCore invariants](app/docs/CORE-SPEC.md) replace the implementation narrative. The [City Lights integration test](app/Tests/ConceptStudioTests/CityLightsManualChecksTests.swift) checks that a preview preserves the original cut and that accepting a take and trimming one placement survive reopening. Local checks cover a 284-frame edit. The [packaging check](scripts/tests/test-build-app.sh) passed locally for updater, plain release and debug variants. It verifies the bundled screenplay, connector version and launcher permission on the updater build. The ConceptStudio skill now owns release and recovery steps. Connector setup stays in the [manual](app/docs/manual/Manual.md#edit-with-an-ai-app). Signed installation, external clients and paid workers require separate verification.
