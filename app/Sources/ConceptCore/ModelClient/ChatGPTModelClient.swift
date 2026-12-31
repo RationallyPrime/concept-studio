@@ -85,11 +85,10 @@ public struct ChatGPTModelClient: ModelClient {
         accessToken: @escaping @Sendable () async throws -> String,
         onUsageLimit: (@Sendable (ChatGPTInferenceError) async -> Void)? = nil,
         prepareVideo: (@Sendable (Data, String) async throws -> [UserContent])? = nil,
-        transport: any HTTPStreamingTransport = URLSessionTransport(),
-        models: ModelList = .bundled
+        transport: any HTTPStreamingTransport = URLSessionTransport()
     ) {
         requestedModel = model
-        thinking = OpenAIResponsesClient.thinking(models.traits(for: model, on: .chatgpt))
+        thinking = OpenAIResponsesClient.thinking(ModelList.bundled.traits(for: model, on: .chatgpt))
         self.accessToken = accessToken
         self.onUsageLimit = onUsageLimit
         self.prepareVideo = prepareVideo

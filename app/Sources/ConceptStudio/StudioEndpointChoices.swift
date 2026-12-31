@@ -264,8 +264,7 @@ extension StudioSession {
                     },
                     prepareVideo: { data, mediaType in
                         try await ChatGPTClipSheet.prepare(data: data, mediaType: mediaType).content
-                    },
-                    models: models
+                    }
                 ),
                 settings: requestSettings,
                 outputMode: spec.outputMode,
@@ -287,16 +286,14 @@ extension StudioSession {
                     [.vllm: gpu.agentToken],
                     vllmBaseURL: trustedURL.absoluteString
                 ),
-                transport: gpu.serviceTransport(transport),
-                models: models
+                transport: gpu.serviceTransport(transport)
             )
         }
         return try Endpoints.resolve(
             spec,
             thinking: effort,
             keys: keys ?? keyStore,
-            transport: transport,
-            models: models
+            transport: transport
         )
     }
 

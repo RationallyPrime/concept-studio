@@ -1,7 +1,5 @@
 {
-  "format": 1,
-  "revision": 1,
-  "about": "Which model Studio uses for each job. Studio reads this file from main and keeps a copy. Raise revision with every change, also when undoing one: Studio uses the copy with the higher number. This file can only name models. Hosts, keys and billing are in the app.",
+  "about": "Which model Studio uses for each job. This file only names models. Hosts, keys and billing are in the code.",
 
   "thinking": {
     "never": {"ask": "never"},

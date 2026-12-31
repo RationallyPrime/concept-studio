@@ -202,8 +202,7 @@ extension StudioSession {
                 prepareVideo: { data, mediaType in
                     try await ChatGPTClipSheet.prepare(data: data, mediaType: mediaType).content
                 },
-                transport: transport,
-                models: models
+                transport: transport
             ),
             settings: requestSettings,
             outputMode: .native,

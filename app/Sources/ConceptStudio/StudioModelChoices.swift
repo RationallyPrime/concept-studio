@@ -47,16 +47,12 @@ struct CaptionModel: Equatable {
     }
 }
 
-/// The model list in use and what the user chose from it.
+/// What the user chose from the model list.
 struct ModelSetup {
-    let store: ModelListStore?
-    var list: ModelList
     var tier: ModelTier
     var choices: [ModelJob: ModelChoice]
 
-    init(store: ModelListStore?, preferences: UserDefaults) {
-        self.store = store
-        list = store?.current() ?? .bundled
+    init(preferences: UserDefaults) {
         tier = preferences.string(forKey: SavedModelChoices.tierKey).flatMap(ModelTier.init) ?? .medium
         choices = SavedModelChoices.load(from: preferences)
     }
@@ -78,7 +74,7 @@ struct JobModel: Equatable {
 @MainActor
 extension StudioSession {
     var models: ModelList {
-        modelSetup.list
+        .bundled
     }
 
     /// The user's own choice for a job. A job without one follows our picks.
@@ -182,14 +178,6 @@ extension StudioSession {
             movingToPicks { modelSetup.tier = newValue }
             preferences.set(newValue.rawValue, forKey: SavedModelChoices.tierKey)
         }
-    }
-
-    /// Reads the newest list. Called once when the app opens; a failure leaves the current list in place.
-    func refreshModelList() async {
-        guard let store = modelSetup.store else { return }
-        let latest = await store.refresh()
-        guard latest.revision > models.revision else { return }
-        movingToPicks { modelSetup.list = latest }
     }
 
     /// Captioning follows a changed pick only while nothing has been captioned with the old one.

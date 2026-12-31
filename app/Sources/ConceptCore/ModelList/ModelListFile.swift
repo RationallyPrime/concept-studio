@@ -1,8 +1,6 @@
 import Foundation
 
-/// The JSON as written. Fields and jobs this build does not know are ignored, because older apps read the
-/// newest list. Anything this build needs and cannot use refuses the whole list, so a request never meets half
-/// of one.
+/// The JSON as written. A mistake in it refuses the whole list, so the tests find it before a request does.
 private struct ModelListFile: Decodable {
     struct Thinking: Decodable {
         let ask: String
@@ -33,8 +31,6 @@ private struct ModelListFile: Decodable {
         let except: [String: String]?
     }
 
-    let format: Int
-    let revision: Int
     let thinking: [String: Thinking]
     let labs: [String: Lab]
     let models: [String: Model]
@@ -53,10 +49,8 @@ extension ModelList {
 
     init(data: Data) throws {
         let file = try JSONDecoder().decode(ModelListFile.self, from: data)
-        guard file.format == Self.format, file.revision > 0 else { throw Unusable(reason: "format") }
         let shapes = try file.thinking.mapValues { thinking in
-            // A way of asking that this build does not know is left out of the request.
-            let ask = ThinkingShape.Ask(rawValue: thinking.ask) ?? .never
+            guard let ask = ThinkingShape.Ask(rawValue: thinking.ask) else { throw Unusable(reason: "ask") }
             let budgets = thinking.budgets ?? [:]
             if ask == .budget {
                 guard ["minimal", "low", "medium", "high", "xhigh"].allSatisfy({ (budgets[$0] ?? 0) > 0 }) else {
@@ -72,13 +66,8 @@ extension ModelList {
             guard let shape = shapes[name] else { throw Unusable(reason: "thinking \(name)") }
             return shape
         }
-        revision = file.revision
         models = try Dictionary(uniqueKeysWithValues: file.models.map { id, model in
-            guard Self.isModelName(id, onGateway: false),
-                  (model.ids ?? [:]).values.allSatisfy({ Self.isModelName($0, onGateway: true) }) else {
-                throw Unusable(reason: "model \(id)")
-            }
-            return try (id, Model(
+            try (id, Model(
                 id: id, name: model.name, lab: model.lab, takes: Set(model.takes.compactMap(ModelMedia.init)),
                 thinking: shape(model.thinking), gatewayIDs: model.ids ?? [:]
             ))
@@ -120,12 +109,5 @@ extension ModelList {
                 }
             }
         }
-    }
-
-    /// A model name goes into a request body and, for Gemini, into the address. Only plain names are accepted.
-    private static func isModelName(_ name: String, onGateway: Bool) -> Bool {
-        let part = "[a-z0-9]+([.-][a-z0-9]+)*"
-        let pattern = onGateway ? "\(part)/\(part)" : part
-        return name.range(of: "\\A(?:\(pattern))\\z", options: .regularExpression) != nil
     }
 }

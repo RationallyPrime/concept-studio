@@ -92,21 +92,19 @@ public extension Endpoints {
         _ spec: String,
         thinking: ThinkingLevel = .none,
         keys: any KeyStore,
-        transport: any HTTPTransport = URLSessionTransport(),
-        models: ModelList = .bundled
+        transport: any HTTPTransport = URLSessionTransport()
     ) throws -> ResolvedEndpoint {
-        try resolve(parseSpec(spec), thinking: thinking, keys: keys, transport: transport, models: models)
+        try resolve(parseSpec(spec), thinking: thinking, keys: keys, transport: transport)
     }
 
-    /// Direct providers and the three gateways. `models` says how to ask the model to think and what it takes in;
+    /// Direct providers and the three gateways. The model list says how to ask a model to think and what it takes in;
     /// the host and the key always follow `spec.kind`. Configuration mistakes are `ConfigurationError`; a provider that
     /// needs a key the store does not have is `ModelError.missingKey`.
     static func resolve(
         _ spec: EndpointSpec,
         thinking: ThinkingLevel = .none,
         keys: any KeyStore,
-        transport: any HTTPTransport = URLSessionTransport(),
-        models: ModelList = .bundled
+        transport: any HTTPTransport = URLSessionTransport()
     ) throws -> ResolvedEndpoint {
         let provider = try provider(for: spec)
         let settings = try RequestSettings(settings: spec.settings, thinking: thinking)
@@ -128,7 +126,7 @@ public extension Endpoints {
         }
         let account = ModelAccount(rawValue: spec.kind)
         let model = account.lab == ModelAccount.google.lab ? GeminiClient.normalizedModel(spec.model) : spec.model
-        let traits = models.traits(for: model, on: account)
+        let traits = ModelList.bundled.traits(for: model, on: account)
         let client = try makeClient(
             provider: provider, spec: spec, apiKey: apiKey, traits: traits, transport: transport
         )

@@ -32,15 +32,12 @@ public struct ModelList: Sendable {
         let think: ThinkingLevel?
     }
 
-    static let format = 1
-
-    public let revision: Int
     let labs: [String: Lab]
     let models: [String: Model]
     let gateways: [String: String]
     let jobs: [ModelJob: Job]
 
-    /// The copy inside the app.
+    /// The list comes with the app, so every model in it was added together with the code that asks it.
     public static let bundled: ModelList = {
         guard let url = Bundle.module.url(forResource: "ModelList", withExtension: "json"),
               let data = try? Data(contentsOf: url), let list = try? ModelList(data: data) else {

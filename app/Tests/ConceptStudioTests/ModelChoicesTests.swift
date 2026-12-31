@@ -190,44 +190,4 @@ struct ModelChoicesTests {
         #expect(advice.settings.temperature == nil && advice.outputMode == .native)
         #expect(advice.requested != caption.requested)
     }
-
-    @Test func aNewerListMovesOnlyWorkThatHasNotStarted() async throws {
-        let preferences = IsolatedDefaults()
-        defer { preferences.remove() }
-        let folder = temporaryTestDirectory("new-list")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let source = try #require(URL(string: #filePath)?.deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appending(path: "Sources/ConceptCore/Resources/ModelList.json"))
-        let text = try String(contentsOfFile: source.path, encoding: .utf8)
-            .replacingOccurrences(of: "\"gemini-helium\"", with: "\"gemini-next\"")
-            .replacing(/"revision": \d+/, with: "\"revision\": 1000")
-        let store = ModelListStore(
-            file: folder.appending(path: "ModelList.json"), transport: ModelListFixture(body: Data(text.utf8))
-        )
-        func open() -> StudioSession {
-            StudioSession(
-                preferences: preferences.defaults, secrets: MemorySecretStore(),
-                computeURL: folder.appending(path: "compute.json"), modelList: store
-            )
-        }
-        preferences.defaults.set("google", forKey: "endpointKind")
-        let idle = open(), started = open()
-        var project = try StudioProject.create(at: folder.appending(path: "project"))
-        project.job.endpoints = try Endpoints(captioner: EndpointSpec(kind: "google", model: "gemini-helium"))
-        started.project = project
-        started.applyJobChoices(project.job)
-        await idle.refreshModelList()
-        await started.refreshModelList()
-        #expect(idle.modelName == "gemini-next")
-        #expect(started.modelName == "gemini-helium")
-        #expect(started.model(for: .datasetAdvice).model == "gemini-next")
-    }
-}
-
-private struct ModelListFixture: HTTPTransport {
-    let body: Data
-
-    func send(_: URLRequest) async throws -> HTTPResponse {
-        HTTPResponse(status: 200, body: body)
-    }
 }

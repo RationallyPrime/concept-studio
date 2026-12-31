@@ -328,13 +328,12 @@ final class StudioSession {
         adapterLibrary: AdapterLibrary = AdapterLibrary(),
         worldLibrary: WorldLibrary? = nil,
         computeURL: URL,
-        telemetry: StudioTelemetry = .shared,
-        modelList: ModelListStore? = nil
+        telemetry: StudioTelemetry = .shared
     ) {
         self.telemetry = telemetry
         self.preferences = preferences
         rewriteShortShotPrompts = preferences.object(forKey: "rewriteShortShotPrompts") as? Bool ?? true
-        modelSetup = ModelSetup(store: modelList, preferences: preferences)
+        modelSetup = ModelSetup(preferences: preferences)
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
         voiceCastingAvailability = VoiceCastingAvailability.load(from: preferences)
         self.secrets = secrets
