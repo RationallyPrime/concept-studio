@@ -44,13 +44,13 @@ struct GatewayTests {
         ("gateway/anthropic", "claude-opus-5", "https://gateway-us.pydantic.dev/proxy/anthropic/v1/messages"),
         (
             "gateway/google",
-            "gemini-3.8-flash",
-            "https://gateway-us.pydantic.dev/proxy/google-vertex/v1beta1/publishers/google/models/gemini-3.8-flash:generateContent"
+            "gemini-helium",
+            "https://gateway-us.pydantic.dev/proxy/google-vertex/v1beta1/publishers/google/models/gemini-helium:generateContent"
         ),
         (
             "gateway/google-cloud",
-            "gemini-3.8-flash",
-            "https://gateway-us.pydantic.dev/proxy/google-vertex/v1beta1/publishers/google/models/gemini-3.8-flash:generateContent"
+            "gemini-helium",
+            "https://gateway-us.pydantic.dev/proxy/google-vertex/v1beta1/publishers/google/models/gemini-helium:generateContent"
         ),
     ])
     func nativeWire(kind: String, model: String, url: String) async throws {
@@ -86,7 +86,7 @@ struct GatewayTests {
     ])
     func googleRoutesChooseTheGeminiAPI(kind: String, api: GeminiClient.API, bearer: Bool) throws {
         let resolved = try Endpoints.resolve(
-            "\(kind):gemini-3.8-flash", keys: GatewayWire.keys, transport: GatewayWire.transport()
+            "\(kind):gemini-helium", keys: GatewayWire.keys, transport: GatewayWire.transport()
         )
         let client = try #require(resolved.client as? GeminiClient)
         #expect(client.api == api)

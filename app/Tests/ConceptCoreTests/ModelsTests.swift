@@ -50,7 +50,7 @@ struct JobTests {
         #expect(job.mapping(for: "pair.png")?.keys == ["NORA7", "IVAN9"])
         #expect(job.mapping(for: "missing.png") == nil)
         #expect(job.endpoints?.captioner.kind == "google")
-        #expect(job.endpoints?.captioner.model == "gemini-3.8-flash")
+        #expect(job.endpoints?.captioner.model == "gemini-helium")
         #expect(job.endpoints?.critic?.baseURL == "http://localhost:8000/v1")
         #expect(job.endpoints?.critic?.spec == "vllm:Qwen/Qwen3-VL-32B-Instruct")
         #expect(job.captionerThinking == .low)

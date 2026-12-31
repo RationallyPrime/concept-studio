@@ -24,7 +24,7 @@ struct VideoCaptionTests {
                     ]
                 )
         }
-        let client = GeminiClient(apiKey: "fixture", model: "gemini-3.8-flash", transport: transport)
+        let client = GeminiClient(apiKey: "fixture", model: "gemini-helium", transport: transport)
         let reply = try await client.request(
             instructions: "Inspect the exact selected segment in chronological order.",
             messages: [.user([.text("Caption this clip."), .video(data: bytes, mediaType: "video/mp4")])],
@@ -87,7 +87,7 @@ struct VideoCaptionTests {
         let transport = StubTransport { _ in
             Issue.record("Oversized video reached transport"); return HTTPResponse(status: 500)
         }
-        let client = GeminiClient(apiKey: "fixture", model: "gemini-3.8-flash", transport: transport)
+        let client = GeminiClient(apiKey: "fixture", model: "gemini-helium", transport: transport)
         await #expect(throws: ConfigurationError.self) {
             try await client.request(
                 instructions: "Caption.", messages: [.user([.video(
