@@ -93,7 +93,7 @@ extension FailureRule {
             fix: settings(.runPod), keepsText: true
         ),
         FailureRule(
-            match: "not enough free gpu|no free gpu|no longer any instances|not enough gpus|no longer in stock"
+            match: "not enough free gpu|no longer any instances|not enough gpus"
                 + "|This cloud GPU is not available now|This GPU is no longer available",
             what: "RunPod has no GPU of that kind free right now.",
             next: "Choose another GPU, or try again later.", charge: .noGPU, fix: compute
@@ -110,7 +110,7 @@ extension FailureRule {
             charge: .stillBilling, fix: openRunPod
         ),
         FailureRule(
-            match: "has not confirmed the stop|did not confirm the stop|Stop is unconfirmed",
+            match: "RunPod (has not confirmed|did not confirm) the stop|Stop is unconfirmed",
             what: "RunPod has not confirmed that the GPU stopped.",
             next: "Check it in Compute and on RunPod’s site.", charge: .stillBilling, fix: compute
         ),
@@ -137,8 +137,8 @@ extension FailureRule {
             charge: .unsure, isUnknown: true
         ),
         FailureRule(
-            match: "Could not check existing RunPod queues|RunPod did not return|RunPod omitted"
-                + "|RunPod could not complete this action",
+            match: "Could not check existing RunPod queues|RunPod omitted|RunPod could not complete this action"
+                + "|RunPod did not return the (list of queues|worker limit)",
             what: "RunPod did not answer as Studio expected.",
             next: "Try again in a moment.", fix: openRunPod
         ),
@@ -168,10 +168,14 @@ extension FailureRule {
             charge: .rental, fix: settings(.huggingFace)
         ),
         FailureRule(
-            match: "rejected this read token|Could not verify the Hugging Face read token",
+            match: "rejected this read token",
             what: "Hugging Face did not accept your read token.",
             next: "Paste a new read token in Set up filmmaking, at the top of Settings.",
             charge: .notSent, fix: settings(.setup)
+        ),
+        FailureRule(
+            match: "Could not verify the Hugging Face read token",
+            next: "", charge: .notSent, fix: settings(.setup), keepsText: true
         ),
         FailureRule(
             match: "cannot access the gated render model \(repository)"
@@ -199,7 +203,7 @@ extension FailureRule {
             billedByPlace: true, fix: settings(.huggingFace)
         ),
         FailureRule(
-            match: "Sign in with Hugging Face|did not accept this authorization|could not renew this sign-in"
+            match: "Sign in with Hugging Face again|did not accept this authorization|could not renew this sign-in"
                 + "|Hugging Face sign-in could not be read|Hugging Face returned (incomplete|unreadable) cred",
             what: "Studio needs you to sign in to Hugging Face again.",
             next: "Sign in from Settings, then try again.", fix: settings(.huggingFace)
@@ -291,7 +295,7 @@ extension FailureRule {
 
     private static let modelServices: [FailureRule] = [
         FailureRule(
-            match: "No .+ key is saved", next: "Add the key, or choose another account.",
+            match: "^No [\\w .]+ key is saved\\.", next: "Add the key, or choose another account.",
             charge: .notSent, fix: settings(.modelAccounts), places: [.studio], keepsText: true
         ),
         model(

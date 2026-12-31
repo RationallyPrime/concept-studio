@@ -49,6 +49,16 @@ struct FailureExplanationTests {
         }
     }
 
+    /// Studio's own warnings look like a service's. Rewording them would lose what they say about money.
+    @Test func aWarningAboutARunningGPUIsNeverCalledFree() {
+        let running = "This cloud GPU is running, but no RunPod API key is saved to reach it. "
+            + "Add the key under RunPod in Settings."
+        #expect(FailureExplanation.of(running) == nil)
+        #expect(FailureExplanation.of("The GPU did not confirm the stop request.") == nil)
+        let missing = ModelError.missingKey(.anthropic).localizedDescription
+        #expect(FailureExplanation.of(missing)?.charge == .notSent)
+    }
+
     @Test func aGatedModelOpensItsOwnPage() {
         let text = RenderModelGated(repo: "maker/model").localizedDescription
         guard case let .link(_, url) = FailureExplanation.of(text)?.fix else {
