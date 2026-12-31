@@ -61,7 +61,7 @@ struct HubArtifactImport: Sendable {
     let folder: URL
     let name: String
     let payload: Payload
-    var adapterModel: ShotRenderModel?
+    var adapterModel: AdapterModel?
 
     static func catalog(_ input: String, client: HubClient) async throws -> Catalog {
         let location = try HubArtifactLocation(input)

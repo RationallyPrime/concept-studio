@@ -155,7 +155,7 @@ struct H3StillServerlessTests {
         NSApplication.shared.setActivationPolicy(.prohibited)
     }
 
-    private func makePNG(width: Int = 64, height: Int = 64, red: UInt8) throws -> Data {
+    func makePNG(width: Int = 64, height: Int = 64, red: UInt8) throws -> Data {
         let context = try #require(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
@@ -165,7 +165,7 @@ struct H3StillServerlessTests {
         return try MediaEditor.png(#require(context.makeImage()))
     }
 
-    private func makeStillStream(
+    func makeStillStream(
         batchID: UUID,
         pngs: [Data],
         chunkSize: Int = 256
@@ -204,7 +204,7 @@ struct H3StillServerlessTests {
         ]
     }
 
-    private func makeFixture(
+    func makeFixture(
         wire: H3StillServerlessWire,
         withTrainingPod: Bool = false
     ) async throws -> (session: StudioSession, project: ProductionProject, cleanup: () -> Void) {

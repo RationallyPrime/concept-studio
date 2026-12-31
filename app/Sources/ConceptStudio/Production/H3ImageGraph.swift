@@ -9,6 +9,12 @@ enum H3ImageGraph {
         case text
     }
 
+    struct Adapter: Equatable {
+        /// `conceptstudio/<digest>.safetensors` under the worker's LoRA folder.
+        let name: String
+        let strength: Double
+    }
+
     static let checkpoint = "minimax_h3_image_pruned_int8_convrot.safetensors"
     static let encoder = "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors"
     static let decoder = "vae/minimax_h3_image_vae_fp16.safetensors"
@@ -22,7 +28,8 @@ enum H3ImageGraph {
     }
 
     static func make(
-        prompt: String, width: Int, height: Int, seeds: [Int], source: Source, prefix: String
+        prompt: String, width: Int, height: Int, seeds: [Int], source: Source, prefix: String,
+        adapters: [Adapter] = []
     ) throws -> JSONObject {
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw StudioError.message("Describe the picture or the change you want.")
@@ -64,13 +71,25 @@ enum H3ImageGraph {
             graph["positive"] = node("MiniMaxH3ImageConditioning", inputs)
         }
 
+        // Each adapter changes the model the one before it returned. Every sampler reads the last.
+        var model = link("model")
+        for (index, adapter) in adapters.enumerated() {
+            guard (0 ... 100).contains(adapter.strength) else {
+                throw StudioError.message("Choose an adapter strength from 0 to 100.")
+            }
+            graph["adapter\(index)"] = node("LoraLoaderModelOnly", [
+                "model": model, "lora_name": .string(adapter.name), "strength_model": .double(adapter.strength),
+            ])
+            model = link("adapter\(index)")
+        }
+
         // Share the encoded scene. Sample independently and save the pictures in the receipt's seed order.
         var batch = JSONObject()
         for (index, seed) in seeds.enumerated() {
             let sampler = "sample\(index)"
             let image = "decode\(index)"
             graph[sampler] = node("KSampler", [
-                "model": link("model"), "seed": .int(seed), "steps": .int(steps), "cfg": .double(1),
+                "model": model, "seed": .int(seed), "steps": .int(steps), "cfg": .double(1),
                 "sampler_name": .string("euler"), "scheduler": .string("simple"), "denoise": .double(1),
                 "positive": link("positive"), "negative": link("zero"), "latent_image": link("positive", 1),
             ])
@@ -134,10 +153,12 @@ enum H3ImageGraph {
         } else {
             throw RunPodServerless.SubmissionRejected(detail: "Unsupported H3 Image conditioning node.")
         }
+        let adapters = try submittedAdapters(graph)
         let expected: JSONObject
         do {
             expected = try make(
-                prompt: prompt, width: width, height: height, seeds: seeds, source: source, prefix: prefix
+                prompt: prompt, width: width, height: height, seeds: seeds, source: source, prefix: prefix,
+                adapters: adapters
             )
         } catch {
             throw RunPodServerless.SubmissionRejected(detail: error.localizedDescription)
@@ -146,17 +167,39 @@ enum H3ImageGraph {
             throw RunPodServerless.SubmissionRejected(detail: "Send only the app’s approved H3 Image graph.")
         }
         let assets = payload["assets"]?.objectValue ?? [:]
+        let names = Set(adapters.map(\.name))
+        for name in names {
+            let digest = (name as NSString).lastPathComponent.prefix(64)
+            guard let file = assets[name]?.objectValue, Set(file.pairs.map(\.key)) == ["url", "sha256", "bytes"],
+                  file["sha256"]?.stringValue == String(digest), file["bytes"]?.intValue ?? 0 > 0 else {
+                throw RunPodServerless.SubmissionRejected(detail: "Supply each H3 Image adapter as one pinned file.")
+            }
+        }
         if let expectedAssetKey {
-            guard assets.pairs.count == 1, let entry = assets[expectedAssetKey]?.objectValue,
+            guard assets.pairs.count == names.count + 1, let entry = assets[expectedAssetKey]?.objectValue,
                   let digest = entry["sha256"]?.stringValue, digest.wholeMatch(of: /[0-9a-f]{64}/) != nil,
                   URL(fileURLWithPath: expectedAssetKey).lastPathComponent.split(separator: ".")
                       .first == Substring(digest)
             else {
                 throw RunPodServerless.SubmissionRejected(detail: "Supply the single verified H3 Image input asset.")
             }
-        } else if !assets.pairs.isEmpty {
-            throw RunPodServerless.SubmissionRejected(detail: "Text-only H3 Image stills accept no assets.")
+        } else if assets.pairs.count != names.count {
+            throw RunPodServerless.SubmissionRejected(detail: "Text-only H3 Image stills accept no other assets.")
         }
+    }
+
+    private static func submittedAdapters(_ graph: JSONObject) throws -> [Adapter] {
+        var adapters: [Adapter] = []
+        while let node = graph["adapter\(adapters.count)"] {
+            guard let inputs = node.objectValue?["inputs"]?.objectValue,
+                  let name = inputs["lora_name"]?.stringValue,
+                  name.wholeMatch(of: /conceptstudio\/[0-9a-f]{64}\.safetensors/) != nil,
+                  let strength = inputs["strength_model"]?.doubleValue else {
+                throw RunPodServerless.SubmissionRejected(detail: "Choose a staged H3 Image adapter.")
+            }
+            adapters.append(Adapter(name: name, strength: strength))
+        }
+        return adapters
     }
 
     private static func validate(classes: Set<String>, catalog: CockpitPodCatalog) throws {

@@ -42,7 +42,11 @@ struct ShotRouteEditor: View {
     }
 
     private var compatibleAdapters: [HubImportedAdapter] {
-        asset?.hubAdapters.filter { $0.isCompatible(with: model) } ?? []
+        asset?.hubAdapters.filter { $0.isCompatible(with: adapterModel) } ?? []
+    }
+
+    private var adapterModel: AdapterModel {
+        AdapterModel(model)
     }
 
     private var selectedImportedAdapter: HubImportedAdapter? {
@@ -110,8 +114,8 @@ struct ShotRouteEditor: View {
                 }
             } else if route.method == .adapter {
                 if let id = asset?.adapterID, let folder = try? session.adapterLibrary.resolve(id) {
-                    checkpoints = ShotPlan.checkpoints(in: folder, model: model)
-                    published = TrainedModel.published(in: folder, adapter: id, model: model)
+                    checkpoints = ShotPlan.checkpoints(in: folder, model: adapterModel)
+                    published = TrainedModel.published(in: folder, adapter: id, model: adapterModel)
                     if route.runID == nil, route.importedAdapterID == nil {
                         if let newest = ShotPlan.newestCheckpoint(in: folder, choices: checkpoints) {
                             route.runID = newest.run
@@ -141,14 +145,11 @@ struct ShotRouteEditor: View {
 
     @ViewBuilder private var adapterSettings: some View {
         let adapters = compatibleAdapters
-        let incompatible = selectedImportedAdapter.flatMap { $0.isCompatible(with: model) ? nil : $0 }
+        let incompatible = selectedImportedAdapter.flatMap { $0.isCompatible(with: adapterModel) ? nil : $0 }
         if let incompatible {
             StudioNotice(
-                model == .ltx25
-                    ? "Selected adapter \(incompatible.name) is for H3 (\(incompatible.variant.title)). "
-                    + "Choose an LTX-2.5 adapter or Text only before rendering."
-                    : "Selected adapter \(incompatible.name) is for \(incompatible.variant.title). "
-                    + "Choose an H3 adapter or RefPack before rendering.",
+                "Selected adapter \(incompatible.name) is for \(incompatible.variant.purpose). "
+                    + "Choose \(adapterModel.alternatives) before rendering.",
                 symbol: "exclamationmark.triangle"
             )
             if adapters.isEmpty {

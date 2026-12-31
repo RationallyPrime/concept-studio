@@ -35,6 +35,8 @@ struct StillBatch: Codable, Equatable, Identifiable {
     let seeds: [Int]
     let routes: [ShotRoute]
     var input: TakeInput?
+    /// H3 Image adapters in load order, each with its strength and the exact file it came from.
+    var adapters: [TakeInput]?
     let parent: Picture?
     let quote: ProductionOperationQuote?
     var checkpoint = H3ImageGraph.checkpoint
@@ -130,6 +132,7 @@ struct StillBatch: Codable, Equatable, Identifiable {
         } else {
             stagedName = nil
         }
+        try stageAdapters(files: files, assets: &assets)
         let graph = try graph(stagedName: stagedName)
         let payload: JSONObject = ["graph": .object(graph), "assets": .object(assets)]
         try H3ImageGraph.validateSubmission(payload)
@@ -147,7 +150,8 @@ struct StillBatch: Codable, Equatable, Identifiable {
         }
         return try H3ImageGraph.make(
             prompt: prompt, width: width, height: height, seeds: seeds,
-            source: source, prefix: "still-\(id.uuidString)"
+            source: source, prefix: "still-\(id.uuidString)",
+            adapters: (adapters ?? []).map { .init(name: $0.stillAdapterName, strength: $0.strength ?? 1) }
         )
     }
 
@@ -252,15 +256,18 @@ extension ProductionProject {
         }
         var plan = try plan(sceneID: scene.id, shot: shot, scene: scene)
         if reuseCast {
-            let slugs = Set(batch.routes.map(\.slug))
-            let wearers = Set(batch.routes.compactMap(\.wornBy))
+            // An H3 Image adapter works on pictures only, so the shot takes the RefPacks.
+            let packs = batch.packRoutes
+            let slugs = Set(packs.map(\.slug))
+            let wearers = Set(packs.compactMap(\.wornBy))
             let other = plan.routes.filter { !slugs.contains($0.slug) }
             guard !other.contains(where: { $0.wornBy.map(wearers.contains) == true }) else {
                 throw StudioError
                     .message("This character already wears another outfit. Review Cast & References first.")
             }
-            _ = try resolvedRefPackSelection(for: batch.routes, verifyDigests: true)
-            plan.routes = batch.routes + other
+            _ = try resolvedRefPackSelection(for: packs, verifyDigests: true)
+            let cast = Set((packs + other).map(\.slug))
+            plan.routes = packs.map { $0.wornBy.map(cast.contains) == false ? $0.worn(by: nil) : $0 } + other
         }
         try plan.setSource(importFramePicture(picture.file(in: self)), for: .first)
         try savePlan(plan, sceneID: scene.id, shotID: shot.id)
@@ -278,7 +285,8 @@ struct StillDraft: Equatable {
     func freeze(
         in project: ProductionProject,
         quote: ProductionOperationQuote?,
-        serverless: Bool = false
+        serverless: Bool = false,
+        training: StillTraining = .init()
     ) throws -> StillBatch {
         var instruction = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !instruction.isEmpty else { throw StudioError.message("Describe the picture or the change you want.") }
@@ -290,6 +298,8 @@ struct StillDraft: Equatable {
         let approvedTarget = serverless || quote != nil
         var assignments = routes
         let input: TakeInput?
+        let packs = routes.filter { $0.method == .refpack }
+        var adapters = try original == nil ? project.freezeStillAdapters(routes, training: training) : []
         if let original {
             let parent = try project.stillBatch(original.batch)
             guard parent.pictures.contains(original), width == parent.width, height == parent.height else {
@@ -298,17 +308,20 @@ struct StillDraft: Equatable {
             let originalFile = try original.file(in: project)
             guard approvedTarget else { throw needsRental }
             assignments = parent.routes
+            adapters = parent.adapters ?? []
             input = try project.retainTakeInput(
                 originalFile, role: "picture", slot: "Original", sourceID: original.id, socket: nil
             )
-        } else if !routes.isEmpty {
-            guard routes.allSatisfy({ $0.method == .refpack && $0.buildID != nil }) else {
+        } else if !packs.isEmpty {
+            guard packs.allSatisfy({ $0.buildID != nil }) else {
                 throw StudioError.message("Choose a saved H3 RefPack build for each reference.")
             }
-            let selection = try project.resolvedRefPackSelection(for: routes, verifyDigests: true, visualsOnly: true)
+            let selection = try project.resolvedRefPackSelection(for: packs, verifyDigests: true, visualsOnly: true)
             let map = try ReferenceAssetSafetensors.previewSceneMap(entries: selection.entries, bundleName: "image")
-            try Self.checkPictures(map, routes: routes)
-            instruction = try Self.guidance(for: map, routes: routes) + instruction
+            try Self.checkPictures(map, routes: packs)
+            instruction = try Self.guidance(
+                for: map, routes: packs, adapterNames: project.stillAdapterNames(routes, training: training)
+            ) + instruction
             guard approvedTarget else { throw needsRental }
             let frozen = try project.freezeRefPacks(selection, socket: nil)
             guard map.groups == frozen.map.groups else {
@@ -319,11 +332,14 @@ struct StillDraft: Equatable {
             input = nil
         }
         guard approvedTarget else { throw needsRental }
+        if original == nil {
+            instruction = project.introduceStillAdapters(routes, training: training, in: instruction)
+        }
         let seed = Int.random(in: 0 ... 2_147_483_643)
         let batch = StillBatch(
             id: UUID(), created: Date(), prompt: instruction, width: width, height: height,
             seeds: (0 ..< count).map { seed + $0 }, routes: assignments, input: input,
-            parent: original, quote: quote
+            adapters: adapters.isEmpty ? nil : adapters, parent: original, quote: quote
         )
         _ = try batch.graph()
         return batch
@@ -340,16 +356,20 @@ struct StillDraft: Equatable {
         }
     }
 
-    static func guidance(for map: SceneReferenceMap, routes: [ShotRoute]) throws -> String {
+    /// `adapterNames` says what to call the people who come from an adapter and have no `<Subject>` number.
+    static func guidance(
+        for map: SceneReferenceMap, routes: [ShotRoute], adapterNames: [String: String] = [:]
+    ) throws -> String {
         var lines: [String] = []
         for group in map.groups {
             if group.role == .outfit {
-                guard let wearer = routes.first(where: { $0.slug == group.slug })?.wornBy,
-                      let person = map.groups.first(where: { $0.slug == wearer && $0.role == .character }),
-                      let number = person.subjectID else {
+                let wearer = routes.first { $0.slug == group.slug }?.wornBy
+                let person = map.groups.first { $0.slug == wearer && $0.role == .character }
+                guard let name = person?.subjectID.map({ "<Subject \($0)>" })
+                    ?? wearer.flatMap({ adapterNames[$0] }) else {
                     throw StudioError.message("Choose who wears \(group.name) before making a picture.")
                 }
-                lines.append(ShotPromptCompiler.outfitReference(tags: group.mediaTags, wearer: "<Subject \(number)>"))
+                lines.append(ShotPromptCompiler.outfitReference(tags: group.mediaTags, wearer: name))
             }
             let description = group.description.trimmingCharacters(in: .whitespacesAndNewlines)
             if !description.isEmpty {

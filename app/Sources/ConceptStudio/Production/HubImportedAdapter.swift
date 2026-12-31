@@ -23,6 +23,7 @@ enum HubAdapterVariant: String, Codable, CaseIterable, Identifiable, Sendable {
     case fl2va
     case ref2va
     case ltx25 = "ltx-2.5"
+    case h3Image = "h3-image"
 
     var id: Self {
         self
@@ -33,6 +34,7 @@ enum HubAdapterVariant: String, Codable, CaseIterable, Identifiable, Sendable {
         case .fl2va: "FL2VA"
         case .ref2va: "Ref2VA"
         case .ltx25: "LTX-2.5"
+        case .h3Image: "H3 Image"
         }
     }
 
@@ -41,18 +43,28 @@ enum HubAdapterVariant: String, Codable, CaseIterable, Identifiable, Sendable {
         case .fl2va: "H3 video · FL2VA"
         case .ref2va: "H3 video · Ref2VA"
         case .ltx25: "LTX-2.5 identity"
+        case .h3Image: "H3 Image pictures"
         }
     }
 
-    var renderModel: ShotRenderModel {
-        self == .ltx25 ? .ltx25 : .h3
+    /// Ends "This adapter is for …".
+    var purpose: String {
+        h3Variant.map { "H3 (\($0.title))" } ?? title
+    }
+
+    var renderModel: AdapterModel {
+        switch self {
+        case .fl2va, .ref2va: .h3
+        case .ltx25: .ltx25
+        case .h3Image: .h3Image
+        }
     }
 
     var h3Variant: H3VideoVariant? {
         switch self {
         case .fl2va: .fl2va
         case .ref2va: .ref2va
-        case .ltx25: nil
+        case .ltx25, .h3Image: nil
         }
     }
 
@@ -60,18 +72,14 @@ enum HubAdapterVariant: String, Codable, CaseIterable, Identifiable, Sendable {
         self = h3Variant == .fl2va ? .fl2va : .ref2va
     }
 
-    static func choices(for model: ShotRenderModel?) -> [Self] {
-        switch model {
-        case .h3: [.fl2va, .ref2va]
-        case .ltx25: [.ltx25]
-        case nil: allCases
-        }
+    static func choices(for model: AdapterModel?) -> [Self] {
+        allCases.filter { model == nil || $0.renderModel == model }
     }
 }
 
 struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
     struct Inspection: Equatable, Sendable {
-        let model: ShotRenderModel
+        let model: AdapterModel
         let variant: HubAdapterVariant?
     }
 
@@ -88,7 +96,7 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         ".conceptstudio/adapters/\(id.uuidString)/\(name)"
     }
 
-    var renderModel: ShotRenderModel {
+    var renderModel: AdapterModel {
         variant.renderModel
     }
 
@@ -96,7 +104,7 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         variant.h3Variant
     }
 
-    func isCompatible(with model: ShotRenderModel) -> Bool {
+    func isCompatible(with model: AdapterModel) -> Bool {
         variant.renderModel == model
     }
 
@@ -115,12 +123,6 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         evidence += modelValues(headerJSON(header.metadata))
         let normalized = evidence.map(Self.normalizeToken)
 
-        if normalized.contains(where: {
-            $0.replacingOccurrences(of: "_", with: "").contains("h3image")
-                || ["image", "image_only", "text_to_image", "image_to_image"].contains($0)
-        }) {
-            throw StudioError.message("This adapter targets H3 Image. Choose an H3 video or LTX-2.5 identity adapter.")
-        }
         if normalized.contains(where: Self.isOlderLTXValue) {
             throw StudioError.message(
                 "This adapter targets an older LTX model version instead of LTX-2.5. "
@@ -135,7 +137,14 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         }) {
             throw StudioError.message(
                 "The adapter's model metadata identifies an unsupported model family. "
-                    + "Choose an H3 video or LTX-2.5 identity adapter."
+                    + "Choose an H3 video, H3 Image or LTX-2.5 identity adapter."
+            )
+        }
+        if let image = try inspectH3Image(header, metadata: metadata) { return image }
+        if normalized.contains(where: { ["image", "image_only", "text_to_image", "image_to_image"].contains($0) }) {
+            throw StudioError.message(
+                "This adapter makes pictures, but it does not name H3 Image as its base model. "
+                    + "Choose one trained on H3 Image."
             )
         }
 
@@ -170,7 +179,7 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
                 "The adapter's model metadata identifies LTX-2.5, which conflicts with its weights."
             )
         }
-        try validateH3Weights(header)
+        try validateH3Weights(header, for: .h3)
         let detected = h3Variants.count == 1 ? h3Variants.first.map(HubAdapterVariant.init(h3Variant:)) : nil
         return Inspection(model: .h3, variant: detected)
     }
@@ -208,14 +217,14 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// Separate H3 pruned-width validator (including the 8-wide AdaLN check). Never shared with LTX-2.5.
-    private static func validateH3Weights(_ header: SafetensorsHeader.Parsed) throws {
+    static func validateH3Weights(_ header: SafetensorsHeader.Parsed, for model: AdapterModel) throws {
         let weights = header.tensorShapes
         var checked = Set<String>()
         var targets = Set<String>()
         for key in weights.keys.sorted() where !checked.contains(key) {
             guard let pair = pairSuffixes.first(where: { key.hasSuffix($0.input) }) else { continue }
             let root = String(key.dropLast(pair.input.count))
-            let target = try prunedTarget(root)
+            let target = try prunedTarget(root, in: model)
             let outputKey = root + pair.output
             guard let input = weights[key], let output = weights[outputKey], input.count == 2, output.count == 2,
                   input[0] > 0, output[1] == input[0] else {
@@ -231,13 +240,15 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
             }
         }
         for key in weights.keys.sorted() where !checked.contains(key) {
-            guard key.hasSuffix(".diff"), let shape = weights[key] else {
+            guard key.hasSuffix(".diff"), model == .h3, let shape = weights[key] else {
                 throw StudioError.message("This adapter contains an unsupported LoRA tensor (\(key)).")
             }
             let root = String(key.dropLast(".diff".count))
-            try validateH3Shape(shape, expected: prunedTarget(root).shape, root: root)
+            try validateH3Shape(shape, expected: prunedTarget(root, in: model).shape, root: root)
         }
-        guard !targets.isEmpty else { throw StudioError.message("This file has no supported H3 LoRA weight pairs.") }
+        guard !targets.isEmpty else {
+            throw StudioError.message("This file has no supported \(model.title) LoRA weight pairs.")
+        }
     }
 
     /// These suffixes are accepted by the render pod's ComfyUI LoRA loader.
@@ -272,9 +283,14 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
-    private static func prunedTarget(_ root: String) throws -> (name: String, shape: [Int]) {
-        guard let name = renderWeightNames[root], let shape = prunedWeightShapes[name] else {
-            throw StudioError.message("The pruned H3 video checkpoints have no supported LoRA target named \(root).")
+    private static func prunedTarget(
+        _ root: String, in model: AdapterModel
+    ) throws -> (name: String, shape: [Int]) {
+        guard let name = renderWeightNames[root], let shape = prunedWeightShapes[name],
+              model != .h3Image || !soundWeights.contains(name) else {
+            throw StudioError.message(
+                "The pruned \(model.title) checkpoint has no supported LoRA target named \(root)."
+            )
         }
         return (name, shape)
     }
@@ -288,7 +304,10 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
             ]
         })
 
-    /// Native pruned FL2VA and Singularity Ref2VA share these linear weight shapes.
+    /// H3 Image is the same transformer without these.
+    private static let soundWeights: Set = ["audio_patch_proj", "final_layer.audio_out"]
+
+    /// Native pruned FL2VA, Singularity Ref2VA and H3 Image share these linear weight shapes.
     private static let prunedWeightShapes: [String: [Int]] = {
         let attentionAndMLP = [
             "attn.qkv_proj": [21504, 5376], "attn.out_proj": [5376, 7168],

@@ -21,7 +21,7 @@ struct TrainedModelUseTests {
         )
     }
 
-    @Test func onlyAFinishedVideoModelCanGoIntoAFilm() throws {
+    @Test func onlyAFinishedModelThatStudioRendersWithCanGoIntoAFilm() throws {
         let id = UUID()
         func place(_ model: String, _ state: TrainingResult.State, folder: URL? = nil) throws -> TrainedModel.Place? {
             let run = try run("run", model: model, state: state, folder: folder)
@@ -36,8 +36,9 @@ struct TrainedModelUseTests {
         for state in [TrainingResult.State.training, .pending, .failed] {
             #expect(try place("minimax-h3", state) == nil)
         }
-        let image = try #require(ModelTable.shared.models.first { ShotRenderModel(rawValue: $0.id) == nil })
-        #expect(try place(image.id, .pushed(repo: "artist/nora")) == nil)
+        #expect(try place("minimax-h3-image", .pushed(repo: "artist/nora")) == .hub("artist/nora"))
+        let other = try #require(ModelTable.shared.models.first { AdapterModel(rawValue: $0.id) == nil })
+        #expect(try place(other.id, .pushed(repo: "artist/nora")) == nil)
     }
 
     @Test func aShotFindsPublishedRunsAndTheNewestSavedCheckpoint() throws {

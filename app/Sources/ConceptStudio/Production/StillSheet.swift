@@ -8,6 +8,7 @@ struct StillSheet: View {
     let project: ProductionProject
     let submitServerless: @MainActor (StillBatch, String, RefPackPublishing.Review?) async throws -> Void
     var hubTransport: any HTTPTransport = URLSessionTransport(timeout: 15)
+    var loadsAdapters = ServerlessRenderRoute.stillWorkerLoadsAdapters
     @Environment(\.dismiss) private var dismiss
     private var draft: StillDraft {
         get { session.stillDraft }
@@ -27,6 +28,9 @@ struct StillSheet: View {
     @State private var reuseCast = false
     @State private var shotHasAssignments = false
     @State private var shotHasVisualRefPacks = false
+    @State private var adapters: [String: [StillAdapterChoice]] = [:]
+    @State private var published: [String: [TrainedModel]] = [:]
+    @State private var fetching: TrainedModel?
 
     private var scene: PrevisScene? {
         project.scenes.first { $0.id == sceneID }
@@ -91,6 +95,18 @@ struct StillSheet: View {
             readAssignments()
         }
         .onChange(of: session.busy) { if !session.busy { refresh() } }
+        .onChange(of: project.assets, initial: true) { findAdapters() }
+        .sheet(item: $fetching) { trained in
+            if case let .hub(repo) = trained.place {
+                let linked = project.assets.first { $0.adapterID == trained.adapter }?.id
+                HubArtifactImportSheet(
+                    session: session, project: project, start: .init(repo: repo, asset: linked)
+                ) { asset, adapter in
+                    guard let adapter, adapter.isCompatible(with: .h3Image) else { return }
+                    choose(ShotRoute(slug: asset.slug, method: .adapter, importedAdapterID: adapter.id), for: asset)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var compose: some View {
@@ -100,13 +116,20 @@ struct StillSheet: View {
                 VStack(alignment: .leading) {
                     Text("Edit this picture").font(.headline)
                     Text("The original stays in the project.").font(.caption)
+                    if let used = (try? project.stillBatch(original.batch))?.adapters {
+                        Text("Keeps \(StillAdapterReview.summary(used, in: project)).").font(.caption)
+                    }
                     Button("Start a new picture") { draft = StillDraft(); error = nil }
                 }
             }
         } else {
             Text("Cast & World").font(.headline)
             Text(
-                "Choose saved still RefPacks in picture order. Audio stays out. Leave all unchecked to use text alone."
+                loadsAdapters
+                    ? "Choose who and what is in the picture. A RefPack shows the model your pictures. An adapter "
+                    + "was trained on them. Leave all unchecked to use text alone."
+                    : "Choose saved still RefPacks in picture order. Audio stays out. "
+                    + "Leave all unchecked to use text alone."
             )
             .font(.callout).foregroundStyle(.secondary)
             ForEach(project.assets) { asset in assetRow(asset) }
@@ -133,45 +156,29 @@ struct StillSheet: View {
             .disabled(draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
-    @ViewBuilder private func assetRow(_ asset: ProductionAsset) -> some View {
-        let route = draft.routes.first { $0.slug == asset.slug }
-        let builds = project.refPackBuilds(slug: asset.slug).filter { $0.artifact(for: .refpackVisual) != nil }
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle(isOn: Binding(get: { route != nil }, set: { active in
-                if active, let build = builds.first {
-                    draft.routes.append(ShotRoute(slug: asset.slug, buildID: build.buildDirectory.lastPathComponent))
-                    if asset.role == .outfit, people.count == 1, let person = people.first {
-                        assign(asset, to: person.slug)
-                    }
-                } else {
-                    assign(nil, to: asset.slug)
-                    draft.routes.removeAll { $0.slug == asset.slug }
-                }
-                error = nil
-            })) {
-                Text(asset.title)
-                Text(builds.isEmpty ? "Needs a visual RefPack" : asset.role.title).foregroundStyle(.secondary)
-            }.accessibilityLabel(asset.title).disabled(builds.isEmpty)
-            if let route {
-                if builds.count > 1 {
-                    Picker("Build", selection: Binding(get: { route.buildID ?? "" }, set: { value in
-                        if let index = draft.routes.firstIndex(where: { $0.slug == asset.slug }) {
-                            draft.routes[index].buildID = value
-                        }
-                    })) {
-                        ForEach(builds, id: \.buildDirectory) { build in
-                            Text(build.buildDirectory.lastPathComponent).tag(build.buildDirectory.lastPathComponent)
-                        }
-                    }
-                }
-                if asset.role == .outfit {
-                    Picker("Worn by", selection: Binding(get: { route.wornBy ?? "" }, set: { assign(asset, to: $0) })) {
-                        if route.wornBy == nil { Text("Select a character").tag("") }
-                        ForEach(people) { Text($0.title).tag($0.slug) }
-                    }
-                }
-            }
+    private func assetRow(_ asset: ProductionAsset) -> some View {
+        StillCastRow(
+            asset: asset,
+            builds: project.refPackBuilds(slug: asset.slug).filter { $0.artifact(for: .refpackVisual) != nil },
+            adapters: adapters[asset.slug] ?? [], published: published[asset.slug] ?? [], people: people,
+            adaptersReady: loadsAdapters, route: draft.routes.first { $0.slug == asset.slug },
+            select: { choose($0, for: asset) }, wear: { assign(asset, to: $0) }, fetch: { fetching = $0 }
+        )
+    }
+
+    /// Keep the asset's place in picture order when only its settings change.
+    private func choose(_ route: ShotRoute?, for asset: ProductionAsset) {
+        let index = draft.routes.firstIndex { $0.slug == asset.slug }
+        if let route, let index {
+            draft.routes[index] = route
+        } else if let route {
+            draft.routes.append(route)
+            if asset.role == .outfit, people.count == 1, let person = people.first { assign(asset, to: person.slug) }
+        } else {
+            assign(nil, to: asset.slug)
+            draft.routes.removeAll { $0.slug == asset.slug }
         }
+        error = nil
     }
 
     private func assign(_ asset: ProductionAsset?, to wearer: String) {
@@ -187,7 +194,8 @@ struct StillSheet: View {
             RefPackPublishing.Review(owner: $0, files: pending.flatMap(\.files))
         } : nil
         let operation = FilmSetup.Operation.take(
-            publish: !pending.isEmpty, long: false, privateInputs: !batch.requiredRefPackDigests.isEmpty
+            publish: !pending.isEmpty || !batch.localAdapters.isEmpty, long: false,
+            privateInputs: !batch.requiredHubDigests.isEmpty
         )
         let remaining = session.filmSetup(for: .h3Image).outstanding(for: operation)
         let retainedBlocked = session.compute.jobs.hasUncollectedRetainedStills(in: project.directory)
@@ -195,23 +203,7 @@ struct StillSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Review serverless H3 Image").font(.headline)
             Text("\(batch.seeds.count) × \(batch.width) × \(batch.height)  ·  \(batch.steps) steps")
-            if let input = batch.input {
-                let size = (try? batch.sourceURLSize(in: project)) ?? "Unknown size"
-                Text(input.role == "refpack"
-                    ? "\(size) of visual references go to RunPod Serverless, "
-                    + "including recognisable pictures. No audio."
-                    : "Your original picture (\(size)) travels inline in this RunPod Serverless request.")
-                Text(batch.routes.compactMap { route in
-                    project.assets.first { $0.slug == route.slug }?.name
-                }.joined(separator: " · ")).font(.callout.bold())
-            }
-            if let publication {
-                Text(
-                    "\(publication.files.count) local RefPack file(s) will upload to your private dataset "
-                        + "\(publication.owner)/\(RefPackPublishing.repoName) before rendering."
-                )
-                .font(.caption).foregroundStyle(.secondary)
-            }
+            reviewInputs(batch, publication: publication)
             Text(batch.prompt).textSelection(.enabled).font(.callout)
             Text(batch.checkpoint).font(.caption.monospaced()).textSelection(.enabled)
             Divider()
@@ -225,6 +217,9 @@ struct StillSheet: View {
             if session.compute.rental.mayBeBilling {
                 Text("Stop the render pod in Compute before sending pictures to Serverless. Training can continue.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if batch.adapters != nil, !loadsAdapters {
+                Text(ServerlessRenderRoute.stillAdaptersUnavailable).font(.caption).foregroundStyle(.red)
             }
             if retainedBlocked {
                 Text("Collect the finished H3 Image batch in Compute before rendering another.")
@@ -242,7 +237,10 @@ struct StillSheet: View {
                     render(batch, publication: publication)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!remaining.isEmpty || retainedBlocked || session.compute.rental.mayBeBilling)
+                .disabled(
+                    !remaining.isEmpty || retainedBlocked || session.compute.rental.mayBeBilling
+                        || (batch.adapters != nil && !loadsAdapters)
+                )
             }
         }
         .task(id: session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
@@ -250,6 +248,29 @@ struct StillSheet: View {
             await session.filmAccounts.refresh(
                 session, route: .h3Image, transport: hubTransport
             )
+        }
+    }
+
+    @ViewBuilder private func reviewInputs(
+        _ batch: StillBatch, publication: RefPackPublishing.Review?
+    ) -> some View {
+        if let input = batch.input {
+            let size = (try? batch.sourceURLSize(in: project)) ?? "Unknown size"
+            Text(input.role == "refpack"
+                ? "\(size) of visual references go to RunPod Serverless, "
+                + "including recognisable pictures. No audio."
+                : "Your original picture (\(size)) travels inline in this RunPod Serverless request.")
+            Text(batch.packRoutes.compactMap { route in
+                project.assets.first { $0.slug == route.slug }?.name
+            }.joined(separator: " · ")).font(.callout.bold())
+        }
+        if let adapters = batch.adapters { StillAdapterReview(project: project, adapters: adapters) }
+        if let publication {
+            Text(
+                "\(publication.files.count) local RefPack file(s) will upload to your private dataset "
+                    + "\(publication.owner)/\(RefPackPublishing.repoName) before rendering."
+            )
+            .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -262,11 +283,18 @@ struct StillSheet: View {
                 Text("Batch ≈ \(StudioMoney.format(cost))").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            Button("Make again…") { makeAgain(batch) }
+                .help("Uses the same direction, cast, adapters and strengths with new seeds.")
+                .disabled(preparing || session.busy)
             Button("Edit this one") {
                 draft = StillDraft(width: batch.width, height: batch.height, original: picture, count: 1)
                 prepared = nil
                 error = nil
             }.disabled(preparing || session.busy)
+        }
+        if let used = batch.adapters {
+            Text(StillAdapterReview.summary(used, in: project)).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
         }
         ScrollView(.horizontal) {
             LazyHStack(spacing: 8) {
@@ -308,13 +336,13 @@ struct StillSheet: View {
                 }
             }
             let allowsPacks = scene.shots.first { $0.id == shotID }?.model == .h3
-            if !batch.routes.isEmpty, allowsPacks {
+            if !batch.packRoutes.isEmpty, allowsPacks {
                 Toggle("Add this picture’s RefPacks and replace matching assignments", isOn: $reuseCast)
-            } else if !batch.routes.isEmpty {
+            } else if !batch.packRoutes.isEmpty {
                 Text("LTX uses the picture as a first frame. Its RefPacks require MiniMax H3.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            let adding = allowsPacks && reuseCast && !batch.routes.isEmpty
+            let adding = allowsPacks && reuseCast && !batch.packRoutes.isEmpty
             if shotHasAssignments, !adding {
                 Text("This shot keeps its assignments. For the frame alone, remove them in Cast & References.")
                     .font(.caption)
@@ -360,14 +388,49 @@ private extension StillSheet {
         } catch { self.error = StudioSession.describe(error) }
     }
 
+    func findAdapters() {
+        adapters = [:]
+        published = [:]
+        for asset in project.assets {
+            let folder = asset.adapterID.flatMap { try? session.adapterLibrary.resolve($0) }
+            adapters[asset.slug] = StillAdapterChoice.choices(for: asset, folder: folder)
+            if let id = asset.adapterID, let folder {
+                published[asset.slug] = TrainedModel.published(in: folder, adapter: id, model: .h3Image)
+            }
+        }
+    }
+
+    /// Bookmarks and trigger words of the training runs this picture uses.
+    func training(for routes: [ShotRoute]) throws -> StillTraining {
+        var training = StillTraining()
+        for route in routes where route.method == .adapter && route.importedAdapterID == nil {
+            guard let id = project.assets.first(where: { $0.slug == route.slug })?.adapterID else { continue }
+            training.folders[id] = try session.adapterLibrary.resolve(id)
+            training.triggers[id] = try session.adapterLibrary.triggers(for: id)
+        }
+        return training
+    }
+
+    func makeAgain(_ batch: StillBatch) {
+        do {
+            prepared = try batch.repeated(in: project)
+            error = nil
+        } catch { self.error = StudioSession.describe(error) }
+    }
+
     func prepare() {
         error = nil
         let request = draft
+        let training: StillTraining
+        do { training = try self.training(for: request.routes) } catch {
+            self.error = StudioSession.describe(error)
+            return
+        }
         session.perform("Checking the visual inputs…", gate: .edit, usesPod: false) {
             do {
                 let project = project
                 let batch = try await Task.detached(priority: .userInitiated) {
-                    try request.freeze(in: project, quote: nil, serverless: true)
+                    try request.freeze(in: project, quote: nil, serverless: true, training: training)
                 }.value
                 try Task.checkCancellation()
                 prepared = batch
@@ -381,7 +444,7 @@ private extension StillSheet {
         session.perform("Making H3 pictures…", usesPod: false) {
             do {
                 guard let token = session.checkedRenderToken(
-                    for: .h3Image, privateInputs: !batch.requiredRefPackDigests.isEmpty
+                    for: .h3Image, privateInputs: !batch.requiredHubDigests.isEmpty
                 ) else {
                     throw StudioError.message("Check the accounts above before sending.")
                 }
