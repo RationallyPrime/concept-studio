@@ -247,7 +247,7 @@ struct MediaWorkflowTests {
         try project.job.setMapping(["NORA7": "the changing colored surface"], for: id)
         let transport = SelectedClipTransport(expectedBytes: bytes)
         let endpoint = ResolvedEndpoint(client: GeminiClient(
-            apiKey: "fixture", model: "gemini-3.8-flash", transport: transport
+            apiKey: "fixture", model: "gemini-helium", transport: transport
         ))
         let runner = try Runner(job: project.job, captioner: endpoint, critic: endpoint)
         let summary = try await runner.run(

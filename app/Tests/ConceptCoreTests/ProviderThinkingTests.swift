@@ -79,6 +79,7 @@ struct ProviderThinkingTests {
         ("gemini-3-pro-preview", ThinkingLevel.medium, "low"),
         ("gemini-3.1-pro-preview", .medium, "medium"),
         ("gemini-3.8-flash", .minimal, "low"),
+        ("gemini-helium", .minimal, "minimal"),
         ("gemini-3-flash-preview", .minimal, "minimal"),
         ("gemini-3.1-flash-image-preview", .medium, "high"),
     ])

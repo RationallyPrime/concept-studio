@@ -80,7 +80,7 @@ struct ResolveTests {
     @Test(
         "the five documented kinds resolve to their client",
         arguments: [
-            ("google:gemini-3.8-flash", "GeminiClient", nil),
+            ("google:gemini-helium", "GeminiClient", nil),
             ("anthropic:claude-opus-5-5", "AnthropicClient", nil),
             ("openai:gpt-5.2", "OpenAIResponsesClient", "https://api.openai.com/v1"),
             ("openrouter:anthropic/claude-sonnet-4-6", "OpenAICompatibleClient", "https://openrouter.ai/api/v1"),
@@ -161,7 +161,7 @@ struct ResolveTests {
 
     @Test func rejectsBadSpecs() throws {
         let gemini = #expect(throws: ConfigurationError.self) {
-            try Endpoints.resolve("gemini:gemini-3.8-flash", keys: Support.keys)
+            try Endpoints.resolve("gemini:gemini-helium", keys: Support.keys)
         }
         #expect(gemini?.message.contains("kind: google") == true)
         let noColon = #expect(throws: ConfigurationError.self) { try Endpoints.parseSpec("no-colon") }
@@ -408,20 +408,20 @@ struct AnthropicClientTests {
 @Suite("modelclient gemini")
 struct GeminiClientTests {
     func client(_ transport: StubTransport) -> GeminiClient {
-        GeminiClient(apiKey: "gk-test", model: "gemini-3.8-flash", transport: transport)
+        GeminiClient(apiKey: "gk-test", model: "gemini-helium", transport: transport)
     }
 
     @Test func modelResourcePrefixIsNormalizedOnce() {
-        let prefixed = GeminiClient(apiKey: "gk-test", model: "models/gemini-3.8-flash")
-        let plain = GeminiClient(apiKey: "gk-test", model: "gemini-3.8-flash")
-        #expect(prefixed.requestedModel == "gemini-3.8-flash")
-        #expect(plain.requestedModel == "gemini-3.8-flash")
-        #expect(GeminiClient.normalizedModel("models/models/gemini-3.8-flash") == "models/gemini-3.8-flash")
+        let prefixed = GeminiClient(apiKey: "gk-test", model: "models/gemini-helium")
+        let plain = GeminiClient(apiKey: "gk-test", model: "gemini-helium")
+        #expect(prefixed.requestedModel == "gemini-helium")
+        #expect(plain.requestedModel == "gemini-helium")
+        #expect(GeminiClient.normalizedModel("models/models/gemini-helium") == "models/gemini-helium")
     }
 
     @Test func nativeMode() async throws {
         let transport = try Support.replying([
-            "modelVersion": "gemini-3.8-flash-001",
+            "modelVersion": "gemini-helium-001",
             "candidates": [["content": ["role": "model", "parts": [
                 ["text": "thinking...", "thought": true], ["text": Support.captionJSON],
             ]], "finishReason": "STOP"]],
@@ -434,12 +434,12 @@ struct GeminiClientTests {
             settings: RequestSettings(thinking: .xhigh, temperature: 0.1, maxTokens: 300, seed: 5, topP: 0.7)
         )
         #expect(reply.text == Support.captionJSON)
-        #expect(reply.servedModel == "gemini-3.8-flash-001")
+        #expect(reply.servedModel == "gemini-helium-001")
         #expect(reply.usage == TokenUsage(inputTokens: 20, outputTokens: 8))
 
         let request = await transport.requests[0]
         let url = request.url?.absoluteString ?? ""
-        #expect(url.hasSuffix("models/gemini-3.8-flash:generateContent"))
+        #expect(url.hasSuffix("models/gemini-helium:generateContent"))
         #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == "gk-test")
         let body = try await Support.body(transport)
         #expect(body["systemInstruction"]?["parts"]?[0]?["text"]?.stringValue == Support.instructions)
@@ -458,7 +458,7 @@ struct GeminiClientTests {
 
     @Test func toolMode() async throws {
         let transport = try Support.replying([
-            "modelVersion": "gemini-3.8-flash",
+            "modelVersion": "gemini-helium",
             "candidates": [["content": ["role": "model", "parts": [
                 ["functionCall": ["name": "Caption", "args": ["caption": "A photo of NORA7.", "usable": true]]],
             ]]]],

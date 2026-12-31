@@ -16,10 +16,10 @@ enum ProviderChoices {
     }
 
     static let all: [Provider] = [
-        Provider(kind: "openrouter", title: "OpenRouter gateway", defaultModel: "google/gemini-3.8-flash"),
-        Provider(kind: "vercel", title: "Vercel AI Gateway", defaultModel: "google/gemini-3.8-flash"),
+        Provider(kind: "openrouter", title: "OpenRouter gateway", defaultModel: "google/gemini-helium"),
+        Provider(kind: "vercel", title: "Vercel AI Gateway", defaultModel: "google/gemini-helium"),
         Provider(kind: "gateway/anthropic", title: "Pydantic AI Gateway", defaultModel: "claude-sonnet-4-6"),
-        Provider(kind: "google", title: "Google Gemini", defaultModel: "gemini-3.8-flash"),
+        Provider(kind: "google", title: "Google Gemini", defaultModel: "gemini-helium"),
         Provider(kind: "anthropic", title: "Anthropic Claude", defaultModel: "claude-sonnet-4-6"),
         Provider(kind: "openai", title: "OpenAI", defaultModel: "gpt-5.2"),
         Provider(kind: "vllm", title: "My cloud GPU / custom server", defaultModel: defaultSelfHostedModel),
