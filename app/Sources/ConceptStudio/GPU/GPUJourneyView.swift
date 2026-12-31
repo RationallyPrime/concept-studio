@@ -109,7 +109,7 @@ struct GPUJourneyView: View {
                 VStack(spacing: 0) {
                     receiptRow(
                         "Training model",
-                        workspace.trainingModelOptions(advancedUser: session.advancedUser)
+                        workspace.needsTrainingModel ? "Not chosen yet" : workspace.trainingModelOptions(advancedUser: session.advancedUser)
                             .first { $0.tag == workspace.baseModel }?.label ?? workspace.baseModel
                     )
                     receiptRow(
@@ -148,7 +148,10 @@ struct GPUJourneyView: View {
                 Form {
                     trainerPicker
                     if session.advancedUser {
-                        TextField("Starting model", text: $workspace.baseModel)
+                        TextField("Starting model", text: Binding(
+                            get: { workspace.baseModel },
+                            set: { workspace.baseModel = $0; workspace.trainingModelChosen = true }
+                        ))
                             .help("Base diffusion model to train. Choose a compatible model for these images or clips.")
                             .disabled(workspace.isBusy || workspace.isTraining)
                     }
@@ -240,7 +243,10 @@ struct GPUJourneyView: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("Start training (⌘↩)")
                 .disabled(!canStartTraining)
-                if workspace.needsTrainingImageSwap {
+                if workspace.needsTrainingModel {
+                    Text("Say what the adapter is for first.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                } else if workspace.needsTrainingImageSwap {
                     Text("Compute will show the price to switch from the H3 render pod.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 } else if !workspace.hasRunningPod {

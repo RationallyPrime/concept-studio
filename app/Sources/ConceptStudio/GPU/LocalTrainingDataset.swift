@@ -124,8 +124,10 @@ struct LocalTrainingDataset {
 }
 
 extension GPUWorkspace {
+    /// Training pictures go straight from this Mac to the rented GPU. A published dataset is used only when someone
+    /// chose it, and only on a GPU that may hold the account that can read it.
     var usesLocalDataset: Bool {
-        !demoMode && (fittingDigest != nil || !cloudGPUHoldsHubToken)
+        !demoMode && (fittingDigest != nil || !cloudGPUHoldsHubToken || !trainsFromPublishedDataset)
     }
 
     func currentLocalDataset(

@@ -112,6 +112,7 @@ extension GPUWorkspace {
             try await stopUnapprovedRate(providerStatus, provider: provider)
             try await enforceLimits()
             guard hasRunningPod else { clearRefreshFailure(); return }
+            await keepStopTime(provider: provider)
             guard let agent else {
                 if podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
                 throw StudioError.message("This cloud GPU is running, but no RunPod API key is saved to reach it. "

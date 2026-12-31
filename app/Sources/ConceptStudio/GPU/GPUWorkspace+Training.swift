@@ -101,12 +101,14 @@ extension GPUWorkspace {
             try self.validateTrainingSettings(
                 local: local != nil, repo: repo, containsVideo: containsVideo, items: items
             )
+            var params = self.trainingParams(dataset: dataset, inputFacts: inputFacts, items: items)
+            try await self.requireStopTime(params: params, containsVideo: containsVideo, budget: (cap, baseline))
             let initialization = try self.trainingInitialization()
             let reportGroupID: String? = if self.reportUnavailableReason(selectedTrainer) == nil {
                 try await self.prepareTrainingReport()
             } else { nil }
             try self.verifyTrainingOrigin(origin, revision: revisionAtStart)
-            var params = self.trainingParams(dataset: dataset, inputFacts: inputFacts, items: items)
+            params = self.trainingParams(dataset: dataset, inputFacts: inputFacts, items: items)
             self.plan = plan
             params = self.admitNewRun(
                 dataset, params: params, repo: repo, local: local, revision: revision,

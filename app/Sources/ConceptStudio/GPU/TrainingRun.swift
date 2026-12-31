@@ -345,6 +345,8 @@ extension GPUWorkspace {
         fittingDigest = run.isFitting ? run.localInputDigest : nil
         trainer = run.trainer
         baseModel = run.baseModel
+        trainingModelChosen = true
+        trainsFromPublishedDataset = !run.isFitting && !run.datasetRepo.isEmpty
         if run.isH3 { trainAudio = run.params["train_audio"]?.boolValue ?? true }
         let row = run.effectiveModelRow(in: modelTable)
         rank = run.rank
@@ -475,6 +477,10 @@ extension GPUWorkspace {
             params["hf_token"] = nil
             params["steps"] = .int(totalSteps)
             params["resume"] = .bool(true)
+            try await self.requireStopTime(
+                params: params, containsVideo: run.datasetContainsVideo,
+                budget: (cap - (run.estimatedGPUCostUSD ?? 0), baseline)
+            )
             self.runID = run.runID; self.points = run.points
             self.result = run.result; self.result?.state = .training
             // A cloud GPU without the Hub token cannot publish; its run is saved to this Mac instead.

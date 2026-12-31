@@ -252,7 +252,9 @@ extension GPUWorkspace {
             self.pod = starting.pod
         }
         do {
-            receipt = try await provider.start(id: pod.id)
+            receipt = try await provider.start(id: pod.id, stopAt: plannedStopTime(
+                spendingLeft: cap - saved.accruedGPUCostUSD, hourlyRate: saved.hourlyRate
+            ).date)
         } catch {
             if Self.hostHasNoFreeGPU(error) {
                 if let compute {

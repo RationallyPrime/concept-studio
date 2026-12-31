@@ -79,6 +79,22 @@ struct ModelRow: Sendable, Identifiable, Equatable {
         let verifyOnPod: Bool
         let note: String
         let verifyMessage: String?
+        /// Timed training speeds at the recipe's own settings; none where nobody has measured one.
+        let speeds: [Speed]
+
+        /// A clip speed also covers pictures, which are quicker. A picture speed says nothing about clips.
+        func speed(containsVideo: Bool) -> Speed? {
+            speeds.first { $0.clips == containsVideo } ?? (containsVideo ? nil : speeds.first)
+        }
+    }
+
+    /// Seconds for one step at batch 1, as a range over the measured runs.
+    struct Speed: Sendable, Equatable {
+        let clips: Bool
+        let low: Double
+        let high: Double
+        /// Part of RunPod's GPU id, or nil when the GPU was not written down.
+        let gpu: String?
     }
 
     /// Clip training support: valid frame counts are `first + k × step`.
@@ -440,6 +456,16 @@ extension ModelRow.GPU {
         verifyOnPod = try object.bool("verify_on_pod")
         note = try object.string("note")
         verifyMessage = try object.optionalString("verify_message")
+        let measured = object.object["measured_speeds"]?.arrayValue ?? []
+        speeds = try measured.enumerated().map { index, value in
+            let speed = try TableObject(value, path: "\(object.path).measured_speeds[\(index)]")
+            let media = try speed.string("media")
+            let low = try speed.double("low"), high = try speed.double("high")
+            guard ["images", "clips"].contains(media), low > 0, high >= low else {
+                throw ModelTableError("\(speed.path) needs images or clips and a range above zero")
+            }
+            return try ModelRow.Speed(clips: media == "clips", low: low, high: high, gpu: speed.optionalString("gpu"))
+        }
     }
 }
 

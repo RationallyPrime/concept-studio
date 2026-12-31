@@ -39,7 +39,7 @@ extension GPUJourneyView {
     }
 
     var canStartTraining: Bool {
-        session.canPrepareTraining && !workspace.isBusy && !workspace.isTraining
+        session.canPrepareTraining && !workspace.isBusy && !workspace.isTraining && !workspace.needsTrainingModel
             &&
             (workspace
                 .needsTrainingImageSwap || (workspace.hasRunningPod && workspace.trainingUnavailableReason == nil))
