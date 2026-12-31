@@ -34,6 +34,23 @@ import MCP
         try await server.waitUntilFinished()
     }
 
+    /// The tools as the Claude package lists them, each with the first sentence of its description.
+    /// Packaging asks the app for this, so the two lists cannot differ.
+    func packageTools() async throws -> String {
+        let server = await makeServer()
+        let client = Client(name: "packaging", version: StudioVersion.marketing)
+        let (clientSide, serverSide) = InMemoryTransport.makePair()
+        try await server.start(transport: serverSide)
+        try await client.connect(transport: clientSide)
+        let tools = try await client.listTools().tools.map { tool in
+            let sentence = (tool.description ?? "").split(separator: ". ").first.map(String.init) ?? ""
+            return ["name": tool.name, "description": sentence.hasSuffix(".") ? sentence : sentence + "."]
+        }
+        await client.disconnect()
+        await server.stop()
+        return try ProductionInspection.json(tools)
+    }
+
     func makeServer() async -> Server {
         let server = Server(
             info: Implementation(name: "conceptstudio", version: StudioVersion.marketing, title: "ConceptStudio"),

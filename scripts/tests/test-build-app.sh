@@ -91,6 +91,7 @@ with zipfile.ZipFile(target.parent / "ConceptStudio.mcpb") as connector:
     manifest = json.loads(connector.read("manifest.json"))
     assert manifest["version"] == (app / "Sources/ConceptStudio/Resources/Version.txt").read_text().strip()
     assert (connector.getinfo(manifest["server"]["entry_point"]).external_attr >> 16) & 0o111
+    assert manifest["tools"]
 manual.check_built_html(
     (target / "index.html").read_text(), target, (manual.MANUAL / "Manual.md").read_text()
 )

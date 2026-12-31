@@ -74,10 +74,13 @@ app_version="$(cat Sources/ConceptStudio/Resources/Version.txt)"
 # Claude installs the connector from this file. It is a zip whose launcher has to stay executable.
 connector="$stage/connector"
 ditto "$repo_dir/app/Connector" "$connector"
-python3 - "$connector/manifest.json" "$app_version" <<'PYTHON'
+# The list of tools comes from the app just built, so the package cannot name fewer than the app serves.
+tools="$("$bin_dir/ConceptStudio" mcp --list-tools)"
+python3 - "$connector/manifest.json" "$app_version" "$tools" <<'PYTHON'
 import json, pathlib, sys
 path = pathlib.Path(sys.argv[1])
-path.write_text(json.dumps(json.loads(path.read_text()) | {"version": sys.argv[2]}, ensure_ascii=False, indent=2) + "\n")
+added = {"version": sys.argv[2], "tools": json.loads(sys.argv[3])}
+path.write_text(json.dumps(json.loads(path.read_text()) | added, ensure_ascii=False, indent=2) + "\n")
 PYTHON
 (cd "$connector" && zip -q -X -r "$bundle/Contents/Resources/ConceptStudio.mcpb" .)
 cat > "$bundle/Contents/Info.plist" <<PLIST
