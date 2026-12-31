@@ -11,17 +11,36 @@ protocol StudioUndoTarget: AnyObject {
     func redo()
 }
 
-extension ShotsStore: StudioUndoTarget {}
+/// One count for the steps of every history, so the shot page can tell which of two was taken last.
+@MainActor
+enum UndoOrder {
+    private static var last = 0
+
+    static func next() -> Int {
+        last += 1
+        return last
+    }
+}
+
+/// A history whose steps can be put in order with another's.
+@MainActor
+protocol OrderedUndoHistory: StudioUndoTarget {
+    var lastDone: Int? { get }
+    var lastUndone: Int? { get }
+}
+
+extension ShotsStore: OrderedUndoHistory {}
 
 /// The changes made to one scene's edit while the production is open. A step applies only when the saved edit is
 /// exactly the one it left behind, so it never overwrites a take choice or repair made elsewhere.
 @MainActor
 @Observable
-final class SceneEditHistory: StudioUndoTarget {
+final class SceneEditHistory: OrderedUndoHistory {
     struct Change {
         let name: String
         let before: SceneEdit
         let after: SceneEdit
+        let order: Int
     }
 
     private weak var session: StudioSession?
@@ -44,10 +63,18 @@ final class SceneEditHistory: StudioUndoTarget {
         !undone.isEmpty
     }
 
+    var lastDone: Int? {
+        done.last?.order
+    }
+
+    var lastUndone: Int? {
+        undone.last?.order
+    }
+
     func record(_ name: String, from before: SceneEdit, to after: SceneEdit) {
         guard before != after else { return }
         if done.last.map({ $0.after != before }) == true { done = [] }
-        done.append(.init(name: name, before: before, after: after))
+        done.append(.init(name: name, before: before, after: after, order: UndoOrder.next()))
         undone = []
     }
 
@@ -95,6 +122,54 @@ final class SceneEditHistory: StudioUndoTarget {
     }
 }
 
+/// Cmd+Z on a shot page takes back the latest step, whether it changed the shot or chose a take. The page doesn't
+/// show what is done in Blockout or Edit, so nothing from before the last visit to either is taken back here.
+@MainActor
+final class ShotPageHistory: StudioUndoTarget {
+    private weak var session: StudioSession?
+
+    init(session: StudioSession) {
+        self.session = session
+    }
+
+    private var histories: [any OrderedUndoHistory] {
+        guard let session, let shots = session.sceneShots, let sceneID = session.selectedSceneID else { return [] }
+        return [shots, session.editHistory(for: sceneID)]
+    }
+
+    private var undoStep: (any OrderedUndoHistory)? {
+        let floor = session?.shotPageFloor ?? 0
+        return histories
+            .filter { ($0.lastDone ?? 0) > floor }
+            .max { ($0.lastDone ?? 0) < ($1.lastDone ?? 0) }
+    }
+
+    /// The step undone last is the oldest of those undone. A newer step done since then ends its Redo.
+    private var redoStep: (any OrderedUndoHistory)? {
+        let histories = histories
+        let newest = max(session?.shotPageFloor ?? 0, histories.compactMap(\.lastDone).max() ?? 0)
+        return histories
+            .filter { ($0.lastUndone ?? 0) > newest }
+            .min { ($0.lastUndone ?? 0) < ($1.lastUndone ?? 0) }
+    }
+
+    var canUndo: Bool {
+        undoStep?.canUndo == true
+    }
+
+    var canRedo: Bool {
+        redoStep?.canRedo == true
+    }
+
+    func undo() {
+        undoStep?.undo()
+    }
+
+    func redo() {
+        redoStep?.redo()
+    }
+}
+
 extension StudioSession {
     func editHistory(for sceneID: SceneID) -> SceneEditHistory {
         if let history = editHistories[sceneID] { return history }
@@ -110,6 +185,12 @@ extension StudioSession {
     }
 
     var undoTarget: (any StudioUndoTarget)? {
+        // A scene with no shot yet shows Blockout.
+        if case .sceneShots = workspace, !editingBlockout, sceneShots?.currentShot != nil {
+            let history = shotPageHistory ?? ShotPageHistory(session: self)
+            shotPageHistory = history
+            return history
+        }
         if workspace.isShots { return shots }
         if case .sceneEdit = workspace { return selectedSceneID.map(editHistory) }
         return nil

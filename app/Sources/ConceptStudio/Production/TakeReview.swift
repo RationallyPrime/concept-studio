@@ -182,7 +182,7 @@ struct TakeReview: View {
             return .handled
         }
         .onChange(of: session.compute.jobs.records) { _, _ in refresh() }
-        .onChange(of: session.outsideEdits) { readChoice() }
+        .onChange(of: [session.outsideEdits, session.editHistory(for: scene.id).steps]) { readChoice() }
         .sheet(isPresented: $repairing) {
             if let current {
                 TakeRepairSheet(

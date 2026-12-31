@@ -115,6 +115,42 @@ struct SceneEditHistoryTests {
         #expect(try f.saved == f.start && f.session.errorMessage == nil)
     }
 
+    @Test func commandZOnAShotPageTakesBackTheLatestStepAndNothingFromBlockoutOrEdit() throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let store = try #require(f.session.sceneShots)
+        let shot = f.scene.shots[0].id
+        var name: String? {
+            store.currentScene?.shots.first?.name
+        }
+        let cut = try f.change("loudness") { $0.loudness = .minus16 }
+        f.session.openScene(f.scene.id)
+        f.session.editingBlockout = true
+        try store.perform(.renameShot(shot, name: "Changed in Blockout"))
+        f.session.showShotStep(.takes)
+        let page = try #require(f.session.undoTarget)
+        #expect(!page.canUndo)
+
+        let chosen = try f.change("take choice") { $0.chosenTakeByShot[shot] = UUID().uuidString }
+        try store.perform(.renameShot(shot, name: "Changed on the page"))
+        page.undo()
+        #expect(try name == "Changed in Blockout" && f.saved == chosen)
+        page.undo()
+        #expect(try f.saved == cut && !page.canUndo && name == "Changed in Blockout")
+        page.redo()
+        #expect(try f.saved == chosen && name == "Changed in Blockout")
+        page.redo()
+        #expect(name == "Changed on the page" && !page.canRedo)
+
+        page.undo()
+        page.undo()
+        try store.perform(.renameShot(shot, name: "Something newer"))
+        #expect(!page.canRedo)
+
+        f.session.editingBlockout = true
+        #expect(f.session.undoTarget === store)
+    }
+
     /// The director's note sheet can take its own pause back.
     @Test func aStepTakenBackInAnotherSheetCanStillBeRedone() throws {
         let f = try Fixture()
