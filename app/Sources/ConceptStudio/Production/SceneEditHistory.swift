@@ -164,7 +164,20 @@ final class ShotPageHistory: StudioUndoTarget {
         redoStep?.canRedo == true
     }
 
+    /// Forgets the take choices that a cut changed elsewhere has left unable to apply, so that Undo and Redo reach the
+    /// steps under them. That change doesn't become a step here: the page doesn't show the cut.
+    func dropStaleSteps() {
+        guard let session, let sceneID = session.selectedSceneID,
+              let saved = try? session.production?.edit(for: sceneID) else { return }
+        let history = session.editHistory(for: sceneID)
+        let before = history.undone.map(\.order)
+        history.reconcile(with: saved)
+        let dropped = Set(before).subtracting(history.undone.map(\.order))
+        undone.removeAll { dropped.contains($0) }
+    }
+
     func undo() {
+        dropStaleSteps()
         guard let history = undoStep, let step = history.lastDone else { return }
         history.undo()
         guard history.lastUndone == step else { return }
@@ -175,6 +188,7 @@ final class ShotPageHistory: StudioUndoTarget {
     }
 
     func redo() {
+        dropStaleSteps()
         guard let history = redoStep, let step = undone.last else { return }
         history.redo()
         if history.lastDone == step { undone.removeLast() }

@@ -65,7 +65,7 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 - The Claude connector package takes its tool list from the app, so the screenplay tool is listed. Installing the package in Claude remains.
 - Cmd+Z brings back text replaced by **Write with captioner** or **Write LTX prompt**.
 - Voice casting fits a narrow window and hides the Cast & World list there. Checked on offscreen renders.
-- Cmd+Z on a shot page takes back the latest shot change or take choice. It no longer reaches steps taken in Blockout or Edit, which are undone there. One saved history per film is not built.
+- Cmd+Z on a shot page takes back the latest shot change or take choice. It no longer reaches steps taken in Blockout or Edit, which are undone there. After a cut changes elsewhere, it passes over a take choice it can no longer take back and does not stick. One saved history per film is not built.
 - The Cockpit writer's reference sections use the chosen writer. This needs the next Cockpit release. No image was built.
 
 Remaining before release: try the Cmd+Z and narrow window changes by hand in a signed build.
