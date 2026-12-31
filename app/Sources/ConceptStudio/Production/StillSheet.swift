@@ -77,7 +77,7 @@ struct StillSheet: View {
             }
             if preparing { ProgressView("Checking the visual inputs…").controlSize(.small) }
             if session.busy { ProgressView(session.message).controlSize(.small) }
-            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+            if let error { FailureNotice(error) }
         }
         .padding(20).frame(width: 910, height: 686)
         .onAppear {

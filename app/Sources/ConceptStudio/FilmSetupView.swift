@@ -30,6 +30,7 @@ struct FilmSetupView: View {
     @State private var failure: String?
     @State private var imageProvider = "openai"
     @State private var training = FilmSetup()
+    @State private var plansAnswered = false
 
     private var forTraining: Bool {
         if case .training = operation { return true }
@@ -41,7 +42,11 @@ struct FilmSetupView: View {
         let required = setup.requirements(for: operation)
         let remaining = setup.outstanding(for: operation)
         VStack(alignment: .leading, spacing: 14) {
-            Text(forTraining ? "Set up training" : "Set up filmmaking").font(.title.bold())
+            HStack(alignment: .firstTextBaseline) {
+                Text(forTraining ? "Set up training" : "Set up filmmaking").font(.title.bold())
+                Spacer()
+                ScreenHelpButton(screen: forTraining ? .training : .filmSetup)
+            }
             Text("Connect your own accounts. You can leave here at any time and return to the same setup.")
                 .foregroundStyle(.secondary)
             ScrollView {
@@ -60,13 +65,14 @@ struct FilmSetupView: View {
                         }
                     } else {
                         Text("When you need them").font(.headline).padding(.top, 10)
+                        AIPlansDisclosure(preferences: session.preferences)
                         ForEach(FilmSetup.Requirement.allCases.filter { !required.contains($0) }, id: \.self) {
                             row($0, setup: setup)
                         }
                     }
                 }.padding(3)
             }
-            if let failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
+            if let failure { FailureNotice(failure) }
             Divider()
             HStack {
                 Button("Check again") { revision += 1 }
@@ -149,7 +155,7 @@ struct FilmSetupView: View {
                 .accessibilityLabel(title)
                 .accessibilityValue(state.label)
             if case let .unknown(reason) = state {
-                Text(reason).font(.callout).foregroundStyle(.secondary)
+                Text(FailureExplanation.summary(reason)).font(.callout).foregroundStyle(.secondary).help(reason)
             }
             if expanded == item { controls(item, setup: setup) }
         }
@@ -207,23 +213,34 @@ struct FilmSetupView: View {
             HuggingFaceAccountView(session: session)
         case .prompt:
             Text("Use your own words for a short take. Long takes need a model to write each beat.")
+            AIPlansView(preferences: session.preferences) { plansAnswered = $0 }
             ShotPromptSettings(session: session, failure: $failure)
             if session.promptKeyAccount == "chatgpt" {
                 ChatGPTSettingsSection(session: session)
-            } else {
+            } else if offersPaidKey(setup, item) || session.promptKeyAccount == "vllm" {
                 if session.promptKeyAccount == "openrouter" {
                     OpenRouterSettingsSection(session: session)
                 }
                 key(session.promptKeyAccount, ProviderChoices.title(session.promptModelRoute.kind) + " API key")
+            } else {
+                Text(Self.answerFirst)
             }
         case .picture:
             Text("Choose one API provider. ChatGPT plan sign-in covers text only.")
+            AIPlansView(preferences: session.preferences) { plansAnswered = $0 }
             Picker("Image provider", selection: $imageProvider) {
                 Text("OpenAI").tag("openai")
                 Text("Gemini").tag("google")
             }.pickerStyle(.segmented)
-            key(imageProvider, "Image API key")
+            if offersPaidKey(setup, item) { key(imageProvider, "Image API key") } else { Text(Self.answerFirst) }
         }
+    }
+
+    private static let answerFirst = "Answer the question about your AI plans to add a paid key."
+
+    /// A paid key is offered once the plans question is answered. A key that already works can be replaced.
+    private func offersPaidKey(_ setup: FilmSetup, _ item: FilmSetup.Requirement) -> Bool {
+        plansAnswered || setup.states[item] == .met
     }
 
     @ViewBuilder private func key(_ account: String, _ label: String) -> some View {
@@ -304,6 +321,6 @@ private struct FilmKeyField: View {
                 return
             } catch { self.error = StudioSession.describe(error) }
         }
-        if let error { Text(error).foregroundStyle(.red) }
+        if let error { FailureNotice(error) }
     }
 }

@@ -14,8 +14,12 @@ struct WelcomeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("What are you making today?")
-                                .font(.system(size: 26, weight: .bold)).accessibilityAddTraits(.isHeader)
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("What are you making today?")
+                                    .font(.system(size: 26, weight: .bold)).accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                ScreenHelpButton(screen: .welcome)
+                            }
                             Text(
                                 "Adapters go into a library every project can use. "
                                     + "Scenes live in a project, next to its Cast & World."

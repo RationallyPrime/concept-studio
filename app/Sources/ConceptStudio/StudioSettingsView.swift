@@ -52,13 +52,13 @@ struct StudioSettingsView: View {
                 } else {
                     FilmSetupButton(session: session, onReturn: reloadKeyStatuses)
                 }
-                Button("Help", systemImage: "questionmark.circle") { openWindow(id: "help") }
-                    .help("Open the training explanation and searchable definitions.")
+                ScreenHelpButton(screen: .settings)
             }.padding(24)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: StudioStyle.contentSpacing) {
                     StudioTermsHelp(terms: [.provider, .apiKey, .keychain, .gateway, .tokens])
+                        .id(SettingsAnchor.setup)
                     Toggle("Advanced user", isOn: $session.advancedUser)
                     Text(
                         "Reveals custom servers, detailed concept, captioning and training controls, "
@@ -77,9 +77,11 @@ struct StudioSettingsView: View {
                     }
                     Divider()
                     AppUpdateSettings()
+                    NotificationSettingsSection().id(SettingsAnchor.notifications)
                     TelemetrySettingsSection(telemetry: StudioTelemetry.shared)
                     Divider()
-                    captioningAccounts
+                    captioningAccounts.id(SettingsAnchor.modelAccounts)
+                    AIPlansDisclosure(preferences: session.preferences)
                     Divider()
                     ShotPromptSettings(session: session, failure: $failure)
                     Divider()
@@ -114,6 +116,7 @@ struct StudioSettingsView: View {
                     }
                 }.padding(24)
             }
+            .showsRequestedSetting()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ComputeWindowFooter(session: session, context: "Settings") { openWindow(id: "studio") }
@@ -129,12 +132,7 @@ struct StudioSettingsView: View {
             if !session.demoMode, !Task.isCancelled { await session.openRouter.load() }
         }
         .chatGPTPlanNotice(session)
-        .alert(
-            "Something needs your attention",
-            isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
-        ) {
-            Button("OK") { failure = nil }
-        } message: { Text(failure ?? "") }
+        .failureAlert($failure, title: "Something needs your attention")
         .onChange(of: captioningAccount) { _, _ in enteredKey = "" }
         .onChange(of: account) { _, _ in enteredKey = "" }
         .onChange(of: session.demoMode) { _, _ in
@@ -227,11 +225,11 @@ struct StudioSettingsView: View {
             title: "Publishing and training accounts",
             subtitle: "Use these accounts to publish datasets and rent cloud GPUs."
         ) {
-            HuggingFaceAccountView(session: session, showsManualToken: true)
+            HuggingFaceAccountView(session: session, showsManualToken: true).id(SettingsAnchor.huggingFace)
 
             Divider()
 
-            LabeledContent("RunPod", value: keyStatus("runpod"))
+            LabeledContent("RunPod", value: keyStatus("runpod")).id(SettingsAnchor.runPod)
             if !session.demoMode {
                 RunPodConnectView(session: session) {
                     keyStatusText["runpod"] = "Connected"
@@ -403,7 +401,9 @@ struct StudioSettingsView: View {
         } catch is CancellationError {
             if generation == keyCheckGeneration { keyStatusText[name] = "Saved in Keychain · check cancelled" }
         } catch {
-            if generation == keyCheckGeneration { keyStatusText[name] = error.localizedDescription }
+            if generation == keyCheckGeneration {
+                keyStatusText[name] = FailureExplanation.summary(StudioSession.describe(error))
+            }
         }
     }
 }

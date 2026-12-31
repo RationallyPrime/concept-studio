@@ -71,7 +71,7 @@ struct ShotRevealSheet: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if let busy { ProgressView(busy).controlSize(.small) }
-            if let problem { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
+            if let problem { FailureNotice(problem) }
         }
         .disabled(busy != nil)
         .interactiveDismissDisabled(busy != nil)

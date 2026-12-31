@@ -46,7 +46,7 @@ struct PictureMarkup: View {
                 }
             } else if error.isEmpty { ProgressView() }
             Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-            if !error.isEmpty { Text(error).foregroundStyle(.red) }
+            if !error.isEmpty { FailureNotice(error) }
         }.padding().frame(width: 640, height: 610)
             .instantPrintGround()
             .task {

@@ -89,7 +89,7 @@ struct FilmSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Export").font(.headline)
             if let failure {
-                Text(failure).foregroundStyle(InstantPrint.attentionText).fixedSize(horizontal: false, vertical: true)
+                FailureNotice(failure)
             } else if let film {
                 notices(film)
                 VStack(alignment: .leading, spacing: 10) {

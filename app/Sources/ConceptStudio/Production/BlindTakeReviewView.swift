@@ -49,7 +49,7 @@ struct BlindTakeReviewView: View {
             Divider()
             VStack(alignment: .leading, spacing: 12) {
                 toolbar
-                if let errorMessage { StudioNotice(errorMessage, symbol: "exclamationmark.triangle") }
+                if let errorMessage { FailureNotice(errorMessage) }
                 if let statusMessage {
                     Text(statusMessage).font(.caption).foregroundStyle(InstantPrint.frameMuted)
                 }

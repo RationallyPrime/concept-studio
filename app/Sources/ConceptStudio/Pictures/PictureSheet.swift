@@ -126,7 +126,7 @@ struct PictureSheet: View {
                     gallery
                 }
             }
-            if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled).lineLimit(4) }
+            if !error.isEmpty { FailureNotice(error) }
             if running {
                 HStack {
                     ProgressView().controlSize(.small)

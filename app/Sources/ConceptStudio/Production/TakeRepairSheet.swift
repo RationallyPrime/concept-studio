@@ -108,7 +108,7 @@ struct TakeRepairSheet: View {
             Text(TakeRepair.priceBasis)
                 .font(.callout)
             if let failure {
-                Text(failure).foregroundStyle(InstantPrint.attentionText).textSelection(.enabled)
+                FailureNotice(failure)
             }
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)

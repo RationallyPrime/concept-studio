@@ -71,6 +71,7 @@ struct TakeReview: View {
                 Text("ConceptStudio").fontWeight(.bold)
                 Spacer()
                 Text("\(project.name) › \(scene.name) › \(shot.name)").foregroundStyle(InstantPrint.frameMuted)
+                ScreenHelpButton(screen: .takeReview)
             }.font(.subheadline).padding(.leading, 78).padding(.trailing, 24).frame(height: 38)
             Divider()
             VStack(alignment: .leading, spacing: 12) {

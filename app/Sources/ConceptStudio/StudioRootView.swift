@@ -74,7 +74,10 @@ struct StudioRootView: View {
         .frame(minWidth: 980, minHeight: 680)
         .background(WindowCloseGuard(session: session))
         .modifier(StudioSessionHooks(session: session))
-        .modifier(StudioFailureAlert(session: session))
+        .failureAlert($session.errorMessage)
+        .onChange(of: session.errorMessage) { _, message in
+            if message == nil { session.chatGPTUsageLimitReached = false }
+        }
         .modifier(StudioPromptPresenter(session: session))
         .modifier(ComputeSwapAlert(compute: session.compute))
     }
@@ -143,7 +146,7 @@ struct StudioRootView: View {
                 .foregroundStyle(InstantPrint.frameItem)
             }
             if !definitionTerms.isEmpty {
-                Button("Definitions", systemImage: "questionmark.circle") { showingDefinitions = true }
+                Button("Definitions", systemImage: "character.book.closed") { showingDefinitions = true }
                     .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(InstantPrint.frameItem)
                     .help("Definitions of the terms on this screen")
                     .popover(isPresented: $showingDefinitions, arrowEdge: .bottom) {
@@ -151,6 +154,7 @@ struct StudioRootView: View {
                     }
                     .padding(.trailing, 6)
             }
+            ScreenHelpButton(screen: session.screenHelp).foregroundStyle(InstantPrint.frameItem)
             if session.demoMode { DemoBadge() }
         }
         .padding(.horizontal, 16)
@@ -365,29 +369,6 @@ private struct TrainingDestination: Equatable {
     @MainActor init(_ session: StudioSession) {
         workspace = ObjectIdentifier(session.gpu)
         folder = session.demoMode ? nil : session.project?.directory
-    }
-}
-
-struct StudioFailureAlert: ViewModifier {
-    @Bindable var session: StudioSession
-    @Environment(\.openURL) private var openURL
-
-    func body(content: Content) -> some View {
-        content.alert(
-            session.chatGPTUsageLimitReached ? "ChatGPT usage limit reached" : "Could not complete the operation",
-            isPresented: Binding(
-                get: { session.errorMessage != nil },
-                set: { if !$0 { session.errorMessage = nil; session.chatGPTUsageLimitReached = false } }
-            )
-        ) {
-            if session.chatGPTUsageLimitReached {
-                Button("Manage usage") { openURL(StudioSession.chatGPTUsageURL) }
-                    .keyboardShortcut(.defaultAction)
-                Button("Close", role: .cancel) { session.errorMessage = nil }
-            } else {
-                Button("OK") { session.errorMessage = nil }
-            }
-        } message: { Text(session.errorMessage ?? "") }
     }
 }
 

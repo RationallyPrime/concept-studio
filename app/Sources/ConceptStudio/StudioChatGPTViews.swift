@@ -39,8 +39,7 @@ struct ChatGPTSettingsSection: View {
                     ChatGPTUsageLink()
                 }
                 if let error = session.chatGPT.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .fixedSize(horizontal: false, vertical: true)
+                    FailureNotice(error)
                 } else if !session.chatGPT.message.isEmpty {
                     Text(session.chatGPT.message).fixedSize(horizontal: false, vertical: true)
                 }
@@ -118,8 +117,7 @@ struct ChatGPTCaptioningControls: View {
                             .disabled(session.busy || !session.chatGPTReady)
                     }
                     if let error = session.chatGPT.errorMessage {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .fixedSize(horizontal: false, vertical: true)
+                        FailureNotice(error)
                     }
                     if let issue = session.chatGPTConfigurationIssue {
                         Text(issue).fixedSize(horizontal: false, vertical: true)

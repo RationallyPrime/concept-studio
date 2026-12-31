@@ -99,7 +99,7 @@ struct EditorialReviewSheet: View {
         } else if let loadError {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Could not open editorial review").font(.headline)
-                Text(loadError).foregroundStyle(InstantPrint.attentionText)
+                FailureNotice(loadError)
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

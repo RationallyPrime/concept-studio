@@ -259,7 +259,7 @@ struct ShotPage: View {
             Divider()
             VStack(alignment: .leading, spacing: 5) {
                 if presentation.state != .blocked || issues.isEmpty || needsJobCheck {
-                    Text(presentation.detail).font(.callout)
+                    ShotStatusDetail(presentation: presentation)
                 }
                 if draft?.hasShotText(for: shot) == false, presentation.state != .empty {
                     Text(ShotPlan.emptyShotMessage).font(.callout)

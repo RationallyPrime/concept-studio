@@ -35,8 +35,7 @@ struct HuggingFaceAccountView: View {
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
             if let error = connection.errorMessage {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .fixedSize(horizontal: false, vertical: true)
+                FailureNotice(error)
             } else if !connection.message.isEmpty {
                 Text(connection.message).font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)

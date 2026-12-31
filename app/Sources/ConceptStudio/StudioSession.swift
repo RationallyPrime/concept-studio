@@ -527,10 +527,3 @@ final class StudioSession {
 
     // MARK: - End lane ui stored state
 }
-
-extension StudioSession {
-    static func describe(_ error: any Error) -> String {
-        if let error = error as? StudioError { return error.localizedDescription }
-        return error.localizedDescription
-    }
-}

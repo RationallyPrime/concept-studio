@@ -93,7 +93,7 @@ struct CockpitPodRentalSheet: View {
                 Label(notice, systemImage: "checkmark.circle").foregroundStyle(.secondary)
             }
             if let problem = rental.problem {
-                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                FailureNotice(problem)
                 if problem == "Add your RunPod key in Settings." {
                     RunPodAccountPrompt(message: nil)
                 }

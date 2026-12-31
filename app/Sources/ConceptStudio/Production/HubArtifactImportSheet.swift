@@ -65,7 +65,7 @@ struct HubArtifactImportSheet: View {
                 if let catalog { fileSelection(catalog) }
                 if let prepared { details(prepared) }
             }.disabled(task != nil)
-            if !error.isEmpty { StudioNotice(error, symbol: "exclamationmark.triangle") }
+            if !error.isEmpty { FailureNotice(error) }
             if task != nil { ProgressView(progress).controlSize(.small) }
             HStack {
                 Spacer()

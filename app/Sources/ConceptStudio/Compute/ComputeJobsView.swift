@@ -108,7 +108,7 @@ struct ComputeJobsView: View {
                     Text("Estimated execution cost. " + ComputePresentation.serverlessExtras)
                 }
                 if let limit = job.ceiling { LabeledContent("Approved ceiling", value: StudioMoney.format(limit)) }
-                if !job.detail.isEmpty { Text(job.detail).textSelection(.enabled) }
+                JobDetail(job: job)
                 if job.state.occupiesGPU || job.state == .retained {
                     Button(job.state == .retained ? "Collect" : "Check job") { session.checkComputeJob(job) }
                         .disabled(session.busy)

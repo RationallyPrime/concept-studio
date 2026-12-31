@@ -45,7 +45,7 @@ struct CastWorldHub: View {
                 }
             }
             if let progress { Text(progress).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-            if let problem { StudioNotice(problem, symbol: "exclamationmark.triangle") }
+            if let problem { FailureNotice(problem) }
             HStack {
                 if proposal == nil {
                     Button(task == nil ? "Cancel" : "Stop") { task == nil ? dismiss() : task?.cancel() }

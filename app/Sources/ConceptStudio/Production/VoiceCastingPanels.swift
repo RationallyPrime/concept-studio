@@ -247,7 +247,7 @@ struct CastAssetVoiceSection: View {
             }
             .font(.callout)
             if let error = player.errorMessage {
-                StudioNotice(error, symbol: "exclamationmark.triangle")
+                FailureNotice(error)
             }
         }
         .onDisappear { player.stop() }

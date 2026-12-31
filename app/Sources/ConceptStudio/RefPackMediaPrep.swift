@@ -375,7 +375,7 @@ struct RefPackAudioPrepBar: View {
                 }
             }
             if !errorText.isEmpty {
-                StudioNotice(errorText, symbol: "exclamationmark.triangle")
+                FailureNotice(errorText)
             }
         }
         .onChange(of: audioURL) { _, _ in
