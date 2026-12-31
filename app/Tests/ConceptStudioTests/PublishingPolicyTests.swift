@@ -33,7 +33,7 @@ struct PublishingPolicyTests {
         #expect(!included.files.contains { $0.name == unsure })
     }
 
-    @MainActor @Test func adultSwitchPersistsAndLocksPrivatePublishing() async throws {
+    @MainActor @Test func adultSwitchStartsPrivateAndKeepsALaterChoice() async throws {
         let project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let session = try makeTestSession(preferences: temporaryPreferences().0)
@@ -41,26 +41,22 @@ struct PublishingPolicyTests {
         session.privateDataset = false
         session.trainingOutputPrivate = false
         session.setAdultContent(true)
-        session.privateDataset = false
-        session.trainingOutputPrivate = false
         #expect(session.privateDataset)
-        #expect(session.trainingOutputPrivate)
         #expect(session.trainingOutput.isPrivate)
         #expect(ProjectAppState.load(from: project.directory).trainingOutput.isPrivate)
         #expect(try Job.load(contentsOf: project.jobURL).adultContent)
-        session.setAdultContent(false)
-        #expect(session.privateDataset)
-        #expect(session.trainingOutputPrivate)
-    }
-
-    @MainActor @Test func adultProjectLoadedWithPublicOutputUsesPrivateTrainingDestination() async throws {
-        var project = try await makeDemoProject()
-        defer { try? FileManager.default.removeItem(at: project.directory) }
-        project.job.adultContent = true
-        let session = makeTestSession()
-        session.project = project
-        session.projectState.trainingOutput = HubDestination(repo: "owner/model", isPrivate: false)
-        #expect(session.trainingOutput == HubDestination(repo: "owner/model", isPrivate: true))
+        session.privateDataset = false
+        let reopened = try makeTestSession(preferences: temporaryPreferences().0)
+        reopened.project = try await StudioProject.open(at: project.directory)
+        reopened.projectState = ProjectAppState.load(from: project.directory)
+        #expect(reopened.project?.job.adultContent == true)
+        #expect(!reopened.privateDataset)
+        #expect(reopened.trainingOutput.isPrivate)
+        reopened.trainingOutputPrivate = false
+        #expect(!ProjectAppState.load(from: project.directory).trainingOutput.isPrivate)
+        reopened.setAdultContent(false)
+        #expect(!reopened.privateDataset)
+        #expect(!reopened.trainingOutput.isPrivate)
     }
 
     @MainActor @Test(arguments: [false, true])

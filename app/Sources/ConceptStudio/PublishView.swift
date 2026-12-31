@@ -35,7 +35,6 @@ struct PublishView: View {
                     ) {
                         TextField("Hugging Face owner/dataset", text: $session.repoID).textFieldStyle(.roundedBorder)
                         Toggle("Private dataset", isOn: $session.privateDataset)
-                            .disabled(session.project?.job.adultContent == true)
                         Text("Private datasets are visible only to accounts with access. "
                             + "Keep this on for private images and clips.")
                             .font(.callout).foregroundStyle(StudioStyle.supportingText)

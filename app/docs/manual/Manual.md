@@ -1085,6 +1085,8 @@ In **Review**, check each caption, edit the wording and click **Save caption**. 
 
 ### Run the training job
 
+Turning on **Adult content** sets both the dataset and the trained model to private. You can change them separately in **Publish** and **Training**. Check both before sharing. If you edited the job file by hand, review any saved public destinations first.
+
 1. In **Publish**, check the destination and visibility if you are sharing a dataset. For a local dataset, follow the training setup checks for your chosen route.
 2. In **GPU pods**, refresh availability and prices. Check access to the base model and dataset, the storage choice and your spending limit. Confirm the rental when ready.
 3. In **Training**, check the recipe, dataset and model. Select **Start training**. In **Monitor**, watch progress and compare sample images when the recipe provides them.

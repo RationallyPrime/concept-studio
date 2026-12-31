@@ -23,8 +23,8 @@ extension StudioSession {
     }
 
     var privateDataset: Bool {
-        get { project?.job.adultContent == true || projectState.dataset.isPrivate }
-        set { updateProjectState { $0.dataset.isPrivate = project?.job.adultContent == true || newValue } }
+        get { projectState.dataset.isPrivate }
+        set { updateProjectState { $0.dataset.isPrivate = newValue } }
     }
 
     /// Where training uploads the LoRA; remembered per project like the dataset destination.
@@ -34,8 +34,8 @@ extension StudioSession {
     }
 
     var trainingOutputPrivate: Bool {
-        get { project?.job.adultContent == true || projectState.trainingOutput.isPrivate }
-        set { updateProjectState { $0.trainingOutput.isPrivate = project?.job.adultContent == true || newValue } }
+        get { projectState.trainingOutput.isPrivate }
+        set { updateProjectState { $0.trainingOutput.isPrivate = newValue } }
     }
 
     var trainingOutput: HubDestination {

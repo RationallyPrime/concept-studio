@@ -52,6 +52,7 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 
 ## 1.3 integration
 
+- [Publishing privacy](https://github.com/RationallyPrime/concept-studio/pull/439) starts private when Adult content is enabled. Verify the dataset and model choices independently on reopen. The suite uses the serial H.264 group after two parallel CI crashes. The exact crash cause is unknown. Live public upload remains untested.
 - [Take files and Review keys](https://github.com/RationallyPrime/concept-studio/pull/438) are on main. The demo verified arrow navigation and caption cursor behaviour. Screens were inspected. Opening a file in Finder remains a manual check.
 - [Cockpit writer](https://github.com/RationallyPrime/concept-studio/pull/440) defaults to Grok 4.7 on the user's ComfyUI server. Existing choices persist. The sample picker and offline tests passed. The OpenRouter list and live writing need a separate check. Serverless retains its own prompt model.
 

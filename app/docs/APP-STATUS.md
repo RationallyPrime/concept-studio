@@ -12,6 +12,7 @@ describes the starting installation. A fresh account and a paid take from that r
 
 ## Offline checks
 
+- [Publishing policy](../Tests/ConceptStudioTests/PublishingPolicyTests.swift) covers the private defaults and independent choices described in the [training chapter](manual/Manual.md#run-the-training-job).
 - [Practice project](../Tests/ConceptStudioTests/CityLightsManualChecksTests.swift) exercises
   the ready-made scene, empty second scene, saved costs, editing and export.
 - [Cut commands](../Tests/ConceptStudioTests/ProductionCutCommandTests.swift) cover stale

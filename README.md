@@ -62,6 +62,8 @@ APP="/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio"
 
 This version includes a fix for opening projects from Finder and smaller native H3 worker images.
 
+- Open a delivered take in Finder, navigate pictures in Review with the arrow keys and choose a hosted Cockpit writer under the scene description.
+- Turning on Adult content starts both training destinations as private. [Check their visibility](app/docs/manual/Manual.md#run-the-training-job) before publishing.
 - Start a scene or a shot from a [Fountain screenplay](app/docs/manual/Manual.md#follow-the-script-through-the-cut). See which passages the cut covers and follow a line to its approved performance.
 - [Connect an AI app](app/docs/manual/Manual.md#edit-with-an-ai-app) to inspect and edit saved films. The connector can see selected frames and script text. It cannot submit paid work.
 - Use Serverless for H3 Image, timed guides, Ingredients, Pixel 2× and Cockpit. [Full scene](app/docs/SOLAR-RENDERER.md) follows a Blockout rehearsal. Add sound locally, rebuild a detail with ReFrame or animate a speaker from a recorded line.
