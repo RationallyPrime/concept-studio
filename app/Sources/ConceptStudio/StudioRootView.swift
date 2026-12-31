@@ -123,9 +123,14 @@ struct StudioRootView: View {
             Text("ConceptStudio").font(.system(size: 14, weight: .bold)).foregroundStyle(InstantPrint.frameText)
                 .padding(.leading, 78)
                 .frame(width: session.workspace.isOpenScene ? StudioSidebar.sceneWidth - 16 : nil, alignment: .leading)
+            if session.workspace.isTraining {
+                Text((session.step ?? .images).explanation)
+                    .font(.system(size: 13)).foregroundStyle(InstantPrint.frameMuted)
+                    .lineLimit(1).truncationMode(.tail)
+            }
             if trailingBreadcrumb { Spacer(minLength: 0) }
             Text(breadcrumb).font(.system(size: 13)).foregroundStyle(InstantPrint.frameMuted)
-                .lineLimit(1).truncationMode(.middle)
+                .lineLimit(1).truncationMode(.middle).layoutPriority(1)
             if !trailingBreadcrumb { Spacer(minLength: 0) }
             if session.workspace.isOpenScene { ShowInScriptButton(session: session) }
             if case .sceneShots = session.workspace, session.sceneShots?.currentShot != nil, !session.editingBlockout {

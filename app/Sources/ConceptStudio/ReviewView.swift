@@ -182,6 +182,7 @@ struct ReviewView: View {
         .onTapGesture { choose(image) }
         .focusable()
         .onKeyPress(.space) { openViewer(image); return .handled }
+        .onKeyPress(keys: Self.arrowKeys) { step($0, from: image) }
         .contextMenu {
             Button("View full size") { openViewer(image) }
             let excluded = state(of: image) == .excluded
@@ -213,6 +214,16 @@ struct ReviewView: View {
         resultA = ""; resultB = ""
     }
 
+    private static let arrowKeys: Set<KeyEquivalent> = [.leftArrow, .upArrow, .rightArrow, .downArrow]
+
+    private func step(_ press: KeyPress, from image: ProjectImage) -> KeyPress.Result {
+        guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]),
+              let index = shown.firstIndex(where: { $0.id == image.id }) else { return .ignored }
+        let next = index + ([.leftArrow, .upArrow].contains(press.key) ? -1 : 1)
+        if shown.indices.contains(next) { choose(shown[next], modifiers: []) }
+        return .handled
+    }
+
     // MARK: The open print
 
     private func openPrint(_ image: ProjectImage, width: CGFloat, editorHeight: CGFloat) -> some View {
@@ -225,6 +236,7 @@ struct ReviewView: View {
                 .overlay { if excluded { StrikeLine() } }
                 .mediaViewerPreview(.project(image.id), among: MediaViewerItem.projects(shown))
                 .focused($openedPreviewFocused)
+                .onKeyPress(keys: Self.arrowKeys) { step($0, from: image) }
             HStack {
                 Text(triggers.joined(separator: ", "))
                     .font(InstantPrint.display(size: 34))

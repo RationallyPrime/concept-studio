@@ -585,6 +585,8 @@ In the unpacked *City Lights* project, open *Rooftop scene → Arrival* → **Ta
 
 *You’re looking at Take 3. The edit still plays Take 1.*
 
+To use one take outside Studio, find it under **Delivered files** and click its name to show it in Finder.
+
 ### Choose the framing that tells the story
 
 1. Click *Take 3*, then **Compare in Take review**. Put Take 1 on A and Take 3 on B. Choose **Side by side**.
@@ -1068,7 +1070,7 @@ The nine frames support the walk, the stop and the turn, because each shows a ne
 
 ### Review captions beside their pictures
 
-In **Review**, check each caption, edit the wording and click **Save caption**. Choose **Mark final** to protect it from later model runs. **Not final** shows the remaining captions.
+In **Review**, check each caption, edit the wording and click **Save caption**. Choose **Mark final** to protect it from later model runs. **Not final** shows the remaining captions. Click a picture, then use the arrow keys to move to the one before or after.
 
 ![The review shows 19 final captions and three excluded pictures in a set of 24. A portrait of Nora in a burgundy turtleneck is open.](Images/review.png)
 
@@ -1186,6 +1188,7 @@ Choose **Help → Report a problem on GitHub…** to write it up where others ca
 - `Command-Option-1` opens Production. `Command-Option-2` opens Cast & World. With a scene selected, `Command-Option-3` opens Scene Shots and `Command-Option-4` opens Scene Edit. `Command-Option-5` opens Screenplay when the film has one.
 - `Command-[` goes back. `Command-]` goes forward. `Command-?` opens ConceptStudio Help.
 - In **Screenplay**, select a passage and press the `Up` or `Down` arrow for the one before or after. `Command-F` finds words in the script.
+- In **Review**, click a picture and press an arrow key for the one before or after.
 - In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, and `I` and `O` to mark the range.
 - In **Edit**, `J` plays backwards, `K` pauses and `L` plays forwards. Repeat `J` or `L` to increase speed up to 4×. If the clip cannot play in reverse, `J` steps back one frame. `Command-B` splits and `Command-Z` undoes the edit.
 - `Command-Shift-W` closes the project. Check unfinished work first.
