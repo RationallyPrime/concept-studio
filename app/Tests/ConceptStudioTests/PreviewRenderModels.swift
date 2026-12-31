@@ -33,6 +33,7 @@ extension PreviewRenderTests {
         // All of Settings in one picture, to see Models among the accounts. Demo mode reads no real account.
         let demo = makeTestSession()
         demo.demoMode = true
+        demo.gpu = makeIsolatedWorkspace(demoMode: true, preferences: demo.preferences)
         try await capture(
             "models-in-settings", view: StudioSettingsView(session: demo), output: output, filter: [],
             captures: &captures, renderSizes: [("narrow", CGSize(width: 640, height: 3600))],
