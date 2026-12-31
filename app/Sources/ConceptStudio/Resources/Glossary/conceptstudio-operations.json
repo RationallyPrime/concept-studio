@@ -1477,5 +1477,55 @@
     "source_ids": [],
     "definition_scope": "concept_studio",
     "display_order": 258
+  },
+  {
+    "id": "cockpit",
+    "term": "Cockpit",
+    "section_id": "using-conceptstudio",
+    "aliases": [],
+    "plain_language": "The controls for running a shot on your own ComfyUI server.",
+    "good_stuff": "Use them to inspect the workflow and choose how the shot is run.",
+    "related_terms": [],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 259
+  },
+  {
+    "id": "full-scene",
+    "term": "Full scene",
+    "section_id": "using-conceptstudio",
+    "aliases": [],
+    "plain_language": "A way to guide H3 with the rendered action from Blockout.",
+    "good_stuff": "It uses your staged view, including the set, camera and movement.",
+    "related_terms": [],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 260
+  },
+  {
+    "id": "mcp",
+    "term": "MCP",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Model Context Protocol"
+    ],
+    "plain_language": "Model Context Protocol, the connection between Studio and a compatible AI app.",
+    "good_stuff": "The app can inspect films, edit and export. It cannot start a paid render through this connection.",
+    "related_terms": [],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 261
+  },
+  {
+    "id": "plate",
+    "term": "Plate",
+    "section_id": "using-conceptstudio",
+    "aliases": [],
+    "plain_language": "A picture or movie of a set used as a background.",
+    "good_stuff": "An empty rooftop makes a useful plate for a shot of Nora.",
+    "related_terms": [],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 262
   }
 ]

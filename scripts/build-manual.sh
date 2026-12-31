@@ -10,6 +10,9 @@ export PATH="$pandoc_dir/bin:$PATH"
 python3 scripts/manual.py
 scripts/capture-manual.sh "$bundle/Contents/MacOS/ConceptStudio" "$stage"
 python3 scripts/manual.py "$stage/screens" "$target"
+# WeasyPrint uses the release Mac's Pango installation. uv pins the Python packages in the script.
+DYLD_FALLBACK_LIBRARY_PATH="/opt/homebrew/lib:/usr/local/lib:/usr/lib" \
+    uv run --script scripts/manual_pdf.py "$target" "$target/ConceptStudio User Manual.pdf"
 
 # CI and offline packagers can point to a local copy of the last published app.
 # For normal releases, read the same tagged artifact a user would download.
