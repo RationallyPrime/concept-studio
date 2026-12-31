@@ -17,6 +17,7 @@ final class WorkWatcher {
         timer = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(45))
+                self?.read()
                 self?.warnBeforeStops()
             }
         }
@@ -36,7 +37,8 @@ final class WorkWatcher {
         let pending = session.runPendingIDs
         guard !session.demoMode else { return }
         if jobs.contains(where: \.state.occupiesGPU) || !pending.isEmpty { notifications.workStarted() }
-        ledger.events(from: jobs).forEach(notifications.post)
+        let waiting = Set(jobs.filter { session.compute.needsCollecting($0) }.map(\.id))
+        ledger.events(from: jobs, waiting: waiting).forEach(notifications.post)
         if !captioning.isEmpty, pending.isEmpty { finishedCaptioning(captioning, in: session) }
         captioning = pending.isEmpty ? [] : captioning.union(pending)
     }
@@ -55,9 +57,8 @@ final class WorkWatcher {
         guard let session, !session.demoMode else { return }
         let gpu = session.compute.gpu
         if gpu.hasRunningPod, let saved = gpu.saved {
-            let idles = !gpu.keepsRunningWhenIdle && !gpu.isBusy && gpu.appWorkInFlight == 0 && !gpu.isTraining
             warn(saved.pod.id, RentalStop.date(
-                idleSince: idles ? gpu.lastActivity : nil, idleMinutes: gpu.idleMinutes,
+                idleSince: gpu.stopsWhenIdle && !gpu.isTraining ? gpu.lastActivity : nil, idleMinutes: gpu.idleMinutes,
                 spent: gpu.elapsedCost, limit: saved.budget, hourlyRate: saved.hourlyRate, now: now
             ), now: now)
         }

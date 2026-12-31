@@ -17,12 +17,12 @@ extension StudioSession {
             guard canCollectAutomatically, let row = uncollectedRender(id),
                   await isReadyToReconcileServerless(row),
                   canCollectAutomatically, let current = uncollectedRender(id) else { continue }
-            compute.automaticCollections[id, default: 0] += 1
             // Nobody may be there to dismiss an error, so it can't hold up a result that expires. It comes back
             // afterwards, unless it only said that this connection was lost.
             let shown = errorMessage
             checkComputeJob(current)
             await task?.value
+            compute.automaticCollections[id, default: 0] += 1
             if errorMessage == nil, shown != compute.lostRenderConnection { errorMessage = shown }
         }
     }
@@ -121,7 +121,7 @@ extension StudioSession {
 
     /// Three tries, so a full disk or a missing project doesn't raise the same error all day.
     private func uncollectedRender(_ id: UUID) -> ComputeJob? {
-        guard compute.automaticCollections[id, default: 0] < 3 else { return nil }
+        guard !compute.gaveUpCollecting(id) else { return nil }
         return compute.jobs.records.first { $0.id == id && $0.awaitsAutomaticCollection }
     }
 }
@@ -143,6 +143,17 @@ extension ComputeJob {
 }
 
 extension ComputeService {
+    func gaveUpCollecting(_ id: UUID) -> Bool {
+        automaticCollections[id, default: 0] >= 3
+    }
+
+    /// A finished result that only the person can still save: Studio gave up, or RunPod drops it within ten minutes.
+    func needsCollecting(_ job: ComputeJob, now: Date = .now) -> Bool {
+        if gaveUpCollecting(job.id), job.awaitsAutomaticCollection { return true }
+        guard job.state == .retained else { return false }
+        return !job.awaitsAutomaticCollection || job.finishedAt.map { now.timeIntervalSince($0) > 1200 } == true
+    }
+
     var keepsMacAwake: Bool {
         awake.isHeld
     }

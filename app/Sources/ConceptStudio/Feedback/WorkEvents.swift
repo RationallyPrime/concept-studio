@@ -55,14 +55,25 @@ struct WorkEvent: Equatable {
 
 /// Reads successive snapshots of the job list and reports what changed for the person.
 struct JobLedger {
-    private var known: [UUID: ComputeJob.State]?
+    private struct Seen {
+        let state: ComputeJob.State
+        let waits: Bool
+    }
 
-    mutating func events(from jobs: [ComputeJob], now: Date = .now) -> [WorkEvent] {
+    private var known: [UUID: Seen]?
+
+    /// `waiting` holds the finished jobs that only the person can still collect.
+    mutating func events(from jobs: [ComputeJob], waiting: Set<UUID> = [], now: Date = .now) -> [WorkEvent] {
         let before = known
-        known = Dictionary(jobs.map { ($0.id, $0.state) }) { _, last in last }
+        known = Dictionary(jobs.map { ($0.id, Seen(state: $0.state, waits: waiting.contains($0.id))) }) { $1 }
         // The first snapshot is what was already there when Studio opened.
         guard let before else { return [] }
-        return jobs.compactMap { event(for: $0, was: before[$0.id], in: jobs, now: now) }
+        return jobs.compactMap { job in
+            if waiting.contains(job.id), before[job.id]?.waits != true, job.stopRequested != true {
+                return WorkEvent(kind: isTake(job) ? .takeToCollect : .resultToCollect, target: .job(job))
+            }
+            return event(for: job, was: before[job.id]?.state, in: jobs, now: now)
+        }
     }
 
     private func event(for job: ComputeJob, was: ComputeJob.State?, in jobs: [ComputeJob], now: Date) -> WorkEvent? {
@@ -73,7 +84,6 @@ struct JobLedger {
         let kind: WorkEvent.Kind? = switch job.state {
         case .done: finished(job, in: jobs)
         case .failed: failed(job)
-        case .retained where !job.awaitsAutomaticCollection: isTake(job) ? .takeToCollect : .resultToCollect
         default: nil
         }
         return kind.map { WorkEvent(kind: $0, target: .job(job)) }

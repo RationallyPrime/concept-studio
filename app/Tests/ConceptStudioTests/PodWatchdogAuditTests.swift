@@ -96,6 +96,10 @@ struct PodWatchdogAuditTests {
         #expect(workspace.idleMinutes == 5)
         #expect(!workspace.keepsRunningWhenIdle)
         #expect(workspace.hasPendingOutputsCustody)
+        #expect(!workspace.stopsWhenIdle)
+        workspace.saved?.adoptedOutputsUnsettled = false
+        #expect(workspace.stopsWhenIdle)
+        workspace.saved?.adoptedOutputsUnsettled = true
         for put in await transport.watchdogPutBodies {
             #expect((put["budget_usd"]?.doubleValue ?? 99) <= 2.0)
             #expect(put["outputs_unsettled"] == .bool(true))

@@ -176,12 +176,17 @@ extension GPUWorkspace {
         }
     }
 
+    /// Nothing holds the GPU, so it stops once the idle limit has passed.
+    var stopsWhenIdle: Bool {
+        hasRunningPod && agentReadyAt != nil
+            && (!isProductionLease ||
+                (refreshFailureMessage == nil && serviceInventory?.contains(where: \.hasGPUWork) == false
+                    && activeComputeServiceJob?.state.occupiesGPU != true))
+            && !keepsRunningWhenIdle && !isBusy && appWorkInFlight == 0 && !hasPendingOutputsCustody
+    }
+
     private func stopIfIdle(startRevision: Int) async {
-        guard startRevision == agentStartRevision, hasRunningPod, agentReadyAt != nil,
-              !isProductionLease ||
-              (refreshFailureMessage == nil && serviceInventory?.contains(where: \.hasGPUWork) == false
-                  && activeComputeServiceJob?.state.occupiesGPU != true),
-              !keepsRunningWhenIdle, !isBusy, appWorkInFlight == 0, !hasPendingOutputsCustody,
+        guard startRevision == agentStartRevision, stopsWhenIdle,
               Date().timeIntervalSince(lastActivity) >= Double(Self.normalizedIdleMinutes(idleMinutes) * 60)
         else { return }
         await stopEverything(reason: .idle)

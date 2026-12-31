@@ -73,7 +73,7 @@ extension FailureRule {
             charge: .notSent, fix: openRunPod
         ),
         FailureRule(
-            match: "RunPod rejected the job request|Private render submission returned HTTP 4",
+            match: "RunPod rejected the job request|Private render submission returned HTTP 4(?!08)",
             what: "RunPod did not accept the job.",
             next: "Review the shot and try again. If it happens again, report it.", charge: .refused
         ),
@@ -104,7 +104,7 @@ extension FailureRule {
             next: "Check Compute before you render it again.", charge: .mayHaveBeen, fix: billing
         ),
         FailureRule(
-            match: "RunPod returned no job ID|No job ID received",
+            match: "RunPod returned no job ID|No job ID received|Private render submission returned HTTP (408|5)",
             what: "RunPod did not say whether it took the job.",
             next: "Check the queue at RunPod before you try again, so you don’t pay twice.",
             charge: .stillBilling, fix: openRunPod

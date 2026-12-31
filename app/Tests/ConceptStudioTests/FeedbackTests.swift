@@ -22,6 +22,17 @@ struct FailureExplanationTests {
                 "The model service is busy, or is limiting how fast you can ask."
             ),
             (ModelError.http(status: 500, body: "oops"), .unsure, "The service had a problem."),
+            (
+                StudioError.message("Private render submission returned HTTP 422."),
+                .refused,
+                "RunPod did not accept the job."
+            ),
+            // RunPod may have taken the job, so this must not read as an invitation to pay twice.
+            (
+                StudioError.message("Private render submission returned HTTP 408."),
+                .stillBilling,
+                "RunPod did not say whether it took the job."
+            ),
             (HubError.http(status: 401, body: "no"), nil, "Hugging Face refused the request."),
             (
                 ModelError.transport("The request timed out."),
