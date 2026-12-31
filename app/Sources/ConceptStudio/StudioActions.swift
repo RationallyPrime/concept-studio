@@ -13,7 +13,7 @@ extension StudioSession {
             self.requestBaseURL = url.absoluteString
             self.usingPodCaptioner = true
             self.endpointKind = "vllm"
-            self.modelName = self.gpu.captionModel
+            self.startOnOurCaptionModel()
             self.step = .captioning
             self.message = "Caption server ready. Caption first; training will free the same GPU when you start it."
         }

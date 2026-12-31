@@ -251,7 +251,7 @@ final class StudioSession {
     var startupRestored = false
     var recentPaths: [String] = []
     var endpointKind = ""
-    var modelName = "" {
+    var captionModel = CaptionModel() {
         didSet { followSelfHostedModel() }
     }
 
@@ -269,9 +269,6 @@ final class StudioSession {
     var modelChoices: [ModelJob: ModelChoice] {
         didSet { if modelChoices != oldValue { SavedModelChoices.save(modelChoices, to: preferences) } }
     }
-
-    /// The caption model the open project was saved with.
-    var projectCaptionModel: ModelChoice?
 
     var openAIUsesChatGPT = false
     var chatGPT: ChatGPTAccounts

@@ -71,6 +71,24 @@ extension ModelJob {
     ]
 }
 
+/// The model captioning uses and who chose it. Only `user` is saved as a choice for the next project.
+struct CaptionModel: Equatable {
+    enum Source {
+        /// Our pick when it was set. The pick can move on while a started project keeps this model.
+        case ours
+        case user
+        /// The open project was captioned with it before.
+        case project
+    }
+
+    var name = ""
+    var source = Source.ours
+
+    var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 /// The account, model and thinking a job will use now.
 struct JobModel: Equatable {
     let account: ModelAccount
@@ -119,7 +137,7 @@ extension StudioSession {
     func model(for job: ModelJob) -> JobModel {
         let own = modelChoices[job]
         let account = own?.account ?? mainAccount
-        let captioning = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let captioning = captionModel.trimmedName
         let follows = own == nil && (account == .ownServer || captioning.isEmpty || captionModelIsChosen)
         let chosen = follows ? captioning : own?.model?.trimmingCharacters(in: .whitespacesAndNewlines)
         let blank = follows && captioning.isEmpty
@@ -132,25 +150,46 @@ extension StudioSession {
     }
 
     private var captionModelIsChosen: Bool {
-        let choice = ModelChoice(
-            account: mainAccount, model: modelName.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
-        guard let model = choice.model, modelChoices[.caption] != choice else { return true }
-        if SavedModelChoices.wasStartingModel(model, kind: endpointKind) { return false }
-        if models.picks(for: .caption, account: mainAccount).contains(model) { return false }
-        // An older pick of ours that the project was captioned with.
-        let described = models.traits(for: model, on: mainAccount).takes != nil
-        return !(described && choice == projectCaptionModel)
+        switch captionModel.source {
+        case .ours: return false
+        case .user: return true
+        case .project:
+            let model = captionModel.trimmedName
+            if modelChoices[.caption] == ModelChoice(account: mainAccount, model: model) { return true }
+            // Any pick of ours, old or new, that the project was captioned with.
+            return !SavedModelChoices.wasStartingModel(model, kind: endpointKind)
+                && !models.picks(for: .caption, account: mainAccount).contains(model)
+                && models.traits(for: model, on: mainAccount).takes == nil
+        }
+    }
+
+    /// The model captioning uses. Setting it is the user's choice, unless they return to our pick.
+    var modelName: String {
+        get { captionModel.name }
+        set {
+            guard newValue != captionModel.name else { return }
+            let isOurs = newValue == defaultModel(for: endpointKind)
+            captionModel = CaptionModel(name: newValue, source: isOurs ? .ours : .user)
+        }
+    }
+
+    /// Captioning uses our pick for the provider and plan in use.
+    func startOnOurCaptionModel() {
+        captionModel = CaptionModel(name: defaultModel(for: endpointKind), source: .ours)
     }
 
     /// Keeps the caption model for the next project. Our own pick is not written down, so it stays current, and
-    /// a project that merely kept its model does not make that model everybody's.
+    /// a project that merely kept its model does not make that model everybody's. The cloud GPU remembers the
+    /// self-hosted model itself.
     func rememberCaptionModel() {
-        let model = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let choice = ModelChoice(account: mainAccount, model: model)
-        guard choice != projectCaptionModel else { return }
-        let recommended = model.isEmpty || model == recommendedModel(for: .caption, on: choice.account)
-        modelChoices[.caption] = recommended ? nil : choice
+        switch captionModel.source {
+        case .project: return
+        case .ours: modelChoices[.caption] = nil
+        case .user:
+            let account = mainAccount, model = captionModel.trimmedName
+            modelChoices[.caption] = model.isEmpty || account == .ownServer
+                ? nil : ModelChoice(account: account, model: model)
+        }
     }
 
     /// Small, medium or large for every job without a model of its own.
@@ -172,11 +211,10 @@ extension StudioSession {
 
     /// Captioning follows a changed pick only while nothing has been captioned with the old one.
     private func movingToPicks(_ change: () -> Void) {
-        let caption = defaultModel(for: endpointKind)
         let critic = defaultModel(for: criticKind, job: .captionReview)
         change()
-        guard project?.job.endpoints == nil, !busy else { return }
-        if modelName == caption { modelName = defaultModel(for: endpointKind) }
+        guard project?.job.endpoints == nil else { return }
+        if captionModel.source == .ours { startOnOurCaptionModel() }
         if criticModel == critic { criticModel = defaultModel(for: criticKind, job: .captionReview) }
     }
 

@@ -1,6 +1,8 @@
+import AppKit
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import SwiftUI
 import Testing
 
 @Suite("model choices")
@@ -79,6 +81,81 @@ struct ModelChoicesTests {
         session.loadSavedChoices()
         #expect(session.modelName == session.defaultModel(for: "anthropic"))
         #expect(session.modelName != "claude-sonnet-4-6")
+    }
+
+    /// Captioning stays on screen when another started project is opened from the sidebar.
+    @Test func openingAStartedProjectOnAnotherProviderKeepsItsModels() async throws {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let folder = temporaryTestDirectory("two-projects")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func started(_ name: String, captioner: EndpointSpec, critic: EndpointSpec) throws -> URL {
+            var project = try StudioProject.create(at: folder.appending(path: name))
+            project.job.endpoints = Endpoints(captioner: captioner, critic: critic)
+            try project.save()
+            return project.directory
+        }
+        let first = try started(
+            "first", captioner: EndpointSpec(kind: "google", model: "gemini-3.8-flash"),
+            critic: EndpointSpec(kind: "google", model: "gemini-3.8-flash")
+        )
+        let second = try started(
+            "second", captioner: EndpointSpec(kind: "anthropic", model: "claude-sonnet-4-6"),
+            critic: EndpointSpec(kind: "gateway/anthropic", model: "claude-opus-4-6")
+        )
+        let session = session(in: preferences)
+        session.openProject(url: first)
+        await session.task?.value
+        let host = NSHostingView(rootView: CaptioningView(session: session))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: .borderless,
+            backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        host.layoutSubtreeIfNeeded()
+        session.openProject(url: second)
+        await session.task?.value
+        for _ in 0 ..< 5 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(session.project?.directory == second)
+        let endpoints = try session.jobForCaptioning().endpoints
+        #expect(endpoints?.captioner.model == "claude-sonnet-4-6")
+        #expect(endpoints?.critic?.model == "claude-opus-4-6")
+        await session.closeProject()
+    }
+
+    /// Our pick can move on after a project started with it. The project keeps it, and it is still our pick.
+    @Test func ourPickIsNotSavedAsAChoiceWhenTheSizeChangesAfterCaptioningStarts() async throws {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let folder = temporaryTestDirectory("started-then-resized")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let session = session(["endpointKind": "anthropic"], in: preferences)
+        var project = try StudioProject.create(at: folder)
+        project.job.concepts = try [Concept(trigger: "sks", targetConcept: .facialIdentity)]
+        session.project = project
+        let ours = session.modelName
+        // No key is saved, so the run stops after it has written the project's model and before any request.
+        session.caption()
+        await session.task?.value
+        #expect(session.project?.job.endpoints?.captioner.model == ours)
+
+        session.modelTier = .large
+        session.rememberChoices()
+        #expect(session.modelName == ours)
+        #expect(session.modelChoices.isEmpty)
+        let large = session.models.selection(for: .datasetAdvice, account: .anthropic, tier: .large)?.model
+        #expect(large != ours)
+        #expect(session.model(for: .datasetAdvice).model == large)
+        session.project = nil
+        session.loadSavedChoices()
+        #expect(session.modelName == session.defaultModel(for: "anthropic"))
+        #expect(session.modelName != ours)
     }
 
     @Test func aModelTheUserPicksIsRememberedUntilTheyReturnToOurs() {

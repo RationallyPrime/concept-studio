@@ -134,6 +134,34 @@ struct NewProjectDefaultsTests {
         await session.closeProject()
     }
 
+    /// ADR-0002: a plan the user chose is never swapped for a paid key, whichever provider captioned last.
+    @Test(arguments: ["openai", "vllm"])
+    func newProjectStaysOnASignedOutPlanWhenKeysAreSaved(savedKind: String) async throws {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        preferences.defaults.set(savedKind, forKey: "endpointKind")
+        preferences.defaults.set(true, forKey: "openAIUsesChatGPT")
+        let manager = ChatGPTAccounts(
+            preferences: preferences.defaults, loadCredentials: { nil }, saveCredentials: { _ in }
+        )
+        let session = makeTestSession(
+            preferences: preferences.defaults,
+            secrets: MemorySecretStore(["openrouter": "paid-key", "openai": "paid-key"]), chatGPT: manager
+        )
+        let folder = temporaryTestDirectory("new-project-plan")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        session.createProject(at: folder)
+        await session.task?.value
+        #expect(session.errorMessage == nil)
+        #expect(session.mainAccount == .chatgpt)
+        #expect(session.criticKind == "openai")
+        #expect(throws: StudioError.self) { try session.endpoint() }
+        await #expect(throws: ShotPromptWriter.Failure.self) {
+            try await session.promptEndpoint(for: .writeShotPrompt)
+        }
+        await session.closeProject()
+    }
+
     @Test func newProjectOpeningExistingFolderKeepsItsSavedCaptioner() async throws {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }

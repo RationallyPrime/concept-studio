@@ -61,7 +61,7 @@ extension StudioSession {
         await chatGPT.refreshModels()
         guard generation == chatGPTWorkGeneration, !demoMode, !busy, !Task.isCancelled else { return }
         if !chatGPT.availableModels.contains(where: { $0.slug == modelName }) {
-            modelName = defaultModel(for: "openai")
+            startOnOurCaptionModel()
         }
         rememberChoices()
         showChatGPTPlanNotice = !preferences.bool(forKey: "chatGPTUsageAcknowledged")
@@ -87,7 +87,7 @@ extension StudioSession {
 
     private func replaceModelsOutsidePlan() {
         let offered = Set(chatGPT.availableModels.map(\.slug))
-        if endpointKind == "openai", !offered.contains(modelName) { modelName = defaultModel(for: "openai") }
+        if endpointKind == "openai", !offered.contains(modelName) { startOnOurCaptionModel() }
         if criticKind == "openai", !offered.contains(criticModel) {
             criticModel = defaultModel(for: "openai", job: .captionReview)
         }
@@ -111,9 +111,10 @@ extension StudioSession {
         guard generation == chatGPTWorkGeneration, !demoMode, !busy || duringConnectionTest,
               !Task.isCancelled, usesChatGPTForThisRun,
               chatGPTReady, chatGPT.availableModels.isEmpty else { return }
-        // Until the plan's models are listed, ours is shown. The plan may not include it.
-        let shown = modelChoices[.caption] == nil && project?.job.endpoints == nil ? defaultModel(for: "openai") : nil
         await chatGPT.refreshModels()
-        if endpointKind == "openai", modelName == shown { modelName = defaultModel(for: "openai") }
+        // Until the plan's models are listed, ours is shown. The plan may not include it.
+        if endpointKind == "openai", captionModel.source == .ours, project?.job.endpoints == nil {
+            startOnOurCaptionModel()
+        }
     }
 }

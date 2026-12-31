@@ -101,9 +101,11 @@ extension StudioSession {
     func loadSavedChoices() {
         endpointKind = preferences.string(forKey: "endpointKind") ?? ProviderChoices.defaultKind
         openAIUsesChatGPT = preferences.bool(forKey: "openAIUsesChatGPT")
-        projectCaptionModel = nil
-        let saved = modelChoices[.caption]
-        modelName = saved.flatMap { $0.account == mainAccount ? $0.model : nil } ?? defaultModel(for: endpointKind)
+        if let saved = modelChoices[.caption], saved.account == mainAccount, let model = saved.model {
+            captionModel = CaptionModel(name: model, source: .user)
+        } else {
+            startOnOurCaptionModel()
+        }
         criticKind = endpointKind
         criticModel = modelName
         customBaseURL = preferences.string(forKey: "vllmBaseURL") ?? ""
@@ -117,8 +119,9 @@ extension StudioSession {
     }
 
     /// A new project starts with a connected account, rather than a previous project's temporary GPU.
-    /// Keep a remembered API provider when its key is configured; otherwise prefer enabled ChatGPT plan
-    /// access, then another configured API provider, and finally a configured custom server.
+    /// Keep a remembered API provider when its key is configured; otherwise prefer ChatGPT plan access, then
+    /// another configured API provider, and finally a configured custom server. A plan the user chose is kept
+    /// while it is signed out, so the sign-in message appears instead of a charge to a key (ADR-0002).
     func loadConnectedCaptionChoices() async {
         await chatGPT.load()
         guard !Task.isCancelled else { return }
@@ -131,7 +134,7 @@ extension StudioSession {
         }
         let selected = if configured.contains(endpointKind) {
             endpointKind
-        } else if planReady {
+        } else if planReady || openAIUsesChatGPT {
             "openai"
         } else {
             configured.first ?? (customBaseURL.isBlank ? ProviderChoices.defaultKind : "vllm")
@@ -143,11 +146,9 @@ extension StudioSession {
             openAIUsesChatGPT = true
             if chatGPT.availableModels.isEmpty { await chatGPT.refreshModels() }
             guard !Task.isCancelled else { return }
-            if !chatGPT.availableModels.contains(where: { $0.slug == modelName }) {
-                modelName = defaultModel(for: "openai")
-            }
+            if !chatGPT.availableModels.contains(where: { $0.slug == modelName }) { startOnOurCaptionModel() }
         } else if changedProvider || modelName.isBlank {
-            modelName = defaultModel(for: selected)
+            startOnOurCaptionModel()
         }
         criticKind = endpointKind
         criticModel = modelName
@@ -179,30 +180,27 @@ extension StudioSession {
         } catch { errorMessage = Self.describe(error) }
     }
 
-    /// Call when the captioning provider changes from `old` to `new` (views: `.onChange(of:)`).
-    /// Switching starts on our pick for the new provider or plan.
-    func providerChanged(from old: String, to new: String) {
-        guard old != new else { return }
-        if new == "openai", !openAIUsesChatGPT, !demoMode {
-            Task { await adoptChatGPTIfSignedIn() }
-        }
-        modelName = defaultModel(for: new)
+    /// The user picks another captioning provider, which starts on our model there. Opening a project sets
+    /// `endpointKind` itself and keeps the project's model, so never call this for a changed `endpointKind`.
+    func chooseCaptionProvider(_ kind: String) {
+        guard kind != endpointKind else { return }
+        endpointKind = kind
+        startOnOurCaptionModel()
+        if kind == "openai" { Task { await adoptChatGPTIfSignedIn() } }
     }
 
-    /// Call when the reviewer's provider changes, like `providerChanged(from:to:)`.
-    func criticProviderChanged(from old: String, to new: String) {
-        guard old != new else { return }
-        if new == "openai", !openAIUsesChatGPT, !demoMode {
-            Task { await adoptChatGPTIfSignedIn() }
-        }
-        criticModel = defaultModel(for: new, job: .captionReview)
+    /// The user picks another provider for the reviewer, like `chooseCaptionProvider(_:)`.
+    func chooseCriticProvider(_ kind: String) {
+        guard kind != criticKind else { return }
+        criticKind = kind
+        criticModel = defaultModel(for: kind, job: .captionReview)
+        if kind == "openai" { Task { await adoptChatGPTIfSignedIn() } }
     }
 
     func applyJobChoices(_ job: Job) {
         if let endpoint = job.endpoints {
             endpointKind = endpoint.captioner.kind
-            modelName = endpoint.captioner.model
-            projectCaptionModel = ModelChoice(account: mainAccount, model: endpoint.captioner.model)
+            captionModel = CaptionModel(name: endpoint.captioner.model, source: .project)
             requestBaseURL = endpoint.captioner.baseURL ?? ""
             criticRequestBaseURL = endpoint.critic?.baseURL ?? ""
             outputMode = endpoint.captioner.outputMode
