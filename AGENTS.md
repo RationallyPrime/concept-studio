@@ -13,11 +13,20 @@ ConceptStudio is a native macOS app for directing a generative film and for teac
 | Headless shot export | `app/Sources/ShotsExportTool/` (`shots-export`) |
 | GPU images, workers and the pod agent | `pod/` |
 
-Start with the [engineering map](docs/ENGINEERING.md#code-and-test-map) for feature ownership and focused tests. The [CLI guide](docs/CLI.md) covers saved cuts, screenplay queries and training captions. [Product](app/PRODUCT.md) and [Design](app/DESIGN.md) explain the intended experience. Preserve [accepted decisions](docs/ADR-LOG.md) and their wording. Propose changes for owner approval.
+## Code and test map
+
+- Changing a take affects every placement of the shot. Each trim is independent. Follow `TakeReviewChoice` and `TakeChoiceModifier`. Run `TakeReviewChoiceTests` and `CityLightsManualChecksTests` for trim movement and persistence.
+- For a seed-only reroll, trace `ServerlessRenderSheet` → `ProductionProject.nativeReroll` → `StudioSession+NativeH3`. Test `restoredTakeRerollReusesPreparedInput`. Check receipts and collection separately in `ServerlessCollectionTests`.
+- Preserve World versions, per-film recordings and links. Check `ProductionWorldTests`, `VoiceCastingTests` and `ScreenplayLinkTests` when changing identity or script data.
+- `ProductionCommand` owns CLI and connector edits. Test stale revisions, empty scenes and reopened cuts in `ProductionCutCommandTests` and `StudioConnectorTests`. Run `CaptionCommandTests` for the separate training CLI. See the [Terminal appendix](app/docs/manual/Manual.md#optional-appendix-for-terminal-users) and use the installed executable’s `production --help` or `caption --help` for its accepted flags.
+- Test geometry in `app/PrevisCore/Tests` and compositing and export in `app/Tests/ShotsMediaTests`. The separate [shots-export guide](app/docs/shots/COMMAND-LINE.md) describes headless Blockout packages.
+
+ [Product](app/PRODUCT.md) and [Design](app/DESIGN.md) explain the intended experience. Preserve [accepted decisions](docs/ADR-LOG.md) and their wording. Propose changes for owner approval.
 
 ## Shared contracts
 
-- Use the same Swift logic for the window, native commands and MCP tools. Change the owning file once. The [model table](docs/model-table.md) serves Swift and Python. [ServerlessRenderRoute.swift](app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift) owns render routes. Prompt and caption sources are in [Engineering](docs/ENGINEERING.md).
+- Use the same Swift logic for the window, native commands and MCP tools. Change the owning file once. The [model table](docs/model-table.md) serves Swift and Python. [ServerlessRenderRoute.swift](app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift) owns render routes. Test both consumers when changing the model table.
+- The [H3 writer](pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/skills/h3-prompt-writing/) is bundled into ShotsMedia at build time. Keep LTX prompts in `LTXPromptSkill` and [training captions](app/Sources/ConceptCore/Resources/Skills/diffusion-training-captioner/) in ConceptCore. Check compiled prompts and worker limits separately.
 - Preserve the [ConceptCore invariants](app/docs/CORE-SPEC.md) for captioning, credentials and Hub writes.
 - Keep private material, credentials and personal paths out of this public repo. Use synthetic fixtures. Get explicit approval before paid jobs, rentals, deployment or publication.
 

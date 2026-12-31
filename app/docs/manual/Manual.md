@@ -1411,7 +1411,7 @@ Choose **Definitions** on a shot or training screen for terms used there. For mo
 
 ### Inspect a saved cut
 
-Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Choose File → **Open project…** in Studio and select the folder once to grant access. If the project stays open, Studio reloads the cut after a change. Replace the example path with your production folder.
+Use Terminal to inspect a saved edit or export it from a script. For a visual review, use **Edit** instead. Choose File → **Open project…** in Studio and select the folder once to grant access. If the project stays open, Studio reloads the cut after a change. Use a disposable copy of the practice project and its absolute path. Run `"$APP" production --help` after the first example for the commands available in your version.
 
 ```
 APP="/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio"
@@ -1449,7 +1449,7 @@ For a dedicated rental, look in `production inspect` for the approved hourly rat
 
 ### Choose a take or trim from Terminal
 
-Two more commands change the saved cut without opening Studio. Take the scene, shot, take and placement identifiers and the revision from the inspection. Neither command starts a render job.
+Two more commands change the saved cut without opening Studio. In `scenes`, find *Rooftop scene*. Copy its `id` and `revision`. Under `shots`, find *Arrival*, copy its `id` and the `id` of another delivered take in `takes`. For the trim, use the `id` of the placement whose `shotID` matches *Arrival*. Neither command starts a render job.
 
 ```
 "$APP" production choose "$P" --scene "SCENE_ID" \
@@ -1457,7 +1457,7 @@ Two more commands change the saved cut without opening Studio. Take the scene, s
 "$APP" production inspect "$P"
 ```
 
-Choosing a take changes the cut. Use the revision from the new inspection for the trim. This example keeps frames 12 through 47 of one placement.
+To preview either change first, add `--dry-run`. Check that `saved` is false and review `movedTrims`. Save by running the command without that flag. After saving a choice, use the revision from the new inspection for the trim. This example keeps frames 12 through 47 of one placement.
 
 ```
 "$APP" production trim "$P" --scene "SCENE_ID" \
@@ -1465,10 +1465,33 @@ Choosing a take changes the cut. Use the revision from the new inspection for th
   --out-frame-exclusive 48 --revision "REVISION"
 ```
 
-Choosing a take changes every placement of that shot. If existing trims would move, the command lists them and stops. Add `--accept-moved-trims` to continue. Add `--dry-run` to either command to see the resulting cut without saving it. With a revision, a command stops if the cut has changed since the inspection.
+Choosing a take changes every placement of that shot. If existing trims would move, the command lists them and stops. Add `--accept-moved-trims` to continue. With a revision, a command stops if the cut has changed since the inspection.
+
+### Find a line in the screenplay
+
+Use the same practice folder. If the script is missing, [add the supplied screenplay](#follow-the-script-through-the-cut). Look up every occurrence of a sound cue, then ask which passages you linked to a particular shot.
+
+```
+"$APP" production script "$P" --find "CLICK"
+"$APP" production script "$P" --scene "SCENE_ID" --shot "SHOT_ID"
+```
+
+These commands read the saved script and links. After a rewrite, look for `linksToReview` and resolve those passages in Studio.
 
 ### Check a captioning job
 
-For captioning commands, run `"$APP" caption --help` in the same window. Use **validate** to check a job file and **show-prompt** to inspect one sample before running a batch.
+For captioning commands, run `"$APP" caption --help` in the same window. Use **validate** to check a job file and **show-prompt** to inspect one sample before running a batch. Give the installed app an absolute path it can read. Opening a film does not grant access to unrelated job files.
+
+From a source checkout, run these commands at the repository root to inspect both prompts without contacting a model.
+
+```
+swift build --package-path app --product ConceptStudio
+DEV="$(swift build --package-path app --show-bin-path)/ConceptStudio"
+"$DEV" caption validate app/Examples/job.example.yaml
+"$DEV" caption show-prompt app/Examples/job.example.yaml solo.png
+"$DEV" caption show-prompt app/Examples/job.example.yaml solo.png --critic
+```
+
+To preview a batch, add `--dry-run` to `caption run`. This can list a remote dataset but stops before inference. Check the selection and destination. Using `--no-push` alone can still incur captioning costs.
 
 [Contents](#contents)

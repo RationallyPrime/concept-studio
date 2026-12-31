@@ -1,7 +1,7 @@
 # Shots contracts
 
 Use this reference for the shared Blockout formats, evaluator, rig and export conventions.
-See [plate setup](PLATES.md), [export commands](COMMAND-LINE.md) and the [engineering map](../../../docs/ENGINEERING.md).
+See [plate setup](PLATES.md), [export commands](COMMAND-LINE.md) and the [engineering map](../../../AGENTS.md#code-and-test-map).
 The implementation sections retain the original lane names as historical identifiers.
 
 **Blocking over the real location** (the brief of 2026-11-13) added sections 5.7 to 5.9, the plate

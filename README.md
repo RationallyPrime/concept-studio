@@ -2,13 +2,13 @@
 
 A native Mac app for directing generative films. Rehearse the camera move, render a few performances and cut between them. Keep the cast, clothes, props and locations together so the next scene starts with familiar faces.
 
-**[Download the latest Mac installer](https://github.com/RationallyPrime/concept-studio/releases/latest)** · [Illustrated manual](#make-your-first-cut) · [CLI](docs/CLI.md) · [Build from source](#build-from-source) · [Roadmap](ROADMAP.md)
+**[Download the latest Mac installer](https://github.com/RationallyPrime/concept-studio/releases/latest)** · [Illustrated manual](#make-your-first-cut) · [CLI](#work-from-terminal) · [Build from source](#build-from-source) · [Roadmap](ROADMAP.md)
 
 ## Install on macOS
 
 You'll need an Apple silicon Mac running macOS 15 or later. Download the signed, notarised disk image from the release page, open it and drag **ConceptStudio** into **Applications**. To check which version you have, select the app in Finder and press ⌘I.
 
-The [1.2 installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.2.0) includes the illustrated manual and a practice film. The [source checkout](#build-from-source) includes [newer features](#after-12) as well.
+The installer includes the illustrated manual and a practice film. See [what’s new in 1.3](#whats-new-in-13).
 
 ## Make your first cut
 
@@ -38,7 +38,7 @@ A production holds scenes in story order. Each shot can have many takes. Use a s
 
 Planning, rehearsal, editing and export run on your Mac. Checking accounts is free. Studio shows an execution estimate before you submit a render or a RefPack build. Prompt drafts, stills, voice auditions and captions can incur separate provider charges.
 
-In 1.2, [RunPod Serverless](app/docs/SERVERLESS-RENDER.md) handles H3 takes, eligible sequences and rerolls, repairs, finishing, LTX-2.5 clips and drafts, and RefPack builds. Training and some specialised tools in 1.2 use an hourly rental. Check the price before starting it. Idle time costs money. Save your results before stopping the rental. See [account setup](app/docs/manual/Manual.md#connect-accounts), [cost controls](app/docs/manual/Manual.md#manage-cost-and-storage) and [job recovery](app/docs/manual/Manual.md#recover-a-job-after-a-lost-connection).
+[RunPod Serverless](app/docs/SERVERLESS-RENDER.md) handles H3 takes, eligible sequences and rerolls, repairs, finishing, LTX-2.5 clips and drafts, and RefPack builds. Training and some specialised tools use an hourly rental. Check the price before starting it. Idle time costs money. Save your results before stopping the rental. See [account setup](app/docs/manual/Manual.md#connect-accounts), [cost controls](app/docs/manual/Manual.md#manage-cost-and-storage) and [job recovery](app/docs/manual/Manual.md#recover-a-job-after-a-lost-connection).
 
 ### Train an adapter
 
@@ -50,11 +50,17 @@ Choose **Open the demo** in Welcome to practise with 24 sample photos and simula
 
 ### Work from Terminal
 
-Use [`ConceptStudio production`](docs/CLI.md) to inspect a cut, review costs, choose a take, trim one placement or export a film. [`ConceptStudio caption`](docs/CLI.md#caption--validate-inspect-and-run-training-captions) checks a training job, previews prompts and captions a collection.
+Follow the [Terminal appendix](app/docs/manual/Manual.md#optional-appendix-for-terminal-users) to edit and export *City Lights* or check a captioning job. For the commands available in your installed version, run
 
-## After 1.2
+```sh
+APP="/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio"
+"$APP" production --help
+"$APP" caption --help
+```
 
-The source includes the Finder open fix, smaller native H3 worker images and the following changes since [the 1.2 release](https://github.com/RationallyPrime/concept-studio/releases/tag/v1.2.0).
+## What’s new in 1.3
+
+This version includes a fix for opening projects from Finder and smaller native H3 worker images.
 
 - Start a scene or a shot from a [Fountain screenplay](app/docs/manual/Manual.md#follow-the-script-through-the-cut). See which passages the cut covers and follow a line to its approved performance.
 - [Connect an AI app](app/docs/manual/Manual.md#edit-with-an-ai-app) to inspect and edit saved films. The connector can see selected frames and script text. It cannot submit paid work.
@@ -73,7 +79,7 @@ open app/dist/ConceptStudio.app
 
 ## Explore the project
 
-- [Product](app/PRODUCT.md) · [Design](app/DESIGN.md) · [Engineering](docs/ENGINEERING.md) · [Contributing](AGENTS.md)
+- [Product](app/PRODUCT.md) · [Design](app/DESIGN.md) · [Contributing](AGENTS.md)
 - [Models and recipes](docs/model-table.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md) · [GPU services](pod/README.md)
 - [Terms](TERMS.md) · [Privacy](PRIVACY.md) · [Third-party licences](THIRD-PARTY-LICENSES.md) · [Roadmap](ROADMAP.md)
 

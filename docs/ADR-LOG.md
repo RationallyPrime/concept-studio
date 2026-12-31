@@ -364,7 +364,7 @@ implementation and contract.
 **16 December 2026.** [PR #324](https://github.com/RationallyPrime/concept-studio/pull/324)
 restored Terminal captioning and private Hub write-back through `ConceptStudio caption`.
 [PR #416](https://github.com/RationallyPrime/concept-studio/pull/416) later aligned the
-caption guidance and profile names. See the [native commands](CLI.md). Hub caption
+caption guidance and profile names. See the [native commands](../app/docs/manual/Manual.md#optional-appendix-for-terminal-users). Hub caption
 write-back remains a Terminal operation.
 
 ## ADR-0009 — Pods for adapter training, serverless for everything else

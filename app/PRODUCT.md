@@ -11,7 +11,7 @@ and has no macOS value. The app is a native **macOS** app in Swift and SwiftUI (
 Apple silicon): apply Apple's semantic colour, labelling and native-control principles, but Mac
 window, sidebar, pointer, keyboard and menu conventions, never phone navigation or touch sizing.
 There is no Windows or Linux version. The `production` and `caption` commands are this Mac app,
-run from Terminal. They are documented in the manual's terminal appendix and in the [CLI guide](../docs/CLI.md).
+run from Terminal. They are documented in the [Terminal appendix](../app/docs/manual/Manual.md#optional-appendix-for-terminal-users) and each command’s `--help`.
 
 ## Users
 
