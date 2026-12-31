@@ -50,6 +50,11 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 | Training media | Proposed | 2027-01-26 | Import a Google Photos selection for one concept, then review assignments before saving. |
 | Captioning | Proposed | 2027-01-26 | Assess Gemini batch jobs and managed Serverless vLLM separately. Preserve per-item failures and human edits. Confirm costs before starting. |
 
+## 1.3 integration
+
+- [Take files and Review keys](https://github.com/RationallyPrime/concept-studio/pull/438) are on main. The demo verified arrow navigation and caption cursor behaviour. Screens were inspected. Opening a file in Finder remains a manual check.
+- [Cockpit writer](https://github.com/RationallyPrime/concept-studio/pull/440) defaults to Grok 4.7 on the user's ComfyUI server. Existing choices persist. The sample picker and offline tests passed. The OpenRouter list and live writing need a separate check. Serverless retains its own prompt model.
+
 ## Current documentation change
 
 The 1.3 candidate moves the engineering map to [agent instructions](AGENTS.md#code-and-test-map), puts worked CLI examples in the [manual](app/docs/manual/Manual.md#optional-appendix-for-terminal-users), consolidates command help, maps source ownership to tests and removes 32 superseded plans and handoffs after review. [ConceptCore invariants](app/docs/CORE-SPEC.md) replace the implementation narrative. The [City Lights integration test](app/Tests/ConceptStudioTests/CityLightsManualChecksTests.swift) checks that a preview preserves the original cut and that accepting a take and trimming one placement survive reopening. Local checks cover a 284-frame edit. The ConceptStudio skill now owns release and recovery steps. Connector setup stays in the [manual](app/docs/manual/Manual.md#edit-with-an-ai-app). Signed installation, external clients and paid workers require separate verification.

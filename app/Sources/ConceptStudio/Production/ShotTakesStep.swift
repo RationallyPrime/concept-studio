@@ -110,6 +110,7 @@ struct ShotTakesStep: View {
                     Label(warning, systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(InstantPrint.attentionText)
                 }
+                deliveredFiles(take)
                 if let prompt = take.submittedPrompt {
                     DisclosureGroup("Submitted prompts") {
                         Text(prompt).textSelection(.enabled)
@@ -145,6 +146,22 @@ struct ShotTakesStep: View {
 
     private func movieURL(_ output: TakeOutput?) -> URL? {
         output.flatMap { ReferenceAssetCatalog.safeRelativeURL($0.relativePath, base: project.directory) }
+    }
+
+    @ViewBuilder private func deliveredFiles(_ take: TakeRecord) -> some View {
+        let finished = take.finishedMovie(in: finishes).map { [$0] } ?? []
+        let files = (finished + take.outputs).compactMap(movieURL)
+        if !files.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Delivered files").font(.callout.weight(.semibold))
+                ForEach(files, id: \.self) { url in
+                    Button(url.lastPathComponent) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        .buttonStyle(.link).lineLimit(1).truncationMode(.middle)
+                        .help("Show in Finder")
+                }
+            }
+            .font(.callout)
+        }
     }
 
     private func isRendering(_ take: TakeRecord) -> Bool {
