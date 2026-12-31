@@ -14,6 +14,7 @@ public struct AnthropicClient: ModelClient {
     public let transport: any HTTPTransport
     public let bearerAuth: Bool
     let thinking: ThinkingShape
+    private let clipStills: ClipStills?
 
     public init(
         apiKey: String,
@@ -21,13 +22,15 @@ public struct AnthropicClient: ModelClient {
         baseURL: URL = defaultBaseURL,
         transport: any HTTPTransport = URLSessionTransport(),
         bearerAuth: Bool = false,
-        traits: ModelTraits? = nil
+        traits: ModelTraits? = nil,
+        clipStills: ClipStills? = nil
     ) {
         self.apiKey = apiKey
         requestedModel = model
         self.baseURL = baseURL
         self.transport = transport
         self.bearerAuth = bearerAuth
+        self.clipStills = clipStills
         thinking = (traits ?? ModelList.bundled.traits(for: model, on: .anthropic))
             .thinking ?? ThinkingShape(ask: .never)
     }
@@ -42,8 +45,9 @@ public struct AnthropicClient: ModelClient {
         var headers = ["anthropic-version": Self.apiVersion]
         headers[bearerAuth ? "Authorization" : "x-api-key"] = bearerAuth ? "Bearer \(apiKey)" : apiKey
         settings.mergeExtraHeaders(into: &headers)
-        let body = try requestBody(
-            instructions: instructions, messages: messages, output: output, settings: settings
+        let body = try await requestBody(
+            instructions: instructions, messages: MediaInput.showing(messages, clipsAs: clipStills),
+            output: output, settings: settings
         )
         func ask() async throws -> JSONValue {
             try await ProviderHTTP.post(

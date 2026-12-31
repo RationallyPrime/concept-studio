@@ -99,6 +99,7 @@
     "xai": {
       "name": "Grok",
       "steps": ["grok-4.3", "grok-4.7"],
+      "smallNote": "Grok has no small model. Small uses Grok 4.3, an older one.",
       "others": {"*": "low-to-high"}
     }
   },

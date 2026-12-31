@@ -26,6 +26,7 @@ public struct OpenAICompatibleClient: ModelClient {
     public let acceptsAudio: Bool
     public let reasoningDialect: ReasoningDialect
     let thinking: ThinkingShape?
+    private let clipStills: ClipStills?
 
     public init(
         baseURL: URL,
@@ -36,7 +37,8 @@ public struct OpenAICompatibleClient: ModelClient {
         reasoningDialect: ReasoningDialect = .reasoningEffort,
         acceptsVideo: Bool = false,
         acceptsAudio: Bool = false,
-        traits: ModelTraits = ModelTraits()
+        traits: ModelTraits = ModelTraits(),
+        clipStills: ClipStills? = nil
     ) {
         self.baseURL = baseURL
         self.apiKey = apiKey
@@ -48,6 +50,7 @@ public struct OpenAICompatibleClient: ModelClient {
         self.acceptsVideo = acceptsVideo && traits.takes?.contains(.clips) != false
         self.acceptsAudio = acceptsAudio && traits.takes?.contains(.sound) != false
         thinking = traits.thinking
+        self.clipStills = clipStills
     }
 
     public func request(
@@ -62,10 +65,11 @@ public struct OpenAICompatibleClient: ModelClient {
             headers["Authorization"] = "Bearer \(apiKey)"
         }
         settings.mergeExtraHeaders(into: &headers)
+        let shown = try await MediaInput.showing(messages, clipsAs: acceptsVideo ? nil : clipStills)
         let envelope: JSONValue
         do {
             envelope = try await ProviderHTTP.post(
-                requestBody(instructions: instructions, messages: messages, output: output, settings: settings),
+                requestBody(instructions: instructions, messages: shown, output: output, settings: settings),
                 to: baseURL.appendingPathComponent("chat/completions"),
                 headers: headers,
                 transport: transport

@@ -22,11 +22,11 @@ enum ShotPromptWriter {
     }
 
     static let timeout: Duration = .seconds(60)
-    static let longTakeFailure = "Long takes need the prompt model. "
-        + "Choose a working model under Prompt model in Settings."
+    static let longTakeFailure = "Long takes need a model to write them. "
+        + "Under Models in Settings, choose one that works for Write shot prompts."
 
-    static let clipFailure = "Editing or continuing a clip needs the prompt model to say how. In Settings, choose a "
-        + "working Prompt model and turn on Rewrite short shot prompts, or write all six H3 sections yourself."
+    static let clipFailure = "Editing or continuing a clip needs a model to say how. Under Models in Settings, "
+        + "choose one that works and turn on Rewrite short shot prompts, or write all six H3 sections yourself."
 
     enum Continuity: String, Sendable, Equatable {
         case clip
@@ -129,18 +129,18 @@ enum ShotPromptWriter {
         var errorDescription: String? {
             switch self {
             case .demoMode:
-                "Demo projects do not have a connected Prompt model. "
-                    + "Open a regular project and choose a Prompt model in Settings."
+                "Demo projects do not have a connected model. "
+                    + "Open a regular project and choose one under Models in Settings."
             case .podCaptionerUnsupported:
                 "The captioning server on your cloud GPU cannot write shot prompts. "
-                    + "Choose a Prompt model in Settings."
+                    + "Choose another account under Models in Settings."
             case let .unconfigured(reason):
                 ShotPromptWriter.redact(reason)
             case let .missingResource(reason):
                 ShotPromptWriter.redact(reason)
             case .timedOut:
-                "The Prompt model timed out after \(Int(ShotPromptWriter.timeout.components.seconds)) seconds. "
-                    + "Check your connection or choose another Prompt model in Settings."
+                "The shot prompt model timed out after \(Int(ShotPromptWriter.timeout.components.seconds)) seconds. "
+                    + "Check your connection or choose another model under Models in Settings."
             case let .failed(reason):
                 ShotPromptWriter.redact(reason)
             }

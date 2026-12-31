@@ -3,6 +3,12 @@ import SwiftUI
 /// The Cockpit's hosted prompt writer, chosen from the OpenRouter models that can read reference pictures.
 struct CockpitWriterPicker: View {
     static let fieldID = "127.openrouter_model"
+    /// The writer a film starts with, as the bundled graph has it.
+    static var defaultModel: String {
+        let address = H3CockpitFieldAddress(node: "127", input: "openrouter_model")
+        return (try? H3CockpitGraph.bundled().value(at: address))?.stringValue ?? ""
+    }
+
     let session: StudioSession
     let title: String
     @Binding var model: String

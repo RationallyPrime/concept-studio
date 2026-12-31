@@ -2,8 +2,9 @@ import ConceptCore
 import Foundation
 import UniformTypeIdentifiers
 
-/// Visual evidence for one original clip; the training target, profile and sidecar ID remain the clip's.
-struct ChatGPTClipSheet: Sendable {
+/// Visual evidence for one original clip, for a model that takes no video; the training target, profile and sidecar
+/// ID remain the clip's.
+struct ClipFrameSheet: Sendable {
     let jpeg: Data
     let duration: Double
     let frameTimes: [Double]
@@ -33,6 +34,11 @@ struct ChatGPTClipSheet: Sendable {
         ]
     }
 
+    /// How every model that can't watch a clip is shown one.
+    static let stills: ClipStills = { data, mediaType in
+        try await ClipFrameSheet.prepare(data: data, mediaType: mediaType).content
+    }
+
     /// Nine frames retain the measured motion through 24 seconds; longer clips use sixteen observations.
     static func defaultFrameCount(duration: Double) -> Int {
         duration <= 24 ? 9 : 16
@@ -42,13 +48,13 @@ struct ChatGPTClipSheet: Sendable {
     static func prepare(
         data: Data, mediaType: String, frameCount: Int? = nil,
         temporaryDirectory: URL = FileManager.default.temporaryDirectory
-    ) async throws -> ChatGPTClipSheet {
+    ) async throws -> ClipFrameSheet {
         if let frameCount, ![9, 16].contains(frameCount) {
             throw StudioError.message("Choose nine or sixteen clip frames.")
         }
         guard let type = UTType(mimeType: mediaType), type.conforms(to: .movie),
               let suffix = type.preferredFilenameExtension else {
-            throw StudioError.message("This clip format cannot be prepared for ChatGPT.")
+            throw StudioError.message("This clip format cannot be turned into still frames.")
         }
         try Task.checkCancellation()
         let file = temporaryDirectory.appendingPathComponent("conceptstudio-clip-\(UUID().uuidString).\(suffix)")
@@ -65,7 +71,7 @@ struct ChatGPTClipSheet: Sendable {
         ) }
         let jpeg = try NumberedContactSheet.jpeg(tiles, columns: frameCount == 9 ? 3 : 4)
         try Task.checkCancellation()
-        return ChatGPTClipSheet(
+        return ClipFrameSheet(
             jpeg: jpeg,
             duration: info.duration,
             frameTimes: frames.map(\.seconds),

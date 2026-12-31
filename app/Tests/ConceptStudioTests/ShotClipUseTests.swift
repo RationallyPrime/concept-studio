@@ -216,7 +216,7 @@ import Testing
             ShotPromptModelStub(action, sections: written("video editing", naming: "<Video 2>")),
         ] {
             await #expect { try await take(f, f.plan(.edit), model: model) } throws: {
-                $0.localizedDescription.contains("needs the prompt model")
+                $0.localizedDescription.contains(ShotPromptWriter.clipFailure)
             }
         }
         #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.scene.shots[0].id).isEmpty)

@@ -10,6 +10,9 @@ public enum UserContent: Sendable, Equatable {
     case audio(data: Data, mediaType: String)
 }
 
+/// Turns a clip into what a model that takes no video can be sent: still frames in time order, without sound.
+public typealias ClipStills = @Sendable (_ clip: Data, _ mediaType: String) async throws -> [UserContent]
+
 public enum MediaInput {
     /// A video or audio clip is the exact selected target, never an image substituted for temporal/sonic evidence.
     public static func content(data: Data, suffix: String) throws -> UserContent {
@@ -21,6 +24,28 @@ public enum MediaInput {
         }
         let image = try Images.providerImage(data, suffix: suffix)
         return .image(data: image.data, mediaType: image.mediaType)
+    }
+
+    /// The messages with each clip replaced by `stills` of it. Without `stills` the clip stays, and the route
+    /// refuses it. Audio is never replaced.
+    static func showing(_ messages: [ChatMessage], clipsAs stills: ClipStills?) async throws -> [ChatMessage] {
+        guard let stills else { return messages }
+        var result: [ChatMessage] = []
+        for message in messages {
+            guard message.role == .user else { result.append(message); continue }
+            var content: [UserContent] = []
+            for part in message.content {
+                try Task.checkCancellation()
+                guard case let .video(data, mediaType) = part else {
+                    content.append(part)
+                    continue
+                }
+                content += try await stills(data, mediaType)
+                try Task.checkCancellation()
+            }
+            result.append(ChatMessage(role: message.role, content: content))
+        }
+        return result
     }
 
     /// Conservative client limit on the entire encoded video/audio request, including prompts and retries.

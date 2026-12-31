@@ -12,7 +12,7 @@ struct ChatGPTVideoTests {
         let wire = ChatGPTStreamWire { _ in ChatGPTWire.response(ChatGPTWire.event(ChatGPTWire.completed())) }
         let client = ChatGPTModelClient(
             model: "gpt-fixture", accessToken: { "fixture-oauth" },
-            prepareVideo: { data, type in
+            clipStills: { data, type in
                 #expect(type == "video/mp4")
                 prepared.withLock { $0.append(data) }
                 return [.text("Ordered frames; audio unavailable."), .image(data: data, mediaType: "image/jpeg")]
@@ -54,7 +54,7 @@ struct ChatGPTVideoTests {
         }
         let client = ChatGPTModelClient(
             model: reason == "model" ? " " : "fixture", accessToken: { reads.withLock { $0 += 1 }; return "token" },
-            prepareVideo: { _, _ in Issue.record("Invalid request prepared media"); return [] }, transport: wire
+            clipStills: { _, _ in Issue.record("Invalid request prepared media"); return [] }, transport: wire
         )
         let task = Task {
             if reason == "cancelled" { withUnsafeCurrentTask { $0?.cancel() } }
@@ -81,7 +81,7 @@ struct ChatGPTVideoTests {
         }
         let client = ChatGPTModelClient(
             model: "fixture", accessToken: { reads.withLock { $0 += 1 }; return "token" },
-            prepareVideo: { _, _ in
+            clipStills: { _, _ in
                 if cancel {
                     withUnsafeCurrentTask { $0?.cancel() }
                     return [.image(data: Data([1]), mediaType: "image/jpeg")]
@@ -107,7 +107,7 @@ struct ChatGPTVideoTests {
         }
         let client = ChatGPTModelClient(
             model: "fixture", accessToken: { reads.withLock { $0 += 1 }; return "token" },
-            prepareVideo: { _, _ in [.image(data: Data([1]), mediaType: "image/jpeg")] }, transport: wire
+            clipStills: { _, _ in [.image(data: Data([1]), mediaType: "image/jpeg")] }, transport: wire
         )
         await #expect(throws: ConfigurationError.self) {
             try await client.request(
@@ -136,7 +136,7 @@ struct ChatGPTVideoTests {
         }
         let client = ChatGPTModelClient(
             model: "fixture", accessToken: { "fixture" },
-            prepareVideo: { data, _ in
+            clipStills: { data, _ in
                 #expect(data == bytes)
                 return [.text("Ordered clip frames"), .image(data: Data([1]), mediaType: "image/jpeg")]
             }, transport: wire

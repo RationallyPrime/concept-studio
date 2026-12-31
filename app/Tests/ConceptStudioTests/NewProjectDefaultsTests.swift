@@ -28,11 +28,9 @@ struct NewProjectDefaultsTests {
         #expect(GPUWorkspace.repoName(project: project) == expected)
     }
 
-    @Test(arguments: ["vllm", "openai"])
-    func newProjectUsesConnectedChatGPTInsteadOfDisconnectedProvider(savedKind: String) async throws {
+    @Test func newProjectUsesTheConnectedChatGPTPlanWhenNoAccountWasChosen() async throws {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        preferences.defaults.set(savedKind, forKey: "endpointKind")
         preferences.defaults.set("https://old-server.example/v1", forKey: "vllmBaseURL")
         let manager = try chatGPT(preferences: preferences.defaults)
         let session = makeTestSession(preferences: preferences.defaults, chatGPT: manager)
@@ -69,19 +67,16 @@ struct NewProjectDefaultsTests {
     }
 
     @Test(arguments: [false, true])
-    func shotPromptResolvesChatGPTFromColdSession(independent: Bool) async throws {
+    func shotPromptResolvesChatGPTFromColdSession(ownChoice: Bool) async throws {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         let manager = try chatGPT(preferences: preferences.defaults)
         let session = makeTestSession(preferences: preferences.defaults, chatGPT: manager)
-        if independent {
-            session.endpointKind = "anthropic"
-            session.shotPromptProvider = "chatgpt"
-            session.shotPromptModel = "plan-model"
+        if ownChoice {
+            session.mainAccount = .anthropic
+            session.choosePromptModel(.chatgpt, "plan-model")
         } else {
-            session.endpointKind = "openai"
-            session.openAIUsesChatGPT = true
-            session.modelName = "plan-model"
+            session.mainAccount = .chatgpt
         }
         #expect(manager.accounts.isEmpty && manager.availableModels.isEmpty)
         let endpoint = try await session.promptEndpoint(for: .writeShotPrompt)
@@ -90,10 +85,9 @@ struct NewProjectDefaultsTests {
     }
 
     @Test(arguments: ["anthropic", "openai"])
-    func newProjectKeepsRememberedConnectedAPIProvider(kind: String) async throws {
+    func newProjectKeepsTheCaptioningChoice(kind: String) async throws {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        preferences.defaults.set(kind, forKey: "endpointKind")
         let chosen = ModelChoice(account: ModelAccount(rawValue: kind), model: "chosen-model")
         SavedModelChoices.save([.caption: chosen], to: preferences.defaults)
         let manager = try chatGPT(preferences: preferences.defaults)
@@ -108,15 +102,14 @@ struct NewProjectDefaultsTests {
         #expect(session.errorMessage == nil)
         #expect(session.endpointKind == kind)
         #expect(session.modelName == "chosen-model")
-        #expect(!session.openAIUsesChatGPT)
-        #expect(manager.availableModels.isEmpty)
+        #expect(session.captionerAccount == ModelAccount(rawValue: kind))
+        #expect(try !(session.endpoint().client is ChatGPTModelClient))
         await session.closeProject()
     }
 
-    @Test func newProjectSelectsConfiguredKeyWhenRememberedProviderIsDisconnected() async {
+    @Test func newProjectAdoptsTheConfiguredKeyWhenNoAccountWasChosen() async {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        preferences.defaults.set("vllm", forKey: "endpointKind")
         let manager = ChatGPTAccounts(
             preferences: preferences.defaults, loadCredentials: { nil }, saveCredentials: { _ in }
         )
@@ -135,11 +128,9 @@ struct NewProjectDefaultsTests {
     }
 
     /// ADR-0002: a plan the user chose is never swapped for a paid key, whichever provider captioned last.
-    @Test(arguments: ["openai", "vllm"])
-    func newProjectStaysOnASignedOutPlanWhenKeysAreSaved(savedKind: String) async throws {
+    @Test func newProjectStaysOnASignedOutPlanWhenKeysAreSaved() async throws {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        preferences.defaults.set(savedKind, forKey: "endpointKind")
         preferences.defaults.set(true, forKey: "openAIUsesChatGPT")
         let manager = ChatGPTAccounts(
             preferences: preferences.defaults, loadCredentials: { nil }, saveCredentials: { _ in }

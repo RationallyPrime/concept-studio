@@ -103,7 +103,8 @@ struct ShotWordingCheckView: View {
                 Text(reason)
             } else {
                 Text(
-                    "Sends shot text, reference names, descriptions and roles to your Prompt model. Charges may apply."
+                    "Sends shot text, reference names, descriptions and roles to the model chosen under Models. "
+                        + "Charges may apply."
                 )
             }
             if let problem { Text(problem).foregroundStyle(InstantPrint.attentionText) }

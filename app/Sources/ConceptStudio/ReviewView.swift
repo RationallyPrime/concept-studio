@@ -480,7 +480,7 @@ extension ReviewView {
             Text(title).font(.headline)
             Form {
                 Picker("Account", selection: choice.kind) {
-                    ForEach(ProviderChoices.kinds, id: \.self) { Text(ProviderChoices.title($0)).tag($0) }
+                    ForEach(ProviderChoices.kinds, id: \.self) { Text(session.accountTitle(forKind: $0)).tag($0) }
                 }
                 if choice.wrappedValue.kind == "openai", session.openAIUsesChatGPT, !session.demoMode {
                     ChatGPTModelPicker(title: "Model", model: choice.model, models: session.chatGPT.availableModels)
@@ -497,7 +497,7 @@ extension ReviewView {
 
     private func result(_ choice: ComparisonChoice, text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(ProviderChoices.title(choice.kind)) · \(choice.model)").font(.headline).lineLimit(2)
+            Text("\(session.accountTitle(forKind: choice.kind)) · \(choice.model)").font(.headline).lineLimit(2)
             Text(text.isEmpty ? "Waiting…" : text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(text.isEmpty ? StudioStyle.supportingText : .primary)
         }.frame(maxWidth: .infinity, alignment: .leading)

@@ -77,21 +77,21 @@ public struct ChatGPTModelClient: ModelClient {
     private let thinking: ThinkingShape
     private let accessToken: @Sendable () async throws -> String
     private let onUsageLimit: (@Sendable (ChatGPTInferenceError) async -> Void)?
-    private let prepareVideo: (@Sendable (Data, String) async throws -> [UserContent])?
+    private let clipStills: ClipStills?
     private let usageLimit = ChatGPTUsageLimit()
 
     public init(
         model: String,
         accessToken: @escaping @Sendable () async throws -> String,
         onUsageLimit: (@Sendable (ChatGPTInferenceError) async -> Void)? = nil,
-        prepareVideo: (@Sendable (Data, String) async throws -> [UserContent])? = nil,
+        clipStills: ClipStills? = nil,
         transport: any HTTPStreamingTransport = URLSessionTransport()
     ) {
         requestedModel = model
         thinking = OpenAIResponsesClient.thinking(ModelList.bundled.traits(for: model, on: .chatgpt))
         self.accessToken = accessToken
         self.onUsageLimit = onUsageLimit
-        self.prepareVideo = prepareVideo
+        self.clipStills = clipStills
         self.transport = transport
     }
 
@@ -105,7 +105,7 @@ public struct ChatGPTModelClient: ModelClient {
         try validateRequest(settings: settings, outputMode: output.mode)
         try Task.checkCancellation()
         try await usageLimit.check()
-        let prepared = try await preparedMessages(messages)
+        let prepared = try await MediaInput.showing(messages, clipsAs: clipStills)
         let body = try requestBody(instructions: instructions, messages: prepared, output: output, settings: settings)
         try MediaInput.checkVideoRequest(body, messages: messages)
         try await usageLimit.check()
@@ -162,30 +162,6 @@ public struct ChatGPTModelClient: ModelClient {
             throw ConfigurationError("Choose a model available to your connected ChatGPT account.")
         }
         try Self.validate(settings: settings, outputMode: outputMode)
-    }
-
-    /// Only the ChatGPT route substitutes explicit visual evidence for a clip. Other providers
-    /// keep their native video input, and assistant turns retain the existing Responses encoding.
-    private func preparedMessages(_ messages: [ChatMessage]) async throws -> [ChatMessage] {
-        var result: [ChatMessage] = []
-        for message in messages {
-            guard message.role == .user else { result.append(message); continue }
-            var content: [UserContent] = []
-            for part in message.content {
-                try Task.checkCancellation()
-                if case let .video(data, mediaType) = part {
-                    guard let prepareVideo else { throw MediaInput.unsupportedVideo() }
-                    content += try await prepareVideo(data, mediaType)
-                    try Task.checkCancellation()
-                } else if case .audio = part {
-                    throw MediaInput.unsupportedAudio()
-                } else {
-                    content.append(part)
-                }
-            }
-            result.append(ChatMessage(role: message.role, content: content))
-        }
-        return result
     }
 
     public static func validate(settings: RequestSettings, outputMode: OutputMode) throws {
