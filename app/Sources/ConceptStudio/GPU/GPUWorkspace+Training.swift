@@ -99,14 +99,15 @@ extension GPUWorkspace {
             let repo = repeated?.datasetRepo ?? datasetRepo
             let revision = repeated.map(\.datasetRevision)
                 ?? (self.datasetRevision.isEmpty ? nil : self.datasetRevision)
-            let containsVideo = local?.containsVideo ?? repeated?.datasetContainsVideo ?? self.datasetContainsVideo
+            let media = local?.media ?? self.nextTrainingMedia
+            let containsVideo = media.containsVideo
             let inputFacts = (profile: self.profile, triggers: self.triggerWords, video: containsVideo)
             let items = local?.itemCount ?? self.publishedRepeatItemCount ?? self.datasetItemCount
             try self.validateTrainingSettings(
                 local: local != nil, repo: repo, containsVideo: containsVideo, items: items
             )
             var params = self.trainingParams(dataset: dataset, inputFacts: inputFacts, items: items)
-            try await self.requireStopTime(params: params, containsVideo: containsVideo, budget: (cap, baseline))
+            try await self.requireStopTime(params: params, media: media, budget: (cap, baseline))
             let initialization = try self.trainingInitialization()
             let reportGroupID: String? = if self.reportUnavailableReason(selectedTrainer) == nil {
                 try await self.prepareTrainingReport()
@@ -116,7 +117,7 @@ extension GPUWorkspace {
             self.plan = plan
             params = self.admitNewRun(
                 dataset, params: params, repo: repo, local: local, revision: revision,
-                budget: (cap, baseline), inputs: (containsVideo, items), output: output
+                budget: (cap, baseline), inputs: (media, items), output: output
             )
             self.attachTrainingReport(runID: dataset, groupID: reportGroupID)
             let destination = self.result?.destination ?? .download
@@ -249,7 +250,7 @@ extension GPUWorkspace {
 
     private func admitNewRun(
         _ id: String, params: JSONObject, repo: String, local: LocalTrainingDataset?, revision: String?,
-        budget: (cap: Double, baseline: Double), inputs: (containsVideo: Bool, items: Int), output: HubDestination
+        budget: (cap: Double, baseline: Double), inputs: (media: TrainingMedia, items: Int), output: HubDestination
     ) -> JSONObject {
         var params = params
         runID = id
@@ -263,7 +264,8 @@ extension GPUWorkspace {
         }
         points = []
         regularizationProgress = nil
-        datasetContainsVideo = inputs.containsVideo
+        datasetContainsVideo = inputs.media.containsVideo
+        datasetMedia = inputs.media
         datasetRevision = local == nil ? (revision ?? "") : ""
         result = TrainingResult(
             runID: id,
@@ -280,6 +282,7 @@ extension GPUWorkspace {
             resumed: false,
             localInputDigest: local?.digest,
             itemCount: inputs.items,
+            media: inputs.media,
             budget: budget.cap,
             baseline: budget.baseline
         )

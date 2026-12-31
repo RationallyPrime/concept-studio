@@ -17,9 +17,15 @@ struct LocalTrainingDataset {
     let folder: URL
     let files: [File]
     let digest: String
-    let containsVideo: Bool
-    /// How many images and clips the upload holds, not counting captions and records.
-    let itemCount: Int
+    /// The images and clips the upload holds, not counting captions and records.
+    let media: TrainingMedia
+    var containsVideo: Bool {
+        media.containsVideo
+    }
+
+    var itemCount: Int {
+        media.count
+    }
 
     static func prepare(projectFolder: URL) async throws -> LocalTrainingDataset {
         let project = try await StudioProject.open(at: projectFolder)
@@ -84,11 +90,10 @@ struct LocalTrainingDataset {
                 let name = url.lastPathComponent
                 files.append(File(name: name, url: url, size: size, sha256: hash))
             }
-            return LocalTrainingDataset(
+            return await LocalTrainingDataset(
                 folder: folder, files: files,
                 digest: inputDigest(files),
-                containsVideo: selected.contains { Sources.isVideo(Sources.suffix(of: $0.id)) },
-                itemCount: selected.count
+                media: project.measuredTrainingMedia(of: selected)
             )
         } catch {
             try? FileManager.default.removeItem(at: folder)

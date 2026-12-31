@@ -60,6 +60,10 @@ extension PreviewRenderTests {
         gpu.budget = 2
         try await show("training-rental-low-limit", pods().pods, height: 1500)
         gpu.budget = 10
+        gpu.datasetMedia = TrainingMedia(pictures: 4, clipFrames: [124, 243])
+        gpu.datasetContainsVideo = true
+        try await show("training-rental-clips", pods().pods, height: 1500)
+        gpu.datasetContainsVideo = false
         try await capture(
             "training-publish", view: PublishView(session: session).padding(24), output: output, filter: [],
             captures: &captures,
@@ -74,6 +78,6 @@ extension PreviewRenderTests {
         try await show(
             "training-plan", GPUJourneyView(session: session, step: .training).training, height: 1500
         )
-        #expect(captures.count == 14)
+        #expect(captures.count == 16)
     }
 }

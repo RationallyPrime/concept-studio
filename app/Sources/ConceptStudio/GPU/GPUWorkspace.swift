@@ -217,6 +217,8 @@ final class GPUWorkspace {
     var datasetContainsVideo = false
     /// How many images and clips the next run trains on; an epochs row turns passes into steps with it.
     var datasetItemCount = 0
+    /// Those pictures and the length of each clip; nil when only the two facts above are known.
+    var datasetMedia: TrainingMedia?
     var runHistory: [TrainingRun] = []
     var selectedHistoryRunID = ""
     var repeatSourceRunID = ""

@@ -13,11 +13,15 @@ extension GPUWorkspace {
     func nextRunEstimate(items: Int) -> TrainingTimeEstimate? {
         let row = effectiveModelRow
         guard row.recipe.lengthUnit == .steps || items > 0 else { return nil }
-        let video = trainingDatasetContainsVideo
+        let media = nextTrainingMedia
         return TrainingTimeEstimate(
             row: row,
-            params: trainingParams(dataset: "estimate", inputFacts: (profile, triggerWords, video), items: items),
-            containsVideo: video, gpuID: hasRunningPod ? pod?.gpu.id : selectedOffer?.gpuID
+            params: trainingParams(
+                dataset: "estimate",
+                inputFacts: (profile, triggerWords, media.containsVideo),
+                items: items
+            ),
+            media: media, gpuID: hasRunningPod ? pod?.gpu.id : selectedOffer?.gpuID
         )
     }
 
@@ -38,9 +42,11 @@ extension GPUWorkspace {
     }
 
     func stopTimeReason(_ stop: RentalStopTime) -> String {
+        let timed = nextRunEstimate(items: datasetItemCount)?.measuredRange != nil
         let length = stop.endsAtSpendingLimit ? "Your spending limit ends it then. "
             : plannedNeed == .attended ? ""
             : "That covers the run with half as much time again to spare. "
+            + (timed ? "" : "Nobody has timed a run like this yet, so the time is a careful guess. ")
         return length + "RunPod stops it even with Studio closed or this Mac asleep. Studio moves the time later if "
             + "the work needs it, never past your limit. Saved storage is billed separately."
     }
@@ -51,7 +57,9 @@ extension GPUWorkspace {
               estimate.expected > limit / hourlyRate * 3600 else { return nil }
         return "Your limit pays for about \(Self.hours(limit / hourlyRate * 3600)). This run may need about "
             + "\(Self.hours(estimate.expected)), so the GPU could stop before training ends. "
-            + "Raise the limit or train fewer steps."
+            + (nextTrainingMedia.containsVideo
+                ? "Clips take the most time. Raise the limit, train fewer steps or use shorter clips."
+                : "Raise the limit or train fewer steps.")
     }
 
     static func hours(_ seconds: TimeInterval) -> String {
@@ -68,11 +76,14 @@ extension GPUWorkspace {
         if let run = activeBudgetedRun, activeReportRunID == nil {
             let estimate = TrainingTimeEstimate(
                 row: run.effectiveModelRow(in: modelTable), params: run.params,
-                containsVideo: run.datasetContainsVideo, gpuID: pod?.gpu.id
+                media: run.trainingMedia, gpuID: pod?.gpu.id
             )
             if runID == run.runID, let last = points.last, let saved,
                let speed = TrainingTimeEstimate.observedSpeed(points, since: saved.started) {
-                return .training(estimate.needed(after: last.step, secondsPerStep: speed), measured: true)
+                let started = saved.started.timeIntervalSince1970
+                let first = points.first { ($0.wallTime ?? 0) >= started } ?? last
+                let trusted = estimate.trusted(speed, after: last.step - first.step)
+                return .training(estimate.needed(after: last.step, secondsPerStep: trusted), measured: true)
             }
             return .training(estimate.needed, measured: false)
         }
@@ -95,13 +106,13 @@ extension GPUWorkspace {
     }
 
     /// Training starts only on a GPU whose stop time RunPod has confirmed for this run.
-    func requireStopTime(params: JSONObject, containsVideo: Bool, budget: (
+    func requireStopTime(params: JSONObject, media: TrainingMedia, budget: (
         cap: Double,
         baseline: Double
     )) async throws {
         guard !demoMode, let provider, let pod, let saved else { return }
         let estimate = TrainingTimeEstimate(
-            row: effectiveModelRow, params: params, containsVideo: containsVideo, gpuID: pod.gpu.id
+            row: effectiveModelRow, params: params, media: media, gpuID: pod.gpu.id
         )
         let need = keepsRunningWhenIdle ? RentalNeed.untilSpendingLimit : .training(estimate.needed, measured: false)
         let now = billingDate()

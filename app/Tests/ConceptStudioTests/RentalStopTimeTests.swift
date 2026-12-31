@@ -43,14 +43,15 @@ struct RentalStopTimeArithmeticTests {
     }
 
     private func estimate(
-        _ model: String, _ changes: [String: JSONValue] = [:], video: Bool = false, gpu: String? = nil
+        _ model: String, _ changes: [String: JSONValue] = [:], media: TrainingMedia = TrainingMedia(pictures: 20),
+        gpu: String? = nil
     ) throws -> TrainingTimeEstimate {
         var params: JSONObject = ["steps": .int(1000), "batch_size": .int(1), "gradient_accumulation": .int(1)]
         for (key, value) in changes {
             params[key] = value
         }
         let row = try #require(ModelTable.shared.row(id: model))
-        return TrainingTimeEstimate(row: row, params: params, containsVideo: video, gpuID: gpu)
+        return TrainingTimeEstimate(row: row, params: params, media: media, gpuID: gpu)
     }
 
     @Test func aRunsLengthFollowsItsStepsBatchPictureSizeAndGPU() throws {
@@ -65,13 +66,51 @@ struct RentalStopTimeArithmeticTests {
         #expect(larger.measuredRange == nil)
         #expect(larger.secondsPerStep == 4 * TrainingTimeEstimate.unmeasuredImageSeconds)
         // A speed measured on pictures says nothing about clips.
-        let clips = try estimate("qwen-image-2.1", video: true)
+        let clips = try estimate("qwen-image-2.1", media: .unknown(count: 1))
         #expect(clips.measuredRange == nil && clips.secondsPerStep == TrainingTimeEstimate.unmeasuredClipSeconds)
         let samples = try estimate("minimax-h3", [
             "sample_every": .int(250), "sample_prompts": .array([.string("a"), .string("b")]),
         ])
         #expect(samples.sampling == 10 * TrainingTimeEstimate.sampleSeconds)
         #expect(measured.needed > measured.expected && measured.expected > 1000 * 0.65)
+    }
+
+    @Test func aRunWithClipsTakesLongerWithEachClipAndFrame() throws {
+        func run(_ model: String = "minimax-h3", pictures: Int, _ clips: [Int?]) throws -> TrainingTimeEstimate {
+            try estimate(
+                model, media: TrainingMedia(pictures: pictures, clipFrames: clips), gpu: CockpitRentalWire.proGPU
+            )
+        }
+        func clips(_ frames: Int?) -> [Int?] {
+            Array(repeating: frames, count: 16)
+        }
+        // The one timed mixture: 178 pictures and 16 clips of 73 to 124 frames took about 1.7 seconds a step.
+        let mixed = try run(pictures: 178, [73, 90, 107, 124].flatMap { Array(repeating: $0, count: 4) })
+        #expect(mixed.measuredRange?.contains(1.7) == true && mixed.secondsPerStep >= 2)
+        let only = try run(pictures: 0, clips(124))
+        #expect(only.secondsPerStep >= 31 && only.needed > 5 * mixed.needed)
+        #expect(try run(pictures: 16, clips(124)).needed < only.needed)
+        #expect(try run(pictures: 0, clips(90)).needed < only.needed)
+        // Nobody has timed a longer clip: it costs more for each frame, and no price is shown for it.
+        let longest = try run(pictures: 0, clips(243))
+        #expect(longest.secondsPerStep > only.secondsPerStep * 243 / 124 && longest.measuredRange == nil)
+        let unknown = try run(pictures: 0, clips(nil))
+        #expect(unknown.secondsPerStep == longest.secondsPerStep && unknown.measuredRange == nil)
+        #expect(try run("ltx-2.3", pictures: 0, clips(129)).needed > run("ltx-2.3", pictures: 0, clips(33)).needed)
+        // Class pictures take every other step.
+        let regularized = try estimate(
+            "minimax-h3", ["regularization": .object([:])], media: .init(clipFrames: clips(124)),
+            gpu: CockpitRentalWire.proGPU
+        )
+        #expect(regularized.secondsPerStep < only.secondsPerStep && regularized.secondsPerStep > 15)
+    }
+
+    @Test func aQuickStartWithoutClipsDoesNotShortenTheRun() throws {
+        let mixed = try estimate("minimax-h3", media: TrainingMedia(pictures: 90, clipFrames: [124, 124, 124]))
+        #expect(mixed.trusted(0.4, after: 20) == mixed.secondsPerStep)
+        #expect(mixed.trusted(60, after: 20) == 60)
+        #expect(mixed.trusted(0.4, after: 93) == 0.4)
+        #expect(try estimate("minimax-h3").trusted(0.4, after: 10) == 0.4)
     }
 
     @Test func realSpeedComesFromTheSlowerOfTheWholeRunAndItsLastStretch() {
@@ -144,6 +183,85 @@ struct RentalStopTimeTests {
         #expect(gpu.pod?.stopDate == shown.date)
         #expect(await fixture.transport.stopTimeBodies.isEmpty)
         #expect(gpu.stopTimeSummary != nil)
+    }
+
+    @Test func aSetOfClipsIsRentedForLongerAndTheTimeShownIsTheTimeSent() async throws {
+        let fixture = try await RentalFixture(budget: 10000)
+        let gpu = try #require(fixture.workspace)
+        gpu.chooseTrainingModel("Lightricks/LTX-2.3")
+        gpu.steps = 3000
+        await gpu.refreshOffers()
+        gpu.selectAvailableOffer()
+        func shown(_ media: TrainingMedia) -> RentalStopTime {
+            gpu.datasetMedia = media
+            gpu.datasetContainsVideo = media.containsVideo
+            gpu.datasetItemCount = media.count
+            return gpu.plannedStopTime(spendingLeft: gpu.budget, hourlyRate: gpu.quotedHourlyRate)
+        }
+        let pictures = shown(TrainingMedia(pictures: 20))
+        let mixed = shown(TrainingMedia(pictures: 18, clipFrames: [124, 124]))
+        let clips = shown(TrainingMedia(clipFrames: Array(repeating: 124, count: 20)))
+        #expect(pictures.date < mixed.date && mixed.date < clips.date)
+        #expect(!clips.endsAtSpendingLimit)
+        #expect(gpu.spendingLimitWarning(hourlyRate: 2, limit: 10, items: 20)?.contains("shorter clips") == true)
+        await fixture.rent()
+        let sent = try #require(await fixture.providerStopTime())
+        // RunPod is sent whole seconds.
+        #expect(abs(sent.timeIntervalSince(clips.date)) < 1)
+    }
+
+    /// The Mac can sleep right after the start, so neither the start nor the first quick steps may leave too little.
+    @Test func startingARunWithClipsMovesTheStopTimeLaterAndAQuickStartKeepsIt() async throws {
+        let fixture = try await RentalFixture(budget: 10000, hubToken: "fixture-hub")
+        let gpu = try #require(fixture.workspace)
+        gpu.chooseTrainingModel("Lightricks/LTX-2.3")
+        gpu.steps = 3000
+        gpu.trainFromPublishedDataset(true)
+        await gpu.refreshOffers()
+        gpu.selectAvailableOffer()
+        await fixture.rent()
+        let forPictures = try #require(await fixture.providerStopTime())
+        let media = TrainingMedia(pictures: 40, clipFrames: Array(repeating: 124, count: 20))
+        gpu.datasetMedia = media
+        gpu.datasetContainsVideo = true
+        gpu.datasetItemCount = media.count
+        gpu.profile = "ltx-video"
+        gpu.runBudget = 10000
+        await gpu.train(datasetRepo: "synthetic/clips")
+        await fixture.endMonitor()
+        #expect(gpu.failure == nil && gpu.isTraining)
+        #expect(gpu.runHistory.last?.media == media)
+        let agreed = try #require(await fixture.providerStopTime())
+        #expect(agreed.timeIntervalSince(forPictures) > 3600)
+
+        let began = fixture.now.timeIntervalSince1970
+        gpu.points = (0 ... 20).map { TrainingPoint(step: $0, loss: 1, wallTime: began + Double($0) * 0.4) }
+        try await gpu.keepStopTime(provider: #require(gpu.provider))
+        let kept = try #require(await fixture.providerStopTime())
+        #expect(kept.timeIntervalSince(forPictures) > 3600)
+    }
+
+    @Test func clipsAreCountedFromTheirCutOrTheirFile() async throws {
+        let preferences = IsolatedDefaults()
+        let session = makeTestSession(preferences: preferences.defaults)
+        var project = try await DemoProject.create(at: temporaryTestDirectory("clip-lengths"))
+        defer {
+            preferences.remove()
+            try? FileManager.default.removeItem(at: project.directory)
+        }
+        let pictures = project.images.count
+        for name in ["cut.mp4", "imported.mp4", "broken.mp4"] {
+            project.images.append(ProjectImage(url: project.imagesDirectory.appendingPathComponent(name)))
+        }
+        try await MediaFixtures.video(at: project.imagesDirectory.appendingPathComponent("imported.mp4"))
+        project.mediaState.selections["cut.mp4"] = MediaSelection(originalName: "cut.mp4", frameCount: 73)
+        session.project = project
+        session.updateTrainingProjectDefaults()
+        #expect(session.gpu.nextTrainingMedia == TrainingMedia(pictures: pictures, clipFrames: [73, nil, nil]))
+        await session.measureTrainingClips()
+        let media = session.gpu.nextTrainingMedia
+        #expect(media.clipFrames.first == 73 && media.clipFrames.last == .some(nil))
+        #expect(media.clipFrames[1] == 20)
     }
 
     @Test func aSmallSpendingLimitEndsTheRentalFirstAndSaysSoBeforehand() async throws {

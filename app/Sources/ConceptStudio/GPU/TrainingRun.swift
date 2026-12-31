@@ -16,6 +16,8 @@ struct TrainingRun: Codable, Equatable, Identifiable {
     var localInputDigest: String?
     /// Training images and clips the run started with; epoch rows convert steps with it on Repeat.
     var itemCount: Int?
+    /// What those items were, so the stop time still fits after Studio is reopened. Nil in older records.
+    var media: TrainingMedia?
     var paramsJSON: Data
     var params: JSONObject {
         get { (try? JSONValue(parsing: paramsJSON).objectValue) ?? [:] }
@@ -234,6 +236,7 @@ extension GPUWorkspace {
         resumed: Bool,
         localInputDigest: String? = nil,
         itemCount: Int? = nil,
+        media: TrainingMedia? = nil,
         budget: Double? = nil,
         baseline: Double? = nil
     ) {
@@ -253,7 +256,7 @@ extension GPUWorkspace {
                 runID: runID, trainer: trainer, datasetRepo: datasetRepo,
                 datasetRevision: datasetRevision.isEmpty ? nil : datasetRevision,
                 datasetContainsVideo: datasetContainsVideo, localInputDigest: localInputDigest, itemCount: itemCount,
-                paramsJSON: JSONValue.object(params).pythonDumpsData(),
+                media: media, paramsJSON: JSONValue.object(params).pythonDumpsData(),
                 volumeID: currentVolumeID, startedAt: now, updatedAt: now, result: result,
                 hourlyRateUSD: saved?.hourlyRate, estimatedGPUCostUSD: nil, gpuBudgetUSD: budget,
                 podSpendAtStart: baseline ?? estimatedPodCost
@@ -478,7 +481,7 @@ extension GPUWorkspace {
             params["steps"] = .int(totalSteps)
             params["resume"] = .bool(true)
             try await self.requireStopTime(
-                params: params, containsVideo: run.datasetContainsVideo,
+                params: params, media: local?.media ?? run.trainingMedia,
                 budget: (cap - (run.estimatedGPUCostUSD ?? 0), baseline)
             )
             self.runID = run.runID; self.points = run.points

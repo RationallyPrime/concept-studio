@@ -82,9 +82,9 @@ Three guards stop a rental, and each owns one case:
 
 The app sends `stopAt` when it creates or starts a pod, and moves it with `PATCH /v2/pods/<id>`
 from the monitor it already runs. The pod never sets it, and nothing else keeps a second clock.
-It is calculated from the run's steps, batch, picture size and the model table's measured speeds, with setup, saving
-and half as much again to spare, and never passes the spending limit. A run slower than estimated
-moves it later. RunPod clears it on every stop. REST v2 has no `terminateAt`, so a stop at that time erases a
+It is calculated from the run's steps, batch, picture size, share and length of clips and
+the model table's measured speeds, with setup, saving and half as much again to spare, and never
+passes the spending limit. A run slower than estimated moves it later. RunPod clears it on every stop. REST v2 has no `terminateAt`, so a stop at that time erases a
 container disk and leaves a pod disk or network volume, which stays billed.
 
 The container disk is cleared on stop/restart, so a pod without saved storage keeps nothing. While it

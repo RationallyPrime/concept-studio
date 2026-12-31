@@ -83,8 +83,8 @@ struct ModelRow: Sendable, Identifiable, Equatable {
         let speeds: [Speed]
 
         /// A clip speed also covers pictures, which are quicker. A picture speed says nothing about clips.
-        func speed(containsVideo: Bool) -> Speed? {
-            speeds.first { $0.clips == containsVideo } ?? (containsVideo ? nil : speeds.first)
+        func speed(clips: Bool) -> Speed? {
+            speeds.first { $0.clips == clips } ?? (clips ? nil : speeds.first)
         }
     }
 
