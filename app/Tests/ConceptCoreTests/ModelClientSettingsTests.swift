@@ -5,6 +5,7 @@
 import ConceptCore
 import CoreGraphics
 import Foundation
+import Synchronization
 import Testing
 
 private extension JSONValue {
@@ -263,5 +264,59 @@ struct SettingsOnTheWireTests {
         #expect(generation?["logitBias"] == nil)
         #expect(body["serviceTier"] == nil)
         #expect(body["service_tier"] == nil)
+    }
+}
+
+@Suite("current Claude models")
+struct CurrentClaudeTests {
+    func client(_ transport: StubTransport, model: String = "claude-sonnet-5-6") -> AnthropicClient {
+        AnthropicClient(apiKey: "ak-test", model: model, transport: transport)
+    }
+
+    @Test(arguments: ["claude-opus-4-7", "claude-sonnet-5-6", "claude-unheard-of"])
+    func currentModelsAreNotSentSamplingTheyRefuse(model: String) async throws {
+        let transport = try Support.replying([
+            "stop_reason": "end_turn",
+            "content": [["type": "text", "text": Support.captionJSON]],
+        ])
+        _ = try await client(transport, model: model).request(
+            instructions: Support.instructions, messages: Support.turn, output: Support.output(.native),
+            settings: RequestSettings(temperature: 0.3, topP: 0.8, topK: 40)
+        )
+        let body = try await Support.body(transport)
+        #expect(body["temperature"] == nil && body["top_p"] == nil && body["top_k"] == nil)
+    }
+
+    @Test(arguments: [1, 2])
+    func aReplyThatMissesTheSchemaIsAskedForOnceMore(misses: Int) async throws {
+        let missed = try StubTransport.json([
+            "stop_reason": "schema_enforcement_failed", "content": [["type": "text", "text": "{\"caption\": \"A ph"]],
+        ])
+        let unfinished: [String: Any] = ["type": "text", "text": "{\"caption\": \"A ph"]
+        let answer = try StubTransport.json([
+            "stop_reason": "end_turn", "content": [unfinished, ["type": "text", "text": Support.captionJSON]],
+        ])
+        let asked = Mutex(0)
+        let transport = StubTransport { _ in
+            asked.withLock { count in
+                count += 1
+                return count > misses ? answer : missed
+            }
+        }
+        if misses == 1 {
+            let reply = try await client(transport).request(
+                instructions: Support.instructions, messages: Support.turn, output: Support.output(.native),
+                settings: RequestSettings()
+            )
+            #expect(reply.text == Support.captionJSON)
+        } else {
+            await #expect(throws: ModelError.self) {
+                try await client(transport).request(
+                    instructions: Support.instructions, messages: Support.turn, output: Support.output(.native),
+                    settings: RequestSettings()
+                )
+            }
+        }
+        #expect(await transport.requests.count == 2)
     }
 }
