@@ -80,7 +80,8 @@ struct FailureExplanation: Equatable, Identifiable {
         let ran = source == .worker ? cost.flatMap { $0 > 0 ? FailureCharge.ran($0) : nil } : nil
         if let (rule, captured) = FailureRule.first(for: text, from: source) {
             let placed: FailureCharge? = rule.billedByPlace ? Self.charge(at: source) : nil
-            let charge = ran ?? rule.charge ?? placed
+            // What a job has used so far doesn't replace the warning that it is still running up a bill.
+            let charge = rule.charge == .stillBilling ? rule.charge : ran ?? rule.charge ?? placed
             if rule.keepsText {
                 // Studio's own sentence already says what happened. It only gains a button or a cost.
                 let fix = rule.fix(captured)
@@ -88,7 +89,8 @@ struct FailureExplanation: Equatable, Identifiable {
                 return Self(what: text, charge: charge, next: rule.next, fix: fix, details: text)
             }
             return Self(
-                what: rule.what, charge: charge, next: rule.next, fix: rule.fix(captured), details: text,
+                what: rule.what.isEmpty ? captured ?? text : rule.what, charge: charge, next: rule.next,
+                fix: rule.fix(captured), details: text,
                 isUnknown: rule.isUnknown
             )
         }

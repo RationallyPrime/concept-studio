@@ -507,7 +507,12 @@ struct RunPodProvider: GPUProvider {
             case 401, 403: throw StudioError.message("RunPod could not accept your key. Check it in Settings.")
             case 402: throw StudioError.message("RunPod reports insufficient account balance. Add funds in RunPod.")
             case 409, 429, 503:
-                throw StudioError.message("This cloud GPU is not available now. Refresh the list or choose another.")
+                // Only renting or starting a GPU proves that none started. Anything else may be about a running one.
+                let asksForGPU = method == "POST" && (path == "pods" || body?["action"]?.stringValue == "start")
+                throw StudioError.message(asksForGPU
+                    ? "This cloud GPU is not available now. Refresh the list or choose another."
+                    : "RunPod is busy and did not answer. If a GPU is rented, it may still be running. "
+                    + "Try again in a moment.")
             default:
                 throw StudioError.message("RunPod could not complete this action (\(response.status)). "
                     + "Check your account and try again.")

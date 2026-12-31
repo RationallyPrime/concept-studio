@@ -110,12 +110,162 @@ struct FailureExplanationTests {
     }
 }
 
+/// What a failure may say about money is only what its text proves.
+@Suite("failures and money")
+@MainActor
+struct FailureMoneyTests {
+    private struct Reply: HTTPTransport {
+        let status: Int
+        var body = "{}"
+
+        func send(_: URLRequest) async throws -> HTTPResponse {
+            HTTPResponse(status: status, headers: [:], body: Data(body.utf8))
+        }
+    }
+
+    private let offline = "The Internet connection appears to be offline."
+    private let sources: [FailureSource] = [.studio, .worker, .training]
+
+    private func refusal(_ status: Int, _ body: String = "{}", of call: (RunPodProvider) async throws -> Void) async
+        -> String {
+        do {
+            try await call(RunPodProvider(key: "test", transport: Reply(status: status, body: body)))
+            return ""
+        } catch {
+            return StudioSession.describe(error)
+        }
+    }
+
+    /// A GPU or a job may be billing while the Mac is offline.
+    @Test func losingTheConnectionNeverSaysNothingWasSent() {
+        for source in sources {
+            for text in [offline, "Could not reach the model provider: " + offline] {
+                let failure = FailureExplanation.of(text, from: source)
+                #expect(failure?.what == "Studio could not connect. Your Mac may be offline.")
+                #expect(failure?.charge == nil)
+                #expect(failure?.next.contains("may still be billing") == true)
+            }
+        }
+    }
+
+    @Test func onlyRentingOrStartingSaysNoGPUStarted() async {
+        let offer = GPUOffer(gpuID: "test-gpu", name: "Test GPU", memory: 96, price: 1, maxCount: 1)
+        let creation = PodCreation(
+            name: "ConceptStudio", offer: offer, count: 1, templateID: "t", minCudaVersion: "12.8", volume: nil,
+            env: [:]
+        )
+        for status in [409, 429, 503] {
+            let renting = await [
+                refusal(status) { _ = try await $0.create(creation) },
+                refusal(status) { _ = try await $0.start(id: "p") },
+            ]
+            for text in renting {
+                #expect(FailureExplanation.of(text)?.charge == .noGPU, "\(status): \(text)")
+            }
+            let asking = await [
+                refusal(status) { _ = try await $0.status(id: "p") },
+                refusal(status) { try await $0.stop(id: "p") },
+                refusal(status) { try await $0.terminate(id: "p") },
+            ]
+            for text in asking {
+                #expect(text.contains("may still be running"), "\(status): \(text)")
+                #expect(FailureExplanation.of(text)?.charge != .noGPU, "\(status): \(text)")
+            }
+        }
+    }
+
+    @Test func onlyRunPodItselfCanSayThereIsNoFreeGPU() {
+        let full = "RunPod (500): There are not enough free GPUs on the host machine to start this pod."
+        #expect(FailureExplanation.of(full)?.charge == .noGPU)
+        for source in sources {
+            let memory = FailureExplanation.of("RuntimeError: not enough free GPU memory", from: source)
+            #expect(memory?.charge != .noGPU)
+        }
+    }
+
+    /// Each of these carries the cause at its end, and that cause has a rule of its own.
+    @Test func aWarningAboutAStopTimeKeepsWhatItSaysAboutMoney() async {
+        let causes = await [
+            offline,
+            refusal(503) { try await $0.stop(id: "p") },
+            refusal(503, #"{"detail":"Service unavailable"}"#) { try await $0.stop(id: "p") },
+            refusal(500) { try await $0.stop(id: "p") },
+            refusal(500, #"{"detail":"internal error"}"#) { try await $0.stop(id: "p") },
+            "This cloud GPU is not available now. Refresh the list or choose another.",
+        ]
+        let warnings = [
+            "Training did not start, because RunPod could not set a stop time that covers it. "
+                + "Without one this GPU could stop too early or keep billing. Try again. ",
+            "This GPU has no stop time at RunPod yet. Keep Studio open and this Mac awake. "
+                + "Studio tries again every minute. ",
+            "RunPod still stops this GPU at 14:00, but Studio could not move that time. "
+                + "Studio tries again every minute. ",
+        ]
+        for cause in causes {
+            for warning in warnings {
+                let text = warning + cause
+                for source in sources {
+                    let failure = FailureExplanation.of(text, from: source, cost: 0.4)
+                    #expect(failure?.what == text)
+                    #expect(failure?.charge == .stillBilling, "\(source): \(text)")
+                    #expect(failure?.fix == .compute)
+                }
+            }
+        }
+    }
+
+    @Test func aRefusalThatProvesNoChargeIsNotReadIntoOtherWords() {
+        for text in ["RunPod (403): Insufficient permissions", "Runpod serverless: load balancer error"] {
+            #expect(FailureExplanation.of(text)?.what != "Your RunPod balance is too low.", "\(text)")
+        }
+        #expect(FailureExplanation.of("RunPod (400): Your balance is too low")?.charge == .refused)
+        let timedOut = StudioSession.describe(ModelError.http(status: 408, body: "slow"))
+        #expect(FailureExplanation.of(timedOut)?.charge == .unsure)
+        let hub = "Could not read maker/model from Hugging Face (HTTP 413). Try again."
+        #expect(FailureExplanation.of(hub)?.charge != .refused)
+    }
+
+    /// The first take of a pair may already have run.
+    @Test func anInterruptedPairDoesNotSayNothingWasSent() {
+        let pair = "Interrupted before submitting. Review the remaining fitting take."
+        let failure = FailureExplanation.of(pair, from: .worker)
+        #expect(failure?.what == pair)
+        #expect(failure?.charge == nil)
+        let one = FailureExplanation.of("Interrupted before submitting the take.", from: .worker)
+        #expect(one?.charge == .notSent)
+    }
+
+    /// The words of `check_adapter` in the still worker, inside the two envelopes RunPod puts them in.
+    @Test func anAdapterRefusalKeepsTheWorkersSentence() {
+        let sentences = [
+            "This adapter was trained on sdxl_1.0, not H3 Image.",
+            "H3 Image has no layer for this adapter's diffusion_model.blocks.0.attn.q.",
+            "This adapter has a missing or broken weight pair for diffusion_model.blocks.0.attn.q.",
+            "This adapter's diffusion_model.blocks.0.attn.q is [64, 128]. H3 Image needs [64, 256].",
+            "This adapter changes blocks.0.attn.q twice.",
+            "H3 Image can't use this adapter's blocks.0.attn.q.dora_scale.",
+            "This adapter has no LoRA weights for H3 Image.",
+        ]
+        for sentence in sentences {
+            let streamed = "handler: \(sentence) \ntraceback: Traceback (most recent call last):"
+            let whole = #"{"error_type": "<class 'ValueError'>", "error_message": "\#(sentence)", "hostname": "x"}"#
+            for text in [streamed, whole] {
+                let failure = FailureExplanation.of(text, from: .worker)
+                #expect(failure?.what == sentence, "\(text)")
+                #expect(failure?.charge == .workerTime)
+                #expect(failure?.details == text)
+            }
+        }
+    }
+}
+
 @Suite("notifications")
 @MainActor
 struct StudioNotificationsTests {
     final class Delivered: NotificationDelivery {
         var shown: [(id: String, title: String, body: String)] = []
         var asked = 0
+        var clicked: (String) -> Void = { _ in }
 
         func askPermission() async {
             asked += 1
@@ -158,6 +308,25 @@ struct StudioNotificationsTests {
         let shown = delivery.shown[0]
         #expect(!(shown.title + shown.body).contains("Private"))
         #expect(notifications.target(of: shown.id) == .job(job))
+    }
+
+    @Test func aClickBringsTheStudioWindowBack() {
+        let delivery = Delivered()
+        let delegate = StudioAppDelegate()
+        delegate.notifications = StudioNotifications(
+            delivery: delivery, preferences: isolatedPreferences(), isFront: { false }
+        )
+        var shown = 0
+        delegate.showStudioWindow = { shown += 1 }
+        let session = makeTestSession()
+        delegate.attach(session)
+        delegate.notifications.post(WorkEvent(kind: .rentalStopping))
+        delivery.clicked(delivery.shown[0].id)
+        #expect(shown == 1)
+        #expect(session.workspace == .compute)
+        // "Open Compute" in Settings may be all that is left on screen too.
+        StudioNavigator.shared.showCompute()
+        #expect(shown == 2)
     }
 
     @Test func oneNotificationForEachEndAndNoneForWhatWasAlreadyThere() {

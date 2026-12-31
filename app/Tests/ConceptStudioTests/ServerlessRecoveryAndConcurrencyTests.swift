@@ -187,6 +187,8 @@ struct ServerlessRecoveryAndConcurrencyTests {
         let settledPrep = try #require(f.session.compute.jobs.records.first { $0.id == unsubmitted.id })
         let heldUnknown = try #require(f.session.compute.jobs.records.first { $0.id == ambiguous.id })
         #expect(settledPrep.state == .failed && settledPrep.cost == 0.04)
+        // The preparation was paid for, so this must not read as a job that never reached RunPod.
+        #expect(settledPrep.detail == "Preparation ended before rendering. Review the shot again.")
         #expect(heldUnknown.state == .unknown)
         #expect(await wire.runPaths.isEmpty)
 

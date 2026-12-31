@@ -3,7 +3,8 @@ import Foundation
 /// One failure Studio knows: a pattern taken from a real message (the app's, a provider's or a worker's),
 /// and what to say about it. The first match wins, so the narrow ones come first.
 struct FailureRule: Sendable {
-    /// A case-insensitive regular expression. Its first capture group is handed to `fix` and `what`.
+    /// A case-insensitive regular expression. Its first capture group is handed to `fix`, and is what happened
+    /// when `what` is empty and the text isn't kept whole.
     let match: String
     var what = ""
     var next = ""
@@ -58,6 +59,13 @@ struct FailureRule: Sendable {
 
 extension FailureRule {
     private static let runPod: [FailureRule] = [
+        // Studio's warnings about a running GPU end with the error that caused them. First, so that no rule for
+        // that error can replace what they say about money.
+        FailureRule(
+            match: "^(Training did not start, because RunPod could not set a stop time"
+                + "|This GPU has no stop time at RunPod yet|RunPod still stops this GPU at )",
+            charge: .stillBilling, fix: compute, keepsText: true
+        ),
         FailureRule(
             match: "worker places on your RunPod account are taken"
                 + "|Runpod refused the worker endpoint:.*(worker|quota|limit)",
@@ -78,7 +86,8 @@ extension FailureRule {
             next: "Review the shot and try again. If it happens again, report it.", charge: .refused
         ),
         FailureRule(
-            match: "RunPod.*(\\(402\\)|HTTP 402|insufficient|balance|funds)",
+            match: "RunPod.*(\\(402\\)|HTTP 402|insufficient (account )?(balance|funds|credit)"
+                + "|balance is too low|not enough (balance|funds|credit))",
             what: "Your RunPod balance is too low.",
             next: "Add money at RunPod, then try again.", charge: .refused, fix: addMoney
         ),
@@ -93,7 +102,9 @@ extension FailureRule {
             fix: settings(.runPod), keepsText: true
         ),
         FailureRule(
-            match: "not enough free gpu|no longer any instances|not enough gpus"
+            // RunPod's words count only behind its own name: a GPU that is running says "not enough free GPU
+            // memory" too.
+            match: "RunPod \\(\\d+\\):[\\s\\S]*(not enough free gpu|no longer any instances|not enough gpus)"
                 + "|This cloud GPU is not available now|This GPU is no longer available",
             what: "RunPod has no GPU of that kind free right now.",
             next: "Choose another GPU, or try again later.", charge: .noGPU, fix: compute
@@ -148,7 +159,9 @@ extension FailureRule {
             next: "Check Compute, then try again.", charge: .unsure, fix: compute
         ),
         FailureRule(
-            match: "Interrupted before submitting|Queueing was interrupted before submission",
+            // Only the sentences about a job's one request. A fitting pair may have sent its first take.
+            match: "Interrupted before submitting the (take|H3 Image batch|Cockpit run)"
+                + "|Queueing was interrupted before submission",
             what: "Studio was interrupted before the job was sent.",
             next: "Review it and try again.", charge: .notSent
         ),
@@ -270,11 +283,21 @@ extension FailureRule {
             what: "Training ended without a trained model.",
             next: "Read the training log for the cause.", charge: .rental, fix: compute, isUnknown: true
         ),
+        FailureRule(
+            match: "(This adapter was trained on [^\\n]*?, not H3 Image\\."
+                + "|H3 Image has no layer for this adapter's \\S+\\."
+                + "|This adapter has a missing or broken weight pair for \\S+\\."
+                + "|This adapter's \\S+ is \\[[\\d, ]+\\]\\. H3 Image needs \\[[\\d, ]+\\]\\."
+                + "|This adapter changes \\S+ twice\\."
+                + "|H3 Image can't use this adapter's \\S+\\."
+                + "|This adapter has no LoRA weights for H3 Image\\.)",
+            next: "Choose another adapter, or render without this one.", charge: .workerTime
+        ),
         // Studio's own sentences about a job: shown as written, with its cost when that is known.
         FailureRule(
             match: "^(Preparation ended|Preparation saved for reuse|Finished before the stop|Check the job in Compute"
                 + "|Pod stopped\\.|Smooth motion needs|Review any remaining fitting take|RunPod refused this fitting"
-                + "|Tracking ended on this Mac|The fitting job stopped)",
+                + "|Tracking ended on this Mac|The fitting job stopped|Interrupted before submitting\\.)",
             places: [.worker], keepsText: true
         ),
     ]
@@ -323,11 +346,11 @@ extension FailureRule {
             "The model service did not accept your key.", "Check the key in Settings.", charge: .refused
         ),
         model(
-            "model_not_found|HTTP 404.*model|model .{0,80}does not exist",
+            "model_not_found|\(bare)404.*model|model .{0,80}does not exist",
             "The chosen model is not available to this account.", "Choose another model.", charge: .refused
         ),
         model(
-            "context_length|maximum context|prompt is too long|request_too_large|HTTP 413",
+            "context_length|maximum context|prompt is too long|request_too_large|\(bare)413",
             "There was too much to send in one request.",
             "Use fewer or smaller pictures, or shorter text.", charge: .refused, fix: nil
         ),
@@ -336,8 +359,9 @@ extension FailureRule {
             "The model service is busy, or is limiting how fast you can ask.",
             "Wait a minute and try again.", charge: .refused, fix: nil
         ),
+        // A request that timed out may have been worked on.
         model(
-            "\(bare)5\\d\\d", "The service had a problem.", "Try again in a few minutes.",
+            "\(bare)(5\\d\\d|408)", "The service had a problem.", "Try again in a few minutes.",
             charge: .unsure, fix: nil
         ),
         model(
@@ -365,10 +389,12 @@ extension FailureRule {
 extension FailureRule {
     private static let connection: [FailureRule] = [
         FailureRule(
+            // No charge: the text says nothing about what was sent before the connection went.
             match: "appears to be offline|not connected to the Internet|Could not connect to the server"
-                + "|hostname could not be found|Studio could not reach RunPod",
+                + "|hostname could not be found",
             what: "Studio could not connect. Your Mac may be offline.",
-            next: "Check your internet connection and try again.", charge: .notSent
+            next: "Anything already running at RunPod may still be billing. Check your internet connection and "
+                + "try again."
         ),
         FailureRule(
             match: "timed out|network connection was lost|connection was reset",

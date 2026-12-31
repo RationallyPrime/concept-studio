@@ -4,6 +4,8 @@ import UserNotifications
 
 @MainActor
 protocol NotificationDelivery: AnyObject {
+    /// Called with the id of the notification the person clicked.
+    var clicked: (String) -> Void { get set }
     /// Asks macOS once; later calls answer from what was said.
     func askPermission() async
     func isRefused() async -> Bool
@@ -59,17 +61,18 @@ final class StudioNotifications {
         await delivery?.isRefused() == true
     }
 
-    func watch(_ session: StudioSession) {
+    /// `showWindow` brings the Studio window forward, reopening it if it was closed. The app's delegate hands it
+    /// over, because `NSApp.delegate` is SwiftUI's own object.
+    func watch(_ session: StudioSession, showWindow: @escaping () -> Void) {
         guard watcher == nil else { return }
-        (delivery as? SystemNotificationDelivery)?.clicked = { [weak self, weak session] id in
+        delivery?.clicked = { [weak self, weak session] id in
             guard let self, let session else { return }
-            (NSApp.delegate as? StudioAppDelegate)?.showStudioWindow?()
-            NSApp.activate()
+            showWindow()
             target(of: id).map(session.open)
         }
         StudioNavigator.shared.showCompute = { [weak session] in
             session?.workspace = .compute
-            NSApp.activate()
+            showWindow()
         }
         watcher = WorkWatcher(session: session, notifications: self)
     }
