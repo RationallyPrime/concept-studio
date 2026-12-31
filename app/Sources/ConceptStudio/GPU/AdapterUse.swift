@@ -51,6 +51,14 @@ extension GPUWorkspace {
     }
 }
 
+extension ModelTable.Use {
+    /// What the adapter is good for, with what Studio itself can't do with it yet.
+    func promise(loadsAdapters: Bool = ServerlessRenderRoute.stillWorkerLoadsAdapters) -> String {
+        [detail, AdapterModel(rawValue: model)?.limit(loadsAdapters: loadsAdapters)]
+            .compactMap(\.self).joined(separator: " ")
+    }
+}
+
 @MainActor
 extension StudioSession {
     /// Answers the question. A project without captions also takes the caption format that model reads, so the

@@ -10,7 +10,7 @@ extension GPUJourneyView {
             : options.first { $0.tag == workspace.baseModel }?.tag
         if !workspace.demoMode {
             AdapterUsePicker(session: session)
-            Text(workspace.adapterUse?.detail
+            Text(workspace.adapterUse?.promise()
                 ?? "Studio picks the training model from your answer. You can also choose one yourself below.")
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)

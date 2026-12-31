@@ -176,7 +176,7 @@ extension StudioSession {
                 project: project,
                 sceneID: sceneID
             )
-            let pins = try await post.plan.pin(hub: hub, client: hubClient)
+            let pins = try await post.plan.pin(hub: hub, client: { hubClient() })
             if access.route == .ltx25 {
                 let input = try take.ltxPayload(in: project.directory, pins: pins)
                 payload = try await take.pinLTXIdentity(input, hub: hub, pins: pins)
@@ -233,14 +233,23 @@ extension StudioSession {
                     + "Set up filmmaking, or use a smaller file."
             )
         }
+        return try await stagePrivately(files, hub: hub, account: account) { file in
+            take.inputs.first { $0.digest == file.sha256 }?.slot ?? file.path
+        }
+    }
+
+    /// Ask, then put files that exist only on this Mac where the worker can read them.
+    func stagePrivately(
+        _ files: [RefPackPublishing.File], hub: RenderHub, account: String,
+        label: (RefPackPublishing.File) -> String
+    ) async throws -> [String: RenderHubFile] {
         guard let owner = try await huggingFace.loadPublishingProfile() else {
             throw StudioError.message("Sign in to Hugging Face to stage adapters and large guides privately.")
         }
         let repo = try RepoID(owner + "/conceptstudio-takes")
         let list = files.map { file in
             let size = ByteCountFormatter.string(fromByteCount: Int64(file.bytes), countStyle: .file)
-            let label = take.inputs.first { $0.digest == file.sha256 }?.slot ?? file.path
-            return "\(label) (\(size))"
+            return "\(label(file)) (\(size))"
         }.joined(separator: "\n")
         let notice = "\(list)\n\nThese files stay in your private Hugging Face dataset \(repo.id). "
             + "They may contain recognisable people or voices. The worker gets read access. "

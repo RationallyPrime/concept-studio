@@ -12,7 +12,7 @@
     {
       "id": "stills",
       "title": "Still pictures",
-      "detail": "The adapter works in pictures made with MiniMax H3 Image. Studio's own pictures can't use it yet.",
+      "detail": "The adapter works in pictures made with MiniMax H3 Image.",
       "model": "minimax-h3-image"
     }
   ],

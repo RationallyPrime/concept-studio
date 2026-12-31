@@ -1,5 +1,4 @@
 import Foundation
-import PrevisCore
 import ShotsMedia
 import SwiftUI
 
@@ -15,7 +14,7 @@ struct TrainedModel: Identifiable {
     let adapter: UUID
     let runID: String
     let place: Place
-    let model: ShotRenderModel
+    let model: AdapterModel
     /// What the new character is called unless the user changes it.
     var name = ""
 
@@ -23,9 +22,9 @@ struct TrainedModel: Identifiable {
         runID
     }
 
-    /// Nil for a run without a delivered model, and for image models, which shots can't use.
+    /// Nil for a run without a delivered model, and for models a film can't use.
     init?(run: TrainingRun, state: TrainingResult.State?, adapter: UUID) {
-        guard let model = run.modelRow().flatMap({ ShotRenderModel(rawValue: $0.id) }) else { return nil }
+        guard let model = run.adapterModel else { return nil }
         // A copy on this Mac needs no download.
         if run.localSavedFolder != nil {
             place = .mac
@@ -38,7 +37,7 @@ struct TrainedModel: Identifiable {
     }
 
     /// Published runs of one model with no copy on this Mac, newest first.
-    static func published(in folder: URL, adapter: UUID, model: ShotRenderModel) -> [Self] {
+    static func published(in folder: URL, adapter: UUID, model: AdapterModel) -> [Self] {
         let access = folder.startAccessingSecurityScopedResource()
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
         let models = ProjectTrainingRecord.load(from: folder).runs.sorted { $0.startedAt > $1.startedAt }
@@ -87,30 +86,37 @@ extension StudioSession {
     }
 }
 
-/// The step after training: puts the finished model on a character in the open film.
+/// The step after training: puts the finished model on a character in the open film, if Studio can render with it.
 struct UseTrainedModelButton: View {
     let session: StudioSession
+    @Environment(\.stillWorkerLoadsAdapters) private var loadsAdapters
     @State private var using: TrainedModel?
 
     var body: some View {
         if let project = session.production, let trained = session.trainedModel {
-            VStack(alignment: .leading, spacing: 4) {
-                Button("Use in \(project.name)…", systemImage: "film") { using = trained }
-                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                    .disabled(!project.isWritable)
-                Text("Adds it to a character in Cast & World, for \(trained.model.title) shots.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-            }
-            .sheet(item: $using) { trained in
-                let linked = project.assets.first { $0.adapterID == trained.adapter }?.id
-                if case let .hub(repo) = trained.place {
-                    HubArtifactImportSheet(
-                        session: session, project: project,
-                        start: .init(repo: repo, asset: linked, name: trained.name)
-                    ) { asset, _ in session.showInCast(asset) }
-                } else {
-                    LinkTrainedModelSheet(session: session, project: project, trained: trained, destination: linked)
-                }
+            if let limit = trained.model.limit(loadsAdapters: loadsAdapters) {
+                Text(limit).font(.callout).foregroundStyle(StudioStyle.supportingText)
+            } else { offer(trained, in: project) }
+        }
+    }
+
+    private func offer(_ trained: TrainedModel, in project: ProductionProject) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button("Use in \(project.name)…", systemImage: "film") { using = trained }
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                .disabled(!project.isWritable)
+            Text("Adds it to a character in Cast & World, for \(trained.model.use).")
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+        }
+        .sheet(item: $using) { trained in
+            let linked = project.assets.first { $0.adapterID == trained.adapter }?.id
+            if case let .hub(repo) = trained.place {
+                HubArtifactImportSheet(
+                    session: session, project: project,
+                    start: .init(repo: repo, asset: linked, name: trained.name)
+                ) { asset, _ in session.showInCast(asset) }
+            } else {
+                LinkTrainedModelSheet(session: session, project: project, trained: trained, destination: linked)
             }
         }
     }

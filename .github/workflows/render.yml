@@ -141,9 +141,9 @@ jobs:
         run: |
           # Bake's --check rejects target: contexts, so check the graph and each Dockerfile separately.
           docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print production > /dev/null
-          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print refpack-serverless render-serverless ltx-serverless > /dev/null
+          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print refpack-serverless render-serverless ltx-serverless still-serverless > /dev/null
           # Linting resolves each FROM; a public stand-in replaces the chain's unpublished parents.
-          for dockerfile in render base aitoolkit captioning production serverless-refpack serverless-render serverless-ltx; do
+          for dockerfile in render base aitoolkit captioning production serverless-refpack serverless-render serverless-ltx serverless-still; do
             docker build --check --platform linux/amd64 \
               --build-arg 'BUILDKIT_DOCKERFILE_CHECK=skip=FromPlatformFlagConstDisallowed;error=true' \
               --build-arg RENDER_IMAGE=ubuntu:24.04 --build-arg BASE_IMAGE=ubuntu:24.04 --build-arg TRAINER_IMAGE=ubuntu:24.04 \

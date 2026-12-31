@@ -6,13 +6,14 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import sys
 import tempfile
 import time
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,17 @@ PREFIX_RE = re.compile(
 )
 EDIT_NAME_RE = re.compile(r"[0-9a-f]{64}\.png")
 REFPACK_NAME_RE = re.compile(r"conceptstudio/[0-9a-f]{64}\.references\.safetensors")
+ADAPTER_NAME_RE = re.compile(r"conceptstudio/[0-9a-f]{64}\.safetensors")
+# The LoRA pairs ComfyUI's loader reads. HubImportedAdapter.pairSuffixes is the Mac's copy.
+LORA_PAIRS = [
+    (".lora_A.weight", ".lora_B.weight"),
+    (".lora_down.weight", ".lora_up.weight"),
+    ("_lora.down.weight", "_lora.up.weight"),
+    (".lora.down.weight", ".lora.up.weight"),
+    (".lora_A", ".lora_B"),
+    (".lora_linear_layer.down.weight", ".lora_linear_layer.up.weight"),
+    (".lora_A.default.weight", ".lora_B.default.weight"),
+]
 
 
 def snapshot() -> Path:
@@ -172,6 +184,7 @@ def build_graph(
     source_kind: str,
     source_name: str | None,
     prefix: str,
+    adapters: Sequence[tuple[str, float]] = (),
 ) -> dict[str, Any]:
     """Build the exact approved H3ImageGraph matching app/Sources/ConceptStudio/Production/H3ImageGraph.swift."""
     if not isinstance(prompt, str) or not prompt.strip():
@@ -215,6 +228,22 @@ def build_graph(
     else:
         raise ValueError("Unsupported H3 Image source kind.")
 
+    model = "model"
+    for index, (name, strength) in enumerate(adapters):
+        if not isinstance(name, str) or not ADAPTER_NAME_RE.fullmatch(name):
+            raise ValueError("Expected a digest-named H3 Image adapter.")
+        if (
+            type(strength) not in (int, float)
+            or not math.isfinite(strength)
+            or not 0 <= strength <= 100
+        ):
+            raise ValueError("Choose an adapter strength from 0 to 100.")
+        graph[f"adapter{index}"] = node(
+            "LoraLoaderModelOnly",
+            {"model": [model, 0], "lora_name": name, "strength_model": strength},
+        )
+        model = f"adapter{index}"
+
     batch: dict[str, Any] = {}
     for index, seed in enumerate(seeds):
         sampler = f"sample{index}"
@@ -222,7 +251,7 @@ def build_graph(
         graph[sampler] = node(
             "KSampler",
             {
-                "model": ["model", 0],
+                "model": [model, 0],
                 "seed": seed,
                 "steps": STEPS,
                 "cfg": 1,
@@ -301,6 +330,14 @@ def validate_graph(graph: Any) -> dict[str, Any]:
     else:
         raise ValueError("Unsupported H3 Image conditioning node.")
 
+    adapters: list[tuple[str, float]] = []
+    while f"adapter{len(adapters)}" in graph:
+        try:
+            chosen = graph[f"adapter{len(adapters)}"]["inputs"]
+            adapters.append((chosen["lora_name"], chosen["strength_model"]))
+        except (KeyError, TypeError) as error:
+            raise ValueError("Incomplete H3 Image adapter node.") from error
+
     expected = build_graph(
         prompt=prompt,
         width=width,
@@ -309,14 +346,16 @@ def validate_graph(graph: Any) -> dict[str, Any]:
         source_kind=source_kind,
         source_name=source_name,
         prefix=prefix,
+        adapters=adapters,
     )
-    if _normalize_float_ints(graph) != expected:
+    if _normalize_float_ints(graph) != _normalize_float_ints(expected):
         raise ValueError("Expected only the app's approved H3ImageGraph.")
 
     return {
         "graph": expected,
         "source_kind": source_kind,
         "source_name": source_name,
+        "adapters": sorted({name for name, _ in adapters}),
         "width": width,
         "height": height,
         "seeds": seeds,
@@ -345,10 +384,84 @@ def check_png_dimensions(path: Path, width: int, height: int, *, label: str) -> 
         )
 
 
+def _adapter_downloads(names: list[str], assets: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Accept each adapter only as a pinned file whose digest is its staged name."""
+    needed = {}
+    for name in names:
+        asset = assets[name]
+        digest = Path(name).stem
+        if not isinstance(asset, dict) or set(asset) != {"url", "sha256", "bytes"}:
+            raise ValueError("Supply each H3 Image adapter as one pinned file.")
+        if asset["sha256"] != digest or type(asset["bytes"]) is not int or asset["bytes"] <= 0:
+            raise ValueError("Invalid H3 Image adapter digest or byte count.")
+        needed[digest] = asset
+    return needed
+
+
+def _tensor_shapes(path: Path) -> tuple[dict[str, list[int]], dict[str, str]]:
+    with path.open("rb") as file:
+        header, _ = worker.read_header(file)
+    metadata = header.pop("__metadata__", None) or {}
+    return {name: tensor["shape"] for name, tensor in header.items()}, metadata
+
+
+def check_adapter(path: Path, checkpoint: Path) -> None:
+    """Refuse an adapter unless every tensor lands on the mounted model.
+
+    ComfyUI logs a tensor it can't place and renders without it, so a mismatched adapter would
+    otherwise change half of a picture, or nothing, without an error.
+    """
+    tensors, metadata = _tensor_shapes(path)
+    base = metadata.get("ss_base_model_version", "")
+    if base and "h3image" not in re.sub(r"[^a-z0-9]", "", base.lower()):
+        raise ValueError(f"This adapter was trained on {base}, not H3 Image.")
+
+    model, model_metadata = _tensor_shapes(checkpoint)
+    config = json.loads(model_metadata.get("config", "{}"))
+    heads = config.get("transformer", {}).get("pdd_steps", 1)
+    targets: dict[str, tuple[str, list[int]]] = {}
+    for key, shape in model.items():
+        if not key.endswith(".weight") or len(shape) != 2:
+            continue
+        name = key.removesuffix(".weight")
+        # One output row block per step. The loader applies an adapter to the block they all share.
+        expected = [shape[0] // heads, shape[1]] if name == "final_layer.video_out" else shape
+        for alias in (name, f"diffusion_model.{name}", "lora_unet_" + name.replace(".", "_")):
+            targets[alias] = (name, expected)
+
+    placed: set[str] = set()
+    used: set[str] = set()
+    for key in sorted(tensors):
+        pair = next((pair for pair in LORA_PAIRS if key.endswith(pair[0])), None)
+        if pair is None or key in used:
+            continue
+        root = key.removesuffix(pair[0])
+        if root not in targets:
+            raise ValueError(f"H3 Image has no layer for this adapter's {root}.")
+        name, expected = targets[root]
+        down, up = tensors[key], tensors.get(root + pair[1], [])
+        if len(down) != 2 or len(up) != 2 or down[0] <= 0 or up[1] != down[0]:
+            raise ValueError(f"This adapter has a missing or broken weight pair for {root}.")
+        if [up[0], down[1]] != expected:
+            raise ValueError(
+                f"This adapter's {root} is {[up[0], down[1]]}. H3 Image needs {expected}."
+            )
+        if name in placed:
+            raise ValueError(f"This adapter changes {name} twice.")
+        placed.add(name)
+        used |= {key, root + pair[1]}
+        if tensors.get(root + ".alpha") in ([], [1]):
+            used.add(root + ".alpha")
+    if left := sorted(tensors.keys() - used):
+        raise ValueError(f"H3 Image can't use this adapter's {left[0]}.")
+    if not placed:
+        raise ValueError("This adapter has no LoRA weights for H3 Image.")
+
+
 def stage_inputs(
     spec: dict[str, Any], assets: Any, root: Path, cache: Path | None = None
 ) -> list[str]:
-    """Verify and stage the single optional edit PNG or compiled visual RefPack."""
+    """Verify and stage the adapters and the optional edit PNG or compiled visual RefPack."""
     if assets is None:
         assets = {}
     if not isinstance(assets, dict):
@@ -356,15 +469,41 @@ def stage_inputs(
 
     kind = spec["source_kind"]
     source_name = spec["source_name"]
-    if kind == "text":
-        if assets:
-            raise ValueError("Text-only H3 Image stills accept no assets.")
+    names = spec["adapters"]
+    if set(assets) != {*names, *([] if kind == "text" else [source_name])}:
+        raise ValueError("Supply exactly the input assets named by the H3 Image graph.")
+    if not assets:
         return []
 
-    if set(assets.keys()) != {source_name}:
-        raise ValueError("Supply exactly the single input asset named by the H3 Image graph.")
+    cache = cache or root / "assets"
+    cache.mkdir(parents=True, exist_ok=True)
+    needed = _adapter_downloads(names, assets)
+    if kind != "text":
+        needed |= _source_downloads(kind, source_name, assets[source_name])
 
-    asset = assets[source_name]
+    for old in cache.iterdir():
+        if old.name not in needed and old.is_file():
+            old.unlink()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        files = dict(
+            zip(
+                needed,
+                pool.map(lambda entry: worker.download(entry, cache), needed.values()),
+                strict=True,
+            )
+        )
+
+    for name in names:
+        target = root / "models/loras" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.hardlink_to(files[Path(name).stem])
+    if kind == "text":
+        return []
+    return _place_source(spec, assets[source_name], files, root)
+
+
+def _source_downloads(kind: str, source_name: str, asset: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(asset, dict):
         raise ValueError("Invalid H3 Image asset entry.")
     digest = asset.get("sha256")
@@ -375,8 +514,6 @@ def stage_inputs(
     ):
         raise ValueError("Invalid H3 Image input digest.")
 
-    cache = cache or root / "assets"
-    cache.mkdir(parents=True, exist_ok=True)
     needed: dict[str, dict[str, Any]] = {}
 
     if kind == "edit":
@@ -411,20 +548,15 @@ def stage_inputs(
             if type(size) is not int or size <= 0:
                 raise ValueError("Pinned RefPack requires a positive byte count.")
             needed[digest] = asset
+    return needed
 
-    for old in cache.iterdir():
-        if old.name not in needed and old.is_file():
-            old.unlink()
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        files = dict(
-            zip(
-                needed,
-                pool.map(lambda entry: worker.download(entry, cache), needed.values()),
-                strict=True,
-            )
-        )
-
+def _place_source(
+    spec: dict[str, Any], asset: dict[str, Any], files: dict[str, Path], root: Path
+) -> list[str]:
+    kind = spec["source_kind"]
+    source_name = spec["source_name"]
+    digest = asset["sha256"]
     relative = (
         Path("input") / source_name
         if kind == "edit"
@@ -544,6 +676,10 @@ def handler(job: dict[str, Any], *, cache: Path | None = None) -> Iterator[dict[
             linked = pool.submit(link_models, snapshot(), root / "models", cache)
             bundles = stage_inputs(spec, payload.get("assets", {}), root, cache)
             linked.result()
+        for name in spec["adapters"]:
+            check_adapter(
+                root / "models/loras" / name, root / "models/diffusion_models" / CHECKPOINT
+            )
         staged = time.monotonic()
         if cache is not None:
             yield {"phase": "rendering", "bundles": bundles}
@@ -593,6 +729,18 @@ def self_check() -> None:
         prefix=prefix,
     )
     assert len(validate_graph(ref_g)["seeds"]) == 4
+
+    adapter_g = build_graph(
+        prompt="Standing by the rain-wet window.",
+        width=768,
+        height=1344,
+        seeds=[1],
+        source_kind="text",
+        source_name=None,
+        prefix=prefix,
+        adapters=[(f"conceptstudio/{digest}.safetensors", 0.8)],
+    )
+    assert validate_graph(adapter_g)["adapters"] == [f"conceptstudio/{digest}.safetensors"]
 
     # Reject arbitrary node injection and wrong sampler parameters.
     tampered = json.loads(json.dumps(text_g))

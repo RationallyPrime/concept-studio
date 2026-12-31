@@ -72,10 +72,14 @@ struct AdapterUseTests {
     }
 
     /// People pay for training on the strength of this answer.
-    @Test func anAnswerSaysWhenStudioCannotUseItsAdapterYet() {
-        for use in ModelTable.shared.uses where ShotRenderModel(rawValue: use.model) == nil {
-            #expect(use.detail.contains("can't use it yet"))
-        }
+    /// The worker switch decides it, so turning that on also changes the answer.
+    @Test func anAnswerSaysWhenStudioCannotUseItsAdapterYet() throws {
+        let stills = try #require(ModelTable.shared.uses.first { $0.id == "stills" })
+        let limit = try #require(AdapterModel.h3Image.limit(loadsAdapters: false))
+        #expect(stills.promise(loadsAdapters: false).contains(limit))
+        #expect(stills.promise(loadsAdapters: true) == stills.detail)
+        let film = try #require(ModelTable.shared.uses.first { $0.id == "film" })
+        #expect(film.promise(loadsAdapters: false) == film.detail)
     }
 
     /// Signed in to Hugging Face on a Secure Cloud GPU, which used to require publishing the pictures first.
