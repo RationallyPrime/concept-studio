@@ -205,7 +205,7 @@ struct ShotsShotInspector: View {
                     return try promptFacts(for: scene, shot: target, catalog: catalog, store: store, session: session)
                 },
                 writer: { facts in
-                    let endpoint = try await session.resolvePromptEndpoint(transport: transport)
+                    let endpoint = try await session.promptEndpoint(for: .writeShotPrompt, transport: transport)
                     return try await ShotPromptCompiler.write(facts, endpoint: endpoint)
                 }
             )

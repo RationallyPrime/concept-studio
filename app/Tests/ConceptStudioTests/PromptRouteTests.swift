@@ -124,8 +124,8 @@ struct PromptRouteTests {
         session.endpointKind = ""
         session.modelName = ""
         session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-5.2"
-        #expect(session.promptModelRoute == .explicit(kind: "openai", model: "gpt-5.2"))
+        session.shotPromptModel = "gpt-6.2-sol"
+        #expect(session.promptModelRoute == .explicit(kind: "openai", model: "gpt-6.2-sol"))
         #expect(session.hasPromptModel)
 
         let store = try makeInspectorStore()
@@ -133,7 +133,7 @@ struct PromptRouteTests {
         store.onError = { reportedError = $0 }
         let wrote = await ShotsShotInspector.writePrompt(store: store, session: session, transport: transport)
         #expect(wrote && reportedError == nil)
-        #expect(store.currentShot?.prompt?.writtenBy == "gpt-5.2")
+        #expect(store.currentShot?.prompt?.writtenBy == "gpt-6.2-sol")
 
         let plateStore = try makePlateStore()
         let sceneID = try #require(plateStore.currentSceneID)
@@ -231,7 +231,7 @@ struct PromptRouteTests {
         session.usingPodCaptioner = true
         #expect(!session.hasPromptModel)
         await #expect(throws: ShotPromptWriter.Failure.podCaptionerUnsupported) {
-            _ = try await session.resolvePromptEndpoint(transport: transport)
+            _ = try await session.promptEndpoint(for: .writeShotPrompt, transport: transport)
         }
         var podError: String?
         store.onError = { podError = $0 }
@@ -281,7 +281,7 @@ struct PromptRouteTests {
         let signedOutSession = makeTestSession(preferences: signedOutDefaults.defaults, chatGPT: signedOutChatGPT)
         signedOutSession.shotPromptProvider = "chatgpt"
         do {
-            _ = try await signedOutSession.resolvePromptEndpoint(transport: signedOutTransport)
+            _ = try await signedOutSession.promptEndpoint(for: .writeShotPrompt, transport: signedOutTransport)
             Issue.record("Expected signed-out ChatGPT to fail")
         } catch let error as ShotPromptWriter.Failure {
             #expect(error.localizedDescription.contains("Sign in with ChatGPT"))
@@ -297,7 +297,7 @@ struct PromptRouteTests {
         let httpFailSession = makeTestSession(preferences: httpFailDefaults.defaults, chatGPT: httpFailChatGPT)
         httpFailSession.shotPromptProvider = "chatgpt"
         do {
-            _ = try await httpFailSession.resolvePromptEndpoint(transport: httpFailTransport)
+            _ = try await httpFailSession.promptEndpoint(for: .writeShotPrompt, transport: httpFailTransport)
             Issue.record("Expected HTTP 500 ChatGPT refresh to throw")
         } catch let error as ShotPromptWriter.Failure {
             let text = error.localizedDescription
@@ -315,7 +315,7 @@ struct PromptRouteTests {
         let secretFailSession = makeTestSession(preferences: secretFailDefaults.defaults, chatGPT: secretFailChatGPT)
         secretFailSession.shotPromptProvider = "chatgpt"
         do {
-            _ = try await secretFailSession.resolvePromptEndpoint(transport: secretFailTransport)
+            _ = try await secretFailSession.promptEndpoint(for: .writeShotPrompt, transport: secretFailTransport)
             Issue.record("Expected transport failure on ChatGPT refresh to throw")
         } catch let error as ShotPromptWriter.Failure {
             let text = error.localizedDescription
@@ -334,11 +334,11 @@ struct PromptRouteTests {
         )
         session.demoMode = true
         session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-5.2"
+        session.shotPromptModel = "gpt-6.2-sol"
         #expect(!session.hasPromptModel)
         #expect(session.takeRunNamer() == nil)
         await #expect(throws: ShotPromptWriter.Failure.demoMode) {
-            _ = try await session.resolvePromptEndpoint(transport: transport)
+            _ = try await session.promptEndpoint(for: .writeShotPrompt, transport: transport)
         }
 
         let store = try makeInspectorStore()
@@ -363,7 +363,7 @@ extension PromptRouteTests {
             secrets: MemorySecretStore(["openai": "openai-key"])
         )
         session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-5.2"
+        session.shotPromptModel = "gpt-6.2-sol"
 
         // Inspector cancellation preserves existing prompt and does not report an error.
         let inspectorTransport = CapturePromptTransport([], blockPOST: true)
@@ -402,7 +402,7 @@ extension PromptRouteTests {
         let writerTask = Task {
             try await ShotPromptWriter.write(
                 ShotPromptWriter.Input(scene: "Rain.", beatFrames: [120], windowSeconds: 5),
-                using: { try await session.resolvePromptEndpoint(transport: writerTransport) },
+                using: { try await session.promptEndpoint(for: .writeShotPrompt, transport: writerTransport) },
                 waitForDeadline: ShotPromptWriter.neverExpires
             )
         }
@@ -461,7 +461,7 @@ extension PromptRouteTests {
             secrets: MemorySecretStore(["openai": "sk-proj-SECRET1234567890"])
         )
         session.shotPromptProvider = "openai"
-        session.shotPromptModel = "gpt-5.2"
+        session.shotPromptModel = "gpt-6.2-sol"
 
         func assertRedacted(_ message: String) {
             #expect(message.contains("[redacted]"), "\(message)")
@@ -497,7 +497,7 @@ extension PromptRouteTests {
         do {
             _ = try await ShotPromptWriter.write(
                 ShotPromptWriter.Input(scene: "Rain.", beatFrames: [120], windowSeconds: 5),
-                using: { try await session.resolvePromptEndpoint(transport: transport) },
+                using: { try await session.promptEndpoint(for: .writeShotPrompt, transport: transport) },
                 waitForDeadline: ShotPromptWriter.neverExpires
             )
             Issue.record("Expected ShotPromptWriter to throw")
@@ -518,7 +518,7 @@ extension PromptRouteTests {
                 writePrompts: { input in
                     try await ShotPromptWriter.write(
                         input,
-                        using: { try await session.resolvePromptEndpoint(transport: transport) },
+                        using: { try await session.promptEndpoint(for: .writeShotPrompt, transport: transport) },
                         waitForDeadline: ShotPromptWriter.neverExpires
                     )
                 },

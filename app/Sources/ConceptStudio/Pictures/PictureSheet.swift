@@ -400,7 +400,7 @@ struct PictureSheet: View {
             let value = try await PicturePrompt.improve(
                 recipe,
                 count: sources.count, marked: markup != nil,
-                endpoint: session.promptEndpoint()
+                endpoint: session.promptEndpoint(for: .improvePicturePrompt)
             )
             try Task.checkCancellation()
             priorPrompt = recipe.prompt

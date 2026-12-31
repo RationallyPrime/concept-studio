@@ -1,4 +1,4 @@
-// Chat Completions over URLSession. Covers OpenRouter, Vercel, vLLM and the gateway's explicit
+// Chat Completions over URLSession. Covers OpenRouter, Vercel, Meta, vLLM and the gateway's explicit
 // OpenAI Chat route (direct OpenAI speaks Responses). See docs/CORE-SPEC.md for the exact
 // request and reply shapes per output mode.
 
@@ -7,7 +7,7 @@ import Foundation
 public struct OpenAICompatibleClient: ModelClient {
     /// How a thinking level is spelled on the wire. Chosen by `resolve` from the endpoint kind.
     public enum ReasoningDialect: Sendable {
-        /// `reasoning_effort: <level>` (OpenAI Chat Completions, Vercel, vLLM).
+        /// `reasoning_effort: <level>` (OpenAI Chat Completions, Vercel, Meta, vLLM).
         case reasoningEffort
         /// `reasoning: {effort, enabled: true}` with OpenRouter's three-step scale.
         case openRouter
@@ -15,6 +15,7 @@ public struct OpenAICompatibleClient: ModelClient {
 
     public static let openRouterBaseURL = URL(string: "https://openrouter.ai/api/v1")!
     public static let vercelBaseURL = URL(string: "https://ai-gateway.vercel.sh/v1")!
+    public static let metaBaseURL = URL(string: "https://api.meta.ai/v1")!
 
     public let baseURL: URL
     public let apiKey: String?
@@ -24,6 +25,7 @@ public struct OpenAICompatibleClient: ModelClient {
     public let acceptsVideo: Bool
     public let acceptsAudio: Bool
     public let reasoningDialect: ReasoningDialect
+    let thinking: ThinkingShape?
 
     public init(
         baseURL: URL,
@@ -33,7 +35,8 @@ public struct OpenAICompatibleClient: ModelClient {
         extraHeaders: [String: String] = [:],
         reasoningDialect: ReasoningDialect = .reasoningEffort,
         acceptsVideo: Bool = false,
-        acceptsAudio: Bool = false
+        acceptsAudio: Bool = false,
+        traits: ModelTraits = ModelTraits()
     ) {
         self.baseURL = baseURL
         self.apiKey = apiKey
@@ -41,8 +44,10 @@ public struct OpenAICompatibleClient: ModelClient {
         self.transport = transport
         self.extraHeaders = extraHeaders
         self.reasoningDialect = reasoningDialect
-        self.acceptsVideo = acceptsVideo
-        self.acceptsAudio = acceptsAudio
+        // The route must carry the clip and the model must read it. The route decides for a model we don't know.
+        self.acceptsVideo = acceptsVideo && traits.takes?.contains(.clips) != false
+        self.acceptsAudio = acceptsAudio && traits.takes?.contains(.sound) != false
+        thinking = traits.thinking
     }
 
     public func request(
@@ -138,8 +143,9 @@ public struct OpenAICompatibleClient: ModelClient {
 
     private func reasoningSettings(_ settings: RequestSettings) -> JSONObject {
         guard reasoningDialect == .openRouter else {
-            // pydantic-ai's OPENAI_REASONING_EFFORT_MAP sends "medium" for `thinking: true`.
-            return ["reasoning_effort": .string(settings.thinkingEffort?.rawValue ?? "medium")]
+            let requested = settings.thinkingEffort ?? .medium
+            guard let thinking else { return ["reasoning_effort": .string(requested.rawValue)] }
+            return thinking.level(for: requested).map { ["reasoning_effort": .string($0)] } ?? [:]
         }
         let effort = switch settings.thinkingEffort {
         case nil, .medium: "medium"

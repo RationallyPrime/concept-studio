@@ -182,7 +182,9 @@ enum ReferencePromptTemplate {
             )],
             validate: { $0.problems(validTags: validTags) }
         )
-        return ShotPromptCompiler.assembleReference(facts, sections: run.output.texts, writtenBy: endpoint.requested)
+        return ShotPromptCompiler.assembleReference(
+            facts, sections: run.output.texts, writtenBy: endpoint.requested, servedModel: run.servedModel
+        )
     }
 
     static func sharedSections(for references: [PromptFacts.Reference], setting: String = "") -> [String] {

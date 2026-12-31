@@ -33,7 +33,6 @@ struct NewProjectDefaultsTests {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         preferences.defaults.set(savedKind, forKey: "endpointKind")
-        preferences.defaults.set("previous-pod-model", forKey: "modelName")
         preferences.defaults.set("https://old-server.example/v1", forKey: "vllmBaseURL")
         let manager = try chatGPT(preferences: preferences.defaults)
         let session = makeTestSession(preferences: preferences.defaults, chatGPT: manager)
@@ -85,7 +84,7 @@ struct NewProjectDefaultsTests {
             session.modelName = "plan-model"
         }
         #expect(manager.accounts.isEmpty && manager.availableModels.isEmpty)
-        let endpoint = try await session.promptEndpoint()
+        let endpoint = try await session.promptEndpoint(for: .writeShotPrompt)
         #expect(endpoint.client is ChatGPTModelClient)
         #expect(endpoint.requested == "plan-model")
     }
@@ -95,7 +94,8 @@ struct NewProjectDefaultsTests {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         preferences.defaults.set(kind, forKey: "endpointKind")
-        preferences.defaults.set("chosen-model", forKey: "modelName")
+        let chosen = ModelChoice(account: ModelAccount(rawValue: kind), model: "chosen-model")
+        SavedModelChoices.save([.caption: chosen], to: preferences.defaults)
         let manager = try chatGPT(preferences: preferences.defaults)
         let session = makeTestSession(
             preferences: preferences.defaults, secrets: MemorySecretStore([kind: "fixture-key"]),
@@ -130,7 +130,35 @@ struct NewProjectDefaultsTests {
         await session.task?.value
         #expect(session.errorMessage == nil)
         #expect(session.endpointKind == "gateway/anthropic")
-        #expect(session.modelName == ProviderChoices.defaultModel(for: "gateway/anthropic"))
+        #expect(session.modelName == session.defaultModel(for: "gateway/anthropic"))
+        await session.closeProject()
+    }
+
+    /// ADR-0002: a plan the user chose is never swapped for a paid key, whichever provider captioned last.
+    @Test(arguments: ["openai", "vllm"])
+    func newProjectStaysOnASignedOutPlanWhenKeysAreSaved(savedKind: String) async throws {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        preferences.defaults.set(savedKind, forKey: "endpointKind")
+        preferences.defaults.set(true, forKey: "openAIUsesChatGPT")
+        let manager = ChatGPTAccounts(
+            preferences: preferences.defaults, loadCredentials: { nil }, saveCredentials: { _ in }
+        )
+        let session = makeTestSession(
+            preferences: preferences.defaults,
+            secrets: MemorySecretStore(["openrouter": "paid-key", "openai": "paid-key"]), chatGPT: manager
+        )
+        let folder = temporaryTestDirectory("new-project-plan")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        session.createProject(at: folder)
+        await session.task?.value
+        #expect(session.errorMessage == nil)
+        #expect(session.mainAccount == .chatgpt)
+        #expect(session.criticKind == "openai")
+        #expect(throws: StudioError.self) { try session.endpoint() }
+        await #expect(throws: ShotPromptWriter.Failure.self) {
+            try await session.promptEndpoint(for: .writeShotPrompt)
+        }
         await session.closeProject()
     }
 

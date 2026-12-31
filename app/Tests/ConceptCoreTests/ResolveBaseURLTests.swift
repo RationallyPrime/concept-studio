@@ -77,7 +77,7 @@ struct ResolveBaseURLTests {
     func baseURLCannotRedirectAStoredKey() throws {
         for bad in ["https://evil.example/v1", "http://localhost:8000/v1"] {
             let redirect = #expect(throws: ConfigurationError.self) {
-                try Endpoints.resolve(EndpointSpec(kind: "openai", model: "gpt-5.2", baseURL: bad), keys: Self.keys)
+                try Endpoints.resolve(EndpointSpec(kind: "openai", model: "gpt-6.2-sol", baseURL: bad), keys: Self.keys)
             }
             #expect(redirect?.message.contains("takes no base_url") == true)
             #expect(redirect?.message.contains("kind: vllm with base_url") == true)

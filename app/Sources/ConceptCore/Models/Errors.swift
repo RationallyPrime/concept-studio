@@ -60,6 +60,8 @@ extension Provider {
         case .google: "Google Gemini"
         case .anthropic: "Anthropic"
         case .openai: "OpenAI"
+        case .xai: "xAI"
+        case .meta: "Meta"
         case .openrouter: "OpenRouter"
         case .vercel: "Vercel AI Gateway"
         case .gateway: "Pydantic AI Gateway"

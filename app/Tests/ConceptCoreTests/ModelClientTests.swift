@@ -82,7 +82,7 @@ struct ResolveTests {
         arguments: [
             ("google:gemini-helium", "GeminiClient", nil),
             ("anthropic:claude-opus-5-5", "AnthropicClient", nil),
-            ("openai:gpt-5.2", "OpenAIResponsesClient", "https://api.openai.com/v1"),
+            ("openai:gpt-6.2-sol", "OpenAIResponsesClient", "https://api.openai.com/v1"),
             ("openrouter:anthropic/claude-sonnet-4-6", "OpenAICompatibleClient", "https://openrouter.ai/api/v1"),
             ("vllm:Qwen/Qwen3-VL-32B-Instruct", "OpenAICompatibleClient", "http://localhost:8000/v1"),
         ] as [(String, String, String?)]
@@ -190,12 +190,12 @@ struct OpenAIClientTests {
     static let base = URL(string: "http://pod:8000/v1")!
 
     func client(_ transport: StubTransport, key: String? = "sk-test") -> OpenAICompatibleClient {
-        OpenAICompatibleClient(baseURL: Self.base, apiKey: key, model: "gpt-5.2", transport: transport)
+        OpenAICompatibleClient(baseURL: Self.base, apiKey: key, model: "gpt-6.2-sol", transport: transport)
     }
 
     @Test func nativeMode() async throws {
         let transport = try Support.replying([
-            "model": "gpt-5.2-2026-01-01",
+            "model": "gpt-6.2-sol-2026-01-01",
             "choices": [["message": ["role": "assistant", "content": Support.captionJSON]]],
             "usage": ["prompt_tokens": 10, "completion_tokens": 5],
         ])
@@ -206,14 +206,14 @@ struct OpenAIClientTests {
             settings: RequestSettings(thinking: .low, temperature: 0.2, maxTokens: 400, seed: 3, topP: 0.9)
         )
         #expect(reply.text == Support.captionJSON)
-        #expect(reply.servedModel == "gpt-5.2-2026-01-01")
+        #expect(reply.servedModel == "gpt-6.2-sol-2026-01-01")
         #expect(reply.usage == TokenUsage(inputTokens: 10, outputTokens: 5))
 
         let request = await transport.requests[0]
         #expect(request.url?.absoluteString == "http://pod:8000/v1/chat/completions")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test")
         let body = try await Support.body(transport)
-        #expect(body["model"]?.stringValue == "gpt-5.2")
+        #expect(body["model"]?.stringValue == "gpt-6.2-sol")
         #expect(body["messages"]?[0]?["role"]?.stringValue == "system")
         #expect(body["messages"]?[0]?["content"]?.stringValue == Support.instructions)
         #expect(body["messages"]?[1]?["content"]?[0]?["text"]?.stringValue == "Inspect this image.")
@@ -233,7 +233,7 @@ struct OpenAIClientTests {
 
     @Test func toolModeAndHistory() async throws {
         let transport = try Support.replying([
-            "model": "gpt-5.2",
+            "model": "gpt-6.2-sol",
             "choices": [["message": [
                 "role": "assistant",
                 "content": NSNull(),
@@ -303,8 +303,8 @@ struct OpenAIClientTests {
 
 @Suite("modelclient anthropic")
 struct AnthropicClientTests {
-    func client(_ transport: StubTransport) -> AnthropicClient {
-        AnthropicClient(apiKey: "ak-test", model: "claude-opus-5-5", transport: transport)
+    func client(_ transport: StubTransport, model: String = "claude-opus-5-5") -> AnthropicClient {
+        AnthropicClient(apiKey: "ak-test", model: model, transport: transport)
     }
 
     static func textReply() -> [String: Any] {
@@ -350,7 +350,7 @@ struct AnthropicClientTests {
 
     @Test func noThinkingKeepsSamplingAndDefaults() async throws {
         let transport = try Support.replying(Self.textReply())
-        _ = try await client(transport).request(
+        _ = try await client(transport, model: "claude-sonnet-4-6").request(
             instructions: Support.instructions,
             messages: Support.turn + [.assistant("{}"), .user("Again.")],
             output: Support.output(.prompted),
@@ -449,7 +449,7 @@ struct GeminiClientTests {
         let generation = body["generationConfig"]
         #expect(generation?["responseMimeType"]?.stringValue == "application/json")
         #expect(generation?["responseJsonSchema"] == Caption.jsonSchema)
-        #expect(generation?["thinkingConfig"]?["thinkingLevel"]?.stringValue == "high")
+        #expect(generation?["thinkingConfig"]?["thinkingLevel"]?.stringValue == "xhigh")
         #expect(generation?["temperature"] == .double(0.1))
         #expect(generation?["maxOutputTokens"] == .int(300))
         #expect(generation?["seed"] == .int(5))

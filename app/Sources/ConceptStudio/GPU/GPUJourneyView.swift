@@ -411,7 +411,7 @@ extension GPUJourneyView {
                 }
             }
             Divider()
-            SampleGridView(workspace: workspace) { try session.endpoint() }
+            SampleGridView(workspace: workspace) { try session.endpoint(for: .compareCheckpoints) }
             Divider()
             TrainingResultSection(
                 state: workspace.monitoredResultState, busy: workspace.isBusy,

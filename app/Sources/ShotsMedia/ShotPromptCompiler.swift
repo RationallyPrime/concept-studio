@@ -526,7 +526,9 @@ public enum ShotPromptCompiler {
             )],
             validate: { $0.problems }
         )
-        return assemble(facts, sections: run.output.texts, writtenBy: endpoint.requested)
+        return assemble(
+            facts, sections: run.output.texts, writtenBy: endpoint.requested, servedModel: run.servedModel
+        )
     }
 
     private static func writeLTX(_ facts: PromptFacts, endpoint: ResolvedEndpoint) async throws -> ShotPrompt {
@@ -556,7 +558,8 @@ public enum ShotPromptCompiler {
             sections: [],
             text: body,
             sceneRevision: facts.sceneRevision,
-            writtenBy: endpoint.requested
+            writtenBy: endpoint.requested,
+            servedModel: run.servedModel
         )
     }
 
@@ -568,19 +571,29 @@ public enum ShotPromptCompiler {
             + "\(String(format: "%.2f", facts.duration))-second mark of the target video."
     }
 
-    static func assemble(_ facts: PromptFacts, sections: [String], writtenBy: String) -> ShotPrompt {
+    static func assemble(
+        _ facts: PromptFacts, sections: [String], writtenBy: String, servedModel: String? = nil
+    ) -> ShotPrompt {
         let keyed = facts.promptSections(
             keys: sectionKeys,
             texts: sections,
             dialogueKey: "integrated_multimodal_description"
         )
         let text = ([header(facts)] + keyed.map { "\($0.key): \($0.text)" }).joined(separator: "\n\n")
-        return ShotPrompt(sections: keyed, text: text, sceneRevision: facts.sceneRevision, writtenBy: writtenBy)
+        return ShotPrompt(
+            sections: keyed, text: text, sceneRevision: facts.sceneRevision, writtenBy: writtenBy,
+            servedModel: servedModel
+        )
     }
 
-    static func assembleReference(_ facts: PromptFacts, sections: [String], writtenBy: String) -> ShotPrompt {
+    static func assembleReference(
+        _ facts: PromptFacts, sections: [String], writtenBy: String, servedModel: String? = nil
+    ) -> ShotPrompt {
         let keyed = facts.promptSections(keys: referenceSectionKeys, texts: sections, dialogueKey: "overall_soundscape")
         let text = keyed.map { "\($0.key):\n\($0.text)" }.joined(separator: "\n\n")
-        return ShotPrompt(sections: keyed, text: text, sceneRevision: facts.sceneRevision, writtenBy: writtenBy)
+        return ShotPrompt(
+            sections: keyed, text: text, sceneRevision: facts.sceneRevision, writtenBy: writtenBy,
+            servedModel: servedModel
+        )
     }
 }

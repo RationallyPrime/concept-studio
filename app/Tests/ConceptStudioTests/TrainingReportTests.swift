@@ -160,7 +160,7 @@ struct TrainingReportTests {
         ])
         let judge = ReportJudge(endpoint: ResolvedEndpoint(client: client, settings: settings))
         let score = try await judge.score(file: clip, prompt: "DANCE7 performed outdoors.")
-        #expect(score.score == 0.75)
+        #expect(score.output.score == 0.75)
         #expect(await client.messages.flatMap(\.content).contains(.video(data: bytes, mediaType: "video/mp4")))
         #expect(await client.settings == settings)
     }
