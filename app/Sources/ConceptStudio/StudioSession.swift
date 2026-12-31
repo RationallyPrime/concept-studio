@@ -156,6 +156,8 @@ final class StudioSession {
     var adapterID: UUID?
     var adapterToRelink: (entry: AdapterLibrary.Entry, comparingCheckpoints: Bool)?
     let filmAccounts = FilmAccounts()
+    /// The session owns it, so closing the setup sheet for the emailed code loses nothing.
+    let runPodSignIn = RunPodSignIn()
     var showingNewScene = false
     var adapterShots: ShotsStore?
     /// Counts the cuts saved by Terminal or a connected AI app while this production is open.

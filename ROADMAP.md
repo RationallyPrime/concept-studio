@@ -50,6 +50,10 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 | Training media | Proposed | 2027-01-26 | Import a Google Photos selection for one concept, then review assignments before saving. |
 | Captioning | Proposed | 2027-01-26 | Assess Gemini batch jobs and managed Serverless vLLM separately. Preserve per-item failures and human edits. Confirm costs before starting. |
 
+## Shorter setup
+
+- RunPod by email, worker places and plain H3 takes without Hugging Face are implemented and pass offline tests with stand-in servers. Nothing is released. Review by 2027-01-04. On a real account, connect with an emailed code, check what that key can do, fill the worker limit and confirm that an idle queue at zero wakes for its next job. After the release that shows MiniMax's licence in the app, open the five gated H3 repositories, then render a plain take on a Mac with no Hugging Face token. Until they are open, setup still asks for a token.
+
 ## 1.3 integration
 
 - [Gemini defaults](https://github.com/RationallyPrime/concept-studio/pull/442) use Helium for new setups. Request fixtures passed. Saved models and voice casting retain their selections. A live caption needs separate verification.

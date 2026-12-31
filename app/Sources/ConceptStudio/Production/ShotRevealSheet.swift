@@ -147,10 +147,14 @@ struct ShotRevealSheet: View {
         }
         let operation = FilmSetup.Operation.take(
             publish: FilmSetup.needsPublisher(localPacks: !pending.isEmpty, repositories: renderRepos),
-            long: proposal.plan.recipe(for: shot) == .longTake
+            long: proposal.plan.recipe(for: shot) == .longTake,
+            privateInputs: !proposal.renderPlan.routes.isEmpty
         )
         let missing = session.filmSetup(for: review.route).outstanding(for: operation)
         let price = review.price
+        let token = session.checkedRenderToken(
+            for: review.route, privateInputs: !proposal.renderPlan.routes.isEmpty
+        )
         let frames = selected.sorted().map(String.init).joined(separator: " and ")
         return VStack(alignment: .leading, spacing: 6) {
             Text("RunPod Serverless · \(review.route.title) · First visible at frames \(frames)")
@@ -159,7 +163,7 @@ struct ShotRevealSheet: View {
                 + "Maximum execution charge \(StudioMoney.format(2 * price.maximumExecutionCost)) for both. "
                 + ComputePresentation.serverlessExtras)
             Text("Both takes use the same words and seed. The second starts after the first movie is verified. "
-                + "RunPod stores your Hugging Face read token as a secret.")
+                + (token?.isEmpty == false ? "RunPod stores your Hugging Face read token as a secret." : ""))
             if session.shotPromptWriter(for: proposal.plan.recipe(for: shot)) != nil {
                 Text("The prompt model will write once for both takes. Provider charges may apply.")
             }
@@ -247,8 +251,10 @@ struct ShotRevealSheet: View {
         _ proposal: ShotReveal, review: ShotReveal.Review, publication: RefPackPublishing.Review?
     ) {
         guard review.selected == selected, !session.editing, !store.isReadOnly, session.flushShots() else { return }
-        guard let token = session.checkedRenderToken(for: review.route) else {
-            problem = "Check your saved Hugging Face read token in filmmaking setup."
+        guard let token = session.checkedRenderToken(
+            for: review.route, privateInputs: !proposal.renderPlan.routes.isEmpty
+        ) else {
+            problem = "Your saved connection changed. Check filmmaking setup before rendering."
             return
         }
         let repositories = renderRepos

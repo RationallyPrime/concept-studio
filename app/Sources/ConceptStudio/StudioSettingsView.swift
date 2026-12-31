@@ -231,17 +231,20 @@ struct StudioSettingsView: View {
 
             Divider()
 
+            LabeledContent("RunPod", value: keyStatus("runpod"))
+            if !session.demoMode {
+                RunPodConnectView(session: session) {
+                    keyStatusText["runpod"] = "Connected"
+                    keyPresence["runpod"] = true
+                    runPodEndpointRevision &+= 1
+                }
+            }
             Form {
-                LabeledContent("RunPod", value: keyStatus("runpod"))
-                SecureField("RunPod API key", text: $runPodKey, prompt: Text("Paste API key"))
+                SecureField("Or paste a RunPod API key", text: $runPodKey, prompt: Text("Paste API key"))
                     .help("Saved in this Mac’s Keychain and used only for RunPod account actions.")
             }.formStyle(.columns)
-            if !session.gpu.hasProvider {
-                Text(RunPodProvider.signUpBonus)
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-            }
             HStack(spacing: 16) {
-                RunPodSignUpLink()
+                if session.gpu.hasProvider { RunPodSignUpLink() }
                 Link("API key settings", destination: RunPodProvider.apiKeysURL)
                     .foregroundStyle(StudioStyle.accent)
                     .help("Opens RunPod’s settings page to create or copy an API key; this app creates nothing.")
@@ -309,6 +312,7 @@ struct StudioSettingsView: View {
 
     private func saveAdditionalKey(_ name: String, value: String) {
         saveKey(name, value: value)
+        session.runPodSignIn.startOver()
         runPodKey = ""
     }
 
@@ -379,6 +383,8 @@ struct StudioSettingsView: View {
                 try await ProviderCredentialValidator.checkRunPod(key: key)
                 try Task.checkCancellation()
                 guard generation == keyCheckGeneration else { return }
+                try? await session.gpu.rememberQueues()
+                runPodEndpointRevision &+= 1
                 keyStatusText[name] = "Works · account accepted the key"
             case "openrouter":
                 await session.openRouter.refresh()

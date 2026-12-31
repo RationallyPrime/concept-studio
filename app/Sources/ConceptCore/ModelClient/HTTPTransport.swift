@@ -99,15 +99,23 @@ public struct URLSessionTransport: HTTPStreamingTransport, HTTPDownloadTransport
     public let session: URLSession
     public let timeout: TimeInterval
     public let followsRedirects: Bool
+    /// False keeps a request out of `HTTPObservation`: account sign-in, whose answers can hold a key or an email.
+    public let observed: Bool
 
-    public init(session: URLSession = .shared, timeout: TimeInterval = 600, followsRedirects: Bool = true) {
+    public init(
+        session: URLSession = .shared, timeout: TimeInterval = 600, followsRedirects: Bool = true,
+        observed: Bool = true
+    ) {
         self.session = session
         self.timeout = timeout
         self.followsRedirects = followsRedirects
+        self.observed = observed
     }
 
     public func refusingRedirects(timeout: TimeInterval?) -> any HTTPTransport {
-        URLSessionTransport(session: session, timeout: timeout ?? self.timeout, followsRedirects: false)
+        URLSessionTransport(
+            session: session, timeout: timeout ?? self.timeout, followsRedirects: false, observed: observed
+        )
     }
 
     /// Largest chunk the streaming body yields without a line ending in it.
@@ -122,20 +130,30 @@ public struct URLSessionTransport: HTTPStreamingTransport, HTTPDownloadTransport
         do {
             (data, response) = try await session.data(for: request, delegate: delegate)
         } catch {
-            HTTPObservation.report(request, started: started, streamed: false, error: error)
+            report(request, started: started, streamed: false, error: error)
             throw error
         }
         guard let http = response as? HTTPURLResponse else {
-            HTTPObservation.report(request, started: started, streamed: false, error: URLError(.badServerResponse))
+            report(request, started: started, streamed: false, error: URLError(.badServerResponse))
             throw URLError(.badServerResponse)
         }
-        HTTPObservation.report(request, started: started, streamed: false, status: http.statusCode, body: data)
+        report(request, started: started, streamed: false, status: http.statusCode, body: data)
         var headers: [String: String] = [:]
         for (name, value) in http.allHeaderFields {
             guard let name = name as? String, let value = value as? String else { continue }
             headers[name.lowercased()] = value
         }
         return HTTPResponse(status: http.statusCode, headers: headers, body: data)
+    }
+
+    private func report(
+        _ request: URLRequest, started: ContinuousClock.Instant, streamed: Bool,
+        status: Int? = nil, body: Data? = nil, error: (any Error)? = nil
+    ) {
+        guard observed else { return }
+        HTTPObservation.report(
+            request, started: started, streamed: streamed, status: status, body: body, error: error
+        )
     }
 
     public func download(_ request: URLRequest, to destination: URL) async throws -> Int {
@@ -161,16 +179,16 @@ public struct URLSessionTransport: HTTPStreamingTransport, HTTPDownloadTransport
         do {
             (bytes, response) = try await session.bytes(for: request, delegate: delegate)
         } catch {
-            HTTPObservation.report(request, started: started, streamed: true, error: error)
+            report(request, started: started, streamed: true, error: error)
             throw error
         }
         guard let http = response as? HTTPURLResponse else {
             bytes.task.cancel()
-            HTTPObservation.report(request, started: started, streamed: true, error: URLError(.badServerResponse))
+            report(request, started: started, streamed: true, error: URLError(.badServerResponse))
             throw URLError(.badServerResponse)
         }
         // Time to headers; the streamed body is not read here.
-        HTTPObservation.report(request, started: started, streamed: true, status: http.statusCode)
+        report(request, started: started, streamed: true, status: http.statusCode)
         var headers: [String: String] = [:]
         for (name, value) in http.allHeaderFields {
             guard let name = name as? String, let value = value as? String else { continue }

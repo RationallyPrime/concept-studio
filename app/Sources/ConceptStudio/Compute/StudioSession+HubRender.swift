@@ -8,10 +8,6 @@ extension RunPodServerless.Endpoint {
 }
 
 extension GPUWorkspace {
-    var renderTokenKey: String {
-        "\(H3VideoVariant.secret).\(runpodKeyFingerprint)"
-    }
-
     func renderEndpointKey(_ route: ServerlessRenderRoute, name: String? = nil, revision: String? = nil) -> String {
         "ConceptStudio.render.\(runpodKeyFingerprint).\(name ?? route.rawValue).\(revision ?? route.revision)"
     }
@@ -91,13 +87,16 @@ extension StudioSession {
         let account: String
         let route: ServerlessRenderRoute
         let publication: RefPackPublishing.Review?
+        /// Empty when this take needs no Hugging Face account.
+        let token: String
     }
 
-    /// Checks RunPod readiness, Hugging Face read-token permissions, and local RefPack upload
-    /// eligibility before freezing a take or calling prompt writers.
+    /// Checks RunPod readiness, the model licence, what the worker may read on Hugging Face, and local
+    /// RefPack upload eligibility before freezing a take or calling prompt writers.
     @discardableResult func preflightHubRender(
         for route: ServerlessRenderRoute,
         hasPendingRefPacks: Bool,
+        privateInputs: Bool,
         publication: RefPackPublishing.Review? = nil,
         repositories: String,
         token: String,
@@ -107,9 +106,8 @@ extension StudioSession {
         _ = try requireServerlessComputeReady()
         let account = gpu.runpodKeyFingerprint
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw StudioError.message("Paste a Hugging Face read token first.")
-        }
+        guard !trimmed.isEmpty || !privateInputs else { throw StudioError.message(RenderHub.needsToken) }
+        try await gpu.requireLicence(for: route)
         if FilmSetup.needsPublisher(localPacks: hasPendingRefPacks, repositories: repositories),
            try await huggingFace.loadPublishingProfile() == nil {
             throw StudioError.message(
@@ -119,21 +117,17 @@ extension StudioSession {
         }
         guard !demoMode else { throw CancellationError() }
         try requireServerlessAccount(account)
-        message = "Checking Hugging Face access…"
-        try await RenderHub(token: trimmed, transport: hubTransport).checkAccess(route)
+        message = "Checking the model files…"
+        let hub = try await RenderHub(token: trimmed, transport: hubTransport)
+            .access(to: route, privateInputs: privateInputs)
         try requireServerlessAccount(account)
-        return HubRenderAccess(account: account, route: route, publication: publication)
+        return HubRenderAccess(account: account, route: route, publication: publication, token: hub.token)
     }
 
     func requireServerlessAccount(_ account: String) throws {
         guard gpu.runpodKeyFingerprint == account else {
-            throw StudioError.message("The RunPod account changed. Review the operation again.")
+            throw GPUWorkspace.changedAccount
         }
-    }
-
-    func storeRenderToken(_ token: String, provider: RunPodProvider) async throws {
-        try keyStore.save(token, account: gpu.renderTokenKey)
-        try await provider.storeSecret(name: H3VideoVariant.secret, value: token)
     }
 
     func submitHubRender(
@@ -158,35 +152,39 @@ extension StudioSession {
         }
         let jobs = compute.jobs
         let provider = try requireServerlessComputeReady()
-        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedToken.isEmpty else {
-            throw StudioError.message("Paste a Hugging Face read token first.")
-        }
+        let privateInputs = original.readsPrivateHubFiles || post?.plan.readsHub == true
+        var hub = RenderHub(
+            token: verifiedAccess?.token ?? token.trimmingCharacters(in: .whitespacesAndNewlines),
+            transport: hubTransport
+        )
+        guard !hub.token.isEmpty || !privateInputs else { throw StudioError.message(RenderHub.needsToken) }
         var take = original
-        let runpod = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
         let account = gpu.runpodKeyFingerprint
-        let hub = RenderHub(token: trimmedToken, transport: hubTransport)
-        if verifiedAccess?.route != route {
-            message = "Checking Hugging Face access and frozen files…"
-            try await hub.checkAccess(route)
+        try await gpu.requireLicence(for: route)
+        if verifiedAccess == nil {
+            message = "Checking the model and frozen files…"
+            hub = try await hub.access(to: route, privateInputs: privateInputs)
         }
+        let runpod = RunPodServerless(
+            key: provider.key, transport: provider.transport, render: route, readsHub: !hub.token.isEmpty
+        )
         let rate = try await runpod.renderRate()
         try requireServerlessAccount(account)
         let payload = try await serverlessPayload(
             for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
-            post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil),
+            post: post,
+            access: verifiedAccess ?? .init(account: account, route: route, publication: nil, token: hub.token),
             rate: rate
         )
         _ = try runpod.submission(payload)
         try Task.checkCancellation()
-        // Both the saved token and the remembered queue are scoped to the current account.
+        // The worker's secret and the remembered queue belong to the current account.
         try requireServerlessAccount(account)
-        try await storeRenderToken(trimmedToken, provider: provider)
+        try await storeRenderToken(hub.token, provider: provider)
         try requireServerlessAccount(account)
         message = "Preparing the \(route.rawValue.uppercased()) queue…"
-        let endpoint = try await runpod.ensureEndpoint(gpu.renderEndpoint(route), image: image)
-        try requireServerlessAccount(account)
-        try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
+        let endpoint = try await gpu.readyQueue(runpod, key: gpu.renderEndpointKey(route), image: image)
+        defer { gpu.releaseQueue(endpoint) }
         try await runpod.verifyRenderEndpoint(endpoint, route: route, ltxImage: ltxImage)
         try Task.checkCancellation()
         take.execution.renderEndpoint = endpoint

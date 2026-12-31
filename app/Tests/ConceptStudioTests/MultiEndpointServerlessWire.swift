@@ -133,7 +133,7 @@ actor MultiEndpointServerlessWire: HTTPTransport {
             let img = (try? route.image()) ?? "img"
             let config: JSONValue = .object([
                 "image": .string(img),
-                "env": .object(route.environment),
+                "env": .object(route.environment(readsHub: true)),
                 "timeout": .int(Int(route.timeout * 1000)),
                 "gpu": .object(["count": .int(1), "pools": .array([.string(route.pool)])]),
                 "workers": .object(["min": .int(0), "max": .int(1), "idleTimeout": .int(5)]),

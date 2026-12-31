@@ -33,7 +33,7 @@ struct ModelLicenceNotice: View {
             link.frame.size = link.fittingSize
             alert.accessoryView = link
         }
-        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Accept")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         return await accepted(alert)
     }
@@ -89,6 +89,18 @@ extension GPUWorkspace {
 
     func reviewRenderLicence() async -> Bool {
         await reviewLicence(for: .renderRental, model: modelTable.nativeRecipeRow(.minimaxH3))
+    }
+
+    /// A queue's jobs and a rented render GPU share one answer.
+    func reviewLicence(for route: ServerlessRenderRoute) async -> Bool {
+        await reviewLicence(for: .renderRental, model: route.licensedModel.flatMap { modelTable.row(id: $0) })
+    }
+
+    /// Nothing may be sent for a model whose licence the person has not accepted.
+    func requireLicence(for route: ServerlessRenderRoute) async throws {
+        guard await reviewLicence(for: route) else {
+            throw StudioError.message("Nothing was sent, because the model licence was not accepted.")
+        }
     }
 
     func reviewSelectedTrainingLicence() async -> Bool {
