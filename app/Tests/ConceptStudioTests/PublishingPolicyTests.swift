@@ -33,7 +33,7 @@ struct PublishingPolicyTests {
         #expect(!included.files.contains { $0.name == unsure })
     }
 
-    @MainActor @Test func adultSwitchPersistsAndLocksPrivatePublishing() async throws {
+    @MainActor @Test func adultSwitchStartsPrivateAndKeepsALaterChoice() async throws {
         let project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let session = try makeTestSession(preferences: temporaryPreferences().0)
@@ -41,26 +41,14 @@ struct PublishingPolicyTests {
         session.privateDataset = false
         session.trainingOutputPrivate = false
         session.setAdultContent(true)
-        session.privateDataset = false
-        session.trainingOutputPrivate = false
         #expect(session.privateDataset)
-        #expect(session.trainingOutputPrivate)
         #expect(session.trainingOutput.isPrivate)
         #expect(ProjectAppState.load(from: project.directory).trainingOutput.isPrivate)
         #expect(try Job.load(contentsOf: project.jobURL).adultContent)
-        session.setAdultContent(false)
-        #expect(session.privateDataset)
-        #expect(session.trainingOutputPrivate)
-    }
-
-    @MainActor @Test func adultProjectLoadedWithPublicOutputUsesPrivateTrainingDestination() async throws {
-        var project = try await makeDemoProject()
-        defer { try? FileManager.default.removeItem(at: project.directory) }
-        project.job.adultContent = true
-        let session = makeTestSession()
-        session.project = project
-        session.projectState.trainingOutput = HubDestination(repo: "owner/model", isPrivate: false)
-        #expect(session.trainingOutput == HubDestination(repo: "owner/model", isPrivate: true))
+        session.privateDataset = false
+        session.trainingOutputPrivate = false
+        #expect(!session.privateDataset)
+        #expect(!session.trainingOutput.isPrivate)
     }
 
     @MainActor @Test(arguments: [false, true])

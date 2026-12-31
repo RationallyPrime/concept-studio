@@ -491,8 +491,9 @@ requests, bounded self-hosted concurrency and per-image retries. Removed the gen
 fingerprint reference-match button.
 
 Adult content is a shared Python/Swift job setting. Person defaults describe dress or undress;
-adult jobs additionally describe sexual activity and other people. Publish locks privacy on
-for those jobs and verifies the actual destination before upload. Hub publication and direct
+adult jobs additionally describe sexual activity and other people. Turning the
+setting on makes both Hub destinations private, which the person can change; Publish verifies the
+actual destination before upload. Hub publication and direct
 GPU upload omit uncaptioned media by default, with an explicit override, and always omit
 excluded and Not sure samples. Publication uses saved captions from disk.
 

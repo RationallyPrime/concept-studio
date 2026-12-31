@@ -28,7 +28,8 @@ struct ConceptsView: View {
                 .disabled(session.busy || session.editing)
                 Text(
                     "Describe dress or undress explicitly. "
-                        + "Adult projects also describe sexual activity and keep publishing private."
+                        + "Adult projects also describe sexual activity. Turning this on makes publishing private, "
+                        + "which you can change in Publish and Training."
                 )
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 if concepts.isEmpty {
