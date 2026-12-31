@@ -8,7 +8,7 @@ struct StillSheet: View {
     let project: ProductionProject
     let submitServerless: @MainActor (StillBatch, String, RefPackPublishing.Review?) async throws -> Void
     var hubTransport: any HTTPTransport = URLSessionTransport(timeout: 15)
-    var loadsAdapters = ServerlessRenderRoute.stillWorkerLoadsAdapters
+    @Environment(\.stillWorkerLoadsAdapters) private var loadsAdapters
     @Environment(\.dismiss) private var dismiss
     private var draft: StillDraft {
         get { session.stillDraft }
@@ -218,8 +218,8 @@ struct StillSheet: View {
                 Text("Stop the render pod in Compute before sending pictures to Serverless. Training can continue.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if batch.adapters != nil, !loadsAdapters {
-                Text(ServerlessRenderRoute.stillAdaptersUnavailable).font(.caption).foregroundStyle(.red)
+            if batch.adapters != nil, let limit = AdapterModel.h3Image.limit(loadsAdapters: loadsAdapters) {
+                Text(limit + " Choose a RefPack.").font(.caption).foregroundStyle(.red)
             }
             if retainedBlocked {
                 Text("Collect the finished H3 Image batch in Compute before rendering another.")
@@ -307,7 +307,7 @@ struct StillSheet: View {
             }
             Spacer()
             Button("Make again…") { makeAgain(batch) }
-                .help("Uses the same direction, cast, adapters and strengths with new seeds.")
+                .help("Uses the same direction, cast and settings with new seeds.")
                 .disabled(preparing || session.busy)
             Button("Edit this one") {
                 draft = StillDraft(width: batch.width, height: batch.height, original: picture, count: 1)

@@ -85,11 +85,13 @@ struct StillCastRow: View {
     /// Why this asset can't be in the picture.
     private var missing: String? {
         if !builds.isEmpty || !usable.isEmpty { return nil }
-        if !adapters.isEmpty { return "Its H3 Image adapter can’t be used in pictures yet." }
+        if let limit = AdapterModel.h3Image.limit(loadsAdapters: adaptersReady) {
+            return adapters.isEmpty ? "Needs a visual RefPack." : limit + " Build a visual RefPack."
+        }
         if let other = asset.hubAdapters.last {
             return "Its adapter is for \(other.variant.purpose) and can’t make H3 Image pictures."
         }
-        return adaptersReady ? "Needs a visual RefPack or an H3 Image adapter." : "Needs a visual RefPack."
+        return "Needs a visual RefPack or an H3 Image adapter."
     }
 
     @ViewBuilder private func settings(_ route: ShotRoute) -> some View {

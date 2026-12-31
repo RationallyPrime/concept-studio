@@ -187,6 +187,46 @@ struct HubArtifactImportTests {
         #expect(throws: StudioError.self) { try inspect(sound, card: card) }
     }
 
+    @Test func aRefusalSuggestsAnH3ImageAdapterOnlyWhenPicturesCanUseIt() throws {
+        let folder = temporaryTestDirectory()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("adapter.safetensors")
+        try Self.adapterBytes(width: 8).write(to: file)
+        for card in ["black-forest-labs/FLUX.1-dev", "text-to-image"] {
+            for ready in [false, true] {
+                #expect {
+                    try HubImportedAdapter.inspectAdapter(
+                        file, metadata: [.object(["base_model": .string(card), "pipeline_tag": .string(card)])],
+                        loadsAdapters: ready
+                    )
+                } throws: {
+                    $0.localizedDescription.contains("Choose an H3 video, H3 Image or LTX-2.5") == ready
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [false, true]) @MainActor
+    func theImportSheetSaysWhenPicturesCanNotUseTheAdapter(ready: Bool) async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = try ProductionProject.create(at: root)
+        let session = makeTestSession()
+        session.production = project
+        let wire = try FixtureHub(files: ["nora.safetensors": SafetensorsFile(
+            metadata: ["ss_base_model_version": "minimax_h3_image"],
+            tensors: Self.pair("diffusion_model.blocks.0.attn.qkv_proj", input: 5376, output: 21504)
+        ).serialized()])
+        let controls = ShotControls(content: HubArtifactImportSheet(
+            session: session, project: project, start: .init(repo: "artist/nora"), transport: wire
+        ) { _, _ in }.environment(\.stillWorkerLoadsAdapters, ready))
+        defer { controls.close() }
+        try await controls.press("Inspect file")
+        try await controls.requireText("Trained for")
+        #expect(controls.containsText("Studio’s pictures can’t use H3 Image adapters yet.") == !ready)
+    }
+
     @Test func checksEveryPairAgainstThePrunedCheckpoint() throws {
         let folder = temporaryTestDirectory()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

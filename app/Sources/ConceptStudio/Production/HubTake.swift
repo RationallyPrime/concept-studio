@@ -176,7 +176,7 @@ extension StudioSession {
                 project: project,
                 sceneID: sceneID
             )
-            let pins = try await post.plan.pin(hub: hub, client: hubClient)
+            let pins = try await post.plan.pin(hub: hub, client: { hubClient() })
             if access.route == .ltx25 {
                 let input = try take.ltxPayload(in: project.directory, pins: pins)
                 payload = try await take.pinLTXIdentity(input, hub: hub, pins: pins)

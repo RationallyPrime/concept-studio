@@ -280,8 +280,8 @@ extension H3StillServerlessTests {
         var sent: [StillBatch] = []
         let controls = ShotControls(content: StillSheet(
             session: f.session, project: project, submitServerless: { batch, _, _ in sent.append(batch) },
-            hubTransport: wire, loadsAdapters: true
-        ))
+            hubTransport: wire
+        ).environment(\.stillWorkerLoadsAdapters, true))
         defer { controls.close() }
         try await controls.requireText("Its adapter is for H3 (Ref2VA) and can’t make H3 Image pictures.")
         try await controls.press("Nora")
@@ -297,5 +297,68 @@ extension H3StillServerlessTests {
         try await controls.press("Make one picture")
         await f.session.task?.value
         #expect(sent.first?.adapters?.first?.strength == 0.7)
+    }
+
+    @Test func untilTheWorkerIsReadyTheSheetAsksForARefPack() async throws {
+        let wire = H3StillServerlessWire()
+        let f = try await makeFixture(wire: wire)
+        defer { f.cleanup() }
+        var project = f.project
+        try importAdapter(adapterBytes(tag: "n"), as: .h3Image, named: "Nora", in: &project)
+        try importAdapter(adapterBytes(base: nil, tag: "r"), as: .ref2va, named: "Ravi", in: &project)
+        f.session.production = project
+        let controls = ShotControls(content: StillSheet(
+            session: f.session, project: project, submitServerless: { _, _, _ in }, hubTransport: wire
+        ).environment(\.stillWorkerLoadsAdapters, false))
+        defer { controls.close() }
+        try await controls.requireText("Studio’s pictures can’t use H3 Image adapters yet. Build a visual RefPack.")
+        // Naming the model of Ravi's adapter would suggest that one for H3 Image would do.
+        try await controls.requireText("Needs a visual RefPack.")
+        #expect(!controls.isEnabled("Nora") && !controls.isEnabled("Ravi"))
+    }
+
+    @Test(arguments: [false, true]) func castAndWorldCallsAnAdapterReadyOnlyWhenItCanBeUsed(ready: Bool) async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root.appendingPathComponent("film"))
+        let nora = try importAdapter(adapterBytes(tag: "n"), as: .h3Image, named: "Nora", in: &project).asset
+        let folder = root.appendingPathComponent("training")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("concepts: []\n".utf8).write(to: ProjectFolderKind.adapter.recordURL(in: folder))
+        let row = try #require(ModelTable.shared.models.first { $0.id == "minimax-h3-image" })
+        var record = ProjectTrainingRecord()
+        record.runs = [TrainingRun(
+            runID: "run", trainer: row.trainer, datasetRepo: "fixture", datasetContainsVideo: false,
+            paramsJSON: JSONValue.object(["base_model": .string(row.modelRef)]).pythonDumpsData(),
+            volumeID: "fixture", startedAt: Date(), updatedAt: Date(), result: TrainingResult(
+                runID: "run", outputRepo: "artist/ravi", destination: .hub, volumeID: "fixture",
+                state: .pushed(repo: "artist/ravi")
+            ), podSpendAtStart: 0
+        )]
+        try record.save(to: folder)
+        let session = makeTestSession()
+        var ravi = project.newAsset(name: "Ravi", role: .character)
+        ravi.adapterID = try session.adapterLibrary.register(folder).id
+        try project.storeAsset(ravi)
+        session.production = project
+
+        #expect(AdapterModel.status(of: nora, loadsAdapters: ready)
+            == (ready ? "Imported adapter ready" : "Adapter can’t be used yet"))
+        #expect(AdapterModel.status(of: record, loadsAdapters: ready)
+            == (ready ? "Adapter ready" : "Adapter can’t be used yet"))
+        // An adapter for shots beside it can be used.
+        let both = try importAdapter(adapterBytes(base: nil, tag: "r"), as: .ref2va, named: "Nora", in: &project).asset
+        #expect(AdapterModel.status(of: both, loadsAdapters: ready) == "Imported adapter ready")
+
+        let limit = "Studio’s pictures can’t use H3 Image adapters yet."
+        for asset in [nora, ravi] {
+            session.castSelection = asset.id
+            let controls = ShotControls(content: CastWorldView(session: session)
+                .environment(\.stillWorkerLoadsAdapters, ready))
+            defer { controls.close() }
+            try await controls.requireText(asset.id == nora.id
+                ? "Nora-h3-image.safetensors · H3 Image" : ready ? "Usable in any project" : limit)
+            #expect(controls.containsText(limit) == !ready)
+        }
     }
 }

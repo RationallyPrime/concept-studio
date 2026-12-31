@@ -116,7 +116,8 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         _ file: URL,
         metadata: [JSONValue],
         sourceRepo: String? = nil,
-        sourcePath: String? = nil
+        sourcePath: String? = nil,
+        loadsAdapters: Bool = ServerlessRenderRoute.stillWorkerLoadsAdapters
     ) throws -> Inspection {
         let header = try SafetensorsHeader.read(at: file)
         var evidence = metadata.flatMap(modelValues)
@@ -137,14 +138,14 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         }) {
             throw StudioError.message(
                 "The adapter's model metadata identifies an unsupported model family. "
-                    + "Choose an H3 video, H3 Image or LTX-2.5 identity adapter."
+                    + AdapterModel.importable(loadsAdapters: loadsAdapters)
             )
         }
         if let image = try inspectH3Image(header, metadata: metadata) { return image }
         if normalized.contains(where: { ["image", "image_only", "text_to_image", "image_to_image"].contains($0) }) {
             throw StudioError.message(
                 "This adapter makes pictures, but it does not name H3 Image as its base model. "
-                    + "Choose one trained on H3 Image."
+                    + AdapterModel.importable(loadsAdapters: loadsAdapters)
             )
         }
 

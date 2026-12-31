@@ -41,6 +41,29 @@ struct TrainedModelUseTests {
         #expect(try place(other.id, .pushed(repo: "artist/nora")) == nil)
     }
 
+    /// The person would link the adapter and only then learn that the live picture worker can't load it.
+    @Test(arguments: [false, true])
+    func anH3ImageRunIsOfferedToAFilmOnlyWhenPicturesCanUseIt(ready: Bool) async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = makeTestSession()
+        session.production = try ProductionProject.create(at: root, name: "City Lights")
+        session.adapterID = UUID()
+        func controls(_ model: String) throws -> ShotControls {
+            session.gpu.runHistory = try [run(model, model: model, state: .pushed(repo: "artist/nora"))]
+            return ShotControls(content: UseTrainedModelButton(session: session)
+                .environment(\.stillWorkerLoadsAdapters, ready))
+        }
+        let offer = "Use in City Lights…"
+        let image = try controls("minimax-h3-image")
+        defer { image.close() }
+        try await image.requireText(ready ? offer : "Studio’s pictures can’t use H3 Image adapters yet.")
+        #expect(image.containsText(offer) == ready)
+        let video = try controls("minimax-h3")
+        defer { video.close() }
+        try await video.requireText(offer)
+    }
+
     @Test func aShotFindsPublishedRunsAndTheNewestSavedCheckpoint() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

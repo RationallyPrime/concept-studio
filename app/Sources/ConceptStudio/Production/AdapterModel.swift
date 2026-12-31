@@ -2,6 +2,7 @@ import ConceptCore
 import Foundation
 import PrevisCore
 import ShotsMedia
+import SwiftUI
 
 /// The model an adapter was trained on. It works on no other. Raw values are the model table's ids.
 enum AdapterModel: String, Sendable {
@@ -40,6 +41,54 @@ enum AdapterModel: String, Sendable {
         case .ltx25: "LTX-2.5 shots"
         case .h3Image: "H3 Image pictures"
         }
+    }
+
+    /// Why Studio can't make anything with these adapters now, or nil when it can.
+    /// Ask before offering or promising one.
+    func limit(loadsAdapters: Bool = ServerlessRenderRoute.stillWorkerLoadsAdapters) -> String? {
+        self == .h3Image && !loadsAdapters ? "Studio’s pictures can’t use H3 Image adapters yet." : nil
+    }
+
+    /// Ends a refusal to import an adapter.
+    static func importable(loadsAdapters: Bool = ServerlessRenderRoute.stillWorkerLoadsAdapters) -> String {
+        h3Image.limit(loadsAdapters: loadsAdapters) == nil
+            ? "Choose an H3 video, H3 Image or LTX-2.5 identity adapter."
+            : "Choose an H3 video or LTX-2.5 identity adapter."
+    }
+}
+
+/// What the Cast & World list says about an asset's adapter.
+extension AdapterModel {
+    private static let waiting = "Adapter can’t be used yet"
+
+    static func status(of asset: ProductionAsset, loadsAdapters: Bool) -> String? {
+        if asset.hubAdapters.isEmpty { return nil }
+        return asset.hubAdapters.contains { $0.renderModel.limit(loadsAdapters: loadsAdapters) == nil }
+            ? "Imported adapter ready" : waiting
+    }
+
+    static func status(of training: ProjectTrainingRecord, loadsAdapters: Bool) -> String {
+        switch training.latestAdapterResult?.state {
+        case .pushed, .saved:
+            let model = training.runs.max { $0.startedAt < $1.startedAt }?.adapterModel
+            return model?.limit(loadsAdapters: loadsAdapters) == nil ? "Adapter ready" : waiting
+        case .training: return "Adapter training"
+        case .pending: return "Awaiting delivery"
+        case .failed: return "Training failed"
+        case nil: return "Linked adapter"
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Whether pictures can use adapters. Tests set it to see both states.
+    @Entry var stillWorkerLoadsAdapters = ServerlessRenderRoute.stillWorkerLoadsAdapters
+}
+
+extension TrainingRun {
+    /// Nil for a model a film can't use.
+    var adapterModel: AdapterModel? {
+        modelRow().flatMap { AdapterModel(rawValue: $0.id) }
     }
 }
 

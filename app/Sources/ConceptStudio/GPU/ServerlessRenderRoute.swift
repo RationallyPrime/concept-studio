@@ -31,9 +31,8 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-ltx-8bdd1eb9c9e5"
             + "@sha256:8bdd1eb9c9e556fd523491e207ecc350e52a3b8c440c1cad8a2be94849e74cd1"
     /// The released still worker predates adapters and refuses their graph. Change this with its image below.
+    /// `AdapterModel.limit` turns it into everything Studio says and offers about these adapters.
     static let stillWorkerLoadsAdapters = false
-    static let stillAdaptersUnavailable = "H3 Image pictures can't use an adapter in this version of Studio yet. "
-        + "Choose a RefPack. Nothing was sent."
     static let unsupportedLTX = "Check the LTX recipe, references and adapter files. LTX cannot save a latent."
     static let unavailable = "This build has no verified LTX-2.5 worker."
     private static let ltx = ModelTable.shared.row(id: ShotRenderModel.ltx25.rawValue)

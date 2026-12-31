@@ -20,8 +20,8 @@ extension StudioSession {
         publication: RefPackPublishing.Review? = nil,
         loadsAdapters: Bool = ServerlessRenderRoute.stillWorkerLoadsAdapters
     ) async throws {
-        guard loadsAdapters || original.adapters == nil else {
-            throw StudioError.message(ServerlessRenderRoute.stillAdaptersUnavailable)
+        if original.adapters != nil, let limit = AdapterModel.h3Image.limit(loadsAdapters: loadsAdapters) {
+            throw StudioError.message(limit + " Choose a RefPack. Nothing was sent.")
         }
         let route = ServerlessRenderRoute.h3Image
         let image = try route.image()
