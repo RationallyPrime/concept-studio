@@ -115,6 +115,26 @@ public struct Critique: Codable, Sendable, Equatable {
     ])
 }
 
+// MARK: - Strict structured output
+
+public extension JSONValue {
+    /// An object schema that strict structured output accepts. OpenAI refuses one that leaves a declared
+    /// property out of `required`, so a field the model may leave empty is `nullable` instead.
+    static func strictObject(_ properties: [(String, JSONValue)], title: String? = nil) -> JSONValue {
+        var schema: JSONObject = ["type": .string("object")]
+        if let title { schema["title"] = .string(title) }
+        schema["properties"] = .object(JSONObject(properties))
+        schema["required"] = .array(properties.map { .string($0.0) })
+        schema["additionalProperties"] = .bool(false)
+        return .object(schema)
+    }
+
+    /// `schema`, or null.
+    static func nullable(_ schema: JSONValue) -> JSONValue {
+        .object(["anyOf": .array([schema, .object(["type": .string("null")])])])
+    }
+}
+
 // MARK: - extra="forbid"
 
 /// Any JSON object key, for listing what a reply actually contained.
