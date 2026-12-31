@@ -46,9 +46,17 @@ struct PublishingPolicyTests {
         #expect(ProjectAppState.load(from: project.directory).trainingOutput.isPrivate)
         #expect(try Job.load(contentsOf: project.jobURL).adultContent)
         session.privateDataset = false
-        session.trainingOutputPrivate = false
-        #expect(!session.privateDataset)
-        #expect(!session.trainingOutput.isPrivate)
+        let reopened = try makeTestSession(preferences: temporaryPreferences().0)
+        reopened.project = try await StudioProject.open(at: project.directory)
+        reopened.projectState = ProjectAppState.load(from: project.directory)
+        #expect(reopened.project?.job.adultContent == true)
+        #expect(!reopened.privateDataset)
+        #expect(reopened.trainingOutput.isPrivate)
+        reopened.trainingOutputPrivate = false
+        #expect(!ProjectAppState.load(from: project.directory).trainingOutput.isPrivate)
+        reopened.setAdultContent(false)
+        #expect(!reopened.privateDataset)
+        #expect(!reopened.trainingOutput.isPrivate)
     }
 
     @MainActor @Test(arguments: [false, true])
