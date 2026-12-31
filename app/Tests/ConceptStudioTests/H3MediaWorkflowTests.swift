@@ -78,7 +78,7 @@ struct H3MediaWorkflowTests {
         #expect(reopened.mediaState.selections[id]?.startSeconds == selected.range.start.seconds)
         #expect(reopened.job.mapping(for: id) == reopened.job.wholeTargetMapping)
         let endpoint = ResolvedEndpoint(client: GeminiClient(
-            apiKey: "fixture", model: "gemini-3.8-flash", transport: H3ClipTransport(expectedBytes: bytes)
+            apiKey: "fixture", model: "gemini-helium", transport: H3ClipTransport(expectedBytes: bytes)
         ))
         let summary = try await Runner(job: reopened.job, captioner: endpoint, critic: endpoint).run(
             source: LocalFolderSource(directory: reopened.imagesDirectory),

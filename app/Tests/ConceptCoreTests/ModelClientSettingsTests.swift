@@ -232,10 +232,10 @@ struct SettingsOnTheWireTests {
     /// includeThoughts without a level, as pydantic-ai sends it.
     @Test func gemini() async throws {
         let transport = try Support.replying([
-            "modelVersion": "gemini-3.8-flash",
+            "modelVersion": "gemini-helium",
             "candidates": [["content": ["role": "model", "parts": [["text": Support.captionJSON]]]]],
         ])
-        _ = try await GeminiClient(apiKey: "gk-test", model: "gemini-3.8-flash", transport: transport).request(
+        _ = try await GeminiClient(apiKey: "gk-test", model: "gemini-helium", transport: transport).request(
             instructions: Support.instructions,
             messages: Support.turn,
             output: Support.output(.native),

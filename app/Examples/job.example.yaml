@@ -51,7 +51,7 @@ critic_thinking: high
 endpoints:
   captioner:
     kind: google
-    model: gemini-3.8-flash
+    model: gemini-helium
   critic:                         # optional; omit it and no critic runs
     kind: vllm
     model: Qwen/Qwen3-VL-32B-Instruct
