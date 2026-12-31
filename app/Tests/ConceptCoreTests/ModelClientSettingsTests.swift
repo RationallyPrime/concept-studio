@@ -296,10 +296,12 @@ struct CurrentClaudeTests {
     func aReplyThatMissesTheSchemaIsAskedForOnceMore(misses: Int) async throws {
         let missed = try StubTransport.json([
             "stop_reason": "schema_enforcement_failed", "content": [["type": "text", "text": "{\"caption\": \"A ph"]],
+            "usage": ["input_tokens": 100, "output_tokens": 7],
         ])
         let unfinished: [String: Any] = ["type": "text", "text": "{\"caption\": \"A ph"]
         let answer = try StubTransport.json([
             "stop_reason": "end_turn", "content": [unfinished, ["type": "text", "text": Support.captionJSON]],
+            "usage": ["input_tokens": 100, "output_tokens": 20],
         ])
         let asked = Mutex(0)
         let transport = StubTransport { _ in
@@ -314,6 +316,7 @@ struct CurrentClaudeTests {
                 settings: RequestSettings()
             )
             #expect(reply.text == Support.captionJSON)
+            #expect(reply.usage == TokenUsage(inputTokens: 200, outputTokens: 27) && reply.requestCount == 2)
         } else {
             await #expect(throws: ModelError.self) {
                 try await client(transport).request(

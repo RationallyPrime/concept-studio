@@ -50,10 +50,13 @@ public struct AnthropicClient: ModelClient {
                 body, to: baseURL.appendingPathComponent("v1/messages"), headers: headers, transport: transport
             )
         }
-        var envelope = try await ask()
-        // The API says to discard such a reply and send the same request again.
-        if Self.missedSchema(envelope) { envelope = try await ask() }
-        return try Self.parse(envelope, mode: output.mode)
+        let first = try await ask()
+        guard Self.missedSchema(first) else { return try Self.parse(first, mode: output.mode) }
+        // The API says to discard such a reply and send the same request again. Both are billed, so both count.
+        var reply = try await Self.parse(ask(), mode: output.mode)
+        reply.usage = Self.usage(first).adding(reply.usage)
+        reply.requestCount += 1
+        return reply
     }
 
     // MARK: Request
@@ -195,14 +198,14 @@ public struct AnthropicClient: ModelClient {
                 "reply has no \(mode == .tool ? "tool_use or " : "")text block (stop_reason \(stop))"
             )
         }
+        return ModelReply(text: text, servedModel: envelope.field("model")?.stringValue, usage: usage(envelope))
+    }
+
+    private static func usage(_ envelope: JSONValue) -> TokenUsage {
         let usage = envelope.field("usage")
-        return ModelReply(
-            text: text,
-            servedModel: envelope.field("model")?.stringValue,
-            usage: TokenUsage(
-                inputTokens: usage?.field("input_tokens")?.intValue,
-                outputTokens: usage?.field("output_tokens")?.intValue
-            )
+        return TokenUsage(
+            inputTokens: usage?.field("input_tokens")?.intValue,
+            outputTokens: usage?.field("output_tokens")?.intValue
         )
     }
 }
