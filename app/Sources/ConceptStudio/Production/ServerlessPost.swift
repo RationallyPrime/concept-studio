@@ -220,7 +220,6 @@ extension ServerlessPost {
                 guard let parentID = take.parentTakeID else {
                     throw StudioError.message("Choose the original take to refine.")
                 }
-                try project.requireChosenTake(parentID, shotID: take.shotID, sceneID: sceneID)
                 let parent = try project.take(sceneID: sceneID, shotID: take.shotID, id: parentID)
                 try take.checkRefinementWorker()
                 if take.refineWithoutSpeed == true {
@@ -233,7 +232,7 @@ extension ServerlessPost {
                 guard let digest = parent.completedMovie?.digest, digest == take.refinementSourceDigest,
                       parent.outputs.first(where: { $0.role == .latent })?.digest == plan.media.first?.file.sha256
                 else {
-                    throw StudioError.message("Review the chosen source and its retained latent again.")
+                    throw StudioError.message("Review the source movie and its retained latent again.")
                 }
             }
             if let finish = take.finish {
@@ -245,11 +244,11 @@ extension ServerlessPost {
                         throw StudioError.message(SceneFinish.missingUpscale)
                     }
                 }
-                try project.requireChosenTake(finish.sourceTakeID, shotID: take.shotID, sceneID: sceneID)
                 if let id = finish.placementID {
                     let edit = try project.edit(for: sceneID)
                     let parent = try project.take(sceneID: sceneID, shotID: take.shotID, id: finish.sourceTakeID)
-                    guard let frames = parent.playableOutput?.media?.frameCount,
+                    guard edit.chosenTakeByShot[take.shotID] == parent.id.uuidString,
+                          let frames = parent.playableOutput?.media?.frameCount,
                           let placement = edit.placements.first(where: { $0.placementID == id }),
                           placement.shotID == take.shotID, placement.finish(using: edit.sceneFinish) == finish.settings,
                           (placement.inFrame ?? 0) == finish.trim.lowerBound,

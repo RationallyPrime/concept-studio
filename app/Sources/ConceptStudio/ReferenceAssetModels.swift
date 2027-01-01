@@ -164,8 +164,6 @@ struct ConceptReferenceConfig: Equatable, Sendable {
 
     var role: RefPackRole
     var referenceDescription = ""
-    /// True once the captioner model wrote or rewrote `referenceDescription` for the current RefPack.
-    var descriptionAuthoredByCaptioner = false
     var selectedMediaNames: [String] = []
     var voiceClipRelativePath: String?
     var referenceMegapixels = defaultReferenceMegapixels
@@ -208,8 +206,6 @@ extension ConceptReferenceConfig: Codable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         role = try box.decodeIfPresent(RefPackRole.self, forKey: .role) ?? .subject
         referenceDescription = try box.decodeIfPresent(String.self, forKey: .referenceDescription) ?? ""
-        descriptionAuthoredByCaptioner = try box.decodeIfPresent(Bool.self, forKey: .descriptionAuthoredByCaptioner)
-            ?? false
         selectedMediaNames = try box.decodeIfPresent([String].self, forKey: .selectedMediaNames) ?? []
         voiceClipRelativePath = try box.decodeIfPresent(String.self, forKey: .voiceClipRelativePath)
         referenceMegapixels = try box.decodeIfPresent(Double.self, forKey: .referenceMegapixels)

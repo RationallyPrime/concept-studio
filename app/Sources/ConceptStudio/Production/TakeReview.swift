@@ -119,7 +119,7 @@ struct TakeReview: View {
                 HStack(alignment: .top, spacing: 20) {
                     VStack(alignment: .leading) {
                         repairPanel.disabled(readOnly)
-                        if let current, current.canMixSound {
+                        if let current, current.completedMovie != nil {
                             TakeSoundButton(
                                 project: project, sceneID: scene.id, shot: shot, take: current,
                                 frame: min(clock.frame, current.request.expectedFrameCount - 1), saved: showNewSet

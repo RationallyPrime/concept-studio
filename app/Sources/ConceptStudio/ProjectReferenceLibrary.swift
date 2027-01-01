@@ -320,8 +320,6 @@ struct ReferenceSourceRestoration: Sendable {
         var settings = conceptConfig ?? ConceptReferenceConfig(role: asset.role)
         settings.role = asset.role
         settings.referenceDescription = asset.description
-        settings.descriptionAuthoredByCaptioner = !asset.description.trimmingCharacters(in: .whitespacesAndNewlines)
-            .isEmpty
         if let value = receipt.referenceMegapixels {
             settings.referenceMegapixels = value
         }

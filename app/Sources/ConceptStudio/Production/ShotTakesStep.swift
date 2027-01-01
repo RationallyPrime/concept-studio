@@ -67,12 +67,12 @@ struct ShotTakesStep: View {
                 Text("Choose Render to make a take of this shot.").foregroundStyle(.secondary)
             }
         } right: {
-            let choice = takes.first { $0.id.uuidString == chosen }
+            let current = index.map { takes[$0] }
             TakeFinishControls(
-                session: session, project: project, sceneID: scene.id, take: choice,
+                session: session, project: project, sceneID: scene.id, take: current,
                 finishes: finishes, readOnly: readOnly
             )
-            .id(choice?.id)
+            .id(current?.id)
             Divider()
             ShotColumnHeading("This take", help: ShotStepHelp.takeDetails)
             if let index {

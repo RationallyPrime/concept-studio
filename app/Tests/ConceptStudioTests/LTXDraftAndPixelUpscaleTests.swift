@@ -265,7 +265,7 @@ extension SceneFinishingTests {
         #expect(abs((spend.known ?? 0) - 0.27) < 1e-9 && abs((spend.perChoice ?? 0) - 0.27) < 1e-9)
     }
 
-    @Test func missingSourceUnsupportedCanvasUnchosenOrTwoStageTakeRefusesPromotionWithoutNewGeneration() async throws {
+    @Test func missingSourceUnsupportedCanvasOrTwoStageTakeRefusesPromotionWithoutNewGeneration() async throws {
         let root = temporaryTestDirectory("f26-refusals")
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -282,18 +282,13 @@ extension SceneFinishingTests {
             seed: 43, prompt: "Two-stage test", singleStage: false, gpuCost: 0.12
         )
 
-        // 1. Unchosen draft is refused.
-        await #expect(throws: StudioError.self) {
-            _ = try await project.freezeLTXPixelPromotion(sceneID: scene.id, shotID: shot.id, takeID: draft.id)
-        }
-
-        // 2. Two-stage LTX take (already upscaled) cannot be promoted through Pixel 2×.
+        // 1. Two-stage LTX take (already upscaled) cannot be promoted through Pixel 2×.
         try await project.commitChoice(project.prepareChoice(sceneID: scene.id, shotID: shot.id, takeID: twoStage.id))
         await #expect(throws: StudioError.self) {
             _ = try await project.freezeLTXPixelPromotion(sceneID: scene.id, shotID: shot.id, takeID: twoStage.id)
         }
 
-        // 3. Oversized / unsupported canvas (3200 × 1760 -> 6400 > 6208) is refused without creating a take.
+        // 2. Oversized / unsupported canvas (3200 × 1760 -> 6400 > 6208) is refused without creating a take.
         var badCanvas = draft
         let originalOutput = try #require(badCanvas.completedMovie)
         let originalMedia = try #require(originalOutput.media)
@@ -315,7 +310,7 @@ extension SceneFinishingTests {
             _ = try await project.freezeLTXPixelPromotion(sceneID: scene.id, shotID: shot.id, takeID: draft.id)
         }
 
-        // 4. Restore valid receipt, then delete the decoded draft movie -> refused without new base generation.
+        // 3. Restore valid receipt, then delete the decoded draft movie -> refused without new base generation.
         try project.saveTake(draft, sceneID: scene.id)
         let movieURL = try project.reviewMovieURL(originalOutput, sceneID: scene.id, shotID: shot.id, takeID: draft.id)
         try FileManager.default.removeItem(at: movieURL)

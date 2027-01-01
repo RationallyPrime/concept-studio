@@ -77,6 +77,48 @@ struct NativeH3SequenceTests {
         #expect(choices.map(\.shot.id) == scene.shots.prefix(2).map(\.id))
     }
 
+    @Test func shotsPreparedTogetherKeepTheReviewedOrderAndStopTogether() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let first = try project.createScene(named: "Sea")
+        let session = makeTestSession()
+        session.rewriteShortShotPrompts = false
+        session.production = project
+        session.openScene(first.id)
+        let store = try #require(session.sceneShots)
+        var scene = first
+        scene.shots[0].frameCount = 124
+        for i in 1 ... 5 {
+            var shot = scene.shots[0]
+            shot.id = "shot-\(i)"
+            scene.shots.append(shot)
+        }
+        try ShotsDocumentFile.save(
+            ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
+        )
+        project = try ProductionProject.open(at: root)
+        for (index, shot) in scene.shots.enumerated() {
+            let plan = ShotPlan(writtenShot: "Sail \(index).", requestedSeconds: 5)
+            try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        }
+        let plans = try NativeH3Plan.sequence(
+            from: scene.shots[0], draft: project.plan(sceneID: scene.id, shot: scene.shots[0], scene: scene),
+            scene: scene, project: project, edit: SceneEdit(), adapterFolder: { _ in throw CancellationError() }
+        )
+        try #require(plans.count == 6)
+        let review = NativeH3Review(plans: plans, owner: "artist", reroll: nil, publication: nil)
+        let takes = try await session.prepareNativeTakes(review, project: project, scene: scene, store: store)
+        #expect(takes.map(\.shotID) == scene.shots.map(\.id))
+
+        // One changed shot holds back the whole sequence.
+        let changed = ShotPlan(writtenShot: "Anchor.", requestedSeconds: 5)
+        try project.savePlan(changed, sceneID: scene.id, shotID: "shot-3")
+        await #expect(throws: StudioError.self) {
+            try await session.prepareNativeTakes(review, project: project, scene: scene, store: store)
+        }
+    }
+
     @Test func onlyAnAcknowledgedRenderCanOverlapAndItMustFinishBeforeHandoff() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

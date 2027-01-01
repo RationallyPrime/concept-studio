@@ -191,6 +191,12 @@ struct ModelTable: Sendable {
         return row
     }
 
+    /// A new project is captioned for the first use on offer, film training. `default_model` stays what a custom
+    /// model borrows its settings from, here and on the pod.
+    var newProjectProfile: String {
+        (uses.first.flatMap { row(id: $0.model) } ?? defaultRow).captions.imageProfile
+    }
+
     func row(id: String) -> ModelRow? {
         models.first { $0.id == id }
     }

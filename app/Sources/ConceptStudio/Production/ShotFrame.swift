@@ -37,6 +37,11 @@ enum ShotAspect: CaseIterable, RawRepresentable, Codable {
         self == .portrait ? .portrait9x16 : ShotFrame.documentCanvas(for: self, megapixels: 0.5)
     }
 
+    /// The size of an H3 Image picture in this shape, about one megapixel.
+    var stillCanvas: ShotCanvas {
+        ShotFrame.documentCanvas(for: self, megapixels: 1)
+    }
+
     /// The shape to name in Setup for a new shot whose canvas rounds to a slightly different ratio.
     static func named(startingWith canvas: ShotCanvas) -> Self? {
         choices.first { $0 != .portrait && $0.startingCanvas == canvas }

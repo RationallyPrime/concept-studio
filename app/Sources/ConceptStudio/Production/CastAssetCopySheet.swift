@@ -103,9 +103,7 @@ struct CastAssetCopySheet: View {
                     slug: build.slug,
                     name: build.name,
                     role: build.role,
-                    description: build.description,
-                    // A built RefPack's text is the text it was built with, never notes still to rewrite.
-                    descriptionByCaptioner: true
+                    description: build.description
                 ))
             }
             selection = assets.first?.id

@@ -38,9 +38,9 @@ extension ProductionProject {
         try requireWritableScene(sceneID)
         let parent = try take(sceneID: sceneID, shotID: original.shotID, id: original.id)
         guard let output = parent.completedMovie, output.digest == original.completedMovie?.digest,
-              let media = output.media, parent.canMixSound, media.covers(request: parent.request),
+              let media = output.media, parent.canMixSound,
               !sounds.isEmpty
-        else { throw StudioError.message("Choose a Full scene or ReFrame take and at least one sound.") }
+        else { throw StudioError.message("Choose a delivered 24 fps take and at least one sound.") }
         let movie = try reviewMovieURL(output, sceneID: sceneID, shotID: parent.shotID, takeID: parent.id)
         var inputs = [TakeInput(
             role: "source", slot: "Parent movie", sourceID: parent.id.uuidString,
@@ -108,9 +108,10 @@ extension ProductionProject {
 }
 
 extension TakeRecord {
+    /// The mixer lays sounds on the 24 fps grid of a movie that starts at zero, over at most one soundtrack.
     var canMixSound: Bool {
-        guard let media = completedMovie?.media, media.audioTracks <= 1 else { return false }
-        return request.solar != nil || repair?.operation.requiresFixedBox == true || origin == "sound"
+        guard let media = completedMovie?.media else { return false }
+        return media.audioTracks <= 1 && TakeRepair.onShotGrid(media) && media.covers(request: request)
     }
 }
 
@@ -128,14 +129,16 @@ struct TakeSoundButton: View {
     @State private var cup = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
 
     var body: some View {
-        if take.canMixSound {
-            Button("Add sound…") {
-                sounds = []
-                problem = ""
-                showing = true
-            }.sheet(isPresented: $showing) {
-                editor.interactiveDismissDisabled(working).onDisappear { try? FileManager.default.removeItem(at: cup) }
-            }
+        Button("Add sound…") {
+            sounds = []
+            problem = ""
+            showing = true
+        }
+        .disabled(!take.canMixSound)
+        .help(take.canMixSound ? "Mix a voice, effects or a score into a copy of this take."
+            : "Sound can be added to a complete 24 fps take with no more than one soundtrack.")
+        .sheet(isPresented: $showing) {
+            editor.interactiveDismissDisabled(working).onDisappear { try? FileManager.default.removeItem(at: cup) }
         }
     }
 
