@@ -40,7 +40,7 @@ struct StudioProjectTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let project = try StudioProject.create(at: directory)
         #expect(project.job.concepts.isEmpty)
-        #expect(project.job.profile == "flux-image")
+        #expect(project.job.profile == "h3-still")
         #expect(project.images.isEmpty)
         #expect(try Job.load(contentsOf: project.jobURL) == project.job)
         let yaml = try String(contentsOf: project.jobURL, encoding: .utf8)

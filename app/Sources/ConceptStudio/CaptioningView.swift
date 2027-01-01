@@ -18,7 +18,7 @@ struct CaptioningView: View {
 
     var captionFormatSelection: Binding<String> {
         Binding(
-            get: { session.project?.job.profile ?? ModelTable.shared.defaultRow.captions.imageProfile },
+            get: { session.project?.job.profile ?? ModelTable.shared.newProjectProfile },
             set: { profile in
                 guard !session.demoMode else { return }
                 session.project?.job.profile = profile
@@ -436,7 +436,7 @@ private extension CaptioningView {
 
     var profiles: [String] {
         (try? session.selectedSkill().profiles())
-            ?? [session.project?.job.profile ?? ModelTable.shared.defaultRow.captions.imageProfile]
+            ?? [session.project?.job.profile ?? ModelTable.shared.newProjectProfile]
     }
 
     var triggers: [String] {
