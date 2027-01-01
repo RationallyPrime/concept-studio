@@ -423,7 +423,7 @@ For saved versions and sharing, see [Share the cast with your next film](#share-
 In **Cast & World**, choose **Voice casting…** and select *NORA7*. Try a line with two possible meanings, such as *You came back.* How does the scene change if she sounds relieved? What if she’s afraid?
 
 1. Enter the line and language. In **Direction**, write *She’s been waiting all night. She hardly dares to raise her voice.* Choose **Save lines & direction**.
-2. Use **Import…** to bring in a recording from your Mac. To hear a new reading, connect Gemini or OpenAI in **Settings**, choose a voice and click the audition button bearing its name. Your provider can charge for each new reading.
+2. Use **Import…** to bring in a recording from your Mac. To hear a new reading, choose a voice, connect its provider if Studio asks and click the audition button bearing its name. Your provider can charge for each new reading.
 3. Turn on **Matched level (−16 LUFS)** so a louder voice doesn’t win by accident. LUFS measures perceived loudness. Use **Auto-play** to hear saved readings in sequence. Star the voices you want to hear again for Nora.
 4. Choose the voice you want for Nora. Try a second reading with different direction. On the recording you want to keep, choose **Approve performance**.
 
@@ -510,7 +510,7 @@ Build as many as you find useful. Studio encodes the material once, when you bui
 This is optional and costs money. The downloads contain source pictures. The pack and render reviews below illustrate what to expect once a build finishes. Keep as many useful variations as you like. You pay to prepare each version once, then reuse it across shots and takes.
 
 1. In **Cast & World**, select the character and review her pictures. For most shots, one clear picture at the angle you plan to film is a good start.
-2. Read **RefPack text**. Describe what stays the same, such as her face and hair. Leave the action for the shot. Choose **Save text**.
+2. Read **RefPack text**. Describe what stays the same, such as her face and hair. Leave the action for the shot. Choose **Save text**. The pack gets your words exactly as you wrote them. If the field is empty, the captioning model writes the text when you build. **Rewrite with captioner** replaces your words only when you press it.
 3. Choose **Build RefPack…** and check the cost. Studio uses Serverless even when a training computer is available. Keep Studio open until the pack is saved. If you close it during the build, Studio asks RunPod to stop, and you can’t collect that build later.
 4. Open a shot. In **Cast & References**, add the character and set **Method** to **RefPack**.
 
@@ -600,11 +600,11 @@ Do you need the same roof in the rain? Choose **A picture** and pick a photograp
 
 ### Make a starting picture with H3 Image
 
-In **Cast & World**, choose **H3 Image…**. Describe the picture and choose **One** or **Four variations**. For a familiar face or outfit, select its saved visual RefPack. Leave the packs unchecked for a picture from words alone. Audio stays out. Studio can train adapters on H3 Image, but these pictures can’t use them yet.
+In **Cast & World**, choose **H3 Image…**. Describe the picture, check its **Shape** and choose **One** or **Four variations**. A new picture starts in your film’s shape. For a familiar face or outfit, select its saved visual RefPack. Leave the packs unchecked for a picture from words alone. Audio stays out. Studio can train adapters on H3 Image, but these pictures can’t use them yet.
 
 Choose **Review inputs and price…**. Check the RunPod Serverless charge and any private RefPack uploads before choosing **Make one picture** or **Make four pictures**. You can do this while an adapter trains. If you have a separate rented computer (pod) running for renders, stop it in **Compute** first.
 
-Select a result and choose **Edit this one** to send a copy with new directions. The original stays in the project. **Make again…** repeats a picture with the same direction, cast and settings and new seeds. You see the price again before anything runs. Choose a scene and shot, then **Set first frame**. This replaces the opening guide. Rendering the video is a separate decision.
+Select a result and choose **Edit this one** to send a copy with new directions. The original stays in the project. **Make again…** repeats a picture with the same direction, cast and settings and new seeds. You see the price again before anything runs. Check the scene and shot, then choose **Set first frame**. Studio starts on the shot you had open. This replaces the opening guide. Rendering the video is a separate decision.
 
 If you lose the connection, reopen the same project with the same RunPod account and check **Compute**. Choose **Collect** before sending another batch. Studio keeps the queue while pictures are waiting. After the 30-minute collection window, **Collect** still saves a complete local copy. If part of the batch never arrived, Studio marks it failed. Review a new batch separately to try again.
 
@@ -616,7 +616,7 @@ For a camera move through a set, try **Full scene** in your own H3 project. Firs
 
 In **Staging**, choose **Follow the blocking → Full scene**. A five-second shot at 16:9 and 1 megapixel (1 MP) is a good first try. The render uses the whole rehearsal, your shot description and the opening picture you kept. Full scene supports up to 158 frames, about six and a half seconds. For longer shots, choose **Pose** or **Layout boxes**. In **Setup**, **Lower cost** and **Faster** use the same picture settings. Check the price and proposed uploads before starting.
 
-Full scene makes silent pictures. In **Take review**, stop where a sound should start and choose **Add sound…**. Pick an approved voice recording, bring in your timed Blockout recordings, add your own effects or score, or place the sound of a cup touching a table. Adjust the frame and level, then **Save as new take**. You can compare the mix with the original without another GPU render. Placing a voice here leaves the actor’s mouth movement unchanged. For a visible speaker, see [Give an actor a recorded line](#give-an-actor-a-recorded-line).
+Full scene makes silent pictures. You can also add sound to a take that already has some, which stays in the mix. In **Take review**, stop where a sound should start and choose **Add sound…**. Pick an approved voice recording, bring in your timed Blockout recordings, add your own effects or score, or place the sound of a cup touching a table. Adjust the frame and level, then **Save as new take**. You can compare the mix with the original without another GPU render. Placing a voice here leaves the actor’s mouth movement unchanged. For a visible speaker, see [Give an actor a recorded line](#give-an-actor-a-recorded-line).
 
 To continue free, use [03 · Edit](City%20Lights.zip). If you want to render your own footage, return to **Setup**, choose **Render…** and check the cost and any proposed uploads before choosing **Render one take**.
 
@@ -760,7 +760,7 @@ For a second opinion, choose **Ask assistant to review cut…**. Try *Does the c
 
 ### Give a note at the cut
 
-For your own footage, pause on a frame and open **Director’s note**. Describe the change and select **Propose changes**. If you request a repair and a pause, review the repair first.
+For your own footage, pause on a frame and open **Director’s note**. A note can ask for three things: a hand redrawn, a coat matched to an earlier scene, or a half-second pause before the answer. Describe what you want and select **Propose changes**. For anything else, repair the take in **Take review**. If you request a repair and a pause, review the repair first.
 
 ### Try an alternative safely
 
@@ -826,13 +826,13 @@ Use this on a 24 fps H3 take up to 1 MP. Mark up to 158 frames. For a moving out
 
 | What you want | Choose in Take review | Where it runs |
 |---|---|---|
-| Lay voice, effects or a score over Full scene or a ReFrame edit | **Add sound…** | On your Mac |
+| Lay voice, effects or a score over a 24 fps take | **Add sound…** | On your Mac |
 | Replace the soundtrack between two marks and keep every picture | **Audio only → Repair dialogue line** | RunPod |
 | Redraw the speaker’s mouth using a recorded performance | **Perform line → Perform recorded line** | RunPod |
 
-Mark one line on a 24 fps H3 take up to 1 MP. For **Perform line**, choose a clear, nearly still face looking toward the camera. Mark up to 158 frames. Draw from cheek to cheek, just below the nose to the chin. Keep the eyes above the box. Studio sends the whole take and recording, then returns a new take with the picture re-encoded. Choose **Use an approved performance** from Voice casting or choose an uncompressed mono or stereo audio file in PCM WAV format. Check the words and the sound together. The recording starts at the first mark. A performance can be shorter than the marked range. Audio only requires an exact fit.
+Mark one line on a 24 fps H3 take up to 1 MP. For **Perform line**, choose a clear, nearly still face looking toward the camera. Mark up to 158 frames. Draw from cheek to cheek, just below the nose to the chin. Keep the eyes above the box. Studio sends the whole take and recording, then returns a new take with the picture re-encoded. Choose **Use an approved performance** from Voice casting or choose an uncompressed mono or stereo audio file in PCM WAV format. Check the words and the sound together. The recording starts at the first mark. A recording can be shorter than the marked range. If it’s longer, Studio says by how much so you can mark more frames or choose another.
 
-Both line edits replace everything you hear between the marks, including music and room tone. A shorter performance ends in silence. Add the background sounds after the repair. Keep the original take for comparison. Look for the lips closing between words, especially when the actor starts speaking immediately. These controls can guide a performance but cannot guarantee a match on every syllable.
+Both line edits replace everything you hear between the marks, including music and room tone. A shorter recording ends in silence. Add the background sounds after the repair. Keep the original take for comparison. Look for the lips closing between words, especially when the actor starts speaking immediately. These controls can guide a performance but cannot guarantee a match on every syllable.
 
 The 26-frame mug repair took about 40 seconds of execution, roughly four cents. A recorded line in a 90-frame test took 26 seconds on the first run and about five on a repeat, roughly a cent and a fraction of a cent, respectively. Worker startup and idle time cost extra. Check the current quote before sending.
 
@@ -880,7 +880,7 @@ Open **Edit** and play the cut from the beginning. Check the first and last fram
 
 ### Finish only what needs it
 
-**Upscale 2×** makes a larger picture. **Smooth motion to 48 fps** creates intermediate frames inside shots. Choose **Review placement finish…** for one pass on a trimmed shot. To finish the entire take, open **Takes**, choose the size and motion, then **Review finishing…**. If you choose both, Studio checks the larger movie before sending it for smoothing. The review includes both charges. Keep Studio open for the handoff.
+**Upscale 2×** makes a larger picture. **Smooth motion to 48 fps** creates intermediate frames inside shots. Choose **Review placement finish…** for one pass on a trimmed shot. To finish an entire take, select it in **Takes**, choose the size and motion, then **Review finishing…**. If you choose both, Studio checks the larger movie before sending it for smoothing. The review includes both charges. Keep Studio open for the handoff.
 
 A take you finished in **Takes** plays its finished version in Edit and in every export. **Use original take** in the placement options brings back the original for that placement. If a finish you asked for is missing, the export names the shot before you write the file.
 
@@ -1024,7 +1024,7 @@ If neither is in place, Studio stops before the render and tells you. Check the 
 
 Turn on **Advanced**. The frame controls move to **Generation** on the right, alongside **Megapixels** and **Speed**. In **Setup**, the **New shots** menu on the left sets the default render model. **Render model** on the right changes the selected shot. For a long H3 take, check where the sections overlap. Look at Nora’s jacket, stride and sound on either side of the join.
 
-Under **Beat cues for the prompt writer**, set a beat where you want the action to change. The writing model uses your timing as direction. Check the delivered frame before relying on an exact cue. To place a picture, movement or sound at a specific frame, use a single-section shot on a managed H3 pod.
+Under **Beat cues for the prompt writer**, set a beat where you want the action to change. The writing model uses your timing as direction. Check the delivered frame before relying on an exact cue. To place a picture, movement or sound at a specific frame, use a timed guide in a single-section shot. It renders on Serverless like any other take.
 
 To check the wardrobe before a long H3 shot, choose **Make a 5s screen test draft** in **Setup**. Review the shorter shot’s cast and clothing. Under **Speed**, match the preset to the H3 model you selected before comparing takes.
 
@@ -1159,7 +1159,7 @@ Choose **File → Try the demo**. Open **Captioning**, read **How captions are w
 
 Open your training project from **Recent**. In **Captioning**, select the account and model. They don’t change the models for your other jobs, and once captioning starts the project keeps them. Check the instructions for the description, then choose **Start captioning**. An optional reviewer can make a second provider request for each sample.
 
-Check **Caption format** too. The choices follow the model you plan to train, because each one learns from a different style of caption. **Adapter is for** asks whether you want the adapter for a film or for still pictures. Answer it before you caption, and the format follows while the project has no captions.
+Check **Caption format** too. A new project starts with *H3 · still-image captions*, for training on pictures for a film. Clips need *H3 · video captions*. The choices follow the model you plan to train, because each one learns from a different style of caption. **Adapter is for** asks whether you want the adapter for a film or for still pictures. Answer it before you caption, and the format follows while the project has no captions.
 
 Describe what changes from picture to picture. If the trigger means Nora, the clothes, the room and the light belong in the caption. That tells the model that they can change. Leave out the features that make her Nora, such as the shape of her face. Her name stands for those.
 
@@ -1433,7 +1433,7 @@ Choose **Definitions** on a shot or training screen for terms used there. For mo
 
 **Clip**  One continuous stretch of picture or sound. In H3, Clip is the standard recipe for rendering a take.
 
-**Cloud GPU**  A graphics processor in a remote computer that does the rendering or training and charges for the time you use.
+**Cloud GPU**  A graphics processor in a remote computer you rent by the hour, to train adapters or run your own captioning model. Takes render on Serverless.
 
 **Cockpit**  The controls for running a shot on RunPod Serverless or your own ComfyUI server. Use them to inspect the workflow and choose how the shot is run.
 
@@ -1451,7 +1451,7 @@ Choose **Definitions** on a shot or training screen for terms used there. For mo
 
 **Distilled model**  A model trained to reproduce another model’s results in fewer steps. Look for this label in the LTX shot settings.
 
-**Draft**  A version you can revise. In LTX Setup, Draft makes a first pass you can review before enlarging a chosen take.
+**Draft**  A version you can revise. In LTX Setup, Draft makes a first pass you can review before enlarging a take you select.
 
 **Export**  A copy of the finished work for viewing or for another editor. Keep the project folder to revise the original.
 

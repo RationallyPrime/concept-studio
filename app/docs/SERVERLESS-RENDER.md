@@ -65,7 +65,7 @@ The current choice and edit stay in place until you change them.
 ## Repair or finish an existing movie
 
 Choose **Review serverless…** from a repair, the
-chosen take’s finishing controls or an individual cut placement. Review the
+selected take’s finishing controls or an individual cut placement. Review the
 marked frames, replacement line or region, input sizes, destination and price.
 A repair uses the original timing. You can request a 2× upscale and
 48 fps interpolation together. Studio shows the combined ceiling and
