@@ -274,6 +274,7 @@ struct VoiceCastingAuditionDesk: View {
                 FilmSetupButton(
                     session: session,
                     operation: .picture,
+                    voice: selectedVoice.provider,
                     label: "Connect \(selectedVoice.provider.displayName)…",
                     onReturn: onRefreshKeys
                 )
