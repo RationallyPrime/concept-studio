@@ -20,8 +20,21 @@ enum SolarMode: String, Codable, CaseIterable {
 
     static func supports(_ canvas: ShotCanvas, frames: Int) -> Bool {
         guard (22 ... 158).contains(frames), FrameGrid.isValid(frames) else { return false }
-        let axes = [canvas.width, canvas.height].sorted()
-        return [[512, 896], [640, 1120], [768, 1344]].contains(axes)
+        return canvases.contains { $0 == canvas || $0 == ShotCanvas(width: canvas.height, height: canvas.width) }
+    }
+
+    private static let canvases = [
+        ShotCanvas(width: 896, height: 512), ShotCanvas(width: 1120, height: 640), ShotCanvas(width: 1344, height: 768),
+    ]
+
+    /// The closest size this worker renders, for a shot that is already about 16:9 or 9:16.
+    static func closest(to canvas: ShotCanvas) -> ShotCanvas? {
+        let long = Double(max(canvas.width, canvas.height)), short = Double(min(canvas.width, canvas.height))
+        guard short > 0, (1.6 ... 1.9).contains(long / short),
+              let size = canvases.min(by: { abs(Double($0.width) - long) < abs(Double($1.width) - long) }) else {
+            return nil
+        }
+        return canvas.width > canvas.height ? size : ShotCanvas(width: size.height, height: size.width)
     }
 
     func validate(_ input: JSONObject) throws {

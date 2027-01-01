@@ -135,7 +135,8 @@ extension CockpitServerlessTests {
         #expect(request.graph["127"] == nil && request.graph["236"] == nil)
         #expect(request.files.isEmpty)
         let approval = StudioSession.CockpitReview(request: request, price: .init(
-            hourlyRate: 3.69, seconds: request.route.timeout, account: "one"
+            hourlyRate: 3.69, seconds: StudioSession.CockpitReview.limit(session.renderBudget, rate: 3.69),
+            account: "one"
         ), destination: nil)
         try approval.verify(session, owner: nil, account: "one", rate: 3.69)
         #expect(throws: StudioError.self) { try approval.verify(session, owner: nil, account: "two", rate: 3.69) }

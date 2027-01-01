@@ -60,7 +60,8 @@ actor FittingQueueWire: HTTPTransport {
             var image = try route.image()
             if case .changedImage = fault { image = "changed" }
             return ok([
-                "image": .string(image), "env": .object(route.environment(readsHub: true)), "timeout": .int(900_000),
+                "image": .string(image), "env": .object(route.environment(readsHub: true)),
+                "timeout": .int(Int(route.queueTimeout * 1000)),
                 "workers": .object(["min": .int(0), "max": .int(1), "idleTimeout": .int(5)]),
                 "gpu": .object(["count": .int(1), "pools": .array([.string(route.pool)])]),
             ])

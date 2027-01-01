@@ -65,7 +65,7 @@ actor RunPodWire: HTTPTransport {
         #expect(input["idleTimeout"] == .int(5))
         #expect(input["gpuIds"] == .string("BLACKWELL_96"))
         #expect(input["modelReferences"] == .array([.string(route.reference)]))
-        #expect(input["executionTimeoutMs"] == .int(900_000))
+        #expect(input["executionTimeoutMs"] == .int(10_800_000))
         #expect(requests[2].body?["policy"]?.objectValue?["executionTimeout"] == .int(900_000))
         #expect(requests[2].body?["policy"]?.objectValue?["ttl"] == .int(1_860_000))
         #expect(ServerlessRenderRoute.fl2va.reference != ServerlessRenderRoute.ref2va.reference)
@@ -223,7 +223,7 @@ actor RunPodWire: HTTPTransport {
     }
 
     @Test func aRejectedRenderIsNotResubmittedOrTreatedAsAnUnknownJob() async {
-        let wire = RunPodWire(["POST api.runpod.ai/v2/ep/run": (409, #"{"message":"paused"}"#)])
+        let wire = RunPodWire(["POST api.runpod.ai/v2/ep/run": (400, #"{"message":"bad input"}"#)])
         let client = RunPodServerless(key: "key", transport: wire, render: .fl2va)
         await #expect(throws: RunPodServerless.SubmissionRejected.self) {
             try await client.submit([:], to: .init(endpointID: "ep", templateID: "tpl", image: image))

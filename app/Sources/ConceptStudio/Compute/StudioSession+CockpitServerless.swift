@@ -9,11 +9,21 @@ extension StudioSession {
 
         @MainActor func verify(_ run: H3CockpitRun, owner: String?, account: String, rate: Double) throws {
             guard run.usesCockpitQueue, run.renderBudget.isFinite, run.renderBudget >= price.maximumExecutionCost,
-                  rate == price.hourlyRate, account == price.account, price.seconds == request.route.timeout,
+                  rate == price.hourlyRate, account == price.account, price.seconds == Self.limit(
+                      run.renderBudget,
+                      rate: rate
+                  ),
                   destination == nil || destination?.namespace == owner,
                   try run.readReceipt()?.isPending != true, try run.cockpitRequest() == request else {
                 throw StudioError.message("Review this Cockpit run, its files, accounts and execution price again.")
             }
+        }
+
+        /// Studio cannot tell how long a custom graph takes, so the job may run until its budget is spent.
+        static func limit(_ budget: Double, rate: Double) -> TimeInterval {
+            guard budget.isFinite, rate > 0 else { return H3VideoVariant.timeout }
+            let seconds = (budget / rate * 3600).rounded(.down)
+            return min(H3VideoVariant.longestRender, max(H3VideoVariant.timeout, seconds))
         }
     }
 
@@ -30,8 +40,9 @@ extension StudioSession {
             }
             destination = try RepoID(owner + "/conceptstudio-takes")
         }
-        let price = try await ServerlessPost.Price(
-            hourlyRate: client.renderRate(), seconds: request.route.timeout, account: account
+        let rate = try await client.renderRate()
+        let price = ServerlessPost.Price(
+            hourlyRate: rate, seconds: CockpitReview.limit(run.renderBudget, rate: rate), account: account
         )
         try requireServerlessAccount(account)
         return CockpitReview(request: request, price: price, destination: destination)
@@ -51,9 +62,10 @@ extension StudioSession {
         let hub = try await RenderHub(
             token: token.trimmingCharacters(in: .whitespacesAndNewlines), transport: hubTransport
         ).access(to: route, privateInputs: review.destination != nil)
-        let client = RunPodServerless(
+        var client = RunPodServerless(
             key: provider.key, transport: provider.transport, render: route, readsHub: !hub.token.isEmpty
         )
+        client.jobLimit = review.price.seconds
         let rate = try await client.renderRate()
         func verify() throws {
             try Task.checkCancellation()

@@ -152,7 +152,7 @@ struct LTXClipTests {
         shot.resize(frames: 481)
         shot.setRenderModel(.h3)
         #expect(plan.hasValidDuration(for: shot))
-        #expect(!issues().isEmpty)
+        #expect(issues().isEmpty)
     }
 }
 

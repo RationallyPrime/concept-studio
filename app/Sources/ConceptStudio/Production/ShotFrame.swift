@@ -237,13 +237,33 @@ extension ShotPlan {
         let mp = megapixels ?? frame.megapixels
         let choice = (aspect ?? frame.aspect).flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
         let canvas = try frame.editedCanvas(aspect: choice, megapixels: mp)
+        try write(
+            ShotFrameChoice(canvas: canvas, aspect: choice, megapixels: mp),
+            replacing: frame.choice, shot: shot, in: store, persist: persist
+        )
+    }
+
+    /// An exact size, for a worker that only renders certain ones.
+    @MainActor
+    mutating func setFrame(for shot: Shot, exactly canvas: ShotCanvas, in store: ShotsStore) throws {
+        let megapixels = Double(canvas.width * canvas.height) / 1_000_000
+        try write(
+            ShotFrameChoice(canvas: canvas, aspect: nil, megapixels: megapixels),
+            replacing: ShotFrame(shot: shot, plan: self).choice, shot: shot, in: store
+        )
+    }
+
+    @MainActor
+    private mutating func write(
+        _ edited: ShotFrameChoice, replacing previous: ShotFrameChoice, shot: Shot, in store: ShotsStore,
+        persist: (ShotPlan) throws -> Void = { _ in }
+    ) throws {
         var updated = self
-        let edited = ShotFrameChoice(canvas: canvas, aspect: choice, megapixels: mp)
         updated.applyFrame(edited)
-        updated.remember(frame.choice)
+        updated.remember(previous)
         updated.remember(edited)
         var persisted = false
-        try store.perform(.setCanvas(shot.id, canvas)) {
+        try store.perform(.setCanvas(shot.id, edited.canvas)) {
             try persist(updated)
             persisted = true
         }

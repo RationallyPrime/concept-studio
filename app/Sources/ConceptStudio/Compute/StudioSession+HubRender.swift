@@ -165,9 +165,10 @@ extension StudioSession {
             message = "Checking the model and frozen files…"
             hub = try await hub.access(to: route, privateInputs: privateInputs)
         }
-        let runpod = RunPodServerless(
+        var runpod = RunPodServerless(
             key: provider.key, transport: provider.transport, render: route, readsHub: !hub.token.isEmpty
         )
+        if case .h3 = route, post == nil { runpod.jobLimit = H3VideoVariant.renderLimit(for: original.request) }
         let rate = try await runpod.renderRate()
         try requireServerlessAccount(account)
         let payload = try await serverlessPayload(

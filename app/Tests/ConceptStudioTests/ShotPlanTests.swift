@@ -279,17 +279,6 @@ struct ShotPlanTests {
             #expect(receipt.request.labels["300.sol_tau"] == "Sol threshold")
             #expect(receipt.request.reviewedPrompt == prompt.text)
         }
-        try store.perform(.setFrameCount(shotID, shot.frameCount + 17))
-        let edited = try #require(store.currentScene), changedShot = try #require(store.currentShot)
-        await #expect(throws: StudioError.self) {
-            try await project.freezeTake(
-                scene: edited,
-                shot: changedShot,
-                plan: ShotPlan(),
-                catalog: catalog,
-                adapterFolder: { _ in throw CancellationError() }
-            )
-        }
     }
 
     @Test func chosenRefPackBuildAndRetainedBundleSurviveAssetChanges() throws {

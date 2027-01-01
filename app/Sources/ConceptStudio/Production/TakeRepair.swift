@@ -70,7 +70,7 @@ struct TakeRepair: Codable {
             guard frames.count <= 158, media.frameCount <= 3601, media.width * media.height <= 1344 * 768,
                   media.audioTracks <= 1, movingMask == nil, change.utf8.count <= 12000 else {
                 throw StudioError
-                    .message("Mark up to 158 frames and draw one box on an H3 take up to 1 MP.")
+                    .message("Mark up to 158 frames and draw one box on a take up to 1 MP.")
             }
         }
         guard movingMask == nil || (region == nil && movingMask?.frames == frames) else {
@@ -129,8 +129,8 @@ extension ProductionProject {
         movingMask: RepairMask.Approval? = nil, retainedMask: TakeInput? = nil
     ) async throws -> TakeRecord {
         let parent = try take(sceneID: sceneID, shotID: shotID, id: parentID)
-        guard parent.request.renderModel != .ltx25 else {
-            throw StudioError.message("Repairs need an H3 source take. LTX-2.5 takes support finishing and export.")
+        guard parent.request.renderModel != .ltx25 || operation == .performance else {
+            throw StudioError.message("This repair needs an H3 take. Perform line works on LTX-2.5 takes too.")
         }
         guard let output = parent.completedMovie else {
             throw StudioError.message("Choose a delivered take to repair.")
