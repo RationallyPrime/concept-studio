@@ -15,6 +15,33 @@ struct ProductionRoutingTests {
         try? FileManager.default.removeItem(at: parent)
     }
 
+    @Test func practiceFilmOpensAsACopyAndLeavesOtherFoldersAlone() async throws {
+        defer { clean() }
+        let original = parent.appendingPathComponent("City Lights")
+        _ = try ProductionProject.create(at: original, name: "City Lights")
+        let archive = parent.appendingPathComponent("City Lights.zip")
+        let pack = try Process.run(
+            URL(fileURLWithPath: "/usr/bin/ditto"),
+            arguments: ["-c", "-k", "--keepParent", original.path, archive.path]
+        )
+        pack.waitUntilExit()
+        let session = makeTestSession(preferences: preferences.defaults)
+        let copy = parent.appendingPathComponent("My films")
+        session.openPracticeFilm(from: archive, at: copy)
+        await session.task?.value
+        #expect(session.production?.directory.standardizedFileURL == copy.standardizedFileURL)
+        #expect(await session.releaseProject())
+
+        let taken = parent.appendingPathComponent("Holiday")
+        try FileManager.default.createDirectory(at: taken, withIntermediateDirectories: true)
+        try Data("notes".utf8).write(to: taken.appendingPathComponent("notes.txt"))
+        session.openPracticeFilm(from: archive, at: taken)
+        await session.task?.value
+        #expect(session.production == nil)
+        #expect(session.errorMessage?.contains("already has other files") == true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: taken.path) == ["notes.txt"])
+    }
+
     @Test func twoScenesShareCastWhileBlockingAndShotSelectionReopenIndependently() async throws {
         defer { clean() }
         let session = makeTestSession(preferences: preferences.defaults)
