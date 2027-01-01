@@ -125,14 +125,23 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
             H3VideoVariant.pool
     }
 
+    /// When one job stops unless its own size needs longer (`ShotPlan.renderLimit`).
     var timeout: TimeInterval {
         if solarMode != nil { return 1080 }
         if self == .h3Image { return 600 }
-        return self == .h3Encoder ? 330 : isNative ? 1150 : H3VideoVariant.timeout
+        return self == .h3Encoder ? 330 : isNative ? 1800 : H3VideoVariant.timeout
+    }
+
+    /// The queue's own limit. Every job states a shorter one unless it is a very long shot.
+    var queueTimeout: TimeInterval {
+        switch self {
+        case .h3, .cockpit: H3VideoVariant.longestRender
+        default: timeout
+        }
     }
 
     var maximumRate: Double {
-        self == .h3Encoder ? 1.34 : (isNative || solarMode == .economy || self == .performance) ? 2 : H3VideoVariant
+        self == .h3Encoder ? 1.5 : (isNative || solarMode == .economy || self == .performance) ? 2 : H3VideoVariant
             .maximumRate
     }
 
@@ -186,7 +195,7 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
         }
         var values: JSONObject = [
             "RENDER_REVISION": .string(revision),
-            "RENDER_TIMEOUT_SECONDS": .string(String(Int(H3VideoVariant.timeout) - 80)),
+            "RENDER_TIMEOUT_SECONDS": .string(String(Int(queueTimeout) - 80)),
         ]
         if case let .h3(variant) = self {
             values["RENDER_INVENTORY_SHA256"] = .string(variant == .fl2va
@@ -244,6 +253,7 @@ extension H3VideoVariant {
     static let tokenSettingsURL = URL(string: "https://huggingface.co/settings/tokens")!
     static let pool = "BLACKWELL_96"
     static let timeout: TimeInterval = 900
+    static let longestRender: TimeInterval = 3 * 3600
     static let secret = "conceptstudio_render_read"
     static let maximumRate = 4.0
 

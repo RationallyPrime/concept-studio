@@ -118,10 +118,7 @@ struct TakeReview: View {
                 Divider()
                 HStack(alignment: .top, spacing: 20) {
                     VStack(alignment: .leading) {
-                        if current?.request.renderModel == .ltx25 {
-                            Text("Repair uses H3 nodes. LTX-2.5 takes can be finished and exported.")
-                        }
-                        repairPanel.disabled(readOnly || current?.request.renderModel == .ltx25)
+                        repairPanel.disabled(readOnly)
                         if let current, current.completedMovie != nil {
                             TakeSoundButton(
                                 project: project, sceneID: scene.id, shot: shot, take: current,
@@ -215,6 +212,10 @@ struct TakeReview: View {
         return other.map { selection + " · comparing with " + title($0).lowercased() } ?? selection
     }
 
+    private var isLTX: Bool {
+        current?.request.renderModel == .ltx25
+    }
+
     private var repairPanel: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text("Repair \(title(target).lowercased()) instead of rendering again").font(.headline)
@@ -223,12 +224,17 @@ struct TakeReview: View {
             Text("A repair creates another take from the span between \(start) and \(end).")
                 .font(.callout).foregroundStyle(InstantPrint.frameMuted)
             Picker("What to repair", selection: $operation) {
-                Text("The whole span").tag(TakeRepair.Operation.span)
-                Text("Only the marked region").tag(TakeRepair.Operation.region)
-                Text("Audio only").tag(TakeRepair.Operation.dialogue)
-                Text("ReFrame").tag(TakeRepair.Operation.reframe)
+                if !isLTX {
+                    Text("The whole span").tag(TakeRepair.Operation.span)
+                    Text("Only the marked region").tag(TakeRepair.Operation.region)
+                    Text("Audio only").tag(TakeRepair.Operation.dialogue)
+                    Text("ReFrame").tag(TakeRepair.Operation.reframe)
+                }
                 Text("Perform line").tag(TakeRepair.Operation.performance)
-            }.pickerStyle(.menu).fixedSize()
+            }
+            .pickerStyle(.menu).fixedSize()
+            .onChange(of: isLTX, initial: true) { if isLTX { operation = .performance } }
+            if isLTX { Text("The other repairs render with H3 and need an H3 take.").font(.callout) }
             HStack {
                 Button(operation.rawValue + "…") {
                     retry = nil
@@ -471,7 +477,7 @@ private extension TakeReview {
     func openOnAppear() {
         open()
         focused = true
-        if openingRepair, !readOnly, current?.request.renderModel != .ltx25 {
+        if openingRepair, !readOnly {
             guard let current, current.id == (retry?.parentTakeID ?? selectedTakeID) else {
                 onClose()
                 session.errorMessage = "This take must finish collecting and have a readable movie before repair."

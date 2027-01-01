@@ -167,8 +167,8 @@ struct NativeH3SequenceTests {
         let renderer = ServerlessRenderRoute.h3Renderer
         #expect(encoder.environment["H3_ROLE"] == .string("encoder"))
         #expect(renderer.environment["H3_ROLE"] == .string("renderer"))
-        #expect(encoder.pool == "ADA_24" && encoder.timeout == 330 && encoder.maximumRate == 1.34)
-        #expect(renderer.pool == "ADA_32_PRO" && renderer.timeout == 1150)
+        #expect(encoder.pool == "ADA_24" && encoder.timeout == 330 && encoder.maximumRate == 1.5)
+        #expect(renderer.pool == "ADA_32_PRO" && renderer.timeout == 1800)
         let combined = ServerlessRenderRoute.nativeH3
         let images = try [combined, encoder, renderer].map { try $0.image() }
         #expect(Set(images).count == 3)

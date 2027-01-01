@@ -271,7 +271,7 @@ extension ComputeJobList {
                 guard budget == nil, take.cost.operationQuote == nil,
                       let rate = take.cost.approvedHourlyRate, rate.isFinite, rate > 0 else { return false }
                 guard let price = take.cost.serverlessQuote else { return take.operationTitle == nil }
-                return price.hourlyRate == rate && price.seconds == H3VideoVariant.timeout
+                return price.hourlyRate == rate && price.seconds >= H3VideoVariant.timeout
             }
             guard let budget, budget.isFinite, budget > 0, take.cost.serverlessQuote == nil else { return false }
             return take.operationTitle == nil || take.cost.operationQuote?.budget == budget

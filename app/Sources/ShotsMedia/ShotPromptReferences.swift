@@ -150,7 +150,7 @@ enum ReferencePromptTemplate {
             schema: WrittenReferenceSections.jsonSchema
         )
         let overhead = ShotPromptCompiler.referenceSectionKeys.map { $0.count + 4 }.reduce(0, +)
-        let budget = max(1, ShotPromptCompiler.maximumCharacters - overhead - facts.dialogueText.count)
+        let budget = ShotPromptCompiler.targetCharacters - overhead
         let task = """
         The task: write a structured 6-section MiniMax H3 raw reference prompt (`subject_definitions`, `summary`, \
         `retention_analysis`, `detailed_description`, `overall_soundscape`, `non_diegetic_music`) from the shot's \

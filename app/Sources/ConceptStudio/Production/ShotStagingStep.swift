@@ -85,6 +85,14 @@ struct ShotStagingStep: View {
                     ? "Boxes guide where each actor is in frame."
                     : "Pose guides how each actor moves.")
                     .font(.callout).foregroundStyle(.secondary)
+                if plan.usesSolar, !SolarMode.supports(shot.canvas, frames: 22),
+                   let size = SolarMode.closest(to: shot.canvas) {
+                    Button("Use \(size.width) × \(size.height) for Full scene") {
+                        do { try plan.setFrame(for: shot, exactly: size, in: store) } catch {
+                            session.errorMessage = error.localizedDescription
+                        }
+                    }.disabled(store.isReadOnly)
+                }
             }
             if shot.model == .ltx25 {
                 Text(

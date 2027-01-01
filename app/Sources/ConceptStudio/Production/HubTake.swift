@@ -195,7 +195,7 @@ extension StudioSession {
         } else {
             if take.reveal != nil {
                 guard let price = take.cost.serverlessQuote, price.account == access.account,
-                      price.hourlyRate == rate, price.seconds == access.route.timeout else {
+                      price.hourlyRate == rate, price.seconds >= access.route.timeout else {
                     throw StudioError.message("Review the reveal and the current Serverless price again.")
                 }
             } else if take.operationTitle != nil {

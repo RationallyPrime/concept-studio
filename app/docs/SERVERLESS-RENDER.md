@@ -214,8 +214,9 @@ changes and does not reserve a card.
 
 Set flex workers to min 0, max 1, one job per worker, idle timeout 5 s and an
 execution timeout long enough for startup, staging, generation and transfer.
-The 96 GB queues allow 900 seconds for execution and 820 for generation.
-The native 5090 queue allows 1,150 seconds for execution and 1,080 for rendering.
+The H3 and Cockpit queues on the 96 GB card allow three hours. Each job states its own shorter limit: 15 minutes, or more when a long or large shot needs it ([the rule](../Sources/ConceptStudio/GPU/H3RenderLimit.swift)). A Cockpit graph may run until its budget is spent. The other 96 GB queues keep their fixed limits.
+The native 5090 queues allow 1,800 seconds for execution and 1,730 for rendering. Studio raises the limit on an idle queue made by an earlier build. That build then refuses the queue until it is updated.
+A queue that was just made or woken answers 409 for up to a minute. Studio sends the job again every five seconds for 90 seconds, then stops with nothing sent.
 The request lifetime adds 15 minutes for the queue and one minute for delivery
 to the selected execution limit.
 [Billing](https://docs.runpod.io/serverless/pricing) includes startup and the
