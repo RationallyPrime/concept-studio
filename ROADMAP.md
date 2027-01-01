@@ -18,6 +18,7 @@ Track implementation details in the relevant issue. Link evidence once. See the 
 | 1 | Pages | Disabled | 2027-01-04 | After approval, serve only the [released manual](.github/workflows/manual-pages.yml), test the ZIP and illustrations, then link it from the README. |
 | 2 | Agent access | Needs client check | 2027-01-06 | Connect an external client, inspect a saved cut, trim one placement, reject a stale revision, undo in Studio and export. Confirm the connector cannot submit paid jobs. |
 | 2 | Screenplay and practice film | Needs user check | 2027-01-06 | Link the second CLICK in City Lights, edit the script, verify ambiguous links and compare script coverage with the exported cut. |
+| 2 | Opening screen | In review | 2027-01-06 | Offscreen pictures cover first launch and a returning user at two window sizes, light and dark. In a signed build open City Lights from the first launch, quit, reopen and use Continue. Then confirm a film in iCloud and a moved folder still show a tile. |
 | 2 | Production sample | Pending | 2027-01-08 | [Reconcile World bindings](docs/lanternfall-world-check.md). Open a self-contained sample offline, choose an alternate take and export it without access to the author’s accounts. |
 
 ## Rendering and editing

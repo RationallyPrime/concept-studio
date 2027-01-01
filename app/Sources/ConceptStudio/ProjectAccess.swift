@@ -65,8 +65,8 @@ enum ProjectAccess {
             // the existing project's contents without presenting an overwrite question.
             let open = NSOpenPanel()
             if kind == .production {
-                open.title = "Select an empty production folder"
-                open.message = "This name is already in use. Select an empty folder to create your production in it."
+                open.title = "Select an empty folder for the film"
+                open.message = "This name is already in use. Select an empty folder to keep your film in."
                 open.prompt = "Use folder"
             } else {
                 open.title = "Open existing adapter"
@@ -170,7 +170,8 @@ final class NewProjectPanelDelegate: NSObject, NSOpenSavePanelDelegate {
 /// bookmark that reopens it under the sandbox. Stored in the session's injected preferences.
 struct RecentProjects {
     static let key = "recentProjects"
-    static let limit = 10
+    /// Enough for every film and adapter one person keeps in view.
+    static let limit = 60
 
     struct Entry: Codable, Equatable {
         var path: String

@@ -61,13 +61,13 @@ The four checkpoints are snapshots of that film. Offline, open *index.html* besi
 
 Use a Mac with Apple silicon running macOS 15 or later. Open the disk image and drag **ConceptStudio** into *Applications*. Launch the copy in Applications. Choose your sharing preferences and select **Continue**.
 
-![Welcome with the options to train an adapter or start a scene.](Images/welcome.png)
+![The opening screen offers the City Lights practice film and a new film, with adapters below.](Images/welcome.png)
 
-*File → Open project… opens a saved film. Start a scene begins a new one.*
+*The first time, Studio offers the practice film. After that it opens on the film you left, with your other films and adapters below. **Continue** returns to the same scene.*
 
 ### Make your first cut for free
 
-1. Download [03 · Edit](City%20Lights.zip). Double-click the ZIP in Finder. Choose **File → Open project…** and select the unpacked *City Lights* folder containing *production.json*. Open *Rooftop scene*.
+1. Choose **Open City Lights…** on the opening screen and pick where to keep your copy. Open *Rooftop scene*. If you already have films in Studio, download [03 · Edit](City%20Lights.zip) instead, double-click the ZIP in Finder, then choose **File → Open project…** and select the unpacked *City Lights* folder.
 2. In *Arrival → Takes*, select *Take 3*. Choose **Compare in Take review**. Put Take 1 on A and Take 3 on B. Choose **Side by side**. Did you look at Nora first or at the city?
 3. Return to **Takes**, select Take 3 and click **Choose**. Open **Edit**. Play from *Skyline* through *Railing*. Drag the right edge of *Arrival* one second earlier. The three shots now last 14½ seconds. Play again. Which cut makes you wait for her to turn?
 4. Under **Export**, choose **One movie**. Click **Export scene**, then **Choose folder…**. Open the movie and watch the join. If Nora looks away too soon, put half a second back.
@@ -106,7 +106,7 @@ The rooftop takes use different crops of one photograph. The bus clip is a silen
 
 ### Help while you work
 
-Every main screen has **Help** at the top right. It opens this manual in its own window, at the part about that screen. Welcome, Settings, account setup, the render review, take review, the viewer for pictures and clips and most failure messages that open their own window have the same button. **Help → Help for This Screen**, or `Command-Option-/`, does the same from the menu bar.
+Every main screen has **Help** at the top right. It opens this manual in its own window, at the part about that screen. The opening screen, Settings, account setup, the render review, take review, the viewer for pictures and clips and most failure messages that open their own window have the same button. **Help → Help for This Screen**, or `Command-Option-/`, does the same from the menu bar.
 
 **Definitions**, with a book icon, explains the words on a shot or training screen. For the whole list, open **Help → ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
 
@@ -122,7 +122,7 @@ Every main screen has **Help** at the top right. It opens this manual in its own
 
 A night bus passes without stopping. Nora watches it go, checks the timetable and sets off for the market. We’ll stage this ending first, then build the rooftop scene that leads to it.
 
-1. Choose **Start a scene** on Welcome or **File → New scene**. Enter *Night market* in **Name**. This is the scene title.
+1. Choose **File → New scene**. Enter *Night market* in **Name**. This is the scene title.
 2. Under **Project**, choose **New project**. Name it *City Lights*. If you tried the free edit, put your own version in a different parent folder, such as *My films*.
 3. Keep *City Lights* selected. **Shape** starts on **9:16**, for a phone held upright. Change it to **16:9** so the bus has room to cross the frame. Leave **Style** on **Photorealistic**. Every new shot in the film starts with them.
 4. Choose **Start scene**.
@@ -200,7 +200,7 @@ The large block crossing the lens is the bus. Nora waits for it to clear before 
 
 ## Connect accounts
 
-Choose **Set up your first take…** on Welcome or **Finish setup** under **Generation** on the right. Checking your accounts doesn’t start a rental. In this walkthrough, paid work begins only when you confirm **Render one take**.
+Choose **Finish setup** under **Generation** on the right. Checking your accounts doesn’t start a rental. In this walkthrough, paid work begins only when you confirm **Render one take**.
 
 ### Before you pay
 
@@ -1113,7 +1113,7 @@ An **adapter**, often called a LoRA, teaches a model a recurring subject or beha
 
 Keep your *City Lights* folder. Studio stores training in a separate adapter folder. [Nora’s picture set](Nora.zip) contains the same 24 portraits as the built-in demo under *Nora/images*. Use that subfolder alone for training. The skyline alongside it is a set reference. You can inspect the demo and return to your film without training anything.
 
-1. Choose **File → Try the demo** to inspect Nora’s 24 photographs. For your own project, choose **Train an adapter** on Welcome or **File → New adapter** and save it in a separate folder.
+1. Choose **File → Try the demo** to inspect Nora’s 24 photographs. For your own project, choose **Train an adapter…** on the opening screen or **File → New adapter** and save it in a separate folder.
 2. In **Images**, compare the subjects, angles and settings. For your own material, use **Choose images or clips…** or **Import folder**. Vary the clothes and setting so the model can distinguish the person from the outfit.
 
 ![Images shows 24 included, none excluded and one warning. The Include in training box on eyes-closed.jpg is still ticked.](Images/images.png)
@@ -1157,7 +1157,7 @@ Choose **File → Try the demo**. Open **Captioning**, read **How captions are w
 
 ### Write captions for your own project
 
-Open your training project from **Recent**. In **Captioning**, select the account and model. They don’t change the models for your other jobs, and once captioning starts the project keeps them. Check the instructions for the description, then choose **Start captioning**. An optional reviewer can make a second provider request for each sample.
+Open your training project from the opening screen or **File → Open project…**. In **Captioning**, select the account and model. They don’t change the models for your other jobs, and once captioning starts the project keeps them. Check the instructions for the description, then choose **Start captioning**. An optional reviewer can make a second provider request for each sample.
 
 Check **Caption format** too. The choices follow the model you plan to train, because each one learns from a different style of caption. **Adapter is for** asks whether you want the adapter for a film or for still pictures. Answer it before you caption, and the format follows while the project has no captions.
 
@@ -1247,7 +1247,7 @@ An adapter works only with the model it was trained on. When you import one, Stu
 
 ### Use an LTX identity in another shot
 
-Reopen the same *City Lights* folder from **Recent** or **File → Open project…**. If you skipped ahead, use [04 · Screening](04%20Screening.zip). The download contains no trained weights.
+Reopen the same *City Lights* folder from the opening screen or **File → Open project…**. If you skipped ahead, use [04 · Screening](04%20Screening.zip). The download contains no trained weights.
 
 An identity adapter can carry Nora’s appearance across scenes. A useful test is to change her clothes, the light and the camera angle. Check whether you still recognise her without relying on the burgundy turtleneck.
 

@@ -109,12 +109,12 @@ struct StudioSidebar: View {
                 if let url = ProjectAccess.chooseFolder(prompt: "Open project") { session.openProject(url: url) }
             }
             Menu("Open Recent") {
-                ForEach(session.recentPaths, id: \.self) { path in
+                ForEach(session.recentPaths.prefix(15), id: \.self) { path in
                     Button(RecentProjects.menuLabel(path, among: session.recentPaths)) { session.openRecent(path) }
                 }
             }.disabled(session.recentPaths.isEmpty)
-            Button("New production…") {
-                if let url = ProjectAccess.chooseNewProject(name: "Untitled Production", kind: .production) {
+            Button("New film…") {
+                if let url = ProjectAccess.chooseNewProject(name: "Untitled Film", kind: .production) {
                     session.createProduction(at: url)
                 }
             }
