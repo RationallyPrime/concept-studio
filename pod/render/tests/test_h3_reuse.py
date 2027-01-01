@@ -9,7 +9,14 @@ from torch import nn
 
 from pod.render import h3_int8, h3_quant, h3_sampler, singularity
 from pod.render.h3_reuse import ResidualReuse, reuse_report
-from pod.render.tests.test_h3_int8 import CPU, load_tiny, small_checkpoint, synthetic_take
+from pod.render.tests.test_h3_int8 import (
+    CPU,
+    load_tiny,
+    no_movie,
+    silence,
+    small_checkpoint,
+    synthetic_take,
+)
 
 
 @pytest.mark.parametrize("threshold", [0, -1, float("inf"), float("nan"), "0.1", True])
@@ -94,9 +101,9 @@ def test_worker_reuse_and_measure(tmp_path, monkeypatch):
         state.set("negative_embeds", -torch.ones(1, 4, 64))
 
     monkeypatch.setattr(h3_int8.components, "condition", condition)
-    for method in ("decode_audio", "decode_video"):
-        monkeypatch.setattr(h3_int8.components, method, lambda *args: None)
-    monkeypatch.setattr(h3_int8, "save_movie", lambda *args: None)
+    monkeypatch.setattr(h3_int8.components, "decode_video", lambda *args: None)
+    monkeypatch.setattr(h3_int8.components, "decode_audio", silence)
+    monkeypatch.setattr(h3_int8, "movie_writer", no_movie)
     monkeypatch.setattr(h3_int8, "verify_movie", lambda *args: {})
     sigmas = h3_sampler.sgm_uniform(13, 12)
     monkeypatch.setattr(singularity, "uses_sol", lambda settings, sigma, n: sigma <= sigmas[7])

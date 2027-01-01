@@ -27,7 +27,7 @@ from .h3_parity import Parity
 from .h3_quant import MODEL_INPUTS, NVFP4, WEIGHTS, Packed, check_mount, check_receipt
 from .h3_reuse import reuse_report
 from .h3_sampler import sample
-from .native_h3 import Singularity, save_latents, save_movie, take
+from .native_h3 import Singularity, movie_writer, save_latents, save_movie, take
 
 
 def load(role, source, device):
@@ -403,27 +403,37 @@ class Worker:
                 ):
                     raise ValueError("Non-finite H3 latents")
                 save_latents(directory / clip["latent"], state)
-            for modality, decode in (
-                ("video", components.decode_video),
-                ("audio", components.decode_audio),
-            ):
-                role = modality + "_vae"
-                with stage("load_" + role):
-                    self.model(role, clip)
-                with stage("decode_" + modality):
-                    decode(state, self.models[role])
-                    if modality == "video":
-                        calls(role)
-                release()
+            with stage("load_audio_vae"):
+                self.model("audio_vae", clip)
+            with stage("decode_audio"):
+                components.decode_audio(state, self.models["audio_vae"])
+            release()
+            with stage("load_video_vae"):
+                self.model("video_vae", clip)
             if parity:
+                with stage("decode_video"):
+                    components.decode_video(state, self.models["video_vae"])
+                    calls("video_vae")
                 parity.tensor("decoded_video", state.videos[0].movedim(1, -1))
                 parity.tensor("decoded_audio", state.audio)
                 clip["parity"] = parity.finish()
                 source = parity.directory / "source.json"
                 if source.is_file():
                     clip["parity"]["source"] = json.loads(source.read_bytes())
-            with stage("save"):
-                save_movie(directory, state, clip)
+                with stage("save"):
+                    save_movie(directory, state, clip)
+            else:
+                # The movie is encoded while the next frames decode.
+                with ExitStack() as saving:
+                    writer = saving.enter_context(
+                        movie_writer(directory, clip, state.audio[0], state.sampling_rate)
+                    )
+                    with stage("decode_video"):
+                        components.decode_video(state, self.models["video_vae"], writer.write)
+                        calls("video_vae")
+                    with stage("save"):
+                        saving.close()
+            release()
             with stage("verify"):
                 clip["streams"] = verify_movie(directory / clip["video"], clip)
             clip["host_memory"] = dict(

@@ -16,7 +16,13 @@ from pod.render import h3_int8
 from pod.render import h3_serverless as server
 from pod.render.tests.test_h3_components import CPU, _tokenizer
 from pod.render.tests.test_h3_components import tiny as tiny
-from pod.render.tests.test_h3_int8 import load_tiny, small_checkpoint, synthetic_take
+from pod.render.tests.test_h3_int8 import (
+    load_tiny,
+    no_movie,
+    silence,
+    small_checkpoint,
+    synthetic_take,
+)
 from pod.render.tests.test_h3_serverless import job as job
 from pod.render.tests.test_h3_serverless import payload as payload
 
@@ -138,9 +144,9 @@ def test_resident_transformer_releases_decoders_and_discards_failed_state(tmp_pa
         return model if role == "unet_name" else torch.nn.Identity()
 
     monkeypatch.setattr(h3_int8, "load", load)
-    for op in ("decode_audio", "decode_video"):
-        monkeypatch.setattr(components, op, lambda *_: None)
-    monkeypatch.setattr(h3_int8, "save_movie", lambda *_: None)
+    monkeypatch.setattr(components, "decode_video", lambda *_: None)
+    monkeypatch.setattr(components, "decode_audio", silence)
+    monkeypatch.setattr(h3_int8, "movie_writer", no_movie)
     monkeypatch.setattr(h3_int8, "verify_movie", lambda *_: {})
     renderer = h3_int8.Worker(
         dict.fromkeys(["unet_name", "video_vae", "audio_vae"], path),
@@ -165,11 +171,11 @@ def test_resident_transformer_releases_decoders_and_discards_failed_state(tmp_pa
             assert not renderer.models and not renderer.copies
             break
         result = renderer.run(state, clip, tmp_path / str(seed))
-        hits = ["unet_name", "video_vae", "audio_vae"]
+        hits = ["unet_name", "audio_vae", "video_vae"]
         assert result["cache_hits"] == (hits if seed == 3 else [])
         assert not {"text", "load_text"} & result["stages"].keys()
         assert list(renderer.models) == ["unet_name"]
-    assert loads == ["unet_name", "video_vae", "audio_vae"]
+    assert loads == ["unet_name", "audio_vae", "video_vae"]
 
 
 @pytest.mark.parametrize("defect", ["length", "columns", "nan", "tags", "precision"])

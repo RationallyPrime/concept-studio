@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -16,7 +18,7 @@ from pod.render.h3_attention import Attention, uses_sol
 from pod.render.h3_parity import Parity
 from pod.render.h3_quant import CONVROT, EMBEDDING, NVFP4, check_mount, install, kernel
 from pod.render.h3_sampler import sgm_uniform, simple
-from pod.render.native_h3 import Singularity
+from pod.render.native_h3 import Singularity, movie_writer, save_movie
 
 CPU = torch.device("cpu")
 DIMS = dict(hidden=256, heads=2, dim=128, ffn=256, layers=1, text_dim=64, frequencies=16)
@@ -246,6 +248,47 @@ def synthetic_take(seed):
     return state, clip
 
 
+def silence(state, model):
+    state.set("audio", torch.zeros(1, 2, round(124 * 32000 / 24)))
+    state.set("sampling_rate", 32000)
+
+
+def black(state, model, sink=None):
+    frames = torch.zeros(1, 124, 3, 32, 32)
+    if sink is None:
+        state.set("videos", frames)
+    else:
+        sink(frames[0].movedim(1, -1).byte().contiguous().numpy())
+
+
+@contextmanager
+def no_movie(*args):
+    yield SimpleNamespace(write=None)
+
+
+def test_overlapped_saving_writes_the_same_movie(tmp_path):
+    frames = torch.rand(1, 24, 3, 64, 96)
+    clip = dict(frames=24, height=64, width=96, fps=24, crf=18)
+    clip.update(video="a.mp4", last_frame="a.png")
+    state = PipelineState(
+        dict(videos=frames, audio=torch.rand(1, 2, 32000) * 2 - 1, sampling_rate=32000)
+    )
+    for name in ("whole", "parts"):
+        (tmp_path / name).mkdir()
+    save_movie(tmp_path / "whole", state, clip)
+    rgb = frames[0].movedim(1, -1).mul(255).round().byte().contiguous()
+    with movie_writer(tmp_path / "parts", clip, state.audio[0], 32000) as writer:
+        for part in rgb.split(7):
+            writer.write(part.numpy())
+    for file in ("a.mp4", "a.png"):
+        assert (tmp_path / "whole" / file).read_bytes() == (tmp_path / "parts" / file).read_bytes()
+    with (
+        pytest.raises(ValueError, match="length"),
+        movie_writer(tmp_path / "parts", clip, state.audio[0], 32000) as writer,
+    ):
+        writer.write(rgb[:7].numpy())
+
+
 def test_qwen_default_and_parity_are_separate(tmp_path):
     worker = h3_int8.Worker({}, None, CPU, resident=True, dense="flash")
     assert worker.qwen == "bf16"
@@ -270,14 +313,11 @@ def test_worker_isolation_and_replay(tmp_path, monkeypatch):
         state.set("text_token_tags", torch.ones(3, dtype=torch.long))
         state.set("negative_embeds", -torch.ones(1, 4, 64))
 
-    def video(state, model):
-        state.set("videos", torch.zeros(1, 124, 3, 32, 32))
-
-    def audio(state, model):
-        state.set("audio", torch.zeros(1, 2, round(124 * 32000 / 24)))
-        state.set("sampling_rate", 32000)
-
-    for name, func in (("condition", condition), ("decode_video", video), ("decode_audio", audio)):
+    for name, func in (
+        ("condition", condition),
+        ("decode_video", black),
+        ("decode_audio", silence),
+    ):
         monkeypatch.setattr(h3_int8.components, name, func)
     worker = h3_int8.Worker(
         dict.fromkeys(h3_quant.WEIGHTS, path),
@@ -339,14 +379,10 @@ def test_models_wait_in_system_memory_between_takes(tmp_path, monkeypatch):
         state.set("text_token_tags", torch.ones(3, dtype=torch.long))
         state.set("negative_embeds", -torch.ones(1, 4, 64))
 
-    def audio(state, model):
-        state.set("audio", torch.zeros(1, 2, round(124 * 32000 / 24)))
-        state.set("sampling_rate", 32000)
-
     for name, func in (
         ("condition", condition),
-        ("decode_video", lambda state, _: state.set("videos", torch.zeros(1, 124, 3, 32, 32))),
-        ("decode_audio", audio),
+        ("decode_video", black),
+        ("decode_audio", silence),
     ):
         monkeypatch.setattr(h3_int8.components, name, func)
     files = dict.fromkeys(h3_quant.WEIGHTS, path)

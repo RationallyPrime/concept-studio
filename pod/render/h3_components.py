@@ -377,8 +377,8 @@ def _picture_tiles(vae, z):
 
 
 @torch.inference_mode()
-def decode_video(state, video_vae):
-    """Decode the aligned 5k+2 H3 lattice, streaming complete frames to CPU."""
+def decode_video(state, video_vae, sink=None):
+    """Decode the aligned 5k+2 H3 lattice. Hand finished 8-bit frames to sink, or keep them all."""
     from comfy_kitchen import int8_attention_is_available
 
     vae = video_vae
@@ -394,9 +394,10 @@ def decode_video(state, video_vae):
     std = z.new_tensor(_PIXEL_STD).float().view_as(mean)
     ratio = vae.spatial_compression_ratio
     frames = count * vae.config.clip_length + vae.frame_overlap
-    pixels = torch.empty(
-        1, 3, frames, z.size(3) * ratio, z.size(4) * ratio, dtype=torch.float32, device="cpu"
-    )
+    if sink is None:
+        pixels = torch.empty(
+            1, 3, frames, z.size(3) * ratio, z.size(4) * ratio, dtype=torch.float32, device="cpu"
+        )
     overlap = None
     pad = vae.frame_pre_padding
     boundary = stride * vae.temporal_compression_ratio
@@ -409,9 +410,15 @@ def decode_video(state, video_vae):
         if i == count - 1:
             chunk = torch.cat((chunk, overlap), dim=2)
         start = i * vae.config.clip_length
-        pixels[:, :, start : start + chunk.size(2)].copy_((chunk * std + mean).clamp_(0, 1))
+        chunk = (chunk * std + mean).clamp_(0, 1)
+        if sink is None:
+            pixels[:, :, start : start + chunk.size(2)].copy_(chunk)
+        else:
+            rgb = chunk[0].mul_(255).round_().byte().permute(1, 2, 3, 0).contiguous()
+            sink(rgb.cpu().numpy())
         del tile, chunk
-    state.set("videos", pixels.transpose(1, 2))
+    if sink is None:
+        state.set("videos", pixels.transpose(1, 2))
 
 
 @torch.inference_mode()
