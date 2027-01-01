@@ -25,6 +25,7 @@ struct StudioSettingsView: View {
     @State private var account = "openrouter"
     @State private var enteredKey = ""
     @State private var runPodKey = ""
+    @State private var runPodKeyChange: RunPodKeyChange?
     @State private var diagnosticsToken = ""
     @State private var keyPresence: [String: Bool] = [:]
     @State private var keyStatusText: [String: String] = [:]
@@ -259,16 +260,29 @@ struct StudioSettingsView: View {
             }
             HStack(spacing: 12) {
                 Button(checkingAccount == "runpod" ? "Checking key…" : "Save and check key") {
-                    saveAdditionalKey("runpod", value: runPodKey)
+                    changeRunPodKey(.save)
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .disabled(session.demoMode || session.busy || checkingAccount != nil
                     || runPodKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Saves the key, then lists your cloud GPUs on RunPod; it creates and rents nothing.")
-                Button("Remove saved key") { removeKey("runpod") }
+                Button("Remove saved key") { changeRunPodKey(.remove) }
                     .disabled(session.demoMode || session.busy || checkingAccount != nil
                         || keyPresence["runpod"] != true)
                     .help("Removes this key from the Mac; it does not revoke it at RunPod.")
+            }
+            .confirmationDialog(
+                "Work is still running on RunPod",
+                isPresented: Binding(get: { runPodKeyChange != nil }, set: { if !$0 { runPodKeyChange = nil } }),
+                presenting: runPodKeyChange
+            ) { change in
+                Button(change == .save ? "Change the key anyway" : "Remove the key anyway", role: .destructive) {
+                    apply(change)
+                }
+                Button("Keep the saved key", role: .cancel) {}
+            } message: { _ in
+                Text("Studio stops and collects that work with the saved key. With no key, or one for another "
+                    + "account, it can't, and the work can keep billing.")
             }
             RefPackServerlessEndpointSection(session: session, refreshToken: runPodEndpointRevision) {
                 failure = $0
@@ -318,8 +332,16 @@ struct StudioSettingsView: View {
         enteredKey = ""
     }
 
-    private func saveAdditionalKey(_ name: String, value: String) {
-        saveKey(name, value: value)
+    private enum RunPodKeyChange { case save, remove }
+
+    /// Asks rather than refuses: a revoked key must stay replaceable while work is running.
+    private func changeRunPodKey(_ change: RunPodKeyChange) {
+        if session.hasStoppableCloudWork { runPodKeyChange = change } else { apply(change) }
+    }
+
+    private func apply(_ change: RunPodKeyChange) {
+        guard change == .save else { return removeKey("runpod") }
+        saveKey("runpod", value: runPodKey)
         session.runPodSignIn.startOver()
         runPodKey = ""
     }

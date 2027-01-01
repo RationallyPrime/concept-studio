@@ -43,6 +43,32 @@ struct RunPodSignUpLinkTests {
         #expect(opened == [RunPodProvider.signUpURL, RunPodProvider.apiKeysURL])
     }
 
+    /// Only the saved key can stop work that is still billing.
+    @Test(arguments: [false, true])
+    func settingsAsksBeforeRemovingTheKeyThatStopsRunningWork(running: Bool) async throws {
+        let root = temporaryTestDirectory("runpod-key-in-use")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let secrets = MemorySecretStore(["runpod": "rpa_test"])
+        let session = StudioSession(
+            preferences: preferences.defaults, secrets: secrets, computeURL: root.appendingPathComponent("compute.json")
+        )
+        if running {
+            session.cockpitPodRental = try await CockpitRentalLifetimeTests.rent(
+                preferences.defaults,
+                wire: CockpitRentalWire()
+            )
+        }
+        let controls = ShotControls(
+            content: StudioSettingsView(session: session), size: CGSize(width: 720, height: 1400)
+        )
+        defer { controls.close() }
+        #expect(await eventually { controls.find("Remove saved key", control: true, enabled: true) != nil })
+        #expect(controls.find("Remove saved key", control: true, enabled: true)?.accessibilityPerformPress?() == true)
+        #expect(await eventually(within: 2) { (try? secrets.read("runpod"))?.isEmpty != false } == !running)
+    }
+
     @Test func computeAndCloudGPUPromptForRunPodSignUpOnlyWhenKeyIsMissing() async throws {
         let root = temporaryTestDirectory("runpod-signup-compute")
         defer { try? FileManager.default.removeItem(at: root) }

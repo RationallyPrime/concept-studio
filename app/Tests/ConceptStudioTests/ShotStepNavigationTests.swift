@@ -286,12 +286,13 @@ struct ShotStepNavigationTests {
         return value as? String
     }
 
-    func find(_ text: String, control: Bool = false) -> AnyObject? {
+    func find(_ text: String, control: Bool = false, enabled: Bool = false) -> AnyObject? {
         host.layoutSubtreeIfNeeded()
         func match(_ element: AnyObject) -> AnyObject? {
             let value: Any? = element.accessibilityValue?()
             let named = element.accessibilityLabel?() == text
-            if named || value as? String == text, !control || element.accessibilityRole?() != .staticText {
+            if named || value as? String == text, !control || element.accessibilityRole?() != .staticText,
+               !enabled || element.isAccessibilityEnabled?() == true {
                 return element
             }
             for child in element.accessibilityChildren?() ?? [] {

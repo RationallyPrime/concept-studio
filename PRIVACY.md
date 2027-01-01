@@ -1,6 +1,6 @@
 # ConceptStudio and your data
 
-*Version 2, 13 December 2026.*
+*Version 3, 31 December 2026.*
 
 In short: your projects stay on your Mac and in accounts that are yours. The only thing we
 receive is a small set of usage and crash reports, and only while you leave sharing switched
@@ -13,39 +13,67 @@ on. The reports carry a random install ID, not your name or your accounts.
 Your projects: pictures, clips, captions, adapters, renders and their settings. Importing from
 Apple Photos brings the pictures you pick into your project; it sends nothing anywhere.
 
-Your keys and sign-ins are stored in your Mac's Keychain.
+Your keys and sign-ins are stored in your Mac's Keychain. If you tell Studio which AI plans you
+pay for, the answer stays on your Mac.
+
+Mac notifications about finished work are made on your Mac. Their wording is fixed: they never
+name a film, project or file, and hold no caption or prompt.
+
+**Report a problem** opens a draft on GitHub, in your browser, or in your mail app. It is filled
+in with the app and macOS versions. Nothing is posted until you send it. Opening the GitHub draft
+shows GitHub those versions.
 
 ## 2. What goes to services you choose
 
 ConceptStudio sends your material only to services you connect yourself. Each receives it
 under its own terms, in your account.
 
-- **The AI provider you choose** (for example Google, Anthropic, OpenAI or OpenRouter) receives
-  the material needed for the feature you ask it to run:
+- **The AI provider you choose** (Google, Anthropic, OpenAI, xAI, Meta, OpenRouter, Vercel AI
+  Gateway, Pydantic AI Gateway or a server of your own) receives the material needed for the
+  feature you ask it to run. A gateway passes it on to the company whose model you chose.
   - *Captioning* sends each picture or clip you caption, with the captioning instructions, your
-    concept descriptions and your trigger words. A clip is sent as the whole video file, which
-    can carry its sound and the file's metadata.
+    concept descriptions and your trigger words.
+  - *Clips* reach a model in one of two ways, here and wherever else a clip is sent. Google's
+    Gemini (also through Pydantic AI Gateway), Meta's Muse, models on OpenRouter and your own
+    server receive the video file itself, which can carry its sound and the file's metadata.
+    Anthropic, OpenAI (by key or ChatGPT plan), xAI, Vercel AI Gateway, Pydantic AI Gateway's
+    other routes and any model Studio knows takes no video receive numbered still frames from
+    the clip, without its sound.
   - *Dataset advice* sends a sample of your pictures at reduced size, or a few frames of each
     sampled clip, with your concept descriptions, the samples' file names and the app's own
     warnings about them.
+  - *Describing a RefPack* sends a few of its pictures at reduced size, up to two of its clips
+    and its audio, with their file names.
+  - *Writing and checking shot prompts, staging, take names and help* send the words involved,
+    such as your shot text, directions and the names of the film, scene, shot and cast.
+  - *Director's notes and cut review* send still frames from your takes, with your note, the
+    shot's words and its names.
+  - *Reading training samples* sends sample pictures, or the first frame of sample clips, with the
+    prompts that made them.
+  - *Voice auditions* send the line and your voice direction to Gemini or OpenAI.
   - *Make or edit with AI* sends your direction, selected pictures and any markup to the
     image provider you choose. Keeping a result saves a receipt beside the picture in your
     project, including the prompt, input names and hashes, settings, markup and usage.
-  - *Improve prompt* sends your direction and text instructions to your shot prompt model.
-    It includes the number of pictures, frame shape and whether markup is present. It sends
-    no pictures or markup.
+  - *Improve prompt* sends your direction and text instructions to the model shown for
+    **Improve a picture direction** under Models in Settings. It includes the number of pictures,
+    frame shape and whether markup is present. It sends no pictures or markup.
   - *Concept drafting* sends the description you type.
   - *Reference mapping* sends the picture, your reference pictures and your concepts.
 - **An AI app you connect to Studio** (for example Claude or ChatGPT, from **Accounts & settings
   → Connect an AI app**) receives what it asks for from the films you have opened: names of films,
   scenes, shots and characters, details of takes and the cut, cost estimates, still frames from takes and
   passages of the film's screenplay.
-- **RunPod** receives requests made with your RunPod key to rent, check and stop computers.
+- **RunPod** receives requests made with your RunPod key to rent, check and stop computers,
+  including the time by which each rented computer must stop. If you connect by email, your
+  address and then the six-digit code go straight from your Mac to RunPod, which returns a key
+  for your account. Studio keeps the key in your Keychain and does not save the address or code.
   **Serverless workers** receive the prompts, settings and media needed to render or
   build a RefPack. A continued Cockpit run can include earlier clips and their prompts.
   Workers can use read access saved in your RunPod account to fetch models and inputs.
   **The computer you rent** receives the pictures, clips and captions of the job you start on
   it, and the sign-ins that job needs, such as your Hugging Face token to download a model.
+  Training pictures and captions go straight from your Mac to that computer, and are published
+  only if you choose to publish them.
   On Secure Cloud, running one of ConceptStudio's own images, it may also receive your RunPod
   key so that it can stop itself. For Secure Cloud rentals your Hugging Face token, and your
   Logfire token if you saved one, are also stored as secrets in your RunPod account so that the
@@ -55,7 +83,10 @@ under its own terms, in your account.
   Studio can also store RefPacks, prepared H3 inputs and files you agree to stage for
   a render in private datasets on your account. These can include local adapters,
   pictures, voices, movies and saved runs. They can stay there after the job ends.
-  You can manage them on Hugging Face. Removing files can prevent retries.
+  You can manage them on Hugging Face. Removing files can prevent retries. When a take uses an
+  adapter, the worker reads it from Hugging Face with your read token. An adapter that exists
+  only on your Mac is first uploaded to your own private storage there, after you agree. The
+  same will apply to pictures once they can use adapters, which they can't yet.
   New repositories are private unless you choose otherwise.
 - **Your own Logfire project,** only if you save a Logfire token in Settings: rented computers
   then send their timings and states there. Never pictures, clips or captions.

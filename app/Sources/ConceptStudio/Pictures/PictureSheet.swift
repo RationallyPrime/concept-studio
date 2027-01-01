@@ -396,7 +396,7 @@ struct PictureSheet: View {
     }
 
     private func improve() {
-        run("Rewriting text with the shot prompt model…") {
+        run("Improving the prompt…") {
             let value = try await PicturePrompt.improve(
                 recipe,
                 count: sources.count, marked: markup != nil,
