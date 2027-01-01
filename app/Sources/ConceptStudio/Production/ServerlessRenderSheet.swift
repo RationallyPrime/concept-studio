@@ -184,7 +184,10 @@ struct ServerlessRenderSheet: View {
                 let estimate = StudioMoney.format(Double(seconds) * variant.maximumRate / 3600)
                 Text("RTX 5090 · Singularity V2 INT8 · " + nativeShot.speed.title)
                     .help("Heretic text encoder · \(nativeShot.speed.sampling) · DeCo and Sol attention")
-                Text("A similar shot took about \(seconds) seconds. That’s \(estimate) at the rate limit. "
+                Text((nativeShot.isLargerThanTimed
+                        ? "A similar shot at 0.7 MP took about \(seconds) seconds, or \(estimate) at the rate limit. "
+                        + "This larger picture takes longer. "
+                        : "A similar shot took about \(seconds) seconds. That’s \(estimate) at the rate limit. ")
                     + "A first render can take several extra minutes.")
                     .font(.callout).foregroundStyle(.secondary)
             } else if let mode = variant.solarMode {
@@ -244,7 +247,7 @@ struct ServerlessRenderSheet: View {
             } else if variant != .ltx25 {
                 let h3 = draft?.h3Variant ?? .fl2va
                 if let draft {
-                    ShotSpeedAdvice(plan: draft)
+                    ShotSpeedAdvice(plan: draft, native: variant == .nativeH3)
                     ForEach(draft.routes) { route in
                         if let warning = project.adapterVariantWarning(
                             for: route, takeVariant: h3, adapterFolder: session.adapterLibrary.resolve

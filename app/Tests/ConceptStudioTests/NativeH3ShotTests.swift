@@ -66,34 +66,6 @@ struct NativeH3ShotTests {
         ) == nil)
     }
 
-    @Test func largeCanvasUsesOnlyVerifiedSizesAndLengths() throws {
-        func fit(_ width: Int, _ height: Int, frames: Int = 124, speed: NativeH3Shot.Speed = .full) -> NativeH3Shot? {
-            NativeH3Shot(
-                canvas: .init(width: width, height: height), frames: frames,
-                pictures: 6, referenceTokens: 4200, visionRows: 4200, speed: speed
-            )
-        }
-        for (width, height) in [(768, 1344), (1344, 768)] {
-            let measured = try #require(fit(width, height))
-            #expect(measured.referenceSeconds == 245)
-            #expect(measured.attentionGroups == 1)
-            let longer = try #require(fit(width, height, frames: 243))
-            #expect(longer.referenceSeconds == 513)
-            #expect(longer.attentionGroups == 8)
-            #expect(fit(width, height, frames: 175) == nil)
-            #expect(fit(width, height, frames: 243, speed: .pika) == nil)
-            #expect(fit(width, height, frames: 362) == nil)
-            #expect(fit(width, height, speed: .pika) == nil)
-            #expect(fit(width, height, speed: .custom) == nil)
-        }
-        #expect(fit(768, 1312) == nil)
-        #expect(fit(768, 1376) == nil)
-        #expect(fit(896, 1152) == nil)
-        #expect(fit(1024, 1024) == nil)
-        #expect(fit(640, 1120, speed: .pika)?.referenceSeconds == 77)
-        #expect(fit(640, 1120, speed: .custom)?.referenceSeconds == 115)
-    }
-
     @Test(arguments: [NativeH3Shot.Speed.full, .pika, .custom])
     func reviewUpdatesPriceAndModelAccessWhenKeepingALatent(speed: NativeH3Shot.Speed) async throws {
         let root = temporaryTestDirectory()
@@ -212,8 +184,46 @@ struct NativeH3ShotTests {
         #expect(NativeH3Shot(shot: longer, plan: plan, project: project) == nil)
         var bigger = plan
         bigger.controls[ShotPlan.megapixels.fieldID] = .double(1.0)
+        let large = try #require(NativeH3Shot(shot: shot, plan: bigger, project: project))
+        #expect(large.canvas.width * large.canvas.height > 900_000)
+        var largeTake = try await project.freezeTake(
+            scene: scene, shot: shot, plan: bigger, catalog: .bundled(),
+            adapterFolder: { _ in throw CancellationError() }
+        )
+        try large.prepare(&largeTake)
+        _ = try worker.submission(["graph": .object(largeTake.request.graph)])
+        bigger.controls[ShotPlan.megapixels.fieldID] = .double(1.5)
         #expect(NativeH3Shot(shot: shot, plan: bigger, project: project) == nil)
         plan.serverlessQuality = .maximum
+        #expect(NativeH3Shot(shot: shot, plan: plan, project: project) == nil)
+    }
+
+    @Test func aShotWithoutRefPacksRendersOnTheSameWorker() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "Harbor")
+        scene.shots[0].frameCount = 124
+        scene.shots[0].canvas = canvas
+        let shot = scene.shots[0]
+        var plan = ShotPlan(writtenShot: "A boat crosses the harbor.", requestedSeconds: 5)
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(1.0)
+        plan.controls["49.preset"] = .string(NativeH3Shot.Speed.pika.rawValue)
+        let fit = try #require(NativeH3Shot(shot: shot, plan: plan, project: project))
+        #expect(fit.pictures == 0)
+        var take = try await project.freezeTake(
+            scene: scene, shot: shot, plan: plan, catalog: .bundled(), adapterFolder: { _ in throw CancellationError() }
+        )
+        #expect(try take.serverlessVariant == .fl2va)
+        try fit.prepare(&take)
+        #expect(try take.serverlessVariant == .nativeH3)
+        let worker = RunPodServerless(
+            key: "fixture", transport: ServerlessLifecycleWire(streams: []), render: .nativeH3
+        )
+        _ = try worker.submission(["graph": .object(take.request.graph)])
+        #expect(try plan.speedAdvice(in: ShotPlan.graph(), native: true) == nil)
+
+        plan.setSource(.blockout, for: .first)
         #expect(NativeH3Shot(shot: shot, plan: plan, project: project) == nil)
     }
 

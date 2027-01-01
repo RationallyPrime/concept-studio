@@ -84,7 +84,7 @@ struct ShotSetupStep: View {
             } else if shot.model != .h3 {
                 Text(shot.model.title).help("Turn on Advanced to change the model for this shot.")
             }
-            if shot.model == .h3, plan.usesSolar || plan.h3Variant == .ref2va {
+            if shot.model == .h3 {
                 Picker(plan.usesSolar ? "Full scene" : "Serverless quality", selection: Binding(
                     get: { plan.serverlessQuality ?? .automatic },
                     set: { plan.serverlessQuality = $0 }
@@ -113,7 +113,11 @@ struct ShotSetupStep: View {
             if session.advancedUser {
                 generation.disabled(store.isReadOnly)
                 speed.disabled(shot.model == .ltx25)
-                if shot.model == .h3 { ShotSpeedAdvice(plan: plan) }
+                if shot.model == .h3 {
+                    ShotSpeedAdvice(
+                        plan: plan, native: NativeH3Shot(shot: shot, plan: plan, project: project) != nil
+                    )
+                }
             }
             // A draft stays visible outside Advanced, because it changes what Render sends.
             if shot.model == .ltx25, session.advancedUser || plan.ltxDraftOnly == true {

@@ -2,7 +2,7 @@ import ConceptCore
 import Foundation
 import PrevisCore
 
-/// A reviewed single-beat Ref2VA workload. Only this route changes the stock model pins.
+/// A reviewed single-beat workload, with or without RefPacks. Only this route changes the stock model pins.
 struct NativeH3Shot: Equatable {
     static let checkpoint = "Minimax-h3_Singularity_ref2va_v2_pruned_int8_convrot_r2.safetensors"
     static let locations = ["EUR-IS-2", "EUR-IS-1", "EUR-NO-1"]
@@ -80,16 +80,27 @@ struct NativeH3Shot: Equatable {
         }
     }
 
-    /// Only these exact higher-resolution Full 30-step grids have a measured execution time.
+    /// The measured Full 30-step takes above 0.7 MP. Memory follows the number of pixels, so at five seconds the
+    /// 768 × 1344 run also covers every shape with no more of them. Ten seconds was measured at that exact size.
     private static func largeCanvas(_ canvas: ShotCanvas, frames: Int) -> (seconds: Int, groups: Int)? {
-        guard min(canvas.width, canvas.height) == 768, max(canvas.width, canvas.height) == 1344 else { return nil }
-        return [124: (245, 1), 243: (513, 8)][frames]
+        let pixels = canvas.width * canvas.height
+        guard pixels > standardPixels, pixels <= 768 * 1344 else { return nil }
+        if frames == 124 { return (245, 1) }
+        let exact = min(canvas.width, canvas.height) == 768 && max(canvas.width, canvas.height) == 1344
+        return frames == 243 && exact ? (513, 8) : nil
     }
 
+    private static let standardPixels = 640 * 1120
+
     private static func fitsCanvas(_ canvas: ShotCanvas, frames: Int, speed: Speed) -> Bool {
-        guard canvas.isValid, (124 ... 362).contains(frames), FrameGrid.isValid(frames) else { return false }
-        if speed == .full, largeCanvas(canvas, frames: frames) != nil { return true }
-        return canvas.width * canvas.height <= 640 * 1120 && (speed == .full || frames == 124)
+        guard canvas.isValid, (124 ... 362).contains(frames), FrameGrid.isValid(frames),
+              speed == .full || frames == 124 else { return false }
+        return canvas.width * canvas.height <= standardPixels || largeCanvas(canvas, frames: frames) != nil
+    }
+
+    /// The shorter recipes were only timed at 0.7 MP.
+    var isLargerThanTimed: Bool {
+        speed != .full && canvas.width * canvas.height > Self.standardPixels
     }
 
     var attentionGroups: Int {
@@ -124,7 +135,7 @@ struct NativeH3Shot: Equatable {
     }
 
     init?(shot: Shot, plan: ShotPlan, project: ProductionProject) {
-        guard shot.model == .h3, plan.serverlessQuality != .maximum, plan.h3Variant == .ref2va,
+        guard shot.model == .h3, plan.serverlessQuality != .maximum,
               plan.recipe(for: shot) == .clip, plan.timedGuide == nil,
               plan.routes.allSatisfy({ $0.method != .adapter }),
               plan.renderBranches.isSubset(of: [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]),
@@ -177,7 +188,7 @@ struct NativeH3Shot: Equatable {
         let sharedBytes = ["style", "music", "soundscape", "reference_sections"].reduce(0) { total, field in
             total + (controls["35." + field]?.stringValue?.utf8.count ?? 0)
         }
-        guard try take.serverlessVariant == .ref2va,
+        guard try [.fl2va, .ref2va].contains(take.serverlessVariant),
               !take.isServerlessPost, request.recipeID == .clip, request.stage == .generateOnly,
               request.beats.count == 1, request.beats[0].frameCount == frames,
               request.beats[0].text.utf8.count + sharedBytes <= Self.textLimit,
