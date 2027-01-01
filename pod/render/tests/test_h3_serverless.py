@@ -230,6 +230,7 @@ def test_stream_native_take(payload, monkeypatch, tmp_path, retain):
     def ask(job):
         return list(server.handler(job, FakeWorker(), {"card": "fake"}))
 
+    ask({"id": "take-1", "input": dict(payload)})
     events = ask({"id": "take-1", "input": payload})
     # A lost reply costs another delivery. Nothing renders again.
     assert ask({"id": "take-2", "input": {"resend": "take-1"}}) == events[2:]

@@ -50,6 +50,7 @@ def test_same_conditioning_on_reroll_only(payload):
 
 
 def test_qwen_queue_round_trip(tiny, payload, tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "KEPT", tmp_path / "kept")
     tokenizer = _tokenizer()
     monkeypatch.setattr(components, "QWEN_WIDTH", tiny["hidden_size"])
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (300, 400))
@@ -72,7 +73,7 @@ def test_qwen_queue_round_trip(tiny, payload, tmp_path, monkeypatch):
     payload["graph"]["300"]["inputs"]["nag"] = True
     card = {"card": "fake"}
     for i in range(2):
-        events = list(server.handler({"input": payload}, encoder, card))
+        events = list(server.handler({"id": "take", "input": payload}, encoder, card))
         stats = events[-1]["stats"]["native"]
         assert stats["role"] == "encoder"
         assert stats["cache_hits"] == (["clip_name"] if i else [])
@@ -108,14 +109,14 @@ def test_qwen_queue_round_trip(tiny, payload, tmp_path, monkeypatch):
 
     payload["retain_latent"] = False
     worker = SimpleNamespace(role="renderer", tokenizer=tokenizer, run=render, device=CPU)
-    events = list(server.handler({"input": payload}, worker, card))
+    events = list(server.handler({"id": "take", "input": payload}, worker, card))
     assert events[-1]["stats"]["native"]["role"] == "renderer"
     payload["graph"]["35"]["inputs"]["negative"] = "ACB"
     with pytest.raises(ValueError, match="another take"):
-        list(server.handler({"input": payload}, worker, card))
+        list(server.handler({"id": "take", "input": payload}, worker, card))
     payload["conditioning"]["sha256"] = "1" * 64
     with pytest.raises(ValueError, match="Digest mismatch"):
-        list(server.handler({"input": payload}, worker, card))
+        list(server.handler({"id": "take", "input": payload}, worker, card))
 
 
 def test_4090_encoder_only(monkeypatch):
@@ -240,7 +241,7 @@ def test_encoder_upload_only_streams_a_receipt(payload, monkeypatch):
         state.set("prompt_embeds", torch.ones((1, 3, 64)))
 
     worker = SimpleNamespace(role="encoder", tokenizer=None, run=encode)
-    events = list(server.handler({"input": payload}, worker, {}))
+    events = list(server.handler({"id": "take", "input": payload}, worker, {}))
     assert events[-2] == {"uploaded": receipt}
     assert receipt and events[-1]["stats"]["native"]["role"] == "encoder"
     assert all(not {"files", "chunk", "data"} & event.keys() for event in events)
@@ -253,7 +254,7 @@ def test_encoder_upload_only_streams_a_receipt(payload, monkeypatch):
     )
     commit.start_upload_file.side_effect = RuntimeError(ticket["token"])
     with pytest.raises(RuntimeError, match="Private conditioning upload failed") as caught:
-        list(server.handler({"input": payload}, worker, {}))
+        list(server.handler({"id": "take", "input": payload}, worker, {}))
     assert caught.value.__suppress_context__
     assert ticket["token"] not in str(caught.value)
 
@@ -280,9 +281,10 @@ def test_upload_ticket_rejected_before_inference(payload, ticket, tmp_path):
 
 
 @pytest.mark.parametrize("expired", [True, False])
-def test_standalone_reroll_cache_keeps_the_movie(payload, monkeypatch, expired):
+def test_standalone_reroll_cache_keeps_the_movie(payload, tmp_path, monkeypatch, expired):
     import time
 
+    monkeypatch.setattr(server, "KEPT", tmp_path / "kept")
     payload["conditioning_upload"] = {"token": "temporary", "expires": int(time.time()) + 900}
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (1, 2))
 
@@ -299,7 +301,7 @@ def test_standalone_reroll_cache_keeps_the_movie(payload, monkeypatch, expired):
 
     monkeypatch.setattr(conditioning, "upload", upload)
     worker = SimpleNamespace(role="combined", tokenizer=None, run=run)
-    events = list(server.handler({"input": payload}, worker, {}))
+    events = list(server.handler({"id": "take", "input": payload}, worker, {}))
     assert any("files" in row for row in events)
     assert any("uploaded" in row for row in events) != expired
     assert any("conditioning_unavailable" in row for row in events) == expired

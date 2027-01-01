@@ -51,7 +51,7 @@ struct NativeH3Load: Equatable {
     }
 
     /// Expected seconds on a warm worker, with delivery and without the queue. Sampling is fitted to takes of 5 to 15
-    /// seconds at 0.5 to 1 MP. Cards of the same kind differ by up to 9%.
+    /// seconds at 0.5 to 1 MP. Cards of the same kind differ by up to 16%.
     func seconds(_ speed: NativeH3Speed) -> Int {
         let video = Double(videoRows) / 1000
         let full = 2.21 * video + 0.0287 * video * video + 2.09 * video * Double(referenceTokens) / 4200

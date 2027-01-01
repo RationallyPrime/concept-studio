@@ -73,6 +73,12 @@ extension RunPodServerlessTests {
         _ = try pages.assemble(to: movie)
         #expect(try Data(contentsOf: movie) == f.movieBytes)
         #expect(await wire.runRequests == 1)
+        #expect(pages.resends == ["rp-reconnect-1"])
+        await wire.setStatus("COMPLETED", executionTime: 5000)
+        let status = await f.session.renderStatus(
+            of: "rp-job-1", resends: pages.resends, with: client, on: f.endpoint
+        )
+        #expect(status?.executionMilliseconds == 10000)
     }
 
     @Test func automaticCollectionLeavesOtherWorkAloneAndGivesUpAfterThreeTries() async throws {

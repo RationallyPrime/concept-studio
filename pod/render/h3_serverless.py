@@ -149,6 +149,7 @@ KEEP = 3
 def keep(job_id, movie, latent, notes):
     """Move a finished take out of the job's folder. Returns its new paths."""
     folder = KEPT / job_id
+    shutil.rmtree(folder, ignore_errors=True)  # RunPod can retry a job on the same worker.
     folder.mkdir(parents=True)
     files = [Path(shutil.move(path, folder)) if path else None for path in (movie, latent)]
     (folder / "notes.json").write_text(json.dumps(notes))

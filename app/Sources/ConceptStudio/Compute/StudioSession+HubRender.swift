@@ -496,8 +496,9 @@ extension StudioSession {
                     take.execution.warning = "The movie is saved. The next take will need fresh preparation."
                 }
             }
-            let status = try? await client?.status(of: job, on: endpoint)
-            take.cost.recordServerlessExecution(status)
+            await take.cost.recordServerlessExecution(
+                renderStatus(of: job, resends: pages.resends, with: client, on: endpoint)
+            )
             take.execution.failure = nil
             take.execution.state = .done
             take.execution.deliveredAt = Date()
@@ -510,17 +511,15 @@ extension StudioSession {
             try? FileManager.default.removeItem(at: output.appendingPathComponent(".stream"))
         } catch {
             if delivered { throw error }
-            if Task.isCancelled, !compute.leaveServerlessRendering,
-               compute.jobs.records.first(where: { $0.id == original.id })?.canRequestHubStop == true {
-                do {
-                    try await Task { @MainActor in try await self.requestHubStop(original.id) }.value
-                } catch { errorMessage = "RunPod did not confirm the stop. Check Compute. " + Self.describe(error) }
+            let resends = pages.resends
+            if Task.isCancelled, !compute.leaveServerlessRendering {
+                await stopRender(original.id, resend: resends.last, with: client, on: endpoint)
             }
             take.outputs = []
             take.execution.deliveredAt = nil
             let expiry = compute.jobs.records.first { $0.id == original.id }?.serverlessExpiry
             let state = await Task { @MainActor in
-                try? await client?.status(of: job, on: endpoint, expiry: expiry)
+                await self.renderStatus(of: job, resends: resends, with: client, on: endpoint, expiry: expiry)
             }.value
             take.cost.recordServerlessExecution(state)
             if pages.drained || (state?.state == .completed && !(error is StoppedRender)) {

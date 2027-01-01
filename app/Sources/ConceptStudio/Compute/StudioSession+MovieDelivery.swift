@@ -11,8 +11,7 @@ extension StudioSession {
         var pages = try ServerlessMovie(output: output)
         if pages.drained { return pages }
         var completed = false
-        var source = job
-        var resends = 0
+        var source = pages.resends.last ?? job
         while true {
             try Task.checkCancellation()
             let read = try await client.stream(of: source, on: endpoint)
@@ -20,13 +19,8 @@ extension StudioSession {
             switch read.state {
             case .completed:
                 if completed, read.items.isEmpty {
-                    if let take, client.render?.isNative == true, resends < 3, await !pages.isWhole(
-                        for: take.serverlessFileExtension, retainLatent: take.execution.retainLatent == true
-                    ) {
-                        message = "Part of the movie was lost on the way. Asking the worker to send it again…"
-                        source = try await client.requestResend(of: job, on: endpoint)
-                        try pages.restart()
-                        resends += 1
+                    if let again = try await sendAgain(job, take, of: &pages, with: client, on: endpoint) {
+                        source = again
                         completed = false
                         continue
                     }
@@ -52,13 +46,62 @@ extension StudioSession {
                 try compute.jobs.update(takeID, state: state, detail: message)
                 if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
             case .failed, .timedOut, .cancelled:
-                // The worker no longer has the take. The render itself finished, so report the missing data.
-                if source != job {
-                    try pages.finish()
-                    return pages
+                guard source != job else { throw StoppedRender(status: read.state) }
+                // Stop cancelled an earlier request, so ask once more. Otherwise the worker no longer has the take.
+                // The render itself finished, so report the missing data.
+                if read.state == .cancelled,
+                   let again = try await sendAgain(job, take, of: &pages, with: client, on: endpoint) {
+                    source = again
+                    completed = false
+                    continue
                 }
-                throw StoppedRender(status: read.state)
+                try pages.finish()
+                return pages
             }
         }
+    }
+
+    private func sendAgain(
+        _ job: String, _ take: TakeRecord?, of pages: inout ServerlessMovie,
+        with client: RunPodServerless, on endpoint: RunPodServerless.Endpoint
+    ) async throws -> String? {
+        guard let take, client.render?.isNative == true, pages.resends.count < 3, await !pages.isWhole(
+            for: take.serverlessFileExtension, retainLatent: take.execution.retainLatent == true
+        ) else { return nil }
+        message = "Part of the movie was lost on the way. Asking the worker to send it again…"
+        let again = try await client.requestResend(of: job, on: endpoint)
+        try pages.restart(from: again)
+        return again
+    }
+
+    /// The person's Stop cancelled the calling task, so each request runs in its own.
+    func stopRender(
+        _ id: UUID, resend: String?, with client: RunPodServerless?, on endpoint: RunPodServerless.Endpoint
+    ) async {
+        if let client, let resend {
+            _ = await Task { try? await client.cancel(resend, on: endpoint) }.value
+        }
+        guard compute.jobs.records.first(where: { $0.id == id })?.canRequestHubStop == true else { return }
+        do {
+            try await Task { @MainActor in try await self.requestHubStop(id) }.value
+        } catch {
+            errorMessage = "RunPod did not confirm the stop. Check Compute. " + Self.describe(error)
+        }
+    }
+
+    /// The render's own status, with the time RunPod billed for sending its movie again.
+    func renderStatus(
+        of job: String, resends: [String], with client: RunPodServerless?,
+        on endpoint: RunPodServerless.Endpoint, expiry: Date? = nil
+    ) async -> RunPodServerless.Job? {
+        guard let client, var status = try? await client.status(of: job, on: endpoint, expiry: expiry) else {
+            return nil
+        }
+        for again in resends {
+            guard let billed = status.executionMilliseconds,
+                  let more = try? await client.status(of: again, on: endpoint).executionMilliseconds else { continue }
+            status.executionMilliseconds = billed + more
+        }
+        return status
     }
 }

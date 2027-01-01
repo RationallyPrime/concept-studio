@@ -80,12 +80,22 @@ struct ServerlessMovie {
         }.value
     }
 
-    /// Forget an incomplete delivery before the worker sends the take again.
-    mutating func restart() throws {
+    /// Jobs that sent this take again, oldest first. Each adds to its cost, and Stop has to reach the last one.
+    var resends: [String] {
+        let saved = try? String(contentsOf: folder.appendingPathComponent("resends"), encoding: .utf8)
+        return saved?.split(separator: "\n").map(String.init) ?? []
+    }
+
+    /// Forget an incomplete delivery. `job` is sending the take again.
+    mutating func restart(from job: String) throws {
+        let jobs = resends + [job]
         for page in try FileManager.default.contentsOfDirectory(atPath: folder.path) where page.hasSuffix(".json") {
             try FileManager.default.removeItem(at: folder.appendingPathComponent(page))
         }
         nextPage = 0
+        try AtomicFile.write(
+            Data(jobs.joined(separator: "\n").utf8), to: folder.appendingPathComponent("resends")
+        )
     }
 
     /// A crash can leave all chunks and their final manifest on disk before the empty
