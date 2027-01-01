@@ -75,7 +75,9 @@ struct ShotRouteEditor: View {
             }
             switch route.method {
             case .textOnly:
-                Text("The name and asset description go into the shot prompt. Pictures stay in Cast & World.")
+                Text(model == .h3
+                    ? "The name and description go into the shot prompt. Pictures stay in Cast & World."
+                    : "LTX-2.5 gets exactly the words in Setup. Describe \(asset?.name ?? "this") there.")
             case .refpack:
                 refPackPicker.disabled(model != .h3)
                 if model == .h3, asset?.role.usesClip == true { clipUse }
