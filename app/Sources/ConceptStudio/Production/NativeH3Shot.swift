@@ -98,9 +98,9 @@ struct NativeH3Shot: Equatable {
         return canvas.width * canvas.height <= standardPixels || largeCanvas(canvas, frames: frames) != nil
     }
 
-    /// The shorter recipes were only timed at 0.7 MP.
+    /// Custom 16 was only timed at 0.7 MP.
     var isLargerThanTimed: Bool {
-        speed != .full && canvas.width * canvas.height > Self.standardPixels
+        speed == .custom && canvas.width * canvas.height > Self.standardPixels
     }
 
     var attentionGroups: Int {
@@ -110,7 +110,7 @@ struct NativeH3Shot: Equatable {
 
     /// Use exact higher-grid measurements, otherwise the next measured 0.7 MP row. Excludes queue time.
     var referenceSeconds: Int {
-        if speed == .pika { return 77 }
+        if speed == .pika { return Self.largeCanvas(canvas, frames: frames) == nil ? 77 : 91 }
         if speed == .custom { return 115 }
         if let measured = Self.largeCanvas(canvas, frames: frames) { return measured.seconds }
         let column = max((max(referenceTokens, visionRows) + 1399) / 1400, (pictures + 1) / 2)

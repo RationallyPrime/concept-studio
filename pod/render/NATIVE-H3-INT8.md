@@ -31,7 +31,7 @@ The [queue handler](h3_serverless.py) runs the whole shot when `H3_ROLE` is omit
 
 The baseline uses all 30 steps. Keep the other graph fields, seed, reference bytes, guidance and frame clock fixed. For the shorter ER SDE test change node 49 to `Custom` and set `preset.steps` to 16 with `er_sde` and `sgm_uniform`. For Pika Flex replace node 49's preset fields with the exact [Pika Flex 6-step choice](../../app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json). Preserve the two connections. This uses LCM and the six prescribed sigma intervals. The [adapter loader](h3_speed.py) downloads only the named [release pin](../images/render/weights.txt) on first use and verifies the SHA-256 before loading. Count that first transfer. Run Full again on the same worker to check the adapter leaves the base intact. Do not combine either comparison with residual reuse.
 
-Check dispatch and audio as well as the pictures. With the six-picture control, the expected counts for dense DeCo and sparse Sol are 7 and 23 at 30 steps, 4 and 12 at 16 steps and 1 and 5 with Pika Flex. A faster render alone does not establish equivalent picture or sound. For supported 124-frame shots up to 1,032,192 pixels (768 × 1344) the app also accepts the exact Pika preset and explicit Custom 16-step ER SDE with SGM Uniform. Both were timed only at 716,800 pixels. At the larger size Full 30 peaked at 26.58 GiB, and Pika Flex added 1.84 GiB at the smaller size, so about 28.4 GiB of the card's 31.36 GiB is expected. That sum has not been measured. Other adapters and speed settings retain the established route.
+Check dispatch and audio as well as the pictures. With the six-picture control, the expected counts for dense DeCo and sparse Sol are 7 and 23 at 30 steps, 4 and 12 at 16 steps and 1 and 5 with Pika Flex. A faster render alone does not establish equivalent picture or sound. For supported 124-frame shots up to 1,032,192 pixels (768 × 1344) the app also accepts the exact Pika preset and explicit Custom 16-step ER SDE with SGM Uniform. Pika Flex [has been timed there](#five-seconds-at-1-mp--1-january-2027). Custom 16 was timed only at 716,800 pixels. Other adapters and speed settings retain the established route.
 
 ### Production routing checks · 25 December 2026
 
@@ -55,6 +55,19 @@ All rows returned 24 fps video and 32 kHz stereo, compiled from the same six-pic
 The 362-frame high-grid test used eight attention groups. The device reported 31.36 GiB available to CUDA and 310 MiB free at peak. That misses the 2 GiB reserve, so Automatic keeps this case on the PRO. Only the portrait higher grid was screened. Studio applies the same limits to the transposed grid.
 
 The 16-step shot sampled for 75.50 seconds. Pika Flex sampled for 31.07 and 31.09 seconds. The six-step version changed movement and the sound of water. Keep Full 30 as the default. One shot cannot establish visual or audio equivalence.
+
+#### Five seconds at 1 MP · 1 January 2027
+
+Four requests ran back to back on one worker of the combined Studio queue at 768 × 1344 and 124 frames. They used the same six pictures (4,200 reference tokens), prompt and seed, one attention group and no retained latent. Only the speed preset changed. The requests were sent directly to the queue. The first waited 155.77 s for the worker to start.
+
+| Case | Execution s | Sampling s | Loading s | Peak GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Full · 30, first on the worker | 251.56 | 192.7 | 41.4 | 26.07 |
+| Full · 30 on repeat | 231.25 | 187.7 | 26.6 | 26.05 |
+| Pika Flex · 6 including adapter fetch | 86.28 | 41.2 | 28.3 | 27.69 |
+| Pika Flex · 6 on repeat | 90.63 | 41.2 | 26.6 | 27.87 |
+
+Loading is the sum of the text encoder, transformer and both VAEs. The combined worker releases each stage, so a warm request still reads them again from the host. Saving took 8.6 s on the last request and about 2 s on the others. Execution came to 659.73 s, about $0.35 at $1.89 an hour, excluding startup and idle time.
 
 #### Where conditioning travels
 
