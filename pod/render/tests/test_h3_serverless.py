@@ -185,7 +185,8 @@ def test_compressed_refpack_validation(payload, tmp_path, failure):
 
 
 @pytest.mark.parametrize("retain", [False, True])
-def test_stream_native_take(payload, monkeypatch, retain):
+def test_stream_native_take(payload, monkeypatch, tmp_path, retain):
+    monkeypatch.setattr(server, "KEPT", tmp_path / "kept")
     graph = payload["graph"]
     if retain:
         payload.update(retain_latent=True, reuse=True)
@@ -226,7 +227,14 @@ def test_stream_native_take(payload, monkeypatch, retain):
             (directory / clip["latent"]).write_bytes(b"joint latents")
             (directory / "manifest.json").write_text(json.dumps({"clips": {"1": clip}}))
 
-    events = list(server.handler({"input": payload}, FakeWorker(), {"card": "fake"}))
+    def ask(job):
+        return list(server.handler(job, FakeWorker(), {"card": "fake"}))
+
+    events = ask({"id": "take-1", "input": payload})
+    # A lost reply costs another delivery. Nothing renders again.
+    assert ask({"id": "take-2", "input": {"resend": "take-1"}}) == events[2:]
+    with pytest.raises(ValueError, match="no longer has"):
+        ask({"id": "take-3", "input": {"resend": "../take-1"}})
     assert events[:2] == [{"phase": "staging"}, {"phase": "rendering", "bundles": []}]
     native = events[-1]["stats"]["native"]
     assert native["revision"] == server.REVISION and native["attention"] == ["deco"]

@@ -73,15 +73,27 @@ struct ServerlessMovie {
         let timing: Timing?
     }
 
+    /// Every part the manifest lists has arrived.
+    func isWhole(for ext: String, retainLatent: Bool) async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            (try? index(for: ext, retainLatent: retainLatent)) != nil
+        }.value
+    }
+
+    /// Forget an incomplete delivery before the worker sends the take again.
+    mutating func restart() throws {
+        for page in try FileManager.default.contentsOfDirectory(atPath: folder.path) where page.hasSuffix(".json") {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(page))
+        }
+        nextPage = 0
+    }
+
     /// A crash can leave all chunks and their final manifest on disk before the empty
     /// terminal poll. Check those pages before requiring a live endpoint.
     func recoverManifest(for ext: String, retainLatent: Bool = false) async throws {
         guard nextPage > 0, !drained else { return }
         // A partial or damaged index still needs the provider's terminal state.
-        let found = await Task.detached(priority: .userInitiated) {
-            (try? index(for: ext, retainLatent: retainLatent)) != nil
-        }.value
-        if found { try finish() }
+        if await isWhole(for: ext, retainLatent: retainLatent) { try finish() }
     }
 
     struct FileIndex {

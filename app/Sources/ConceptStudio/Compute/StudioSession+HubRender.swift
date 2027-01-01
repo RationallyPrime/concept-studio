@@ -481,7 +481,7 @@ extension StudioSession {
         do {
             if let client {
                 pages = try await collectServerlessMovie(
-                    client, job: job, endpoint: endpoint, takeID: original.id, output: output
+                    client, job: job, endpoint: endpoint, takeID: original.id, output: output, take: original
                 )
             }
             let collected = try await pages.collect(original, in: project, output: output)
@@ -549,19 +549,33 @@ extension StudioSession {
     }
 
     /// Stream reads consume items. Save each page locally so reconnecting never resubmits a paid job.
+    /// A reply lost on the way takes its items with it. The RTX 5090 worker keeps its last takes and sends one again.
     func collectServerlessMovie(
-        _ client: RunPodServerless, job: String, endpoint: RunPodServerless.Endpoint, takeID: UUID, output: URL
+        _ client: RunPodServerless, job: String, endpoint: RunPodServerless.Endpoint, takeID: UUID, output: URL,
+        take: TakeRecord? = nil
     ) async throws -> ServerlessMovie {
         var pages = try ServerlessMovie(output: output)
         if pages.drained { return pages }
         var completed = false
+        var source = job
+        var resends = 0
         while true {
             try Task.checkCancellation()
-            let read = try await client.stream(of: job, on: endpoint)
+            let read = try await client.stream(of: source, on: endpoint)
             try pages.save(read.items)
             switch read.state {
             case .completed:
                 if completed, read.items.isEmpty {
+                    if let take, client.render?.isNative == true, resends < 3, await !pages.isWhole(
+                        for: take.serverlessFileExtension, retainLatent: take.execution.retainLatent == true
+                    ) {
+                        message = "Part of the movie was lost on the way. Asking the worker to send it again…"
+                        source = try await client.requestResend(of: job, on: endpoint)
+                        try pages.restart()
+                        resends += 1
+                        completed = false
+                        continue
+                    }
                     try pages.finish()
                     return pages
                 }
@@ -584,6 +598,11 @@ extension StudioSession {
                 try compute.jobs.update(takeID, state: state, detail: message)
                 if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
             case .failed, .timedOut, .cancelled:
+                // The worker no longer has the take. The render itself finished, so report the missing data.
+                if source != job {
+                    try pages.finish()
+                    return pages
+                }
                 throw StoppedRender(status: read.state)
             }
         }

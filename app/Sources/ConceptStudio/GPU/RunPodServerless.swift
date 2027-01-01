@@ -374,6 +374,13 @@ struct RunPodServerless {
         return id
     }
 
+    /// Asks a native worker for a finished take once more. It renders nothing.
+    func requestResend(of job: String, on endpoint: Endpoint) async throws -> String {
+        var client = self
+        client.jobLimit = 120
+        return try await client.submit(["resend": .string(job)], to: endpoint)
+    }
+
     func status(of job: String, on endpoint: Endpoint, expiry: Date? = nil) async throws -> Job {
         try await statusIfPresent(of: job, on: endpoint, allowMissing: expiry.map { $0 <= Date() } == true)
             ?? Job(

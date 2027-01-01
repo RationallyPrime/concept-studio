@@ -54,6 +54,27 @@ extension RunPodServerlessTests {
         #expect(f.session.errorMessage == nil)
     }
 
+    @Test func aLostReplyIsSentAgainWithoutRenderingAgain() async throws {
+        let wire = ServerlessLifecycleWire(streams: [])
+        let f = try await makeServerlessTakeFixture(wire: wire)
+        defer { f.cleanup() }
+        await wire.enqueueStreams([
+            .items(state: "COMPLETED", items: movieStream(f.movieBytes, missing: true)),
+            .items(state: "COMPLETED", items: []),
+            .items(state: "COMPLETED", items: movieStream(f.movieBytes)),
+            .items(state: "COMPLETED", items: []),
+        ])
+        let client = RunPodServerless(key: "rpa_c2_fixture", transport: wire, render: .nativeH3)
+        let pages = try await f.session.collectServerlessMovie(
+            client, job: "rp-job-1", endpoint: f.endpoint, takeID: f.take.id,
+            output: f.root.appendingPathComponent("outputs"), take: f.take
+        )
+        let movie = f.root.appendingPathComponent("sent-again.mp4")
+        _ = try pages.assemble(to: movie)
+        #expect(try Data(contentsOf: movie) == f.movieBytes)
+        #expect(await wire.runRequests == 1)
+    }
+
     @Test func automaticCollectionLeavesOtherWorkAloneAndGivesUpAfterThreeTries() async throws {
         let wire = ServerlessLifecycleWire(streams: [], status: ("UNREACHABLE", nil, nil))
         let f = try await makeServerlessTakeFixture(wire: wire)
