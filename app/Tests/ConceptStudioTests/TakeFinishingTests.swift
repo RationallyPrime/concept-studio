@@ -256,7 +256,10 @@ extension CockpitComfyClientTests {
         let f = try await OperationFixture()
         let preferences = IsolatedDefaults()
         defer { f.clean(); preferences.remove() }
-        let chosen = try await f.chooseSource()
+        // Any delivered take can be finished. This one is never source.
+        let source = try await ProductionMovieFixture.deliver(
+            in: f.project, sceneID: f.scene, shotID: f.take.shotID, frames: 4
+        )
         let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Fixtures/Production")
         let pages = try ["take-2x.mov", "take-2x-48fps.mov"].map { name in
@@ -273,7 +276,7 @@ extension CockpitComfyClientTests {
             hourlyRate: 2.5, seconds: H3VideoVariant.timeout, account: session.gpu.runpodKeyFingerprint
         )
         let passes = try await f.project.freezeTakeFinishes(
-            sceneID: f.scene, shotID: chosen.shotID, takeID: chosen.id, upscale: true, interpolate: true
+            sceneID: f.scene, shotID: source.shotID, takeID: source.id, upscale: true, interpolate: true
         )
         let submit: @MainActor () async throws -> Void = {
             for var take in passes {
@@ -291,8 +294,8 @@ extension CockpitComfyClientTests {
         #expect(await wire.submissions.count == (stopping ? 1 : 2))
         #expect(jobs.records.allSatisfy { $0.state == .done })
         let reopened = try ProductionProject.open(at: f.project.directory)
-        let results = try reopened.takeFinishes(sceneID: f.scene, shotID: chosen.shotID)
-        #expect(chosen.finishedRecord(in: results)?.id == passes[stopping ? 0 : 1].id)
+        let results = try reopened.takeFinishes(sceneID: f.scene, shotID: source.shotID)
+        #expect(source.finishedRecord(in: results)?.id == passes[stopping ? 0 : 1].id)
     }
 
     @Test func readOnlyChosenTakeSendsNoFinishingRequests() async throws {
