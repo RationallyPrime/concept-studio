@@ -380,3 +380,15 @@ struct StillDraft: Equatable {
         return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
     }
 }
+
+extension StillDraft {
+    /// A new picture has the film's shape.
+    init(shape: ShotAspect) {
+        take(shape)
+    }
+
+    mutating func take(_ shape: ShotAspect) {
+        width = shape.stillCanvas.width
+        height = shape.stillCanvas.height
+    }
+}
