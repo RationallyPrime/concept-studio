@@ -177,14 +177,22 @@ extension ProductionProject {
             let access = recording.startAccessingSecurityScopedResource()
             defer { if access { recording.stopAccessingSecurityScopedResource() } }
             if operation == .dialogue || repair.sourceMedia.audioTracks > 0 { try await repair.checkSourceAudio(movie) }
-            let audio = try retainTakeInput(
-                recording, role: "dialogue", slot: "Replacement recording", sourceID: nil,
-                socket: .init(node: sourceNode, input: "audio")
-            )
+            func retain(_ file: URL) throws -> TakeInput {
+                try retainTakeInput(
+                    file, role: "dialogue", slot: "Replacement recording", sourceID: nil,
+                    socket: .init(node: sourceNode, input: "audio")
+                )
+            }
+            var audio = try retain(recording)
             guard approvedVoiceDigest == nil || audio.digest == approvedVoiceDigest else {
                 throw StudioError.message("The approved voice recording changed. Select it again.")
             }
-            repair.recordingDuration = try repair.checkRecording(directory.appendingPathComponent(audio.retainedPath))
+            let original = directory.appendingPathComponent(audio.retainedPath)
+            repair.recordingDuration = try repair.checkRecording(original)
+            if operation == .dialogue, let padded = try repair.padded(original) {
+                defer { try? FileManager.default.removeItem(at: padded.deletingLastPathComponent()) }
+                audio = try retain(padded)
+            }
             inputs.append(audio)
         }
         let request = TakeRequest(
@@ -214,7 +222,7 @@ extension ProductionProject {
             }
             recording = file
         }
-        let child = try await freezeRepair(
+        var child = try await freezeRepair(
             parentID: parent, sceneID: sceneID, shotID: failed.shotID, operation: repair.operation,
             frames: repair.frames, change: repair.change, region: repair.region, recording: recording,
             next: repair.next,
@@ -223,26 +231,66 @@ extension ProductionProject {
         guard child.repair?.sourceDigest == repair.sourceDigest else {
             throw StudioError.message("The parent has changed since this repair was requested.")
         }
+        // The retained recording can already end in silence. Keep how long the voice itself lasts.
+        child.repair?.recordingDuration = repair.recordingDuration
         return child
     }
 }
 
 extension TakeRepair {
+    /// Returns how long the recording lasts. It can be shorter than the marks, never longer.
     fileprivate func checkRecording(_ url: URL) throws -> TimeInterval {
         let file = try AVAudioFile(forReading: url)
         let format = file.fileFormat
-        let samples = Double(frames.count) * format.sampleRate / Double(FrameGrid.fps)
-        let durationOK = operation == .performance ? Double(file.length) <= samples + 1 :
-            abs(Double(file.length) - samples) <= 1
         guard url.pathExtension.lowercased() == "wav",
               format.streamDescription.pointee.mFormatID == kAudioFormatLinearPCM,
-              (1 ... 2).contains(format.channelCount),
-              file.length > 0, durationOK else {
-            if operation ==
-                .performance { throw StudioError.message("Choose a PCM WAV that fits inside the marked frames.") }
-            throw StudioError.message("Choose a mono or stereo PCM WAV that exactly fills the marked interval.")
+              (1 ... 2).contains(format.channelCount), file.length > 0 else {
+            throw StudioError.message("Choose a mono or stereo PCM WAV recording.")
+        }
+        let excess = Double(file.length) - markedSamples(at: format.sampleRate)
+        guard excess <= 1 else {
+            let fps = Double(FrameGrid.fps)
+            let seconds = (excess / format.sampleRate).formatted(.number.precision(.fractionLength(2)))
+            let more = Int((excess / format.sampleRate * fps).rounded(.up))
+            throw StudioError.message(
+                "This recording is \(seconds) s longer than the marked frames. "
+                    + "Mark \(more) more \(more == 1 ? "frame" : "frames") or choose a shorter recording."
+            )
         }
         return Double(file.length) / format.sampleRate
+    }
+
+    private func markedSamples(at rate: Double) -> Double {
+        Double(frames.count) * rate / Double(FrameGrid.fps)
+    }
+
+    /// The worker replaces exactly the marked interval, so a shorter line gets silence after it.
+    /// Returns nil when the recording already fills the marks. The caller removes the copy’s folder.
+    fileprivate func padded(_ url: URL) throws -> URL? {
+        let source = try AVAudioFile(forReading: url)
+        let format = source.processingFormat
+        let target = markedSamples(at: format.sampleRate)
+        guard target - Double(source.length) > 1 else { return nil }
+        let count = AVAudioFrameCount(target.rounded())
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else {
+            throw StudioError.message("Studio could not read this recording.")
+        }
+        try source.read(into: buffer)
+        let spoken = Int(buffer.frameLength)
+        buffer.frameLength = count
+        for channel in 0 ..< Int(format.channelCount) {
+            buffer.floatChannelData?[channel].advanced(by: spoken).update(repeating: 0, count: Int(count) - spoken)
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = folder.appendingPathComponent(url.lastPathComponent)
+        do {
+            try AVAudioFile(forWriting: copy, settings: source.fileFormat.settings).write(from: buffer)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        return copy
     }
 
     fileprivate func checkSourceAudio(_ url: URL) async throws {

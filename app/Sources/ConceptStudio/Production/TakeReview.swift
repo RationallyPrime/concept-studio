@@ -122,7 +122,7 @@ struct TakeReview: View {
                             Text("Repair uses H3 nodes. LTX-2.5 takes can be finished and exported.")
                         }
                         repairPanel.disabled(readOnly || current?.request.renderModel == .ltx25)
-                        if let current, current.canMixSound {
+                        if let current, current.completedMovie != nil {
                             TakeSoundButton(
                                 project: project, sceneID: scene.id, shot: shot, take: current,
                                 frame: min(clock.frame, current.request.expectedFrameCount - 1), saved: showNewSet
