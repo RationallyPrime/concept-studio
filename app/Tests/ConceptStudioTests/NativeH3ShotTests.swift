@@ -42,16 +42,14 @@ struct NativeH3ShotTests {
     @Test func expectedTimeFollowsMeasuredTakes() throws {
         let speed = try #require(NativeH3Speed(plan: ShotPlan(writtenShot: "A boat crosses the harbor.")))
         let wide = ShotCanvas(width: 1344, height: 768), half = ShotCanvas(width: 960, height: 544)
-        let takes: [(canvas: ShotCanvas, frames: Int, warm: Double, slowest: Double)] = [
-            (wide, 124, 88, 277), (wide, 243, 257, 325), (wide, 362, 464, 630),
-            (half, 124, 50, 61), (half, 243, 97, 214),
-        ]
-        for take in takes {
+        let sizes = [(wide, 124), (wide, 243), (wide, 362), (half, 124), (half, 243)]
+        let seconds = [(88.0, 277.0), (257, 325), (464, 630), (50, 61), (97, 214)]
+        for ((canvas, frames), (warm, slowest)) in zip(sizes, seconds) {
             let shot = try #require(NativeH3Shot(
-                canvas: take.canvas, frames: take.frames, references: 0, referenceTokens: 0, visionRows: 0, speed: speed
+                canvas: canvas, frames: frames, references: 0, referenceTokens: 0, visionRows: 0, speed: speed
             ))
-            #expect(abs(Double(shot.referenceSeconds) - take.warm) <= max(15, take.warm * 0.1))
-            #expect(shot.limit > take.slowest)
+            #expect(abs(Double(shot.referenceSeconds) - warm) <= max(15, warm * 0.1))
+            #expect(shot.limit > slowest)
         }
     }
 
