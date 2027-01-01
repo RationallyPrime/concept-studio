@@ -135,10 +135,7 @@ struct ShotRouteEditor: View {
             set: { route = route.selectingMethod($0) }
         )) {
             ForEach(ShotRoute.Method.allCases, id: \.self) { method in
-                if method != .textOnly || model == .ltx25 || route.method == .textOnly {
-                    Text(method.title).tag(method)
-                        .disabled(method == .refpack && model == .ltx25 || method == .textOnly && model == .h3)
-                }
+                Text(method.title).tag(method).disabled(method == .refpack && model == .ltx25)
             }
         }.pickerStyle(.segmented).labelsHidden()
     }

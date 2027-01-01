@@ -114,7 +114,7 @@ struct NativeH3ShotTests {
             "Expect about \(seconds) seconds on a warm worker, or \(estimate) at the rate limit. "
                 + "A first render can take several extra minutes."
         )
-        try await check(.nativeH3, title: "RTX 5090 · Singularity V2 INT8 · " + speed.title, rate: 2, seconds: 1150)
+        try await check(.nativeH3, title: "RTX 5090 · Singularity V2 INT8 · " + speed.title, rate: 2, seconds: 1800)
         try await sheet.press("Keep the latent for later refinement")
         try await check(.ref2va, title: "RTX PRO 6000 · Singularity V2 BF16", rate: 4, seconds: 900)
         try await sheet.requireText("Only the RTX PRO 6000 can refine a kept latent.")
@@ -297,7 +297,7 @@ extension RunPodServerlessTests {
         let config: JSONObject = [
             "image": .string(image),
             "env": .object(route.environment(readsHub: true)),
-            "timeout": .int(1_150_000),
+            "timeout": .int(1_800_000),
             "gpu": .object(["count": .int(1), "pools": .array([.string("ADA_32_PRO")])]),
             "workers": .object(["min": .int(0), "max": .int(1), "idleTimeout": .int(5)]),
             "dataCenterIds": .array(NativeH3Shot.locations.map(JSONValue.string)),
@@ -327,7 +327,7 @@ extension RunPodServerlessTests {
         #expect(input["gpuIds"] == .string("ADA_32_PRO"))
         #expect(input["modelReferences"] == .array([.string(route.reference)]))
         #expect(input["locations"] == .string("EUR-IS-2,EUR-IS-1,EUR-NO-1"))
-        #expect(input["executionTimeoutMs"] == .int(1_150_000))
+        #expect(input["executionTimeoutMs"] == .int(1_800_000))
         #expect(client.executionLimit == route.timeout)
         #expect(route.repo != ServerlessRenderRoute.ref2va.repo)
         #expect(route.revision != ServerlessRenderRoute.ref2va.revision)

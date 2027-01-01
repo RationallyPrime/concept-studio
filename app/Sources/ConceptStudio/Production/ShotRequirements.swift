@@ -13,6 +13,11 @@ struct ShotRequirements {
     var problems: [String] {
         setup + cast + staging
     }
+
+    /// Where to start fixing them.
+    var firstStep: ShotStep? {
+        !setup.isEmpty ? .setup : !cast.isEmpty ? .cast : !staging.isEmpty ? .staging : nil
+    }
 }
 
 extension ShotPlan {

@@ -220,6 +220,11 @@ struct ShotSetupStep: View {
                 rewriter: shotTextRewriter
             )
             .field(height: 174)
+            if plan.writtenShot == nil, let draft = shot.prompt, let scene = store.currentScene,
+               draft.sceneRevision < scene.revision {
+                Text("The scene has changed since Blockout wrote this. Check that it still fits, or write it again.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
         let audioLayout = session.advancedUser
             ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))

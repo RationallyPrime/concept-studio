@@ -155,6 +155,8 @@ struct ServerlessRenderSheet: View {
 
     /// Why this shot needs the larger card, when it does.
     var cardReason: String?
+    /// How long this shot may run on the RTX PRO 6000.
+    var renderLimit: TimeInterval?
     @Binding var renderRepos: String
     var longTake = false
     var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
@@ -208,7 +210,8 @@ struct ServerlessRenderSheet: View {
             }
             if let reason = largerCardReason { Text(reason).font(.callout).foregroundStyle(.secondary) }
             let price = ServerlessPost.Price(
-                hourlyRate: variant.maximumRate, seconds: variant.timeout,
+                hourlyRate: variant.maximumRate,
+                seconds: [.ref2va, .fl2va].contains(variant) ? renderLimit ?? variant.timeout : variant.timeout,
                 account: session.gpu.runpodKeyFingerprint
             )
             Text((selected.count > 1 ? "Rendering per shot up to " : "Estimated execution charge up to ")

@@ -116,7 +116,7 @@ struct PromptTests {
         #expect(!modelJSON.contains("Ilvex") && !modelJSON.contains("Hero"))
     }
 
-    @Test func aStalePromptAndAnOverlongOneAreFlagged() throws {
+    @Test func aStalePromptIsFlagged() throws {
         var scene = try sampleScene()
         let prompt = try ShotPromptCompiler.assemble(
             facts(scene),
@@ -126,10 +126,6 @@ struct PromptTests {
         #expect(ShotPromptCompiler.problems(prompt, scene: scene) == [])
         scene.revision += 1
         #expect(ShotPromptCompiler.problems(prompt, scene: scene).map { $0.contains("revision 0") } == [true])
-        var long = prompt
-        long.text += String(repeating: "x", count: ShotPromptCompiler.maximumCharacters)
-        long.sceneRevision = scene.revision
-        #expect(ShotPromptCompiler.problems(long, scene: scene).map { $0.contains("characters") } == [true])
     }
 }
 

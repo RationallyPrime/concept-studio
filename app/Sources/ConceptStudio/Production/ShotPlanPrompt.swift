@@ -128,7 +128,16 @@ extension ProductionProject {
             return matches.count == 1 ? matches[0] : matches.first { $0.name == asset.name || $0.name == asset.slug }
         }
         let definitions = prompt.sections.first { $0.key == "subject_definitions" }?.text ?? ""
-        return plan.routes.compactMap { route -> ShotWardrobe? in
+        let described = plan.routes.compactMap { route -> ShotWardrobe? in
+            guard route.method == .textOnly,
+                  let asset = assets.first(where: { $0.slug == route.slug }) else { return nil }
+            let words = asset.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty, !prompt.text.contains(words) else { return nil }
+            return ShotWardrobe(
+                outfitSlug: route.slug, sentence: "\(asset.name): \(words)", unassignedSentence: nil
+            )
+        }
+        return described + plan.routes.compactMap { route -> ShotWardrobe? in
             guard let wearer = route.wornBy,
                   let character = assets.first(where: { $0.slug == wearer }),
                   let outfit = assets.first(where: { $0.slug == route.slug }) else { return nil }

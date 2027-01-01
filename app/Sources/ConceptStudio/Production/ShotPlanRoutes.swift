@@ -221,7 +221,9 @@ extension ProductionProject {
             return record
         }
         guard let latest = builds.first else {
-            throw StudioError.message("Build a RefPack for \(asset.name) in Cast & World.")
+            throw StudioError.message(
+                "Build a RefPack for \(asset.name) in Cast & World, or choose Text only in Cast & References."
+            )
         }
         return latest
     }
@@ -304,9 +306,6 @@ extension ProductionProject {
         let asset = try routeAsset(route)
         switch route.method {
         case .textOnly:
-            guard model == .ltx25 else {
-                throw StudioError.message("Choose an H3 adapter or RefPack for \(asset.name).")
-            }
             return nil
         case .adapter:
             return try adapterSource(route, model: AdapterModel(model), adapterFolder: adapterFolder)

@@ -278,7 +278,7 @@ Collaborators connect their own accounts.
 ### Review the cost and render
 
 1. In *The wait*, open **Setup**. Read the shot aloud once. Does the passenger look down only after the headlights pass?
-2. If Studio flags a problem, choose **Review shot issues** or **Fix 1 issue** to return to the relevant control. Check the duration and frame shape before continuing.
+2. If Studio flags a problem, the button under it opens the step where you can fix it. Check the duration and frame shape before continuing.
 3. Choose **Render…** at the bottom of the window. Check the rate and the shot details. If you see only **Render one take**, Studio is ready to make this shot. Choose **Cancel** to leave the review without starting a job.
 4. To confirm the charge and start the job, choose **Render one take**. The first H3 take you send to RunPod brings up MiniMax’s **Model licence**, and so does the first H3 Image picture. Read it and choose **Accept**. If you choose **Cancel**, the job doesn’t start. Follow progress in **Compute**. When the movie arrives, open **Takes**.
 
@@ -556,7 +556,7 @@ A shot starts with [the scene’s cast](#give-the-scene-a-cast), including the a
 This is an optional return visit. Open an H3 shot. **Serverless quality** appears in **Setup**, whether or not the shot uses RefPacks.
 
 - **Automatic** uses the lower-cost RTX 5090 whenever the shot fits in its memory. Most shots of 5 to 15 seconds do, up to 1 megapixel, with or without RefPacks and voices. Adapters, first or last frames, guides, several beats, a kept latent, **Turbo 8-step** and shots under five seconds need the RTX PRO 6000. Studio keeps your requested length and picture size.
-- **Maximum quality** selects the RTX PRO 6000 and the larger version of the model. Without RefPacks, that is a different H3 model, so expect a different movie from the same words. Choose it when you want to compare a hero shot with the full model.
+- **Maximum quality** selects the RTX PRO 6000 and the larger version of the model. Without RefPacks, that is a different H3 model, so expect a different movie from the same words. Choose it when you want to compare a hero shot with the full model. A long or large shot can run for more than 15 minutes on that card. The review shows the most it can cost, which is well above what most takes use.
 
 **Speed** is a separate choice. Turn on **Advanced** to see it, on the right in **Setup**. Leave **Full 30-step** selected for the ordinary take. For a quick five-second comparison, try **Pika Flex 6-step**. Watch both versions with sound. The action and the ambience can change even with the same text and reference pictures.
 
@@ -612,9 +612,9 @@ If you lose the connection, reopen the same project with the same RunPod account
 
 For this portrait, leave **Follow the blocking** off. To try a guided move, use **Open Blockout** to place Nora, return to **Staging** and turn on **Follow the blocking**. Preview **Pose** to check the gesture or **Layout boxes** to check position and scale.
 
-For a camera move through a set, try **Full scene** in your own H3 project. First make a picture in the first-frame well with Sunburst or Nano Banana 3, or use a picture you already have. Check the faces, costumes and light before paying for motion. Set the cast to **Text only** for the move. Leave the last frame empty.
+For a camera move through a set, try **Full scene** in your own H3 project. First make a picture in the first-frame well with Sunburst or Nano Banana 3, or use a picture you already have. Check the faces, costumes and light before paying for motion. Under **Cast & References**, set each person, outfit and place to **Text only**, so their descriptions go into the prompt. Leave the last frame empty.
 
-In **Staging**, choose **Follow the blocking → Full scene**. A five-second shot at 16:9 and 1 megapixel (1 MP) is a good first try. The render uses the whole rehearsal, your shot description and the opening picture you kept. Full scene supports up to 158 frames, about six and a half seconds. For longer shots, choose **Pose** or **Layout boxes**. In **Setup**, **Lower cost** and **Faster** use the same picture settings. Check the price and proposed uploads before starting.
+In **Staging**, choose **Follow the blocking → Full scene**. A five-second shot at 16:9 and 1 megapixel (1 MP) is a good first try. Full scene renders three exact sizes. If yours is different, use the button below **Guide** to switch to the nearest one. The render uses the whole rehearsal, your shot description and the opening picture you kept. Full scene supports up to 158 frames, about six and a half seconds. For longer shots, choose **Pose** or **Layout boxes**. In **Setup**, **Lower cost** and **Faster** use the same picture settings. Check the price and proposed uploads before starting.
 
 Full scene makes silent pictures. In **Take review**, stop where a sound should start and choose **Add sound…**. Pick an approved voice recording, bring in your timed Blockout recordings, add your own effects or score, or place the sound of a cup touching a table. Adjust the frame and level, then **Save as new take**. You can compare the mix with the original without another GPU render. Placing a voice here leaves the actor’s mouth movement unchanged. For a visible speaker, see [Give an actor a recorded line](#give-an-actor-a-recorded-line).
 
@@ -830,7 +830,7 @@ Use this on a 24 fps H3 take up to 1 MP. Mark up to 158 frames. For a moving out
 | Replace the soundtrack between two marks and keep every picture | **Audio only → Repair dialogue line** | RunPod |
 | Redraw the speaker’s mouth using a recorded performance | **Perform line → Perform recorded line** | RunPod |
 
-Mark one line on a 24 fps H3 take up to 1 MP. For **Perform line**, choose a clear, nearly still face looking toward the camera. Mark up to 158 frames. Draw from cheek to cheek, just below the nose to the chin. Keep the eyes above the box. Studio sends the whole take and recording, then returns a new take with the picture re-encoded. Choose **Use an approved performance** from Voice casting or choose an uncompressed mono or stereo audio file in PCM WAV format. Check the words and the sound together. The recording starts at the first mark. A performance can be shorter than the marked range. Audio only requires an exact fit.
+Mark one line on a 24 fps take up to 1 MP. **Perform line** works on H3 and LTX-2.5 takes. The other repairs need H3. For **Perform line**, choose a clear, nearly still face looking toward the camera. Mark up to 158 frames. Draw from cheek to cheek, just below the nose to the chin. Keep the eyes above the box. Studio sends the whole take and recording, then returns a new take with the picture re-encoded. Choose **Use an approved performance** from Voice casting or choose an uncompressed mono or stereo audio file in PCM WAV format. Check the words and the sound together. The recording starts at the first mark. A performance can be shorter than the marked range. Audio only requires an exact fit.
 
 Both line edits replace everything you hear between the marks, including music and room tone. A shorter performance ends in silence. Add the background sounds after the repair. Keep the original take for comparison. Look for the lips closing between words, especially when the actor starts speaking immediately. These controls can guide a performance but cannot guarantee a match on every syllable.
 
