@@ -219,12 +219,12 @@ enum ServerlessRenderRoute: Hashable, CaseIterable {
                 + "@sha256:d4114b03a6401b9ae1c3e3844ac0da289dd66b2d64b8f88716d39d72d3cb39d3"
         }
         if self == .h3Renderer {
-            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-renderer-7c4bfc39a114"
-                + "@sha256:7c4bfc39a1142f72efcb516a38231e2abd0f39668ab455e3591be08d27cb87e0"
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-renderer-403a72b4dcce"
+                + "@sha256:403a72b4dccef3e0c4450c42cb830a474520349526a46a224d16192953e5d165"
         }
         if self == .nativeH3 {
-            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-combined-9ce84cbba7be"
-                + "@sha256:9ce84cbba7be8e92f4be8f34a42de5291780254e440716431e18ac638db0b827"
+            return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-combined-7678d90498d9"
+                + "@sha256:7678d90498d96ded074d8194f30a41e87c16c38fb4ee908001e33cd2a39b6055"
         }
         if solarMode != nil {
             return "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-quant-85edeedbcd41"
