@@ -15,7 +15,7 @@ Submit one asynchronous `/run` request. Retain its ticket and drain `/stream` al
 - Use the existing `input.graph` and `input.assets` fields. Supply the four pinned model names, one take, Full 30-step, Sol enabled, no adapters and one or eight attention groups for ordinary production jobs. A direct description needs its two audio sections. A compiled reference prompt needs all six sections.
 - The [existing transport](../scripts/render_serverless.py) handles staged assets and SHA-256 checks. A small compiled pack can also use a `.references.safetensors` asset with `zlib` (Base64 of the compressed file), `bytes` and `sha256` of the original bytes. The compressed path allows up to 64 MiB uncompressed per file. Check the size of the full serialized request before sending. Keep packs, prompts and results private.
 - Set `input.retain_latent` to true for a matching `source.h3latent` archive. Use compiled packs for pictures in retained takes. Validate the chunk counts, byte lengths and SHA-256 of both outputs, the movie digest in the archive and both decoded streams. Record time to the playable movie separately from the rest of the transfer.
-- Omit `input.reuse` to calculate every block on all 30 steps. Set it to `true` only for a full ER SDE take without a speed adapter. All 30 steps still run. On twelve of them, from the thirteenth on, the first six and last six transformer blocks are calculated and the middle 38 add what they added on the last complete step. The receipt lists those steps under `reuse`. Studio does not send this field.
+- Omit `input.reuse` to calculate every block on all 30 steps. Set it to `true` only for a full ER SDE take without a speed adapter. All 30 steps still run. On twelve of them, from the thirteenth on, the first six and last six transformer blocks are calculated and the middle 38 add what they added on the last complete step. The receipt lists those steps under `reuse`. Studio sends `true` for every full 30-step take on the 5090. See [the comparison](#reusing-the-middle-blocks--1-january-2027).
 - Inspect `stats.native` for hardware, per-step dispatch, timing, allocated and reserved CUDA memory, and sampled whole-device use by stage at 100 ms intervals. A sampled peak can miss short allocations. Check that compiled packs skipped input VAE work. Qwen still processes their vision pixels.
 
 ### Comparing one worker with two
@@ -87,6 +87,30 @@ These went to the PRO before [the memory rule](H3-GPU-SELECTION.md#the-rule-stud
 | Full · 30, four pictures and two voices | 1120 × 640 | 243 | 1 | 249.68 | 205.5 | 27.1 | 26.77 |
 
 All three movies decode in full. Nobody has judged the pictures or the voices yet.
+
+#### Reusing the middle blocks · 1 January 2027
+
+Same shots, seeds and prompts on one RTX 5090 Serverless queue at 1344 × 768, without RefPacks. Every take runs 30 ER SDE steps. Models were already in the worker’s system memory except where noted.
+
+| Take | All blocks, s | Sampling s | Twelve reused steps, s | Sampling s |
+| --- | ---: | ---: | ---: | ---: |
+| Garage, two people talking, 5 s | 139–144 | 124–127 | 88 | 81 |
+| Garage, 10 s | 325 | 311 | 257 | 244 |
+| Cello, 15 s | 630, first take on the worker | 551 | 464 | 444 |
+
+The 10 and 15 second reused takes ran on cards 9% and 6% slower than their originals. The owner compared the 5 and 10 second pairs at full size with sound and found them functionally identical. They are not identical frame for frame, and neither are two complete takes from one seed.
+
+| Against the original | Full repeat | Twelve reused steps |
+| --- | ---: | ---: |
+| Garage 5 s, luma distance | 23.8 dB | 23.6 dB |
+| Cello 5 s, luma distance | 27.1 dB | 25.6 dB |
+| Garage 10 s, luma distance | 28.0 dB | 27.4 dB |
+| Garage 10 s, fine detail (original 55.1) | 52.9 | 53.1 |
+| Cello 5 s, median pitch difference | 1.8 cents | 4.5 cents |
+
+Rejected in the same tests: NVFP4 transformer weights (half the fine detail and quieter sound), DPM++ 2M and Euler (louder quiet passages above 2 kHz), reuse from step nine, four dense attention steps instead of seven, and fewer than six live blocks at the front. Reuse with RefPacks has not been compared side by side.
+
+Three other changes do not alter the result. Models stay in locked system memory between takes, so a warm worker loads them in about 2 s instead of 27 s. The movie is encoded while the picture decodes. Sound is decoded first.
 
 #### Where conditioning travels
 

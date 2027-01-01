@@ -50,11 +50,29 @@ struct NativeH3Load: Equatable {
         peak <= Self.limit
     }
 
-    /// A warm worker's time without the queue. Fitted to takes of 5 to 15 seconds at 0.7 and 1 MP, within about 10%.
-    func seconds(steps: Int) -> Int {
+    /// Expected seconds on a warm worker, with delivery and without the queue. Sampling is fitted to takes of 5 to 15
+    /// seconds at 0.5 to 1 MP. Cards of the same kind differ by up to 9%.
+    func seconds(_ speed: NativeH3Speed) -> Int {
         let video = Double(videoRows) / 1000
         let full = 2.21 * video + 0.0287 * video * video + 2.09 * video * Double(referenceTokens) / 4200
-        let adapter = hasSpeedAdapter ? 1.1 : 1
-        return Int((40 + Double(frames) / 20 + full * adapter * Double(steps) / 30).rounded())
+        let share = Double(speed.steps) / 30 * (hasSpeedAdapter ? 1.1 : 1) * (speed.reusesMiddleBlocks ? 0.73 : 1)
+        let megapixels = Double(canvas.width * canvas.height) / 1_000_000
+        return Int((6 + 0.055 * Double(frames) * megapixels + full * share).rounded())
+    }
+
+    /// When to stop a take that hangs. A worker's first take spent up to 140 seconds more on loading.
+    func limit(_ speed: NativeH3Speed) -> TimeInterval {
+        let slow = 1.5 * Double(seconds(speed)) + 240
+        return min(ServerlessRenderRoute.nativeH3.timeout, (slow / 60).rounded(.up) * 60)
+    }
+
+    static func limit(for request: TakeRequest) -> TimeInterval? {
+        guard let speed = NativeH3Speed(graph: .init(request.graph)),
+              let canvas = ShotFrame.resolution(for: request) else { return nil }
+        return Self(
+            canvas: canvas, frames: request.expectedFrameCount,
+            referenceTokens: request.refPackWindows?.first?.referenceTokens ?? 0, visionRows: 0, textBytes: 0,
+            hasSpeedAdapter: speed.preset == .pika
+        ).limit(speed)
     }
 }

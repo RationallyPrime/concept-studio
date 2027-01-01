@@ -220,6 +220,10 @@ extension StudioSession {
         endpoint: RunPodServerless.Endpoint, payload: JSONObject, preparingAfter previous: UUID? = nil
     ) async throws -> TakeRecord {
         var take = prepared
+        var runpod = runpod
+        if [.nativeH3, .h3Renderer].contains(runpod.render) {
+            runpod.jobLimit = NativeH3Load.limit(for: take.request)
+        }
         let jobs = compute.jobs
         if take.finish?.upstreamFinishID != nil {
             try Task.checkCancellation()
