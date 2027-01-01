@@ -71,16 +71,13 @@ struct ProjectReferenceEditor: View {
         _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? (productionAsset == nil || hasUncutPictures))
     }
 
-    /// The build settings the editor opens with. A Cast & World asset brings its RefPack text; text the captioner
-    /// already wrote goes into the build as it is, while the user's own notes go to the captioner to rewrite.
+    /// The build settings the editor opens with. A Cast & World asset brings its RefPack text.
     static func initialConfig(
         productionAsset: ProductionAsset?, restoration: ReferenceSourceRestoration?
     ) -> ConceptReferenceConfig {
         var config = restoration?.config ?? ConceptReferenceConfig(role: productionAsset?.role ?? .character)
         if let productionAsset {
             config.referenceDescription = productionAsset.description
-            config.descriptionAuthoredByCaptioner = productionAsset.descriptionByCaptioner == true
-                && !productionAsset.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return config
     }
@@ -124,8 +121,7 @@ struct ProjectReferenceEditor: View {
                 mediaSection
                 ReferenceBuildText(
                     session: session, config: $config, drafting: $draftingText, errorText: $errorText, name: name,
-                    visualInputs: visualInputs, audioInput: audioInput, building: building,
-                    sources: media + [companionAudio]
+                    visualInputs: visualInputs, audioInput: audioInput, building: building
                 )
                 ReferenceBuildOptions(config: $config)
                 if let notice = restoration?.settingsNotice { StudioNotice(notice) }
@@ -170,7 +166,6 @@ struct ProjectReferenceEditor: View {
                 companionAudio = nil
                 cleanupOwnedTempFiles()
                 cutOntoWhite = newRole.supportsWhiteCut
-                config.descriptionAuthoredByCaptioner = false
             }
             Text(config.role.prepGuidance).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)

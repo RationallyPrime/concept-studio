@@ -5,6 +5,8 @@ struct FilmSetupButton: View {
     let session: StudioSession
     var operation: FilmSetup.Operation = .take(publish: false, long: false)
     var route: ServerlessRenderRoute = .fl2va
+    /// The one provider a voice needs. A key for another provider does not count as ready.
+    var voice: VoiceCastingProvider?
     var label = "Set up filmmaking"
     var onReturn: () -> Void = {}
     var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
@@ -14,7 +16,9 @@ struct FilmSetupButton: View {
         Button(label) { showing = true }
             .disabled(session.demoMode || session.busy)
             .sheet(isPresented: $showing, onDismiss: onReturn) {
-                FilmSetupView(session: session, operation: operation, route: route, transport: transport)
+                FilmSetupView(
+                    session: session, operation: operation, route: route, voice: voice, transport: transport
+                )
             }
     }
 }
@@ -23,6 +27,7 @@ struct FilmSetupView: View {
     @Bindable var session: StudioSession
     let operation: FilmSetup.Operation
     let route: ServerlessRenderRoute
+    var voice: VoiceCastingProvider?
     var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
     @Environment(\.dismiss) private var dismiss
     @State private var expanded: FilmSetup.Requirement?
@@ -30,6 +35,7 @@ struct FilmSetupView: View {
     @State private var failure: String?
     @State private var imageProvider = "openai"
     @State private var training = FilmSetup()
+    @State private var voiceKey = FilmSetup.State.missing
     @State private var plansAnswered = false
 
     private var forTraining: Bool {
@@ -38,7 +44,7 @@ struct FilmSetupView: View {
     }
 
     var body: some View {
-        let setup = forTraining ? training : session.filmSetup(for: route)
+        let setup = currentSetup
         let required = setup.requirements(for: operation)
         let remaining = setup.outstanding(for: operation)
         VStack(alignment: .leading, spacing: 14) {
@@ -94,7 +100,9 @@ struct FilmSetupView: View {
             session.chatGPT.cancelSignIn()
             session.openRouter.cancel()
         }
+        .onAppear { if voice != nil { expanded = .picture } }
         .task(id: revision) {
+            readVoiceKey()
             if forTraining {
                 training = session.gpu.trainingAccountChecks
                 let checked = await session.gpu.checkTrainingAccounts(transport: transport)
@@ -117,8 +125,22 @@ struct FilmSetupView: View {
         .onChange(of: session.openRouter.isConnected) { session.filmAccounts.readLocalKeys(session) }
     }
 
+    private var currentSetup: FilmSetup {
+        if forTraining { return training }
+        var setup = session.filmSetup(for: route)
+        if voice != nil { setup.states[.picture] = voiceKey }
+        return setup
+    }
+
+    private func readVoiceKey() {
+        guard let account = voice?.keyProvider?.rawValue, !session.demoMode else { return }
+        let saved = (try? session.secrets.read(account)) ?? ""
+        voiceKey = saved.isBlank ? .missing : .met
+    }
+
     private var heading: String {
-        switch operation {
+        if let voice { return "For \(voice.displayName) voices" }
+        return switch operation {
         case .training: "Before renting a training GPU"
         case .take: "For your serverless take"
         case .refPack: "For your RefPack"
@@ -137,7 +159,8 @@ struct FilmSetupView: View {
 
     private func row(_ item: FilmSetup.Requirement, setup: FilmSetup) -> some View {
         let state = setup.states[item] ?? .missing
-        let title = forTraining ? item.trainingTitle : item.title
+        let title = item == .picture ? voice.map { "\($0.displayName) · Read lines aloud" } ?? item.title
+            : forTraining ? item.trainingTitle : item.title
         return VStack(alignment: .leading, spacing: 8) {
             Button {
                 expanded = expanded == item ? nil : item
@@ -229,13 +252,27 @@ struct FilmSetupView: View {
                 Text(Self.answerFirst)
             }
         case .picture:
-            Text("Choose one API provider. ChatGPT plan sign-in covers text only.")
-            AIPlansView(preferences: session.preferences) { plansAnswered = $0 }
+            pictureControls(setup)
+        }
+    }
+
+    /// The same keys make pictures and read lines aloud. A voice fixes the provider.
+    @ViewBuilder private func pictureControls(_ setup: FilmSetup) -> some View {
+        Text(voice.map { "This voice needs a \($0.displayName) API key. A ChatGPT plan covers text only." }
+            ?? "Choose one API provider. ChatGPT plan sign-in covers text only.")
+        AIPlansView(preferences: session.preferences) { plansAnswered = $0 }
+        if voice == nil {
             Picker("Image provider", selection: $imageProvider) {
                 Text("OpenAI").tag("openai")
                 Text("Gemini").tag("google")
             }.pickerStyle(.segmented)
-            if offersPaidKey(setup, item) { key(imageProvider, "Image API key") } else { Text(Self.answerFirst) }
+        }
+        if !offersPaidKey(setup, .picture) {
+            Text(Self.answerFirst)
+        } else if let voice, let account = voice.keyProvider?.rawValue {
+            key(account, voice.displayName + " API key")
+        } else {
+            key(imageProvider, "Image API key")
         }
     }
 

@@ -259,6 +259,18 @@ struct TakeRepairTests {
             change: "Line",
             recording: recording
         )
+        let roomy = try await project.freezeRepair(
+            parentID: parent.id, sceneID: scene.id, shotID: shot, operation: .dialogue,
+            frames: 3 ..< 8, change: "Line", recording: recording
+        )
+        #expect(roomy.repair?.recordingDuration == 0.125)
+        let sent = try AVAudioFile(forReading: root.appendingPathComponent(#require(roomy.inputs.last).retainedPath))
+        let heard = try #require(AVAudioPCMBuffer(pcmFormat: sent.processingFormat, frameCapacity: 6000))
+        try sent.read(into: heard)
+        let samples = try #require(heard.floatChannelData?[0])
+        #expect(sent.length == 5000 && sent.fileFormat.sampleRate == 24000)
+        #expect((0 ..< 3000).allSatisfy { samples[$0] == channel[$0] })
+        #expect((3000 ..< 5000).allSatisfy { samples[$0] == 0 })
         let audio = try #require(repair.inputs.last)
         let digest = try RunArtifacts.sha256(of: recording)
         #expect(audio.role == "dialogue" && audio.digest == digest)

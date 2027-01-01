@@ -537,7 +537,7 @@ extension ReferenceAssetTests {
         var cancelledFlag = false
         let cfg = ConceptReferenceConfig(
             role: .character, referenceDescription: "Character reference for Violet.",
-            descriptionAuthoredByCaptioner: true, selectedMediaNames: [image.id]
+            selectedMediaNames: [image.id]
         )
         let maybeTask = session.buildReferenceAsset(
             for: concept, config: cfg, onProgress: { _ in },

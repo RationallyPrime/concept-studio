@@ -258,7 +258,6 @@ extension TakeRecord {
     /// The choice or approval can change while the transfer or the endpoint is being prepared.
     func verifyLTXSource(in project: ProductionProject, sceneID: String) throws {
         if let pixel = pixelPromotion {
-            try project.requireChosenTake(pixel.sourceTakeID, shotID: shotID, sceneID: sceneID)
             let parent = try project.take(sceneID: sceneID, shotID: shotID, id: pixel.sourceTakeID)
             guard parent.isPromotableLTXDraft, let movie = parent.completedMovie,
                   movie.digest == pixel.sourceDigest, let media = movie.media,
@@ -266,7 +265,7 @@ extension TakeRecord {
                   media.frameCount == pixel.frameCount, media.audioTracks == pixel.audioTracks,
                   request.seed == parent.request.seed,
                   request.reviewedPrompt == parent.pixelPromotionPrompt else {
-                throw StudioError.message("The chosen draft changed. Review Pixel 2× again.")
+                throw StudioError.message("This draft changed. Review Pixel 2× again.")
             }
         }
         if let sheet = ingredients {

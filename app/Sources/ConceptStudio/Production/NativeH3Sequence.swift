@@ -83,28 +83,63 @@ extension StudioSession {
             hasPendingRefPacks: pending, privateInputs: true, publication: review.publication,
             repositories: repositories, token: token
         )
-        var takes = [TakeRecord]()
-        for item in review.plans {
-            let plan = try project.plan(sceneID: scene.id, shot: item.shot, scene: scene)
-            guard plan == item.plan, item.fit == NativeH3Shot(shot: item.shot, plan: plan, project: project) else {
-                throw StudioError.message("A shot changed. Review the sequence again.")
-            }
-            if let source = review.reroll {
-                guard item.canReroll(source) else { throw StudioError.message("Review this take again.") }
-                try takes.append(project.nativeReroll(source, sceneID: scene.id, plan: plan))
-            } else {
-                var take = try await project.freezeTake(
-                    scene: scene, shot: item.shot, plan: plan, catalog: store.catalog,
-                    runNamer: takeRunNamer(), writePrompts: shotPromptWriter(for: .clip),
-                    adapterFolder: adapterLibrary.resolve
-                )
-                try item.fit.prepare(&take)
-                takes.append(take)
-            }
-        }
+        let takes = try await prepareNativeTakes(review, project: project, scene: scene, store: store)
         try await submitNativeTakes(
             takes, project: project, sceneID: scene.id, repositories: repositories, token: token,
             access: access, owner: review.owner
         )
+    }
+
+    /// Shots don't depend on each other's words, so their prompts are written side by side. The takes come back in
+    /// the reviewed order, and nothing is sent unless every shot is ready.
+    func prepareNativeTakes(
+        _ review: NativeH3Review, project: ProductionProject, scene: PrevisScene, store: ShotsStore
+    ) async throws -> [TakeRecord] {
+        // Two shots asking at once would find the account still loading, and one would go out without its prompt.
+        if [ModelJob.writeShotPrompt, .nameTake].contains(where: { model(for: $0).account == .chatgpt }) {
+            await loadShotPromptChatGPTModels()
+        }
+        let status = message
+        defer { message = status }
+        return try await withThrowingTaskGroup(of: (Int, TakeRecord).self) { group in
+            var waiting = review.plans.enumerated().makeIterator()
+            func startNext() {
+                guard let (index, item) = waiting.next() else { return }
+                group.addTask {
+                    try await (index, self.prepareNativeTake(
+                        item, reroll: review.reroll, project: project, scene: scene, store: store
+                    ))
+                }
+            }
+            for _ in 0 ..< max(concurrency, 1) {
+                startNext()
+            }
+            var takes = [Int: TakeRecord]()
+            while let (index, take) = try await group.next() {
+                takes[index] = take
+                startNext()
+            }
+            return review.plans.indices.compactMap { takes[$0] }
+        }
+    }
+
+    private func prepareNativeTake(
+        _ item: NativeH3Plan, reroll: TakeRecord?, project: ProductionProject, scene: PrevisScene, store: ShotsStore
+    ) async throws -> TakeRecord {
+        let plan = try project.plan(sceneID: scene.id, shot: item.shot, scene: scene)
+        guard plan == item.plan, item.fit == NativeH3Shot(shot: item.shot, plan: plan, project: project) else {
+            throw StudioError.message("A shot changed. Review the sequence again.")
+        }
+        if let reroll {
+            guard item.canReroll(reroll) else { throw StudioError.message("Review this take again.") }
+            return try project.nativeReroll(reroll, sceneID: scene.id, plan: plan)
+        }
+        var take = try await project.freezeTake(
+            scene: scene, shot: item.shot, plan: plan, catalog: store.catalog,
+            runNamer: takeRunNamer(), writePrompts: shotPromptWriter(for: .clip),
+            adapterFolder: adapterLibrary.resolve
+        )
+        try item.fit.prepare(&take)
+        return take
     }
 }

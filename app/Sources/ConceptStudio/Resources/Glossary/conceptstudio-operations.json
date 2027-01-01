@@ -177,7 +177,7 @@
       "Cloud GPUs",
       "Managed pod"
     ],
-    "plain_language": "A graphics processor in a data centre that you rent by the hour—primarily to train adapters, or for pod-only render options. ConceptStudio rents it from RunPod, monitors it and tries to stop it when idle or at your spending limit. RunPod calls it a pod.",
+    "plain_language": "A graphics processor in a data centre that you rent by the hour to train adapters or run your own captioning model. Takes render on RunPod Serverless instead. ConceptStudio rents it from RunPod, monitors it and tries to stop it when idle or at your spending limit. RunPod calls it a pod.",
     "good_stuff": "A RunPod pod running ConceptStudio's container image on one or more GPUs. RunPod bills it to your RunPod account while it runs. Its graphics memory, separate from your Mac's RAM, decides which models it can train. Stopping it deletes its temporary storage. Saved storage stays, and is billed, until you delete it in RunPod.",
     "related_terms": [
       "gpu",
@@ -1103,8 +1103,8 @@
       "LTX Draft",
       "single-stage draft"
     ],
-    "plain_language": "A version you can revise. In LTX Setup, Draft makes a first pass you can review before enlarging a chosen take.",
-    "good_stuff": "Turning on Draft (under Advanced on an LTX-2.5 shot) runs only the first distilled pass without the second refinement stage, using the standard LTX files for text or first-frame clips. A chosen draft can later be enlarged with Pixel 2× on a managed LTX pod while preserving the draft take intact.",
+    "plain_language": "A version you can revise. In LTX Setup, Draft makes a first pass you can review before enlarging a take you select.",
+    "good_stuff": "Turning on Draft (under Advanced on an LTX-2.5 shot) runs only the first distilled pass without the second refinement stage, using the standard LTX files for text or first-frame clips. A draft you select can later be enlarged with Pixel 2× on RunPod Serverless while preserving the draft take intact.",
     "related_terms": [
       "ltx-25",
       "distillation",
@@ -1164,11 +1164,11 @@
       "Render with Ingredients"
     ],
     "plain_language": "An LTX render that uses an approved reference sheet to bring several subjects and objects into one frame.",
-    "good_stuff": "Available under Advanced on an LTX-2.5 shot, Render with Ingredients pairs an approved Cast & World reference sheet (sized to the shot’s render canvas) with a sheet description and performance prompt on a managed LTX pod carrying the Ingredients adapter and node pack, recording whether BF16 or INT8 weights were selected.",
+    "good_stuff": "Available under Advanced on an LTX-2.5 shot, Render with Ingredients pairs an approved Cast & World reference sheet (sized to the shot’s render canvas) with a sheet description and performance prompt on a RunPod Serverless worker carrying the Ingredients adapter and node pack, recording whether BF16 or INT8 weights were selected.",
     "related_terms": [
       "ltx-25",
       "reference-sheet",
-      "cloud-gpu"
+      "serverless"
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
@@ -1182,7 +1182,7 @@
       "LTX"
     ],
     "plain_language": "A video-and-audio model in Studio suited to text, first/last frame clips, Draft previews and Ingredients reference sheets.",
-    "good_stuff": "Lightricks LTX-2.5 renders 24 fps video with synchronized sound on an 8k + 1 frame grid up to 993 frames (bounded by the pinned audio node’s 1,000-frame limit). Standard distilled text and keyframe clips run on RunPod Serverless, while Ingredients and Pixel 2× promotion run on a managed pod.",
+    "good_stuff": "Lightricks LTX-2.5 renders 24 fps video with synchronized sound on an 8k + 1 frame grid up to 993 frames (bounded by the pinned audio node’s 1,000-frame limit). Text and keyframe clips, Ingredients and Pixel 2× all run on RunPod Serverless.",
     "related_terms": [
       "minimax-h3",
       "shots-frame-grid",
@@ -1333,12 +1333,11 @@
       "render"
     ],
     "plain_language": "Turning a shot plan into a playable take. Each new render creates a separate result.",
-    "good_stuff": "ConceptStudio freezes the shot’s prompt, camera/guides, reference versions, model recipe and seed into an immutable TakeRecord before dispatching to a RunPod Serverless worker (the default) or an active managed render pod. Delivered movies, receipts and optional latents are saved beside earlier takes without changing the saved cut until chosen.",
+    "good_stuff": "ConceptStudio freezes the shot’s prompt, camera/guides, reference versions, model recipe and seed into an immutable TakeRecord before dispatching to a RunPod Serverless worker. Delivered movies, receipts and optional latents are saved beside earlier takes without changing the saved cut until chosen.",
     "related_terms": [
       "take",
       "serverless",
       "worker",
-      "cloud-gpu",
       "sampling"
     ],
     "source_ids": [],

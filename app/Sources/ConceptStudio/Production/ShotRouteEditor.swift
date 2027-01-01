@@ -75,7 +75,9 @@ struct ShotRouteEditor: View {
             }
             switch route.method {
             case .textOnly:
-                Text("The name and asset description go into the shot prompt. Pictures stay in Cast & World.")
+                Text(model == .h3
+                    ? "The name and description go into the shot prompt. Pictures stay in Cast & World."
+                    : "LTX-2.5 gets exactly the words in Setup. Describe \(asset?.name ?? "this") there.")
             case .refpack:
                 refPackPicker.disabled(model != .h3)
                 if model == .h3, asset?.role.usesClip == true { clipUse }
@@ -135,10 +137,7 @@ struct ShotRouteEditor: View {
             set: { route = route.selectingMethod($0) }
         )) {
             ForEach(ShotRoute.Method.allCases, id: \.self) { method in
-                if method != .textOnly || model == .ltx25 || route.method == .textOnly {
-                    Text(method.title).tag(method)
-                        .disabled(method == .refpack && model == .ltx25 || method == .textOnly && model == .h3)
-                }
+                Text(method.title).tag(method).disabled(method == .refpack && model == .ltx25)
             }
         }.pickerStyle(.segmented).labelsHidden()
     }

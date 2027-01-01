@@ -74,29 +74,26 @@ struct TakeRepairSheet: View {
                 )
                 .lineLimit(2 ... 4).textFieldStyle(.roundedBorder)
                 if operation.needsRecording {
-                    if operation == .performance {
-                        Menu("Use an approved performance") {
-                            ForEach(project.assets) { asset in
-                                if let voice = asset.voiceCasting?.approvedRecording {
-                                    Button(asset.name) {
-                                        do {
-                                            recording = try voice.verifiedSource(in: project.directory)
-                                            approvedVoiceDigest = voice.sha256
-                                            change = voice.lines.joined(separator: " ")
-                                        } catch { failure = error.localizedDescription }
-                                    }
+                    Menu("Use an approved performance") {
+                        ForEach(project.assets) { asset in
+                            if let voice = asset.voiceCasting?.approvedRecording {
+                                Button(asset.name) {
+                                    do {
+                                        recording = try voice.verifiedSource(in: project.directory)
+                                        approvedVoiceDigest = voice.sha256
+                                        change = voice.lines.joined(separator: " ")
+                                    } catch { failure = error.localizedDescription }
                                 }
                             }
-                        }.disabled(!project.assets.contains { $0.voiceCasting?.approvedRecording != nil })
-                    }
+                        }
+                    }.disabled(!project.assets.contains { $0.voiceCasting?.approvedRecording != nil })
                     Button(recording?.lastPathComponent ?? "Choose replacement WAV…") {
                         let panel = NSOpenPanel()
                         panel.allowedContentTypes = [.wav]
                         if panel.runModal() == .OK { recording = panel.url; approvedVoiceDigest = nil }
                     }
-                    Text(operation == .performance ?
-                        "PCM WAV · up to \(frames.count) frames. A shorter recording ends in silence." :
-                        "Mono or stereo PCM · \(frames.count) frames at \(FrameGrid.fps) fps.")
+                    Text("Mono or stereo PCM WAV · up to \(frames.count) frames "
+                        + "(\(Self.seconds(frames.count)) s). A shorter recording ends in silence.")
                         .font(.caption)
                 }
             }
@@ -132,6 +129,10 @@ struct TakeRepairSheet: View {
     private var moving: RepairMask.Approval? {
         if let retry { return retry.repair?.movingMask }
         return operation == .region && followMask ? approved : nil
+    }
+
+    private static func seconds(_ frames: Int) -> String {
+        FrameGrid.time(ofFrame: frames).formatted(.number.precision(.fractionLength(0 ... 2)))
     }
 
     private var canQueue: Bool {

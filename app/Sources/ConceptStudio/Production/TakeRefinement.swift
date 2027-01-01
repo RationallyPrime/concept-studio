@@ -41,12 +41,11 @@ extension TakeRecord {
 }
 
 extension ProductionProject {
-    /// A new take, using the chosen movie's own engine, weights and saved diffusion state.
+    /// A new take, using the movie's own engine, weights and saved diffusion state.
     /// No edits to the current choice, placements or parent receipt.
     func freezeRefinement(
         sceneID: String, shotID: String, takeID: UUID, withoutSpeed: Bool = false
     ) throws -> TakeRecord {
-        try requireChosenTake(takeID, shotID: shotID, sceneID: sceneID)
         let parent = try take(sceneID: sceneID, shotID: shotID, id: takeID)
         let latents = parent.outputs.filter { $0.role == .latent }
         guard parent.request.renderModel != .ltx25, parent.request.stage == .generateOnly,

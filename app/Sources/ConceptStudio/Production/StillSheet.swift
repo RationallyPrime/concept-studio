@@ -36,6 +36,12 @@ struct StillSheet: View {
         project.scenes.first { $0.id == sceneID }
     }
 
+    /// The shot open in the film, or the first one of another scene.
+    private var startingShot: String {
+        let open = session.sceneShots?.currentShot?.id
+        return (scene?.shots.first { $0.id == open } ?? scene?.shots.first)?.id ?? ""
+    }
+
     private var chosen: StillBatch? {
         gallery.first { $0.id == selected?.batch }
     }
@@ -85,11 +91,12 @@ struct StillSheet: View {
         }
         .padding(20).frame(width: 910, height: 686)
         .onAppear {
+            if draft == StillDraft() { draft = StillDraft(shape: project.defaultShape) }
             sceneID = session.selectedSceneID ?? project.scenes.first?.id ?? ""
-            shotID = scene?.shots.first?.id ?? ""
+            shotID = startingShot
             refresh()
         }
-        .onChange(of: sceneID) { shotID = scene?.shots.first?.id ?? "" }
+        .onChange(of: sceneID) { shotID = startingShot }
         .onChange(of: [sceneID, shotID], initial: true) {
             reuseCast = false
             readAssignments()
@@ -119,7 +126,7 @@ struct StillSheet: View {
                     if let used = (try? project.stillBatch(original.batch))?.adapters {
                         Text("Keeps \(StillAdapterReview.summary(used, in: project)).").font(.caption)
                     }
-                    Button("Start a new picture") { draft = StillDraft(); error = nil }
+                    Button("Start a new picture") { draft = StillDraft(shape: project.defaultShape); error = nil }
                 }
             }
         } else {
@@ -133,13 +140,17 @@ struct StillSheet: View {
             )
             .font(.callout).foregroundStyle(.secondary)
             ForEach(project.assets) { asset in assetRow(asset) }
-            Picker("Canvas", selection: Binding(get: { draft.width }, set: { value in
-                draft.width = value
-                draft.height = value == 768 ? 1344 : value == 1344 ? 768 : 1024
-            })) {
-                Text("Portrait  ·  768 × 1344").tag(768)
-                Text("Landscape  ·  1344 × 768").tag(1344)
-                Text("Square  ·  1024 × 1024").tag(1024)
+            Picker("Shape", selection: Binding(
+                get: {
+                    ShotAspect.choices.first { $0.stillCanvas == ShotCanvas(width: draft.width, height: draft.height) }
+                },
+                set: { shape in if let shape { draft.take(shape) } }
+            )) {
+                ForEach(ShotAspect.choices, id: \.self) { shape in
+                    let size = shape.stillCanvas
+                    Text("\(shape.rawValue)  ·  \(String(size.width)) × \(String(size.height))")
+                        .tag(ShotAspect?.some(shape))
+                }
             }
         }
         Divider()
@@ -226,7 +237,8 @@ struct StillSheet: View {
                     .font(.caption).foregroundStyle(.red)
             }
             if !remaining.isEmpty {
-                FilmSetupView(
+                ForEach(remaining, id: \.self) { Label($0.title, systemImage: "circle.dotted") }
+                FilmSetupButton(
                     session: session, operation: operation, route: .h3Image, transport: hubTransport
                 )
             }

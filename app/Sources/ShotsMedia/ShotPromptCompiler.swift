@@ -275,9 +275,9 @@ public enum ShotPromptCompiler {
         "subject_definitions", "summary", "retention_analysis", "detailed_description",
     ]
 
-    /// About 512 Qwen3 text tokens of English at 3.5 characters a token, erring short. ai-toolkit trains H3 with
-    /// captions capped at 512 text tokens; ComfyUI's H3 encoder sets no limit of its own.
-    static let maximumCharacters = 1800
+    /// What the prompt model aims for, about 512 text tokens. H3 itself accepts longer prompts, so a person's own
+    /// words have no limit.
+    static let targetCharacters = 1800
 
     /// Blockout's notable subjects (`src/engine/prompt.ts`): whatever moves or carries a label, and every person,
     /// vehicle and animal. One step past Blockout, whatever the camera aims at or rides with is a subject too, so the
@@ -471,7 +471,7 @@ public enum ShotPromptCompiler {
         return problems
     }
 
-    /// What stands between a stored prompt and a package, as sentences for the user: stale revision, length,
+    /// What stands between a stored prompt and a package, as sentences for the user: a stale revision
     /// and any missing native reference tag or unexpanded raw-mode alias tag.
     public static func problems(
         _ prompt: ShotPrompt,
@@ -483,12 +483,6 @@ public enum ShotPromptCompiler {
             problems.append(
                 "The prompt was written from revision \(prompt.sceneRevision) of the scene, which is now at "
                     + "revision \(scene.revision), so it may not match the blocking; write it again."
-            )
-        }
-        if prompt.text.count > maximumCharacters {
-            problems.append(
-                "The prompt is \(prompt.text.count) characters, over the \(maximumCharacters) that keep it within "
-                    + "the 512 text tokens H3 adapters are trained on; shorten it."
             )
         }
         problems += referenceTagProblems(prompt, referenceMap: referenceMap)
@@ -516,12 +510,11 @@ public enum ShotPromptCompiler {
             schema: WrittenSections.jsonSchema
         )
         // The header and the section keys share the budget with the sections.
-        let budget = maximumCharacters - header(facts).count - sectionKeys.map { $0.count + 4 }.reduce(0, +)
-        let dialogue = facts.dialogueText
+        let budget = targetCharacters - header(facts).count - sectionKeys.map { $0.count + 4 }.reduce(0, +)
         let run = try await stage.run(
             instructions: skill + "\n\n" + task,
             messages: [.user(
-                "Write the three sections for this shot, under \(max(1, budget - dialogue.count)) characters together. "
+                "Write the three sections for this shot, under \(budget) characters together. "
                     + facts.dialogueInstruction + "Its facts:\n\n" + factsJSON
             )],
             validate: { $0.problems }
@@ -548,7 +541,7 @@ public enum ShotPromptCompiler {
         let run = try await stage.run(
             instructions: instructions,
             messages: [.user(
-                "Write one continuous LTX-2.5 audiovisual description for this shot, under \(maximumCharacters) "
+                "Write one continuous LTX-2.5 audiovisual description for this shot, under \(targetCharacters) "
                     + "characters. " + dialogueGuidance + "Its facts:\n\n" + factsJSON
             )],
             validate: { $0.problems(requiredDialogue: requiredDialogue) }

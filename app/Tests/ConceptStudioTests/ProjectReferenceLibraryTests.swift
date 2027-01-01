@@ -6,7 +6,8 @@ import ShotsMedia
 import Testing
 
 struct ProjectReferenceLibraryTests {
-    @MainActor @Test func conceptFreeBuildStagesOnlyReferenceMedia() async throws {
+    /// No language model is connected here, so the build also proves that written text never needs one.
+    @MainActor @Test func conceptFreeBuildKeepsTypedTextAndStagesOnlyReferenceMedia() async throws {
         let folder = temporaryTestDirectory("project-reference-build")
         defer { try? FileManager.default.removeItem(at: folder) }
         let project = try StudioProject.create(at: folder.appendingPathComponent("production"))
@@ -35,8 +36,7 @@ struct ProjectReferenceLibraryTests {
             slug: "wardrobe", name: "Wardrobe", trigger: nil,
             config: ConceptReferenceConfig(
                 role: .outfit,
-                referenceDescription: "Black leather flight vest.",
-                descriptionAuthoredByCaptioner: true
+                referenceDescription: "Black leather flight vest."
             ),
             visualInputs: [.init(sampleID: picture.lastPathComponent, fileURL: picture, kind: .image)],
             audioInput: nil
@@ -160,7 +160,7 @@ struct ProjectReferenceLibraryTests {
 
         let config = ConceptReferenceConfig(
             role: .character, referenceDescription: "Silver-tipped dark braid.",
-            descriptionAuthoredByCaptioner: true, selectedMediaNames: [picture.lastPathComponent],
+            selectedMediaNames: [picture.lastPathComponent],
             referenceMegapixels: 0.5, videoFramePolicy: .trimTail
         )
         let artifact = Data("fixture".utf8)

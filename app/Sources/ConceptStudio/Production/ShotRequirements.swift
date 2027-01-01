@@ -13,6 +13,11 @@ struct ShotRequirements {
     var problems: [String] {
         setup + cast + staging
     }
+
+    /// Where to start fixing them.
+    var firstStep: ShotStep? {
+        !setup.isEmpty ? .setup : !cast.isEmpty ? .cast : !staging.isEmpty ? .staging : nil
+    }
 }
 
 extension ShotPlan {
@@ -27,9 +32,9 @@ extension ShotPlan {
         return H3VideoVariant(hasRefPack: routes.contains { $0.method == .refpack })
     }
 
-    func recipeDescription(for shot: Shot) -> String {
+    func recipeDescription(for shot: Shot, native: Bool = false) -> String {
         if shot.model == .h3, usesSolar { return solarMode.title }
-        if shot.model == .h3 { return "\(h3Variant.title) · \(recipe(for: shot).title)" }
+        if shot.model == .h3 { return "\((native ? .ref2va : h3Variant).title) · \(recipe(for: shot).title)" }
         if source(for: .last) != .none,
            source(for: .first) == .none { return "LTX-2.5 distilled · Last frame only (unsupported)" }
         if ltxDraftOnly == true {
@@ -96,7 +101,8 @@ struct ShotRequirementsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if session.advancedUser {
-                Text(plan.recipeDescription(for: shot)).fontWeight(.medium)
+                let native = NativeH3Shot(shot: shot, plan: plan, project: project) != nil
+                Text(plan.recipeDescription(for: shot, native: native)).fontWeight(.medium)
                 Text("\(shot.frameCount) frames at 24 fps").foregroundStyle(.secondary)
             }
             if !plan.hasShotText(for: shot) { Text(ShotPlan.emptyShotMessage) }
@@ -157,7 +163,9 @@ struct ShotAccountSummary: View {
         )
         let setup = session.filmSetup(for: route)
         let remaining = setup.outstanding(for: operation)
-        if session.advancedUser, !details, shot.model == .h3, !plan.usesSolar { ShotSpeedAdvice(plan: plan) }
+        if session.advancedUser, !details, shot.model == .h3, !plan.usesSolar {
+            ShotSpeedAdvice(plan: plan, native: route == .nativeH3)
+        }
         if details, session.advancedUser {
             ForEach(remaining, id: \.self) { item in
                 let state = setup.states[item]

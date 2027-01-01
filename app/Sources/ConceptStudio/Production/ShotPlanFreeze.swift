@@ -51,7 +51,7 @@ extension ProductionProject {
         } else {
             let graph = try ShotPlan.graph()
             let overrides = try plan.checkedGenerationOverrides(in: graph)
-            let problems = ShotPromptCompiler.problems(prompt, scene: context.scene, referenceMap: context.references)
+            let problems = ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: context.references)
             guard problems.isEmpty else { throw StudioError.message(problems.joined(separator: "\n")) }
             let wardrobe = wardrobe(for: plan, prompt: prompt, references: context.references)
             let draft = try await plan.writeTakePrompts(

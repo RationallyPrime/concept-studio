@@ -72,6 +72,8 @@ struct ReFrameTests {
         var parent = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot, frames: 48)
         let output = try #require(parent.completedMovie)
         let media = try #require(output.media)
+        // An ordinary render, before it becomes a repair below.
+        #expect(parent.canMixSound)
         let box = RepairRegion(sourceWidth: media.width, sourceHeight: media.height, x: 0, y: 32, width: 32, height: 32)
         parent.repair = try TakeRepair(
             operation: .reframe,

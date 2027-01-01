@@ -104,7 +104,6 @@ extension StudioSession {
         guard !records.isEmpty else { return }
         try await queueOperations(records, sceneID: sceneID, in: project, quote: quote, transport: transport) {
             try project.requireWritableScene(sceneID)
-            try project.requireChosenTake(takeID, shotID: shotID, sceneID: sceneID)
         }
     }
 

@@ -80,6 +80,24 @@ struct ShotWardrobePromptTests {
         return (project, scene, plan)
     }
 
+    @Test func textOnlyCastRendersFromItsDescription() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var (project, scene, plan) = try wardrobe(in: root)
+        for index in plan.routes.indices {
+            plan.routes[index] = ShotRoute(slug: plan.routes[index].slug, method: .textOnly)
+        }
+        try project.savePlan(plan, sceneID: scene.id, shotID: scene.shots[0].id)
+        let take = try await project.freezeTake(
+            scene: scene, shot: scene.shots[0], plan: plan, catalog: .bundled()
+        ) { _ in throw CancellationError() }
+        let words = try #require(take.request.beats.first?.text)
+        #expect(words.contains("The Keeper: Grey-haired man in his fifties."))
+        #expect(words.contains("Hall: Stone vaulted hall with iron sconces."))
+        #expect(words.contains("The Keeper waits by the door."))
+        #expect(take.inputs.allSatisfy { $0.role != "adapter" })
+    }
+
     @Test(arguments: [true, false], [true, false])
     func screenTestUsesTheSameWardrobeWithoutTouchingTheLongTakeOrQueue(inherit: Bool, smaller: Bool) async throws {
         let root = temporaryTestDirectory()

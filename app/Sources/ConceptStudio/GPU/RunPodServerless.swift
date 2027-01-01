@@ -77,6 +77,8 @@ struct RunPodServerless {
     var makeRoom: @Sendable (_ waking: String?) async throws -> Bool = { _ in false }
     /// RunPod may take a moment to count a freed place.
     var settling = Duration.seconds(5)
+    /// This job's own limit, when its size needs more or less than the route's usual one.
+    var jobLimit: TimeInterval?
     let control = URL(string: "https://api.runpod.io/v2")!
     private let graphql = URL(string: "https://api.runpod.io/graphql")!
     let invoke = URL(string: "https://api.runpod.ai/v2")!
@@ -94,7 +96,8 @@ struct RunPodServerless {
                 return existing
             }
             try await wake(saved.endpointID, config)
-            var changes = await tokenChange(saved.endpointID, config)
+            try await raiseTimeLimit(saved.endpointID, config)
+            var changes = await environmentChange(saved.endpointID, config)
             if saved.image != image { changes["image"] = .string(image) }
             try await updateTemplate(saved.templateID, changes)
             saved.image = image
@@ -142,7 +145,8 @@ struct RunPodServerless {
         let endpoint = Endpoint(endpointID: id, templateID: templateID, image: image)
         if let config = try await configuration(of: id) {
             try await wake(id, config)
-            try await updateTemplate(templateID, tokenChange(id, config))
+            try await raiseTimeLimit(id, config)
+            try await updateTemplate(templateID, environmentChange(id, config))
         }
         try await verifyRenderEndpoint(endpoint, route: route)
         return endpoint
@@ -208,7 +212,7 @@ struct RunPodServerless {
             "idleTimeout": .int(5),
             "scalerType": .string("QUEUE_DELAY"),
             "scalerValue": .int(4),
-            "executionTimeoutMs": .int(Int(executionLimit * 1000)),
+            "executionTimeoutMs": .int(Int((render?.queueTimeout ?? executionLimit) * 1000)),
             "minCudaVersion": .string(Self.minCudaVersion),
             "flashBootType": .string("FLASHBOOT"),
             "modelReferences": .array([.string(reference)]),
@@ -251,45 +255,13 @@ struct RunPodServerless {
     }
 
     private static let settlingAttempts = 3
-
-    /// A queue made for a take that needed no Hugging Face account gets the token's reference when a later
-    /// take needs it. Without a token on this Mac the reference goes away, because Hugging Face refuses even
-    /// open files to a worker that sends an old token. It stays while an earlier job may still need it.
-    private func tokenChange(_ endpointID: String, _ config: JSONObject) async -> JSONObject {
-        guard let render, (config["env"]?.objectValue?["HF_TOKEN"] != nil) != readsHub else { return [:] }
-        if !readsHub { guard await (try? hasNoWork(endpointID)) == true else { return [:] } }
-        return ["env": .object(render.environment(readsHub: readsHub))]
-    }
+    private static let wakingAttempts = 18
 
     private func updateTemplate(_ templateID: String, _ changes: JSONObject) async throws {
         guard !changes.isEmpty else { return }
         _ = try await call(
             control.appendingPathComponent("templates/\(templateID)"), method: "PATCH", body: changes
         )
-    }
-
-    func verifyRenderEndpoint(
-        _ endpoint: Endpoint, route: ServerlessRenderRoute, ltxImage: String? = ServerlessRenderRoute.ltxImage
-    ) async throws {
-        let image = try route.image(ltxImage: ltxImage)
-        let reply = try await call(control.appendingPathComponent("serverless/\(endpoint.endpointID)"))
-        let config = try JSONValue(parsing: reply.body).objectValue
-        let workers = config?["workers"]?.objectValue
-        let gpu = config?["gpu"]?.objectValue
-        guard endpoint.image == image, config?["image"]?.stringValue == image,
-              !route.isNative || config?["env"]?.objectValue?["H3_ROLE"] == route.environment["H3_ROLE"],
-              !readsHub || config?["env"]?.objectValue?["HF_TOKEN"] == ServerlessRenderRoute.hubToken,
-              route.environment.pairs.allSatisfy({ config?["env"]?.objectValue?[$0.key] == $0.value }),
-              config?["timeout"]?.intValue == Int(route.timeout * 1000),
-              workers?["min"]?.intValue == 0, workers?["max"]?.intValue == 1,
-              workers?["idleTimeout"]?.intValue == 5, gpu?["count"]?.intValue == 1,
-              gpu?["pools"]?.arrayValue == [.string(route.pool)],
-              !route.usesStudioLocations ||
-              Set(config?["dataCenterIds"]?.arrayValue?.compactMap(\.stringValue) ?? [])
-              == Set(NativeH3Shot.locations) else {
-            throw StudioError
-                .message("The render endpoint settings changed. Check this queue in RunPod before rendering.")
-        }
     }
 
     private func serverlessGPUs() async throws -> [JSONObject] {
@@ -332,7 +304,7 @@ struct RunPodServerless {
 
     /// RunPod counts queueing AND execution against TTL. Include a minute for delivery.
     var executionLimit: TimeInterval {
-        render?.timeout ?? Self.executionTimeout
+        jobLimit ?? render?.timeout ?? Self.executionTimeout
     }
 
     var lifetime: TimeInterval {
@@ -359,7 +331,7 @@ struct RunPodServerless {
             }
             try H3CockpitGraph.checkStockSampling(in: graph)
             if native {
-                try NativeH3Shot.Speed.validateNativeSubmission(graph)
+                try NativeH3Speed.validateNativeSubmission(graph)
                 guard (render == .h3Renderer) == (input["conditioning"] != nil),
                       render != .h3Encoder || input["conditioning_upload"] != nil,
                       render != .h3Renderer || input["conditioning_upload"] == nil else {
@@ -379,9 +351,16 @@ struct RunPodServerless {
     func submit(_ input: JSONObject, to endpoint: Endpoint) async throws -> String {
         let body: JSONObject
         do { body = try submission(input) } catch { throw SubmissionRejected(detail: error.localizedDescription) }
-        let reply = try await call(
-            invoke.appendingPathComponent("\(endpoint.endpointID)/run"), method: "POST", body: body
-        )
+        let run = invoke.appendingPathComponent("\(endpoint.endpointID)/run")
+        var reply = try await call(run, method: "POST", body: body, accepting: [409])
+        // A queue that was just made or woken turns jobs away for up to a minute. It has not taken them.
+        for _ in 0 ..< Self.wakingAttempts where reply.status == 409 {
+            try await Task.sleep(for: settling)
+            reply = try await call(run, method: "POST", body: body, accepting: [409])
+        }
+        guard reply.status != 409 else {
+            throw SubmissionRejected(detail: "The queue is still starting. Nothing was sent. Try again in a minute.")
+        }
         guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue, !id.isEmpty else {
             throw StudioError.message("RunPod returned no job ID. Check the queue before submitting again.")
         }

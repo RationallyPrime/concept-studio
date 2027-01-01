@@ -76,6 +76,13 @@ struct ShotReveal {
         let time = FrameGrid.time(ofFrame: frame)
         var setups = [Setup]()
         var seen = Set([frame])
+        func result() -> Self {
+            Self(
+                name: actor.name, actorID: actorID, original: original,
+                alternatives: setups.sorted { $0.frame < $1.frame },
+                edit: edit, plan: plan, seed: plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
+            )
+        }
         // Prefer the entrance mark. If a camera move reveals a stationary actor, retime that move instead.
         let half = FrameGrid.fps / 2
         let steps = [half, 2 * half, 3 * half, 4 * half, half / 2, half / 4, 5 * half, 6 * half]
@@ -111,17 +118,13 @@ struct ShotReveal {
                 let title = camera ? "Camera" : actor.name
                 let change = "\(title) mark \(index + 1) · \(abs(offset)) frames \(offset < 0 ? "earlier" : "later")"
                 setups.append(Setup(scene: changed, shot: take, frame: first, change: change))
-                if setups.count == 4 {
-                    return Self(
-                        name: actor.name, actorID: actorID, original: original,
-                        alternatives: setups.sorted { $0.frame < $1.frame },
-                        edit: edit, plan: plan, seed: plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
-                    )
-                }
+                if setups.count == 4 { return result() }
             }
         }
+        if setups.count >= 2 { return result() }
         throw StudioError.message(
-            "Only \(setups.count) changes were visible. Give the entrance or camera move more time in Blockout."
+            "Studio found \(setups.count) visible changes and needs two to compare. "
+                + "Give the entrance or camera move more time in Blockout."
         )
     }
 
@@ -158,9 +161,6 @@ struct ShotReveal {
         }
         try requireCurrent(in: project)
         guard plan.hasValidDuration(for: original.shot) else { throw StudioError.message(ShotPlan.durationError) }
-        if plan.writtenShot == nil, let prompt = original.shot.prompt, prompt.sceneRevision != original.scene.revision {
-            throw StudioError.message("Update the shot prompt in Blockout for the current scene before rendering.")
-        }
         let history = try project.takes(sceneID: original.scene.id, shotID: original.shot.id)
         var results = [TakeRecord]()
         var writer = session.shotPromptWriter(for: plan.recipe(for: original.shot))
@@ -212,7 +212,11 @@ extension ShotReveal {
         try session.requireServerlessAccount(account)
         return Review(
             selected: selected, route: route,
-            price: .init(hourlyRate: rate, seconds: route.timeout, account: account)
+            price: .init(
+                hourlyRate: rate,
+                seconds: H3VideoVariant.renderLimit(for: original.shot, plan: renderPlan),
+                account: account
+            )
         )
     }
 
@@ -235,8 +239,12 @@ extension ShotReveal {
         try check()
         let provider = try session.requireServerlessComputeReady()
         var client = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
+        client.jobLimit = price.seconds
         func checkPrice() async throws {
-            guard route == .h3(renderPlan.h3Variant), price.seconds == route.timeout,
+            guard route == .h3(renderPlan.h3Variant), price.seconds == H3VideoVariant.renderLimit(
+                      for: original.shot,
+                      plan: renderPlan
+                  ),
                   try await client.renderRate() == price.hourlyRate else {
                 throw StudioError.message("The render price or worker changed. Review both takes again.")
             }

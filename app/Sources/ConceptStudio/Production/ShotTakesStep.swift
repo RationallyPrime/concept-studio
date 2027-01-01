@@ -67,12 +67,12 @@ struct ShotTakesStep: View {
                 Text("Choose Render to make a take of this shot.").foregroundStyle(.secondary)
             }
         } right: {
-            let choice = takes.first { $0.id.uuidString == chosen }
+            let current = index.map { takes[$0] }
             TakeFinishControls(
-                session: session, project: project, sceneID: scene.id, take: choice,
+                session: session, project: project, sceneID: scene.id, take: current,
                 finishes: finishes, readOnly: readOnly
             )
-            .id(choice?.id)
+            .id(current?.id)
             Divider()
             ShotColumnHeading("This take", help: ShotStepHelp.takeDetails)
             if let index {
@@ -261,8 +261,8 @@ struct ShotTakesStep: View {
             Button(chosen == take.id.uuidString ? (placed ? "Open in scene" : "Add to scene") : "Choose") {
                 choose(take)
             }.disabled(choosing || readOnly)
-            Button("Repair") { repair(take.id) }.disabled(readOnly || take.request.renderModel == .ltx25)
-                .help(take.request.renderModel == .ltx25 ? "Repair uses H3 nodes." : "Repair a span of this take.")
+            Button("Repair") { repair(take.id) }.disabled(readOnly)
+                .help("Repair a span of this take.")
         } else if take.repair != nil, take.execution.state == .failed {
             Button("Retry repair…") { review(take.id) }.disabled(readOnly)
         }

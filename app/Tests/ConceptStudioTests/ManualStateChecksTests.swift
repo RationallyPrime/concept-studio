@@ -135,12 +135,12 @@ struct ManualStateChecksTests {
             return controls
         }
 
-        // FL2VA with Advanced OFF hides both Serverless quality and Speed.
+        // A shot without RefPacks has the same choice. Speed stays hidden with Advanced OFF.
         var fl2vaPlan = ShotPlan(writtenShot: "A quiet street in rain.")
         let fl2vaOff = try await renderSetup(
             plan: Binding(get: { fl2vaPlan }, set: { fl2vaPlan = $0 }), advanced: false
         )
-        #expect(!fl2vaOff.containsText("Serverless quality"))
+        try await fl2vaOff.requireText("Serverless quality")
         #expect(!fl2vaOff.containsText("Speed"))
         fl2vaOff.close()
 

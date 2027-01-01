@@ -207,7 +207,7 @@ extension TakeRecord {
 }
 
 extension ProductionProject {
-    /// Freezes a distinct managed Pixel Spatial Upscaler 2× child take bound to the chosen
+    /// Freezes a distinct managed Pixel Spatial Upscaler 2× child take bound to the selected
     /// single-stage LTX draft's exact decoded movie. Never mutates the parent take, scene choice,
     /// or starts a base generation when the source movie or canvas is invalid.
     func freezeLTXPixelPromotion(
@@ -217,7 +217,6 @@ extension ProductionProject {
         quote: ProductionOperationQuote? = nil,
         attempts: [TakeRecord] = []
     ) async throws -> TakeRecord {
-        try requireChosenTake(takeID, shotID: shotID, sceneID: sceneID)
         let parent = try take(sceneID: sceneID, shotID: shotID, id: takeID)
         guard parent.request.renderModel == .ltx25, parent.origin == "render", parent.pixelPromotion == nil else {
             throw StudioError.message("Choose a completed single-stage LTX-2.5 draft before promoting 2×.")

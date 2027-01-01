@@ -246,28 +246,6 @@ struct ShotRevealTests {
         #expect(session.compute.jobs.records.isEmpty)
     }
 
-    @Test func staleInheritedPromptCannotBeReused() async throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let f = try await KitchenRehearsal(root, inheritedPrompt: true)
-        var scene = f.scene
-        scene.revision += 1
-        try ShotsDocumentFile.save(
-            .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: f.project.shotsURL(for: scene.id)
-        )
-        let rehearsal = try await ShotReveal.rehearse(
-            scene: scene, shot: f.shot, actorID: "man", catalog: f.catalog, edit: f.edit, plan: f.plan
-        )
-        try rehearsal.requireCurrent(in: f.project)
-        let selected = Set(rehearsal.alternatives.prefix(2).map(\.frame))
-        await #expect(throws: StudioError.self) {
-            try await rehearsal.freeze(
-                selected: selected, project: f.project, catalog: f.catalog, session: makeTestSession()
-            )
-        }
-        #expect(try f.project.takes(sceneID: scene.id, shotID: f.shot.id).isEmpty)
-    }
-
     @Test func stagingSheetRehearsesAllFourLocally() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

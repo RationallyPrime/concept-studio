@@ -148,6 +148,9 @@ struct DirectorNoteSheet: View {
             Stepper("Through frame \(last)", value: $last, in: first ... (source.frames.upperBound - 1))
         }.monospacedDigit().disabled(planning || asked)
         Text("What should change?").font(.headline)
+        Text("A note can do three things: redraw a hand, match a coat to an earlier scene, or add a half-second "
+            + "pause before the answer. For any other change, use Take review.")
+            .font(.callout).fixedSize(horizontal: false, vertical: true)
         ShotWritingEditor(title: "Director’s instructions", text: $note, readOnly: planning || asked)
             .field(height: 85)
         Text("The shot prompt model receives these frames, their prompts, wardrobe and trim details, " +

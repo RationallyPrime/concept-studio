@@ -5,12 +5,11 @@ import PrevisCore
 import ShotsMedia
 
 extension ProductionProject {
-    /// Freeze the entire chosen movie independently of any placement or trim in Edit.
+    /// Freeze a whole take, chosen or not, independently of any placement or trim in Edit.
     func freezeTakeFinishes(
         sceneID: String, shotID: String, takeID: UUID, upscale: Bool, interpolate: Bool
     ) async throws -> [TakeRecord] {
         guard upscale || interpolate else { return [] }
-        try requireChosenTake(takeID, shotID: shotID, sceneID: sceneID)
         let take = try take(sceneID: sceneID, shotID: shotID, id: takeID)
         guard let output = take.completedMovie, let media = output.media,
               let initialTime = media.presentationTimes.first,
@@ -64,12 +63,6 @@ extension ProductionProject {
         second.origin = finish.settings.rawValue
         second.finish = finish
         return second
-    }
-
-    func requireChosenTake(_ takeID: UUID, shotID: String, sceneID: String) throws {
-        guard try edit(for: sceneID).chosenTakeByShot[shotID] == takeID.uuidString else {
-            throw StudioError.message("Choose the take you want to finish.")
-        }
     }
 
     /// The queued interpolation has a known input job ID, but its output bytes only exist after collection.

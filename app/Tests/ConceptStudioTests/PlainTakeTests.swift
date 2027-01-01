@@ -59,7 +59,7 @@ private actor PlainTakeWire: HTTPTransport {
                 "gpu": .object(["count": .int(1), "pools": .array([.string("BLACKWELL_96")])]),
             ]).pythonDumpsData())
         }
-        if path.hasSuffix("/run") { return reply(#"{"message":"stopped by the test"}"#, 409) }
+        if path.hasSuffix("/run") { return reply(#"{"message":"stopped by the test"}"#, 400) }
         return reply("{}")
     }
 }

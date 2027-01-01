@@ -17,12 +17,12 @@ struct CastRefPackText: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text("RefPack text").font(.headline)
-                Text("Reused automatically whenever this RefPack is attached to a shot.")
+                Text("Goes into the RefPack word for word. Every shot with the RefPack reuses it.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             ShotWritingEditor(
                 title: "RefPack text", text: $text, readOnly: false, rewriter: rewriter,
-                placeholder: "Leave empty to write from scratch with the captioner, or add notes to rewrite"
+                placeholder: "Leave empty for the captioner to write when you build"
             )
             .field(height: 76)
             HStack(spacing: 10) {
@@ -33,7 +33,7 @@ struct CastRefPackText: View {
                 }
                 .disabled(writing || session.busy || !hasMedia)
                 if trimmed(text) != trimmed(asset.description) {
-                    Button("Save text") { save(text, byCaptioner: false) }
+                    Button("Save text") { save(text) }
                         .disabled(writing)
                 }
                 if writing { ProgressView().controlSize(.small) }
@@ -66,7 +66,6 @@ struct CastRefPackText: View {
         writing = true
         let media = captionerMedia
         let saved = asset.description
-        let savedByCaptioner = asset.descriptionByCaptioner == true
         rewriter.focus()
         session.writeRefPackDescription(
             name: asset.name,
@@ -80,11 +79,11 @@ struct CastRefPackText: View {
                 // Undo takes back what was saved along with the words on screen.
                 let replaced = rewriter.replace(
                     with: written,
-                    undo: { save(saved, byCaptioner: savedByCaptioner) },
-                    redo: { save(written, byCaptioner: true) }
+                    undo: { save(saved) },
+                    redo: { save(written) }
                 )
                 if !replaced { text = written }
-                save(written, byCaptioner: true)
+                save(written)
             },
             onFailure: { error in
                 writing = false
@@ -94,11 +93,10 @@ struct CastRefPackText: View {
         )
     }
 
-    private func save(_ value: String, byCaptioner: Bool) {
+    private func save(_ value: String) {
         guard var current = session.production, current.id == project.id,
               var updated = current.assets.first(where: { $0.id == asset.id }) else { return }
         updated.description = trimmed(value)
-        updated.descriptionByCaptioner = byCaptioner
         do {
             try current.storeAsset(updated)
             session.production = current

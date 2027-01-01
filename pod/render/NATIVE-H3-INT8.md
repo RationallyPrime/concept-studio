@@ -6,7 +6,7 @@
 
 The [native handler](h3_serverless.py) accepts one Ref2VA beat on a single RTX 5090. This is a separate queue. The Studio client selects this route separately from the 96 GB BF16 route. The native worker runs without ComfyUI. The [first screening](#25-december-2026--5090-serverless-screening) predates the client changes. Use [the image recipe](NATIVE-H3-IMAGE.md) to reproduce its Python environment and both DeCo head layouts.
 
-Use a private queue template with the pinned image, read-only access to [the public, licence-gated cache](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8), and no additional volume. Attach the exact model revision in the handler as the RunPod model reference. Follow the [model licence](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/blob/main/LICENSE) when selecting locations and serving requests. The separate deployment uses Iceland and Norway, CUDA 13 or later, one GPU, zero minimum and one maximum worker, a five-second idle limit and a 1,150-second execution limit. Keep credentials and queue IDs out of the repository.
+Use a private queue template with the pinned image, read-only access to [the public, licence-gated cache](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8), and no additional volume. Attach the exact model revision in the handler as the RunPod model reference. Follow the [model licence](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-int8/blob/main/LICENSE) when selecting locations and serving requests. The separate deployment uses Iceland and Norway, CUDA 13 or later, one GPU, zero minimum and one maximum worker, a five-second idle limit and an 1,800-second execution limit. Keep credentials and queue IDs out of the repository.
 
 Before dispatch, check the image digest, actual pool membership, worker limits and cache revision. Check the upstream LFS digests and sizes once at publication. At startup the handler checks the pinned inventory, sizes and available blob addresses. The model loaders are the first readers of weight bytes. The 40.43 GB snapshot lives on host storage. The 32 GB card loads stages in turn and releases them between stages.
 
@@ -31,7 +31,7 @@ The [queue handler](h3_serverless.py) runs the whole shot when `H3_ROLE` is omit
 
 The baseline uses all 30 steps. Keep the other graph fields, seed, reference bytes, guidance and frame clock fixed. For the shorter ER SDE test change node 49 to `Custom` and set `preset.steps` to 16 with `er_sde` and `sgm_uniform`. For Pika Flex replace node 49's preset fields with the exact [Pika Flex 6-step choice](../../app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json). Preserve the two connections. This uses LCM and the six prescribed sigma intervals. The [adapter loader](h3_speed.py) downloads only the named [release pin](../images/render/weights.txt) on first use and verifies the SHA-256 before loading. Count that first transfer. Run Full again on the same worker to check the adapter leaves the base intact. Do not combine either comparison with residual reuse.
 
-Check dispatch and audio as well as the pictures. With the six-picture control, the expected counts for dense DeCo and sparse Sol are 7 and 23 at 30 steps, 4 and 12 at 16 steps and 1 and 5 with Pika Flex. A faster render alone does not establish equivalent picture or sound. For supported 124-frame shots up to 716,800 pixels the app also accepts the exact Pika preset and explicit Custom 16-step ER SDE with SGM Uniform. Other adapters and speed settings retain the established route.
+Check dispatch and audio as well as the pictures. With the six-picture control, the expected counts for dense DeCo and sparse Sol are 7 and 23 at 30 steps, 4 and 12 at 16 steps and 1 and 5 with Pika Flex. A faster render alone does not establish equivalent picture or sound. For supported 124-frame shots up to 1,032,192 pixels (768 × 1344) the app also accepts the exact Pika preset and explicit Custom 16-step ER SDE with SGM Uniform. Pika Flex [has been timed there](#five-seconds-at-1-mp--1-january-2027). Custom 16 was timed only at 716,800 pixels. Other adapters and speed settings retain the established route.
 
 ### Production routing checks · 25 December 2026
 
@@ -52,9 +52,41 @@ All rows returned 24 fps video and 32 kHz stereo, compiled from the same six-pic
 | Full · 30 | 768 × 1344 | 243 | 513.11 | 510.16 | 28.11 |
 | Full · 30 · capacity test only | 768 × 1344 | 362 | 883.15 | 890.81 | 31.055 |
 
-The 362-frame high-grid test used eight attention groups. The device reported 31.36 GiB available to CUDA and 310 MiB free at peak. That misses the 2 GiB reserve, so Automatic keeps this case on the PRO. Only the portrait higher grid was screened. Studio applies the same limits to the transposed grid.
+The 362-frame high-grid test used eight attention groups. The device reported 31.36 GiB available to CUDA and 310 MiB free at peak. The take finished, so [Automatic’s memory rule](H3-GPU-SELECTION.md#the-rule-studio-uses) allows it since January 2027. Only the portrait higher grid was screened in December.
 
 The 16-step shot sampled for 75.50 seconds. Pika Flex sampled for 31.07 and 31.09 seconds. The six-step version changed movement and the sound of water. Keep Full 30 as the default. One shot cannot establish visual or audio equivalence.
+
+#### Five seconds at 1 MP · 1 January 2027
+
+Without RefPacks, on one worker of the combined Studio queue at 1344 × 768 and 124 frames. Studio prepared the requests and they were sent directly to the queue. A first job warmed the worker. Only the speed preset changed between the two rows.
+
+| Case | Execution s | Sampling s | Loading s | Peak GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Full · 30, warm | 159.05 | 111.5 | 26.3 | 24.90 |
+| Pika Flex · 6, warm | 70.41 | 25.8 | 27.6 | 26.60 |
+
+The same length and size with six pictures (4,200 reference tokens), 768 × 1344, another prompt, on one worker. The first request waited 155.77 s for the worker to start.
+
+| Case | Execution s | Sampling s | Loading s | Peak GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Full · 30, first on the worker | 251.56 | 192.7 | 41.4 | 26.07 |
+| Full · 30 on repeat | 231.25 | 187.7 | 26.6 | 26.05 |
+| Pika Flex · 6 including adapter fetch | 86.28 | 41.2 | 28.3 | 27.69 |
+| Pika Flex · 6 on repeat | 90.63 | 41.2 | 26.6 | 27.87 |
+
+Loading is the sum of the text encoder, transformer and both VAEs. The combined worker releases each stage, so a warm request still reads them again from the host. Saving took 8.6 s on the last request and about 2 s on the others. Execution came to 659.73 s, about $0.35 at $1.89 an hour, excluding startup and idle time.
+
+#### Takes the memory rule allowed · 1 January 2027
+
+These went to the PRO before [the memory rule](H3-GPU-SELECTION.md#the-rule-studio-uses). They ran one after another on one 5090, sent directly to the queue.
+
+| Case | Size | Frames | Groups | Execution s | Sampling s | Estimated GiB | Peak GiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pika Flex · 6, no RefPacks | 1344 × 768 | 243 | 8 | 129.59 | 69.6 | 28.9 | 28.58 |
+| Pika Flex · 6, no RefPacks | 1120 × 640 | 362 | 8 | 126.86 | 73.4 | 29.2 | 29.18 |
+| Full · 30, four pictures and two voices | 1120 × 640 | 243 | 1 | 249.68 | 205.5 | 27.1 | 26.77 |
+
+All three movies decode in full. Nobody has judged the pictures or the voices yet.
 
 #### Where conditioning travels
 

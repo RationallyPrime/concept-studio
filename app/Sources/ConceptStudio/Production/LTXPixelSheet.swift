@@ -23,13 +23,13 @@ struct LTXDraftSwitch: View {
         guard plan.ltxDraftOnly == true, let size = try? ShotFrame(shot: shot, plan: plan).resolution() else {
             return "Experimental. Renders once, without the second pass, so you can choose a take before enlarging it."
         }
-        return "One pass at \(String(size.width)) × \(String(size.height)). Choose a draft in Takes to enlarge it to "
+        return "One pass at \(String(size.width)) × \(String(size.height)). Select a draft in Takes to enlarge it to "
             + "\(String(size.width * LTXPixelPromotion.scale)) × \(String(size.height * LTXPixelPromotion.scale)). "
             + "Review the separate serverless price before enlarging."
     }
 }
 
-/// Enlarges the chosen draft once, after showing exactly what will be sent and what it costs.
+/// Enlarges the selected draft once, after showing exactly what will be sent and what it costs.
 struct LTXPixelSheet: View {
     let session: StudioSession
     let project: ProductionProject
@@ -57,10 +57,10 @@ struct LTXPixelSheet: View {
             if let sizes {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(size(sizes.source) + " → " + size(sizes.target)).bold()
-                    Text("Renders the chosen draft again at twice the size, guided by its picture. Small details can "
+                    Text("Renders this draft again at twice the size, guided by its picture. Small details can "
                         + "change. All \(sizes.frames) frames stay in time.")
                     Text(sizes.sound ? "The draft’s own sound is kept." : "The draft has no sound.")
-                    Text("The draft stays chosen. The larger version arrives as a new take.")
+                    Text("The draft and your cut stay as they are. The larger version arrives as a new take.")
                 }
             }
             Divider()
@@ -102,7 +102,7 @@ struct LTXTransferSummary: View {
             Text("The worker receives the approved sheet and both parts of the prompt.")
         } else if let pixel = take.pixelPromotion {
             Text("LTX-2.5 · INT8 · \(pixel.targetWidth) × \(pixel.targetHeight) · \(pixel.frameCount) frames")
-            Text("The worker receives the complete draft and its prompt. The original stays chosen.")
+            Text("The worker receives the complete draft and its prompt. The original and your cut stay as they are.")
         } else {
             if let keys, !keys.images.isEmpty { keys.preview }
             ForEach(take.request.routes.filter { $0.method == .adapter }) { route in

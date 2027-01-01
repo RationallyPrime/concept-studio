@@ -147,9 +147,7 @@ struct TakeRefinementTests {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let f = try await fixture(root, withCast: withCast)
-        #expect(throws: StudioError.self) { try f.freeze() }
-        try await f.choose()
-        try f.project.addToScene(shotID: f.parent.shotID, sceneID: f.sceneID)
+        // Any finished take can be refined. This one was never chosen.
         let edit = try f.project.edit(for: f.sceneID)
         let child = try f.freeze()
         #expect(child.isRefinement && child.id != f.parent.id && child.parentTakeID == f.parent.id)

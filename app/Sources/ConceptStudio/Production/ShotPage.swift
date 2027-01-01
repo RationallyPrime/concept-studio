@@ -49,14 +49,13 @@ struct ShotPage: View {
 
     private var issues: [String] {
         var reasons = [loadError, renderError, cockpitIssue].compactMap(\.self)
-        if let draft, draft.writtenShot == nil, let prompt = shot.prompt, prompt.sceneRevision != scene.revision {
-            reasons.append("Write the prompt again on the stage to include the current blocking.")
-        }
-        if let draft {
-            reasons += requirements(for: draft).problems
-        }
+        if let draft { reasons += requirements(for: draft).problems }
         if let serverlessIssue, !session.demoMode { reasons.append(serverlessIssue) }
         return reasons
+    }
+
+    private var firstStepToFix: ShotStep? {
+        draft.flatMap { requirements(for: $0).firstStep }
     }
 
     private var renderStartup: String? {
@@ -121,7 +120,10 @@ struct ShotPage: View {
                     session: session,
                     project: project, draft: draft, model: shot.model, keys: preparedKeys,
                     priorTakes: playable, nativeShot: nativeShot, sequence: sequence,
-                    submitNative: submitNative, renderRepos: $renderRepos,
+                    submitNative: submitNative,
+                    cardReason: NativeH3Shot.largerCardReason(shot: shot, plan: draft, project: project),
+                    renderLimit: draft.map { H3VideoVariant.renderLimit(for: shot, plan: $0) },
+                    renderRepos: $renderRepos,
                     longTake: draft?.recipe(for: shot) == .longTake,
                     onCancel: { showingServerless = false },
                     onSubmit: { token, retainLatent, publication in
@@ -243,7 +245,7 @@ struct ShotPage: View {
                 Divider()
                 HStack {
                     if !issues.isEmpty {
-                        Button("Review shot issues") { session.errorMessage = issues.joined(separator: "\n") }
+                        Button("Review shot issues") { session.shotStep = firstStepToFix ?? .setup }
                     }
                     if renderError != nil { Button("Check again") { renderError = nil } }
                     if needsJobCheck { Button("Check job") { session.workspace = .compute } }
@@ -271,8 +273,8 @@ struct ShotPage: View {
                 HStack {
                     if !issues.isEmpty {
                         Button("Edit shot plan", action: editBlocking)
-                        Button(issues.count == 1 ? "Fix 1 issue" : "Fix \(issues.count) issues") {
-                            session.errorMessage = issues.joined(separator: "\n")
+                        if let firstStepToFix, firstStepToFix != session.shotStep {
+                            Button("Go to \(firstStepToFix.title)") { session.shotStep = firstStepToFix }
                         }
                         if renderError != nil { Button("Check again") { renderError = nil } }
                     }

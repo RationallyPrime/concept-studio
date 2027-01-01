@@ -32,8 +32,8 @@ struct ComputeView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         heading
-                        Text("One rented GPU at a time, shared by training and rendering. "
-                            + "This is what it is doing and what it has cost.")
+                        Text("Takes render on RunPod Serverless. Training an adapter rents one GPU at a time. "
+                            + "This is what is running and what it has cost.")
                             .foregroundStyle(StudioStyle.supportingText)
                     }
                     Spacer()
