@@ -64,6 +64,29 @@ def er_sde(sigmas, x, predict_clean, draw_noise):
         x = x + target * draw_noise() * std
 
 
+class CleanEstimates:
+    """Stand in for some model calls with a line through the last two clean estimates.
+
+    The solver still takes every step and draws its noise. The estimate of the finished clip changes
+    slowly and smoothly between steps. The transformer's own output does not, because each step adds
+    fresh noise to its input, so carrying that output over disturbed the sound most of all.
+    """
+
+    def __init__(self, skipped, steps):
+        self.skipped = frozenset(skipped)
+        if any(type(i) is not int or not 3 <= i < steps for i in skipped):
+            raise ValueError("The first two steps and the last one always run the model")
+        self.computed = []
+
+    def __call__(self, step, time, compute):
+        if step not in self.skipped:
+            clean = compute()
+            self.computed = [*self.computed[-1:], (time, clean)]
+            return clean
+        (t0, before), (t1, latest) = self.computed
+        return torch.lerp(before, latest, (time - t0) / (t1 - t0))
+
+
 def euler(sigmas, x, predict_clean):
     # CUDA division by a Python scalar can round differently from Comfy's
     # device tensor division. Keep the subtraction on the same device too.
@@ -141,6 +164,7 @@ def sample(
     progress=None,
     inference_dtype=torch.float32,
     solar_silence=None,
+    skipped=(),
 ):
     """One packed transformer call per step, with fixed image and voice rows."""
     if solar_silence is not None:
@@ -251,9 +275,16 @@ def sample(
         else pipe.transformer_ref.prepare(state, sigmas, times, guidance)
     )
 
+    estimates = CleanEstimates(skipped, len(sigmas))
+
     def predict(i, x):
         if progress:
             progress(i + 1)
+        if i + 1 in estimates.skipped:
+            guidance["dispatch"].append("estimate")
+        return estimates(i + 1, sigmas[i], lambda: run_model(i, x))
+
+    def run_model(i, x):
         v, a = x.split([video.numel(), audio.numel()])
         # BaseModel casts before undoing the audio carry. The patch projections
         # consume fp32 rows after that rounding, not the solver's fp32 values.

@@ -6,6 +6,11 @@ import torch
 
 
 def reuse_report(config):
+    """Either skip named steps (see CleanEstimates) or test the older residual experiment."""
+    if isinstance(config, dict) and config.get("mode") == "estimate":
+        if config.keys() != {"mode", "skip"} or not isinstance(config["skip"], list):
+            raise ValueError("Expected a list of steps to skip")
+        return dict(config)
     if not isinstance(config, dict) or config.keys() != {"mode", "threshold"}:
         raise ValueError("Expected reuse mode and threshold")
     mode, threshold = config["mode"], config["threshold"]

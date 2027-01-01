@@ -177,3 +177,24 @@ def test_worker_reuse_and_measure(tmp_path, monkeypatch):
     assert [i for i, kind in enumerate(result["attention"], 1) if kind == "reuse"] == [6, 9, 11]
     assert history == [False, False, False, True]
     assert result["packed_calls"]["unet_name"] < control["packed_calls"]["unet_name"]
+
+
+def test_estimates_follow_a_line_and_never_run_the_model():
+    estimates = h3_sampler.CleanEstimates([4, 5, 7], 9)
+    times = [1, 0.95, 0.9, 0.8, 0.7, 0.6, 0.4, 0.2, 0.1]
+    ran = []
+
+    def compute(i):
+        ran.append(i)
+        return torch.tensor([3 * times[i - 1] + 1, -times[i - 1]])
+
+    for i, time in enumerate(times, 1):
+        clean = estimates(i, time, lambda i=i: compute(i))
+        torch.testing.assert_close(clean, torch.tensor([3 * time + 1, -time]))
+    assert ran == [1, 2, 3, 6, 8, 9]
+
+
+@pytest.mark.parametrize("skip", [[2], [9], [3.0], [True]])
+def test_estimates_keep_the_first_two_steps_and_the_last(skip):
+    with pytest.raises(ValueError, match="always run"):
+        h3_sampler.CleanEstimates(skip, 9)

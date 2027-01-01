@@ -48,19 +48,31 @@ def size(model):
     return sum(-(-t.nbytes // ALIGN) * ALIGN for _, _, t in _slots(model))
 
 
+class Block:
+    """Locked system memory. Locking takes about 0.4 seconds a GiB, so do it while the files are read."""
+
+    def __init__(self, nbytes):
+        self.data = torch.empty(nbytes, dtype=torch.uint8)
+        self.pinned = False
+        if torch.cuda.is_available() and nbytes:
+            # pin_memory() rounds up to a power of two. Registering keeps the exact size.
+            runtime, pointer = torch.cuda.cudart(), self.data.data_ptr()
+            self.pinned = int(runtime.cudaHostRegister(pointer, nbytes, 0)) == 0
+            if self.pinned:
+                weakref.finalize(self, runtime.cudaHostUnregister, pointer)
+
+
 class HostCopy:
     """One model's finished weights in a single block, so they return to the GPU in one transfer."""
 
-    def __init__(self, model):
+    def __init__(self, model, reserved=None):
         self.model = model
-        self.block = torch.empty(size(model), dtype=torch.uint8)
-        self.pinned = False
-        if torch.cuda.is_available() and self.block.numel():
-            # pin_memory() rounds up to a power of two. Registering keeps the exact size.
-            runtime, pointer = torch.cuda.cudart(), self.block.data_ptr()
-            self.pinned = int(runtime.cudaHostRegister(pointer, self.block.nbytes, 0)) == 0
-            if self.pinned:
-                weakref.finalize(self, runtime.cudaHostUnregister, pointer)
+        nbytes = size(model)
+        if reserved is None or reserved.data.nbytes < nbytes:
+            reserved = Block(nbytes)
+        self.reserved = reserved
+        self.pinned = reserved.pinned
+        self.block = reserved.data[:nbytes]
         self.slots = []
         offset = 0
         for table, name, tensor in _slots(model):

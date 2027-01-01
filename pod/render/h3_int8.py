@@ -8,6 +8,7 @@ import resource
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
 from importlib.metadata import version
 from pathlib import Path
@@ -167,12 +168,25 @@ class Worker:
         self.qwen = qwen
         self.models = {}
         self.copies = {}
+        self.blocks = {}
+        self.pool = ThreadPoolExecutor(max_workers=1)
+
+    def reserve(self, role):
+        """Lock the memory for a model's copy while its file is still being read."""
+        if self.resident and (self.role != "renderer" or role == "unet_name"):
+            return
+        # Some weights are wider in use than on disk. The text encoder grows by 8%.
+        nbytes = int(self.files[role].stat().st_size * 1.1)
+        room = host.room()
+        if room is None or room - nbytes >= host.RESERVE:
+            self.blocks[role] = self.pool.submit(host.Block, nbytes)
 
     def model(self, role, clip):
         if role in self.copies and role not in self.models:
             self.models[role] = self.copies[role].enter(self.device)
             clip["cache_hits"].append(role)
         elif role not in self.models:
+            self.reserve(role)
             with safe_open(self.files[role], framework="pt") as source:
                 self.models[role] = load(role, source, self.device)
             if role == "clip_name" and self.qwen != "reference":
@@ -191,9 +205,8 @@ class Worker:
         if role in self.copies:
             self.copies[role].leave()
             return
-        room = host.room()
-        if room is None or room - host.size(model) >= host.RESERVE:
-            self.copies[role] = host.HostCopy(model)
+        if role in self.blocks:
+            self.copies[role] = host.HostCopy(model, self.blocks.pop(role).result())
 
     @torch.inference_mode()
     def run(
@@ -349,13 +362,14 @@ class Worker:
 
                     pipe.transformer_ref = self.model("unet_name", clip)
                     apply_speed(pipe.transformer_ref, clip, self.files)
+                skipped = (clip.get("reuse") or {}).get("skip", ())
                 guidance = dict(
                     clip["source_guidance"],
                     dense_kernel=self.dense,
                     feedforward_chunks=clip["source_profile"]["profile.feedforward_chunks"],
                     attention_head_chunks=clip["source_profile"]["profile.attention_head_chunks"],
                     dispatch=[],
-                    reuse=clip.get("reuse"),
+                    reuse=None if skipped else clip.get("reuse"),
                 )
                 with (
                     stage("sample"),
@@ -373,6 +387,7 @@ class Worker:
                         parity=parity,
                         progress=step,
                         inference_dtype=torch.bfloat16,
+                        skipped=skipped,
                     )
                     if starts:
                         starts[clip["steps"] + 1] = torch.cuda.Event(enable_timing=True)
@@ -446,6 +461,7 @@ class Worker:
         except BaseException:
             self.models.clear()
             self.copies.clear()
+            self.blocks.clear()
             raise
 
 
