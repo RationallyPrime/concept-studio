@@ -78,6 +78,12 @@ recognisable people or voices in them, stay in the private dataset
 worker needs read access to that dataset. It checks the exact commit, size
 and digest before opening each file. These operations use the FL2VA queue.
 
+RunPod hands each streamed piece over once. A test that cut one reply lost 10 of
+24 pieces. The RTX 5090 workers keep their last three takes, and when pieces are
+missing Studio asks for that take again, up to three times. This renders nothing
+and lasts only as long as the worker does. The other render workers cannot do it
+yet, so a lost reply there still loses the movie.
+
 Collection saves each consumed stream page locally. After a disconnect, check
 the original job in Compute. Recovery never submits a second job. A complete
 stream with a missing part, wrong checksum or wrong timing fails without
