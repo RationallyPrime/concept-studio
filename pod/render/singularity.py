@@ -12,7 +12,7 @@ from torch import nn
 
 from .h3_attention import Attention, qkv, rope_table, uses_sol
 from .h3_quant import Packed, install
-from .h3_reuse import ResidualReuse
+from .h3_reuse import MiddleBlocks
 
 
 def rotation(positions, frequencies, dtype):
@@ -267,9 +267,7 @@ class Singularity(nn.Module):
 
         spans, parts = _modulation_rows(modulation, video_start, len(state.token_tags), chunks)
 
-        reuse = None
-        if guidance.get("reuse") is not None:
-            reuse = ResidualReuse(guidance["reuse"], len(audio), len(sigmas))
+        reuse = MiddleBlocks() if guidance.get("reuse") else None
 
         def step(i):
             x = torch.cat(
@@ -281,61 +279,64 @@ class Singularity(nn.Module):
             )
             sparse = attention is not None and uses_sol(guidance, sigmas[i], len(x))
             nag_active = nag is not None and sigmas[i] >= nag.sigma_end
-            hit = False
-            for index, block in enumerate(self.blocks):
-                m = block.adaln_proj.linear(basis[i]).view(12, -1).to(x.dtype)
-                shift, scale, gate, shift2, scale2, gate2 = m.chunk(6, -1)
-                use_nag = nag_active and nag.first_block <= index <= nag.last_block
-                use_feta = (
-                    policy.feta_enabled
-                    and (policy.feta_weight_per_frame > 0 or policy.feta_strength != 0)
-                    and policy.feta_max_gain > 1
-                    and policy.feta_first_layer <= index <= policy.feta_last_layer
-                )
-                hidden = _modulate(block.norm1(x), shift, scale, spans)
-                if reuse is not None and index == 0:
-                    hit = reuse.begin(
-                        i + 1, hidden[audio_start:], x[audio_start:], (sparse, nag_active)
+
+            def run(layers):
+                for index in layers:
+                    block = self.blocks[index]
+                    m = block.adaln_proj.linear(basis[i]).view(12, -1).to(x.dtype)
+                    shift, scale, gate, shift2, scale2, gate2 = m.chunk(6, -1)
+                    use_nag = nag_active and nag.first_block <= index <= nag.last_block
+                    use_feta = (
+                        policy.feta_enabled
+                        and (policy.feta_weight_per_frame > 0 or policy.feta_strength != 0)
+                        and policy.feta_max_gain > 1
+                        and policy.feta_first_layer <= index <= policy.feta_last_layer
                     )
-                    if hit:
-                        del hidden
-                        if attention is not None:
-                            attention.pool.clear()
-                        break
-                if attention is None:
-                    q, k, v = block.qkv(hidden, rope)
-                    output = F.scaled_dot_product_attention(q, k, v)
-                else:
-                    output, q, k, v = attention(
-                        block.attn, hidden, index, sparse, use_nag or use_feta
-                    )
-                del hidden
-                if use_nag:
-                    h = block.norm1(negative) * (1 + scale[1]) + shift[1]
+                    hidden = _modulate(block.norm1(x), shift, scale, spans)
                     if attention is None:
-                        _, kn, vn = block.qkv(h, neg_rope)
+                        q, k, v = block.qkv(hidden, rope)
+                        output = F.scaled_dot_product_attention(q, k, v)
                     else:
-                        _, kn, vn = qkv(block.attn, block.attn.qkv_proj(h), neg_table)
-                    for a, b, strength in (
-                        (audio_start, video_start, nag.audio_strength),
-                        (video_start, len(x), nag.video_strength),
-                    ):
-                        for start in range(a, b, NAG_CHUNK):
-                            span = slice(start, min(start + NAG_CHUNK, b))
-                            delta = lite_delta(
-                                q[:, :, span],
-                                (k[:, :, : len(text)], v[:, :, : len(text)]),
-                                (kn, vn),
-                                nag,
-                            )
-                            output[:, :, span].add_(delta, alpha=strength)
-                if use_feta:
-                    gain = sampled_feta_raw_gain(policy, q[indices], k[indices])
-                    output[:, :, video_start:].mul_(gain.clamp(1, policy.feta_max_gain).reshape(1))
-                del q, k, v
-                _residual(x, block.attn.out_proj(output[0].transpose(0, 1).flatten(1)), gate, spans)
-                del output
-                block.feedforward_residual(x, shift2, scale2, gate2, parts)
+                        output, q, k, v = attention(
+                            block.attn, hidden, index, sparse, use_nag or use_feta
+                        )
+                    del hidden
+                    if use_nag:
+                        h = block.norm1(negative) * (1 + scale[1]) + shift[1]
+                        if attention is None:
+                            _, kn, vn = block.qkv(h, neg_rope)
+                        else:
+                            _, kn, vn = qkv(block.attn, block.attn.qkv_proj(h), neg_table)
+                        for a, b, strength in (
+                            (audio_start, video_start, nag.audio_strength),
+                            (video_start, len(x), nag.video_strength),
+                        ):
+                            for start in range(a, b, NAG_CHUNK):
+                                span = slice(start, min(start + NAG_CHUNK, b))
+                                delta = lite_delta(
+                                    q[:, :, span],
+                                    (k[:, :, : len(text)], v[:, :, : len(text)]),
+                                    (kn, vn),
+                                    nag,
+                                )
+                                output[:, :, span].add_(delta, alpha=strength)
+                    if use_feta:
+                        gain = sampled_feta_raw_gain(policy, q[indices], k[indices])
+                        output[:, :, video_start:].mul_(
+                            gain.clamp(1, policy.feta_max_gain).reshape(1)
+                        )
+                    del q, k, v
+                    _residual(
+                        x, block.attn.out_proj(output[0].transpose(0, 1).flatten(1)), gate, spans
+                    )
+                    del output
+                    block.feedforward_residual(x, shift2, scale2, gate2, parts)
+
+            reused = False
+            if reuse is None:
+                run(range(len(self.blocks)))
+            else:
+                reused = reuse(i + 1, x, run, len(self.blocks))
             final = self.final_layer
             shift, scale = final.adaln_proj.linear(basis[i][:2]).chunk(2, -1)
 
@@ -349,8 +350,8 @@ class Singularity(nn.Module):
 
             if attention is not None and "dispatch" in guidance:
                 kind = "sol" if sparse else guidance["dense_kernel"]
-                guidance["dispatch"].append("reuse" if hit else kind)
+                guidance["dispatch"].append("reuse" if reused else kind)
             targets = x[audio_start:]
-            return heads(targets) if reuse is None else reuse.finish(targets, heads)
+            return heads(targets)
 
         return step

@@ -26,7 +26,7 @@ from .h3_attention import uses_sol
 from .h3_baseline import verify_movie
 from .h3_parity import Parity
 from .h3_quant import MODEL_INPUTS, NVFP4, WEIGHTS, Packed, check_mount, check_receipt
-from .h3_reuse import reuse_report
+from .h3_reuse import LIVE, STEPS
 from .h3_sampler import sample
 from .native_h3 import Singularity, movie_writer, save_latents, save_movie, take
 
@@ -219,14 +219,17 @@ class Worker:
         progress=None,
         cancelled=None,
         profile_step=None,
-        reuse=None,
+        reuse=False,
     ):
-        if reuse is None:
-            clip.pop("reuse", None)
-        else:
+        clip.pop("reuse", None)
+        if type(reuse) is not bool:
+            raise ValueError("Expected a boolean reuse")
+        if reuse:
             if parity is not None:
-                raise ValueError("Parity traces cannot use residual reuse or measurement")
-            clip["reuse"] = reuse_report(reuse)
+                raise ValueError("Parity traces run every block")
+            if (clip["sampler"], clip["steps"]) != ("er_sde", 30):
+                raise ValueError("Only a full 30-step take can reuse blocks")
+            clip["reuse"] = {"live_blocks": LIVE, "steps": list(STEPS)}
         if parity is not None and self.qwen != "reference":
             raise ValueError("Parity traces require the reference Qwen path")
         directory.mkdir(mode=0o700, parents=True)
@@ -362,14 +365,13 @@ class Worker:
 
                     pipe.transformer_ref = self.model("unet_name", clip)
                     apply_speed(pipe.transformer_ref, clip, self.files)
-                skipped = (clip.get("reuse") or {}).get("skip", ())
                 guidance = dict(
                     clip["source_guidance"],
                     dense_kernel=self.dense,
                     feedforward_chunks=clip["source_profile"]["profile.feedforward_chunks"],
                     attention_head_chunks=clip["source_profile"]["profile.attention_head_chunks"],
                     dispatch=[],
-                    reuse=None if skipped else clip.get("reuse"),
+                    reuse=reuse,
                 )
                 with (
                     stage("sample"),
@@ -387,7 +389,6 @@ class Worker:
                         parity=parity,
                         progress=step,
                         inference_dtype=torch.bfloat16,
-                        skipped=skipped,
                     )
                     if starts:
                         starts[clip["steps"] + 1] = torch.cuda.Event(enable_timing=True)

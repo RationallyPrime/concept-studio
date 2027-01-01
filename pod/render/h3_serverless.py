@@ -183,7 +183,7 @@ def handler(job, worker, card):
                 directory,
                 progress=progress,
                 cancelled=lambda: time.monotonic() > deadline,
-                reuse=payload.get("reuse"),
+                reuse=payload.get("reuse", False),
             )
         finally:
             done.set()
