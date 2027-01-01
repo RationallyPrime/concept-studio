@@ -52,13 +52,20 @@ All rows returned 24 fps video and 32 kHz stereo, compiled from the same six-pic
 | Full · 30 | 768 × 1344 | 243 | 513.11 | 510.16 | 28.11 |
 | Full · 30 · capacity test only | 768 × 1344 | 362 | 883.15 | 890.81 | 31.055 |
 
-The 362-frame high-grid test used eight attention groups. The device reported 31.36 GiB available to CUDA and 310 MiB free at peak. That misses the 2 GiB reserve, so Automatic keeps this case on the PRO. Only the portrait higher grid was screened. Studio applies the same limits to the transposed grid.
+The 362-frame high-grid test used eight attention groups. The device reported 31.36 GiB available to CUDA and 310 MiB free at peak. The take finished, so [Automatic’s memory rule](H3-GPU-SELECTION.md#the-rule-studio-uses) allows it since January 2027. Only the portrait higher grid was screened in December.
 
 The 16-step shot sampled for 75.50 seconds. Pika Flex sampled for 31.07 and 31.09 seconds. The six-step version changed movement and the sound of water. Keep Full 30 as the default. One shot cannot establish visual or audio equivalence.
 
 #### Five seconds at 1 MP · 1 January 2027
 
-Four requests ran back to back on one worker of the combined Studio queue at 768 × 1344 and 124 frames. They used the same six pictures (4,200 reference tokens), prompt and seed, one attention group and no retained latent. Only the speed preset changed. The requests were sent directly to the queue. The first waited 155.77 s for the worker to start.
+Without RefPacks, on one worker of the combined Studio queue at 1344 × 768 and 124 frames. Studio prepared the requests and they were sent directly to the queue. A first job warmed the worker. Only the speed preset changed between the two rows.
+
+| Case | Execution s | Sampling s | Loading s | Peak GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Full · 30, warm | 159.05 | 111.5 | 26.3 | 24.90 |
+| Pika Flex · 6, warm | 70.41 | 25.8 | 27.6 | 26.60 |
+
+The same length and size with six pictures (4,200 reference tokens), 768 × 1344, another prompt, on one worker. The first request waited 155.77 s for the worker to start.
 
 | Case | Execution s | Sampling s | Loading s | Peak GiB |
 | --- | ---: | ---: | ---: | ---: |
@@ -68,6 +75,18 @@ Four requests ran back to back on one worker of the combined Studio queue at 768
 | Pika Flex · 6 on repeat | 90.63 | 41.2 | 26.6 | 27.87 |
 
 Loading is the sum of the text encoder, transformer and both VAEs. The combined worker releases each stage, so a warm request still reads them again from the host. Saving took 8.6 s on the last request and about 2 s on the others. Execution came to 659.73 s, about $0.35 at $1.89 an hour, excluding startup and idle time.
+
+#### Takes the memory rule allowed · 1 January 2027
+
+These went to the PRO before [the memory rule](H3-GPU-SELECTION.md#the-rule-studio-uses). They ran one after another on one 5090, sent directly to the queue.
+
+| Case | Size | Frames | Groups | Execution s | Sampling s | Estimated GiB | Peak GiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pika Flex · 6, no RefPacks | 1344 × 768 | 243 | 8 | 129.59 | 69.6 | 28.9 | 28.58 |
+| Pika Flex · 6, no RefPacks | 1120 × 640 | 362 | 8 | 126.86 | 73.4 | 29.2 | 29.18 |
+| Full · 30, four pictures and two voices | 1120 × 640 | 243 | 1 | 249.68 | 205.5 | 27.1 | 26.77 |
+
+All three movies decode in full. Nobody has judged the pictures or the voices yet.
 
 #### Where conditioning travels
 

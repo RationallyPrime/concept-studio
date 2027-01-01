@@ -121,7 +121,9 @@ struct ShotPage: View {
                     session: session,
                     project: project, draft: draft, model: shot.model, keys: preparedKeys,
                     priorTakes: playable, nativeShot: nativeShot, sequence: sequence,
-                    submitNative: submitNative, renderRepos: $renderRepos,
+                    submitNative: submitNative,
+                    cardReason: NativeH3Shot.largerCardReason(shot: shot, plan: draft, project: project),
+                    renderRepos: $renderRepos,
                     longTake: draft?.recipe(for: shot) == .longTake,
                     onCancel: { showingServerless = false },
                     onSubmit: { token, retainLatent, publication in

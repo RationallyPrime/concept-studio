@@ -2,9 +2,24 @@
 
 Prefer the 5090 when the requested shot fits with room to spare. Keep the filmmaker’s framing, references, sound and quality settings intact. Use a verified RTX PRO 6000 configuration for heavier or uncertain jobs. If neither path has evidence, record the gap. Matched runs on both cards are useful for comparing delivery time and billed cost. The 5090 can establish its own capacity.
 
-[Automatic routing](../../app/Sources/ConceptStudio/Production/NativeH3Shot.swift) uses the tested native 5090 configuration for eligible one-beat Ref2VA requests. **Maximum quality** keeps the 96 GB BF16 path. [Studio](../../app/Sources/ConceptStudio/Compute/StudioSession+HubRender.swift) freezes the chosen checkpoint before submission. See [the Serverless measurements](NATIVE-H3-INT8.md#production-routing-checks--25-december-2026) for the current BF16 Flash encoder and real transfer times. The dedicated-pod table below used the earlier encoder.
+[Automatic routing](../../app/Sources/ConceptStudio/Production/NativeH3Shot.swift) sends a one-beat request to the native 5090 worker when [its expected memory fits](#the-rule-studio-uses). **Maximum quality** keeps the 96 GB BF16 path. [Studio](../../app/Sources/ConceptStudio/Compute/StudioSession+HubRender.swift) freezes the chosen checkpoint before submission. See [the Serverless measurements](NATIVE-H3-INT8.md#production-routing-checks--25-december-2026) for the current BF16 Flash encoder and real transfer times. The dedicated-pod table below used the earlier encoder.
 
-The higher-grid screening used 768 × 1344, six pictures and 4,200 saved tokens. Full 30-step at 124 frames used one head group and 26.58 GiB. At 243 frames eight groups used 28.11 GiB. The same eight groups at 362 frames used 31.055 GiB, leaving just 310 MiB free. Route that last case to the PRO. Studio also admits the two shorter grids rotated to landscape because their patch counts match. Only the portrait orientation was measured in that test.
+The higher-grid screening used 768 × 1344, six pictures and 4,200 saved tokens. Full 30-step at 124 frames used one head group and 26.58 GiB. At 243 frames eight groups used 28.11 GiB. The same eight groups at 362 frames used 31.055 GiB, leaving just 310 MiB free. It finished, and it sets the limit below. Only the portrait orientation was measured in that test.
+
+## The rule Studio uses
+
+Memory decides. [NativeH3Load](../../app/Sources/ConceptStudio/Production/NativeH3Capacity.swift) estimates the whole-card peak from the thousands of rows `R` in one transformer call. `R` adds the video, both sound channels, the prompt, the saved reference tokens and the vision rows.
+
+| Attention | Estimated peak, GiB | With Pika Flex |
+| --- | --- | --- |
+| One group | 20.4 + 0.1232 R | 1.8 more |
+| Eight groups | 20.3 + 0.0915 R | 1.8 more |
+
+Reading the prompt and pictures takes 16.9 GiB plus 0.53 for every thousand vision rows. The larger of the two stages counts. Studio splits attention into eight groups once the unsplit estimate passes 29.84 GiB. A take goes to the PRO when the estimate passes **31.25 GiB**. The fullest take to finish peaked at 31.06, and that card had 31.36 to give.
+
+The lines match every finished take in this guide and in [the Serverless measurements](NATIVE-H3-INT8.md) to within about half a GiB. There is no longer a 2 GiB reserve. Sizes, lengths, speeds and picture counts have no limits of their own.
+
+**If a take runs out of memory,** record its size, length, reference tokens, vision rows, speed and the reported peak here. Then lower the limit or refit the line it contradicts, and add the take to `memoryDecidesWhatFits`.
 
 ## What fit on 25 December 2026
 
@@ -65,7 +80,7 @@ Difference is the relative L2 distance between the positive prompt embeddings an
 1. Resolve the actual canvas and aligned frames. Use the [window selection](../../app/Sources/ConceptStudio/Production/ShotRefPackWindows.swift), including references carried across overlaps. Read the saved tokens for the selected entries. Keep missing counts unknown even when a display total substitutes zero.
 2. Count the complete [text and vision input](h3_components.py) with the pinned tokenizer and actual labels. Add the selected [reference rows](native_h3.py), generated video and both audio channels once each. Retain the encoder input length separately. A total row count alone cannot predict both peaks.
 3. Match the model files, device, precision, guidance, adapters, memory settings and each window’s shape. For this staged worker take the highest peak across stages and windows. Compare it with device memory less the reserve. Prefer unsplit attention when verified to fit. Grouping can help when generation sets the peak. Check the encoder first when references dominate.
-4. Use the measured sizes and named recipes only. Keep unknown references, other adapters, mixed media and overlapping multi-window work on their established routes. The six-picture ceiling bounds the current selection. It does not establish the physical maximum.
+4. Estimate sizes between and beyond the measured ones with [the rule below](#the-rule-studio-uses). Keep other adapters, motion RefPacks and overlapping multi-window work on their established routes, because this worker refuses them.
 
 For this one-window study the three compiled sets used the first two, four or six of the same six 640 × 1120 stills. Each added 700 saved RefPack tokens, 700 vision rows and eight label and delimiter rows. The prompt used 145 rows. For aligned frames `F = 17k + 5`, the video had `(5k + 2) × 35 × 20` rows. Audio had `2 × round(F × 40 / 24)` rows. These ratios apply to the tested inputs.
 

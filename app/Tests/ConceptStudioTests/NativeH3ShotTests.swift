@@ -37,37 +37,35 @@ struct NativeH3ShotTests {
         #expect(restored.totalTokens == map.totalTokens)
     }
 
-    @Test func capacityUsesTheCompiledBudget() {
-        func fit(_ frames: Int, _ pictures: Int, _ tokens: Int) -> NativeH3Shot? {
-            NativeH3Shot(
-                canvas: canvas,
-                frames: frames,
-                pictures: pictures,
-                referenceTokens: tokens,
-                visionRows: tokens
+    /// Real takes on the card decide what fits, so a change to the rule has to agree with them.
+    @Test func memoryDecidesWhatFits() {
+        func load(
+            _ width: Int, _ height: Int, _ frames: Int, references: Int = 0, adapter: Bool = false
+        ) -> NativeH3Load {
+            NativeH3Load(
+                canvas: .init(width: width, height: height), frames: frames, referenceTokens: references,
+                visionRows: references, textBytes: 600, hasSpeedAdapter: adapter
             )
         }
-        #expect(fit(124, 6, 4200)?.attentionGroups == 1)
-        #expect(fit(243, 6, 4200)?.attentionGroups == 1)
-        #expect(fit(243, 6, 4200)?.referenceSeconds == 338)
-        #expect(fit(362, 6, 4200)?.referenceSeconds == 525)
-        #expect(fit(362, 0, 0)?.attentionGroups == 1)
-        #expect(fit(362, 2, 1400)?.attentionGroups == 8)
-        #expect(fit(362, 6, 4200)?.attentionGroups == 8)
-        #expect(fit(362, 2, 4201) == nil)
-        #expect(fit(243, 7, 4200) == nil)
-        #expect(fit(124, 2, 0) == nil)
-        #expect(NativeH3Shot(canvas: canvas, frames: 124, pictures: 1, referenceTokens: 700, visionRows: 4201) == nil)
-        #expect(fit(121, 2, 1400) == nil)
-        #expect(fit(379, 2, 1400) == nil)
-        #expect(NativeH3Shot(
-            canvas: .init(width: 1920, height: 1088),
-            frames: 124, pictures: 6, referenceTokens: 4200, visionRows: 4200
-        ) == nil)
+        // Whole-card peaks in GiB from finished takes, December 2026 and January 2027.
+        for (take, peak, groups) in [
+            (load(640, 1120, 124), 23.41, 1), (load(640, 1120, 243, references: 4200), 27.75, 1),
+            (load(640, 1120, 362, references: 4200), 28.01, 8), (load(1344, 768, 124), 24.9, 1),
+            (load(1344, 768, 124, adapter: true), 26.65, 1),
+            (load(768, 1344, 243, references: 4200), 28.11, 8),
+            (load(768, 1344, 362, references: 4200), 31.06, 8),
+        ] {
+            #expect(abs(take.peak - peak) < 0.6)
+            #expect(take.attentionGroups == groups)
+            #expect(take.fits)
+        }
+        #expect(!load(768, 1344, 362, references: 8400).fits)
+        #expect(!load(768, 1344, 362, references: 4200, adapter: true).fits)
+        #expect(!load(1920, 1088, 243).fits)
     }
 
-    @Test(arguments: [NativeH3Shot.Speed.full, .pika, .custom])
-    func reviewUpdatesPriceAndModelAccessWhenKeepingALatent(speed: NativeH3Shot.Speed) async throws {
+    @Test(arguments: [NativeH3Speed.Preset.full, .pika, .custom])
+    func reviewUpdatesPriceAndModelAccessWhenKeepingALatent(preset: NativeH3Speed.Preset) async throws {
         let root = temporaryTestDirectory()
         let preferences = IsolatedDefaults()
         defer {
@@ -85,9 +83,10 @@ struct NativeH3ShotTests {
         session.gpu.provider = RunPodProvider(key: "rpa_fixture", transport: FilmAccountFixture())
         try secrets.save("read-only", account: session.gpu.renderTokenKey)
         var draft = ShotPlan(routes: [ShotRoute(slug: "boat")])
-        draft.controls["49.preset"] = .string(speed.rawValue)
+        draft.controls["49.preset"] = .string(preset.rawValue)
+        let speed = try #require(NativeH3Speed(plan: draft))
         let native = try #require(NativeH3Shot(
-            canvas: canvas, frames: 124, pictures: 6, referenceTokens: 4200, visionRows: 4200, speed: speed
+            canvas: canvas, frames: 124, references: 6, referenceTokens: 4200, visionRows: 4200, speed: speed
         ))
         var retained: [Bool] = []
         let sheet = try ShotControls(content: ServerlessRenderSheet(
@@ -112,17 +111,18 @@ struct NativeH3ShotTests {
         let seconds = native.referenceSeconds
         let estimate = StudioMoney.format(Double(seconds) * 2 / 3600)
         try await sheet.requireText(
-            "A similar shot took about \(seconds) seconds. That’s \(estimate) at the rate limit. "
+            "Expect about \(seconds) seconds on a warm worker, or \(estimate) at the rate limit. "
                 + "A first render can take several extra minutes."
         )
         try await check(.nativeH3, title: "RTX 5090 · Singularity V2 INT8 · " + speed.title, rate: 2, seconds: 1150)
         try await sheet.press("Keep the latent for later refinement")
         try await check(.ref2va, title: "RTX PRO 6000 · Singularity V2 BF16", rate: 4, seconds: 900)
+        try await sheet.requireText("Only the RTX PRO 6000 can refine a kept latent.")
         #expect(retained == [false, true])
     }
 
-    @Test(arguments: [NativeH3Shot.Speed.pika, .custom])
-    func preservesOnlyVerifiedSpeedRecipes(speed: NativeH3Shot.Speed) async throws {
+    @Test(arguments: [NativeH3Speed.Preset.pika, .custom])
+    func keepsTheDirectorsSpeedSettings(preset: NativeH3Speed.Preset) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -141,24 +141,22 @@ struct NativeH3ShotTests {
             requestedSeconds: 5
         )
         plan.controls[ShotPlan.megapixels.fieldID] = .double(0.7)
-        plan.controls["49.preset"] = .string(speed.rawValue)
-        if speed == .custom {
-            #expect(NativeH3Shot(shot: shot, plan: plan, project: project) == nil)
-            plan.controls[ShotPlan.steps.fieldID] = .int(16)
-            plan.controls[ShotPlan.sampler.fieldID] = .string("er_sde")
-            plan.controls["49.preset.scheduler"] = .string("sgm_uniform")
+        plan.controls["49.preset"] = .string(preset.rawValue)
+        if preset == .custom {
+            plan.controls[ShotPlan.steps.fieldID] = .int(22)
+            plan.controls[ShotPlan.sampler.fieldID] = .string("euler")
+            plan.controls["49.preset.scheduler"] = .string("simple")
         }
         let fit = try #require(NativeH3Shot(shot: shot, plan: plan, project: project))
-        #expect(fit.speed == speed)
-        #expect(fit.referenceSeconds == (speed == .pika ? 77 : 115))
+        #expect(fit.speed.steps == (preset == .pika ? 6 : 22))
         var take = try await project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(), adapterFolder: { _ in throw CancellationError() }
         )
         let original = take.request.graph["49"]
         try fit.prepare(&take)
         #expect(take.request.graph["49"] == original)
-        #expect(take.request.controls["49.preset.sampler"] == .string(speed == .pika ? "lcm" : "er_sde"))
-        #expect(take.request.controls["49.preset.steps"] == .int(speed == .pika ? 6 : 16))
+        #expect(take.request.controls["49.preset.sampler"] == .string(preset == .pika ? "lcm" : "euler"))
+        #expect(take.request.controls["49.preset.steps"] == .int(preset == .pika ? 6 : 22))
         let worker = RunPodServerless(
             key: "fixture",
             transport: ServerlessLifecycleWire(streams: []),
@@ -171,8 +169,8 @@ struct NativeH3ShotTests {
             try worker.submission(["graph": .object(altered.nodes)])
         }
         for (key, value) in [
-            "49.preset.strength": JSONValue.double(0.5), "49.preset.shift_audio": .int(4),
-            "49.preset.steps": .int(15), "49.preset.scheduler": .string("karras"),
+            "49.preset.shift_audio": JSONValue.int(4),
+            "49.preset.steps": .int(31), "49.preset.scheduler": .string("karras"),
             "49.preset.lora": .string("other.safetensors"),
         ] {
             var edited = plan
@@ -181,21 +179,11 @@ struct NativeH3ShotTests {
         }
         var longer = shot
         longer.frameCount = 243
-        #expect(NativeH3Shot(shot: longer, plan: plan, project: project) == nil)
-        var bigger = plan
-        bigger.controls[ShotPlan.megapixels.fieldID] = .double(1.0)
-        let large = try #require(NativeH3Shot(shot: shot, plan: bigger, project: project))
-        #expect(large.canvas.width * large.canvas.height > 900_000)
-        var largeTake = try await project.freezeTake(
-            scene: scene, shot: shot, plan: bigger, catalog: .bundled(),
-            adapterFolder: { _ in throw CancellationError() }
-        )
-        try large.prepare(&largeTake)
-        _ = try worker.submission(["graph": .object(largeTake.request.graph)])
-        bigger.controls[ShotPlan.megapixels.fieldID] = .double(1.5)
-        #expect(NativeH3Shot(shot: shot, plan: bigger, project: project) == nil)
+        plan.requestedSeconds = 10
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(1.0)
+        #expect(NativeH3Shot(shot: longer, plan: plan, project: project) != nil)
         plan.serverlessQuality = .maximum
-        #expect(NativeH3Shot(shot: shot, plan: plan, project: project) == nil)
+        #expect(NativeH3Shot(shot: longer, plan: plan, project: project) == nil)
     }
 
     @Test func aShotWithoutRefPacksRendersOnTheSameWorker() async throws {
@@ -208,9 +196,9 @@ struct NativeH3ShotTests {
         let shot = scene.shots[0]
         var plan = ShotPlan(writtenShot: "A boat crosses the harbor.", requestedSeconds: 5)
         plan.controls[ShotPlan.megapixels.fieldID] = .double(1.0)
-        plan.controls["49.preset"] = .string(NativeH3Shot.Speed.pika.rawValue)
+        plan.controls["49.preset"] = .string(NativeH3Speed.Preset.pika.rawValue)
         let fit = try #require(NativeH3Shot(shot: shot, plan: plan, project: project))
-        #expect(fit.pictures == 0)
+        #expect(fit.references == 0)
         var take = try await project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(), adapterFolder: { _ in throw CancellationError() }
         )
@@ -224,7 +212,10 @@ struct NativeH3ShotTests {
         #expect(try plan.speedAdvice(in: ShotPlan.graph(), native: true) == nil)
 
         plan.setSource(.blockout, for: .first)
-        #expect(NativeH3Shot(shot: shot, plan: plan, project: project) == nil)
+        #expect(throws: NativeH3Shot
+            .Reason("The RTX 5090 worker can’t use a first or last frame, a guide or a second pass.")) {
+            try NativeH3Shot.check(shot: shot, plan: plan, project: project)
+        }
     }
 
     @Test func frozenShotHonorsTheQualitySelectionAndKeepsItsWorker() async throws {
@@ -247,8 +238,8 @@ struct NativeH3ShotTests {
         )
         plan.controls[ShotPlan.megapixels.fieldID] = .double(0.7)
         let fit = try #require(NativeH3Shot(shot: shot, plan: plan, project: project))
-        #expect(fit.referenceTokens == 256)
-        #expect(fit.pictures == 1)
+        #expect(fit.load.referenceTokens == 256)
+        #expect(fit.references == 1)
         var take = try await project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(),
             adapterFolder: { _ in throw CancellationError() }

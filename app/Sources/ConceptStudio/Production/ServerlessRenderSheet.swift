@@ -138,6 +138,11 @@ struct ServerlessRenderSheet: View {
         return ServerlessRenderRoute(model: model, plan: draft)
     }
 
+    private var largerCardReason: String? {
+        guard [.ref2va, .fl2va].contains(variant) else { return nil }
+        return nativeShot == nil ? cardReason : "Only the RTX PRO 6000 can refine a kept latent."
+    }
+
     /// RefPacks and adapters come from Hugging Face, and a sequence keeps its prepared input there.
     private var privateInputs: Bool {
         draft?.routes.isEmpty == false || selected.contains { !$0.plan.routes.isEmpty } || accessRoute == .h3Renderer
@@ -148,6 +153,8 @@ struct ServerlessRenderSheet: View {
         return variant
     }
 
+    /// Why this shot needs the larger card, when it does.
+    var cardReason: String?
     @Binding var renderRepos: String
     var longTake = false
     var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
@@ -184,10 +191,7 @@ struct ServerlessRenderSheet: View {
                 let estimate = StudioMoney.format(Double(seconds) * variant.maximumRate / 3600)
                 Text("RTX 5090 · Singularity V2 INT8 · " + nativeShot.speed.title)
                     .help("Heretic text encoder · \(nativeShot.speed.sampling) · DeCo and Sol attention")
-                Text((nativeShot.isLargerThanTimed
-                        ? "A similar shot at 0.7 MP took about \(seconds) seconds, or \(estimate) at the rate limit. "
-                        + "This larger picture takes longer. "
-                        : "A similar shot took about \(seconds) seconds. That’s \(estimate) at the rate limit. ")
+                Text("Expect about \(seconds) seconds on a warm worker, or \(estimate) at the rate limit. "
                     + "A first render can take several extra minutes.")
                     .font(.callout).foregroundStyle(.secondary)
             } else if let mode = variant.solarMode {
@@ -199,11 +203,10 @@ struct ServerlessRenderSheet: View {
                     .font(.callout).foregroundStyle(.secondary)
             } else if variant == .ref2va {
                 Text("RTX PRO 6000 · Singularity V2 BF16")
-                if nativeShot != nil, retainLatent {
-                    Text("Keeping the latent for refinement uses the RTX PRO 6000.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
+            } else if variant == .fl2va {
+                Text("RTX PRO 6000 · " + H3VideoVariant.fl2va.title)
             }
+            if let reason = largerCardReason { Text(reason).font(.callout).foregroundStyle(.secondary) }
             let price = ServerlessPost.Price(
                 hourlyRate: variant.maximumRate, seconds: variant.timeout,
                 account: session.gpu.runpodKeyFingerprint
