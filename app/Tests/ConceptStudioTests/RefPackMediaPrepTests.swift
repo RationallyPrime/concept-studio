@@ -260,7 +260,7 @@ struct RefPackMediaPrepTests {
             name: "Old Name",
             trigger: nil,
             config: ConceptReferenceConfig(
-                role: .character, referenceDescription: "Stale text.", descriptionAuthoredByCaptioner: true,
+                role: .character, referenceDescription: "Stale text.",
                 referenceMegapixels: 0.5, videoFramePolicy: .trimTail
             ),
             visualInputs: [ReferenceAssetBuildInput(sampleID: "stale.png", fileURL: portrait, kind: .image)],
@@ -271,7 +271,7 @@ struct RefPackMediaPrepTests {
         #expect(rebuilt.visualInputs.map(\.sampleID) == [second.name, first.name])
         #expect(rebuilt.audioInput == audio)
         #expect(rebuilt.config.referenceMegapixels == 0.5 && rebuilt.config.videoFramePolicy == .trimTail)
-        #expect(rebuilt.config.referenceDescription.isEmpty && !rebuilt.config.descriptionAuthoredByCaptioner)
+        #expect(rebuilt.config.referenceDescription.isEmpty)
     }
 
     @Test func videoTrimmerTrimsRangeWithoutRescalingNativeDimensions() async throws {

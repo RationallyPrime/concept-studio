@@ -234,6 +234,7 @@ extension StudioSession {
         return task
     }
 
+    /// Text that is already there goes into the pack exactly as it stands. Only an empty description is written here.
     private func prepareRefPackRequest(
         _ request: ReferenceAssetBuildRequest,
         approvedCuts: ApprovedCharacterCuts?,
@@ -241,7 +242,9 @@ extension StudioSession {
     ) async throws -> ReferenceAssetBuildRequest {
         var resolved = request
         try GPUWorkspace.validateReferenceAssetRequest(resolved)
-        guard !resolved.config.descriptionAuthoredByCaptioner else { return resolved }
+        guard resolved.config.referenceDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return resolved
+        }
         let writing = "Writing RefPack text with captioner…"
         message = writing
         onProgress(writing)
@@ -251,17 +254,12 @@ extension StudioSession {
             resolved.config.referenceDescription = try await assistant.writeRefPackDescription(
                 name: resolved.name,
                 role: resolved.config.role,
-                userNotes: resolved.config.referenceDescription,
                 sampleURLs: mediaURLs,
                 audioURL: resolved.audioInput?.fileURL
             )
-            resolved.config.descriptionAuthoredByCaptioner = true
         } catch where MediaInput.isUnsupportedMediaError(error) {
             // Never fabricate prose when the chosen endpoint cannot inspect this media type.
-            // Preserve reviewed user notes or leave the caption pending.
-            resolved.config.referenceDescription = resolved.config.referenceDescription
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let notice = "Captioner cannot inspect this media type; keeping existing RefPack text."
+            let notice = "The captioner can’t read this kind of file. Building without RefPack text."
             message = notice
             onProgress(notice)
         }
@@ -322,7 +320,6 @@ extension StudioSession {
            var asset = production.assets.first(where: { $0.slug == outcome.slug }),
            expectedPreviousDescription == nil || asset.description == expectedPreviousDescription {
             asset.description = builtDescription
-            asset.descriptionByCaptioner = true
             try? production.storeAsset(asset)
             self.production = production
             return
@@ -332,7 +329,6 @@ extension StudioSession {
               var asset = diskProduction.assets.first(where: { $0.slug == outcome.slug }),
               expectedPreviousDescription == nil || asset.description == expectedPreviousDescription else { return }
         asset.description = builtDescription
-        asset.descriptionByCaptioner = true
         try? diskProduction.storeAsset(asset)
     }
 }

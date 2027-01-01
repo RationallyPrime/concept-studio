@@ -15,9 +15,6 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     var appearance: String?
     var role: ReferenceAssetRole
     var description = ""
-    /// True when the captioner wrote `description` (or a build used it as the RefPack text); false or absent
-    /// when it is the user's own notes, which a build sends to the captioner to rewrite.
-    var descriptionByCaptioner: Bool?
     var adapterID: UUID?
     var importedAdapters: [HubImportedAdapter]?
 
@@ -95,9 +92,7 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
             ? currentPictureBuildInputs(in: directory)
             : prior.visualInputs
         var config = prior.config
-        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        config.referenceDescription = trimmed
-        config.descriptionAuthoredByCaptioner = !trimmed.isEmpty
+        config.referenceDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
         return ReferenceAssetBuildRequest(
             slug: prior.slug,
             name: name,
@@ -178,7 +173,6 @@ extension ProductionProject {
         copy.name = source.name
         copy.appearance = title
         copy.description = source.description
-        copy.descriptionByCaptioner = source.descriptionByCaptioner
         copy.adapterID = source.adapterID
         copy.importedAdapters = source.importedAdapters
         var written: [URL] = []
@@ -392,7 +386,6 @@ extension ProductionProject {
             appearance: source.appearance,
             role: source.role,
             description: source.description,
-            descriptionByCaptioner: source.descriptionByCaptioner,
             adapterID: source.adapterID,
             importedAdapters: source.importedAdapters
         )
