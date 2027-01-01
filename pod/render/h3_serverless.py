@@ -232,6 +232,7 @@ def handler(job, worker, card):
             "residency",
             "reuse",
             "cache_hits",
+            "host_memory",
         )
         yield {
             "stats": {

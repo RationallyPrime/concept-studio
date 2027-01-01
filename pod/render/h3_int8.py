@@ -8,7 +8,7 @@ import resource
 import subprocess
 import sys
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from importlib.metadata import version
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from safetensors import safe_open
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from . import h3_components as components
+from . import h3_host as host
 from . import h3_workloads as workloads
 from .h3_attention import uses_sol
 from .h3_baseline import verify_movie
@@ -150,7 +151,7 @@ QWEN_PROJECTIONS = {
 
 
 class Worker:
-    """Reuse only model weights. Split workers retain Qwen or the DiT between jobs."""
+    """Reuse only model weights. A model that must leave the GPU waits in system memory."""
 
     def __init__(
         self, files, tokenizer, device, *, resident, dense, qwen=DEFAULT_QWEN, role="combined"
@@ -165,9 +166,13 @@ class Worker:
         self.dense = dense
         self.qwen = qwen
         self.models = {}
+        self.copies = {}
 
     def model(self, role, clip):
-        if role not in self.models:
+        if role in self.copies and role not in self.models:
+            self.models[role] = self.copies[role].enter(self.device)
+            clip["cache_hits"].append(role)
+        elif role not in self.models:
             with safe_open(self.files[role], framework="pt") as source:
                 self.models[role] = load(role, source, self.device)
             if role == "clip_name" and self.qwen != "reference":
@@ -175,6 +180,20 @@ class Worker:
         else:
             clip["cache_hits"].append(role)
         return self.models[role]
+
+    def set_aside(self, role):
+        """Free the GPU. Without room for a copy the next take reads the file again."""
+        model = self.models.pop(role)
+        if role == "unet_name":
+            from .h3_speed import apply_speed
+
+            apply_speed(model, {}, self.files)
+        if role in self.copies:
+            self.copies[role].leave()
+            return
+        room = host.room()
+        if room is None or room - host.size(model) >= host.RESERVE:
+            self.copies[role] = host.HostCopy(model)
 
     @torch.inference_mode()
     def run(
@@ -245,17 +264,17 @@ class Worker:
             clip["stages"][name] = result
 
         def release():
-            # Keep the DiT across renders but remove the decoders before the
-            # next shot. They can cost the last few GiB on a long sequence.
-            if self.role == "renderer":
-                self.models.pop("video_vae", None)
-                self.models.pop("audio_vae", None)
-                if gpu:
-                    torch.cuda.empty_cache()
-            elif not self.resident:
-                self.models.clear()
-                if gpu:
-                    torch.cuda.empty_cache()
+            # The renderer keeps the DiT on the GPU but not the decoders. They can
+            # cost the last few GiB on a long sequence.
+            if self.resident and self.role != "renderer":
+                return
+            for role in list(self.models):
+                if self.role == "renderer" and role == "unet_name":
+                    continue
+                with nullcontext() if role in self.copies else stage("keep_" + role):
+                    self.set_aside(role)
+            if gpu:
+                torch.cuda.empty_cache()
 
         def step(index):
             notify("sample", index)
@@ -407,10 +426,16 @@ class Worker:
                 save_movie(directory, state, clip)
             with stage("verify"):
                 clip["streams"] = verify_movie(directory / clip["video"], clip)
+            clip["host_memory"] = dict(
+                room=host.room(),
+                copies={role: copy.block.nbytes for role, copy in self.copies.items()},
+                pinned=all(copy.pinned for copy in self.copies.values()),
+            )
             workloads.write_json(directory / "manifest.json", {"clips": {"1": clip}})
             return clip
         except BaseException:
             self.models.clear()
+            self.copies.clear()
             raise
 
 

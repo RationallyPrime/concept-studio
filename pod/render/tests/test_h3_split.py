@@ -162,13 +162,14 @@ def test_resident_transformer_releases_decoders_and_discards_failed_state(tmp_pa
             monkeypatch.setattr(h3_int8, "sample", out_of_memory)
             with pytest.raises(torch.OutOfMemoryError):
                 renderer.run(state, clip, tmp_path / str(seed))
-            assert not renderer.models
+            assert not renderer.models and not renderer.copies
             break
         result = renderer.run(state, clip, tmp_path / str(seed))
-        assert result["cache_hits"] == (["unet_name"] if seed == 3 else [])
+        hits = ["unet_name", "video_vae", "audio_vae"]
+        assert result["cache_hits"] == (hits if seed == 3 else [])
         assert not {"text", "load_text"} & result["stages"].keys()
         assert list(renderer.models) == ["unet_name"]
-    assert loads == ["unet_name", "video_vae", "audio_vae", "video_vae", "audio_vae"]
+    assert loads == ["unet_name", "video_vae", "audio_vae"]
 
 
 @pytest.mark.parametrize("defect", ["length", "columns", "nan", "tags", "precision"])

@@ -323,6 +323,55 @@ def test_worker_isolation_and_replay(tmp_path, monkeypatch):
     assert (tmp_path / "decode/manifest.json").exists()
 
 
+def test_models_wait_in_system_memory_between_takes(tmp_path, monkeypatch):
+    path = tmp_path / "tiny"
+    small_checkpoint(path)
+    reads = []
+
+    def load(role, source, device):
+        reads.append(role)
+        return load_tiny(path) if role == "unet_name" else nn.Linear(2, 2)
+
+    monkeypatch.setattr(h3_int8, "load", load)
+
+    def condition(state, *args):
+        state.set("prompt_embeds", torch.ones(1, 3, 64))
+        state.set("text_token_tags", torch.ones(3, dtype=torch.long))
+        state.set("negative_embeds", -torch.ones(1, 4, 64))
+
+    def audio(state, model):
+        state.set("audio", torch.zeros(1, 2, round(124 * 32000 / 24)))
+        state.set("sampling_rate", 32000)
+
+    for name, func in (
+        ("condition", condition),
+        ("decode_video", lambda state, _: state.set("videos", torch.zeros(1, 124, 3, 32, 32))),
+        ("decode_audio", audio),
+    ):
+        monkeypatch.setattr(h3_int8.components, name, func)
+    files = dict.fromkeys(h3_quant.WEIGHTS, path)
+
+    def run(worker, folder):
+        clip = worker.run(*synthetic_take(27), tmp_path / folder)
+        assert not worker.models  # Nothing stays on the card between stages.
+        return clip, load_file(tmp_path / folder / clip["latent"])["video"]
+
+    worker = h3_int8.Worker(files, None, CPU, resident=False, dense="flash", qwen="reference")
+    first, picture = run(worker, "first")
+    again, repeat = run(worker, "again")
+    assert sorted(reads) == sorted(h3_quant.WEIGHTS) and not first["cache_hits"]
+    assert set(again["cache_hits"]) == set(h3_quant.WEIGHTS)
+    assert torch.equal(picture, repeat)
+
+    # A machine without room reads the files again and still finishes.
+    monkeypatch.setattr(h3_int8.host, "room", lambda: h3_int8.host.RESERVE)
+    small = h3_int8.Worker(files, None, CPU, resident=False, dense="flash", qwen="reference")
+    run(small, "small")
+    clip, same = run(small, "small-again")
+    assert not clip["cache_hits"] and not small.copies
+    assert torch.equal(picture, same)
+
+
 def test_trace_is_bound_to_source(tmp_path):
     t = tmp_path / "private"
     h3_int8.bound_trace(t, "capture", "job", "revision", "flashinfer").finish()
