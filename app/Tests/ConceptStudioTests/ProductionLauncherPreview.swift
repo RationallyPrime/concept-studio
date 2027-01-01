@@ -31,6 +31,18 @@ extension PreviewRenderTests {
                 sceneVisits: visits
             ),
         ]
+        for (index, film) in ["Harbour lookbook", "Night market"].enumerated() {
+            let folder = temporaryTestDirectory(film)
+            var other = try ProductionProject.create(at: folder, name: film)
+            _ = try other.createScene(named: "Pier")
+            for asset in project.assets.dropFirst(index).prefix(2) {
+                _ = try other.copyAsset(asset, from: project.directory, build: nil)
+            }
+            entries.append(.init(
+                path: folder.path, bookmark: Data(folder.path.utf8),
+                lastOpened: Date().addingTimeInterval(Double(-90000 * (index + 1)))
+            ))
+        }
         for (index, entry) in launcher.adapterLibrary.entries.enumerated() {
             let url = try launcher.adapterLibrary.resolve(entry.id)
             entries.append(.init(
@@ -49,8 +61,8 @@ extension PreviewRenderTests {
             output: output,
             filter: filter,
             captures: &captures,
-            renderSizes: [("canvas", CGSize(width: 880, height: 560))],
-            settleFor: .milliseconds(800)
+            renderSizes: [("default", CGSize(width: 1240, height: 820)), ("minimum", CGSize(width: 980, height: 680))],
+            settleFor: .milliseconds(1200)
         )
     }
 

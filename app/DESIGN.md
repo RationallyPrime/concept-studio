@@ -12,7 +12,7 @@ user's frames, takes and training photos are prints on a worktable; the app is t
 frame around them.
 
 - **Charcoal film-back frame (`InstantPrint.frame`):** surrounds the app via the title strip
-  (`38 pt`), sidebar, bottom compute/action footer (`64 pt`) and Welcome's left navigation rail
+  (`38 pt`), sidebar, bottom compute/action footer (`64 pt`) and the opening screen's footer
   (`290 pt`). Always rendered in `.dark` appearance with light ink (`frameText` / `frameItem`) and
   muted secondary labels (`frameMuted`).
 - **Pinned light work surface (`instantPrintGround()`):** every editing, planning, cast, settings
@@ -24,7 +24,7 @@ frame around them.
   full-window **Take review** (including **Blind A/B…**) and the upper viewer/finishing band of
   **Edit** (`ProductionEditView`).
 - **Prints (`InstantPrint.paper`):** media tiles, take cards, training samples, the training plan
-  receipt and the Welcome door cards sit on warm white paper with subtle elevation. Photos crop
+  receipt sit on warm white paper with subtle elevation. Photos crop
   from the top so faces stay in frame; excluded training samples carry a crisp diagonal strike
   (`StrikeLine`) at reduced opacity rather than a colour tint.
 - **One accent:** developing orange (`developer` / `developerButton`) marks the active selection
@@ -62,22 +62,26 @@ frame around them.
   cover the studio window while disabling and hiding the background view from VoiceOver, keeping
   the compute footer accessible.
 
-### Welcome (launcher)
+### Opening screen (`WelcomeView`)
 
-- **Left charcoal rail:** app title/version, **Recent** list (with thumbnails, scene/project
-  context menus for opening or removing entries), compute status line, **Open a folder…** and a
-  **More options** (`ellipsis.circle`) menu (**Compute**, **Accounts & settings**, **Help**,
-  **Train from a Hugging Face dataset…**).
-- **Main work surface:** two doors—**Start a scene** (primary orange card, opening **New scene**)
-  and **Train an adapter** (paper card)—followed by **Set up your first take…** with the current
-  serverless rate context, and a bottom **Demo** strip (**Open the demo**, zero charges).
+- **The work you left comes first.** The film or adapter opened last has a large 16:9 frame, its
+  name, the scene it was left at, up to three items under **Waiting on you** and one primary
+  action, **Continue** (Return). **All scenes** opens the film's home instead.
+- **Films** is a grid with one tile per film, newest first. The first tile is **New film…**.
+- **Adapters** follows with **Library** and **Train an adapter…**. With no adapters yet it explains
+  them in one sentence and offers the practice photos.
+- **First launch** replaces the large frame's contents with **Open City Lights…**, the practice film
+  bundled with Help, and **New film…** beside it. Nothing on this screen asks for an account.
+- **Footer:** compute status, **Open a folder…**, **Train from Hugging Face…** and **Settings**.
+- A project that cannot be read keeps its place and says why. Each tile's context menu can show it in
+  Finder or remove it from this screen.
 
 ### Adaptive sidebar and title strip
 
 `StudioSidebar` adapts its width and contents to the active task:
 
 - **Default width (`212 pt`):** shows **Project** switcher menu (**Open a folder…**, **Open
-  Recent**, **New production…**, **New scene…**, **Close project** / **Leave the demo**),
+  Recent**, **New film…**, **New scene…**, **Close project** / **Leave the demo**),
   **Production** (home/resume view), **Cast & World** (with asset count), **Scenes** list (plus
   `+` **New scene** button), a divider, and the **Train an adapter** section (**Adapter library**,
   recent adapters with progress bars, **New adapter…**, or the active adapter's 9-step journey
@@ -165,7 +169,7 @@ Actions that start hourly GPU billing (**Rent GPU**) deliberately carry **no** k
     take with a new seed** only when eligible in the serverless review; **Worn by** on outfits in
     **Scene cast…** versus **Wears** on characters in **Cast & References**.
 - **One layout grammar:** flat `StudioSection` headings, column forms and dividers—never decorative
-  stacks of nested cards. Paper surfaces are reserved for prints, Welcome doors and receipts.
+  stacks of nested cards. Paper surfaces are reserved for prints and receipts.
 - **Window alerts with safe defaults (`StudioPrompt`):** discarding unsaved caption drafts,
   raising a spending limit, stopping with uncollected results or closing/quitting with running
   work present non-blocking SwiftUI alerts where `Return` selects the safe choice (*Keep editing*,

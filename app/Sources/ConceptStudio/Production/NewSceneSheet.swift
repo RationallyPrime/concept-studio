@@ -74,7 +74,7 @@ struct NewSceneSheet: View {
                         projectCard(choice, selected: directory == choice.id) { directory = choice.id }
                     }
                     projectCard(nil, selected: false) {
-                        if let url = ProjectAccess.chooseNewProject(name: "Untitled Production", kind: .production) {
+                        if let url = ProjectAccess.chooseNewProject(name: "Untitled Film", kind: .production) {
                             choices.removeAll { $0.project == nil }
                             add(.init(url: url, project: nil))
                         }

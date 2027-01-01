@@ -56,7 +56,10 @@ extension PreviewRenderTests {
         try await renderCompute()
         var captures: [[String: String]] = []
         let launcher = makeTestSession(preferences: defaults)
-        try await captureWindow(output, "welcome", WelcomeView(session: launcher), width: 880, height: 560)
+        try await captureWindow(
+            output, "welcome", WelcomeView(session: launcher, practiceFilm: URL(fileURLWithPath: "/City Lights.zip")),
+            width: 1100, height: 720
+        )
         // Open this exact fixture with the staged executable before capturing its native views.
         let app = Process()
         app.executableURL = try URL(fileURLWithPath: #require(environment["CONCEPTSTUDIO_MANUAL_EXECUTABLE"]))
