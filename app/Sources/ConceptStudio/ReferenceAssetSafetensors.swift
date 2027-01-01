@@ -196,6 +196,7 @@ enum ReferenceAssetSafetensors {
         var rows = 0
         for pack in loaded {
             for (entry, kind) in zip(pack.entries, pack.entryKinds) {
+                if kind == .audio { continue } // A voice never passes through the vision encoder.
                 guard kind == .image, let key = entry["vision_key"]?.stringValue,
                       let shape = pack.tensorShapes[key], let count = imageVisionRows(forVisionShape: shape)
                 else { return map }

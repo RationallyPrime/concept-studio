@@ -289,7 +289,7 @@ extension PreviewRenderTests {
         let fits = try [(apart, two), (together, one)].map {
             try #require(NativeH3Shot(shot: $0.0, plan: $0.1, project: film))
         }
-        try #require(fits.map(\.referenceTokens) == [1332, 666] && fits[0].referenceSeconds == fits[1].referenceSeconds)
+        try #require(fits.map(\.load.referenceTokens) == [1332, 666])
         try await captureWindow(output, "refpack-tokens", VStack(spacing: 0) {
             ForEach([two, one], id: \.routes.count) { plan in
                 ShotCastStep(

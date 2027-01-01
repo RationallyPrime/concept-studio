@@ -359,7 +359,7 @@ struct RunPodServerless {
             }
             try H3CockpitGraph.checkStockSampling(in: graph)
             if native {
-                try NativeH3Shot.Speed.validateNativeSubmission(graph)
+                try NativeH3Speed.validateNativeSubmission(graph)
                 guard (render == .h3Renderer) == (input["conditioning"] != nil),
                       render != .h3Encoder || input["conditioning_upload"] != nil,
                       render != .h3Renderer || input["conditioning_upload"] == nil else {

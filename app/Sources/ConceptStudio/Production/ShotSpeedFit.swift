@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The variant named by each bundled speed weight is independent of a cast LoRA's training base.
 extension ShotPlan {
-    func speedAdvice(in graph: H3CockpitGraph) -> String? {
+    /// The RTX 5090 always renders with the Ref2VA model, with or without RefPacks.
+    func speedAdvice(in graph: H3CockpitGraph, native: Bool = false) -> String? {
         let values = generationOverrides
         let selector = H3CockpitFieldAddress(node: "49", input: "preset")
         let weight = H3CockpitFieldAddress(node: "49", input: "preset.lora")
@@ -17,7 +18,7 @@ extension ShotPlan {
             ("Turbo 8-step", .fl2va), ("Pika Flex 6-step", .ref2va),
         ]
         let model = H3CockpitFieldAddress(node: "41", input: "unet_name")
-        let checkpoint = h3Variant == .ref2va ? Self.referenceCheckpoint :
+        let checkpoint = native || h3Variant == .ref2va ? Self.referenceCheckpoint :
             graph.value(at: model, overrides: values)?.stringValue
         let target = checkpoint.flatMap { try? H3VideoVariant(checkpoint: $0) }
         guard let target, let speed = pinned.first(where: {
@@ -35,9 +36,10 @@ extension ShotPlan {
 
 struct ShotSpeedAdvice: View {
     let plan: ShotPlan
+    let native: Bool
 
     var body: some View {
-        if let graph = ShotAdvancedControls.graph, let message = plan.speedAdvice(in: graph) {
+        if let graph = ShotAdvancedControls.graph, let message = plan.speedAdvice(in: graph, native: native) {
             Label(message, systemImage: "exclamationmark.triangle").font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
         }

@@ -553,18 +553,18 @@ A shot starts with [the scene’s cast](#give-the-scene-a-cast), including the a
 
 ### Choose serverless quality
 
-This is an optional return visit. Open an H3 shot that uses a RefPack, such as one with your own character. **Serverless quality** appears in **Setup** for those shots.
+This is an optional return visit. Open an H3 shot. **Serverless quality** appears in **Setup**, whether or not the shot uses RefPacks.
 
-- **Automatic** uses the lower-cost RTX 5090 when the shot fits. Longer shots, larger pictures or extra controls can move the shot to the RTX PRO 6000. Studio keeps your requested length and picture size.
-- **Maximum quality** selects the RTX PRO 6000 and the larger version of the model. Choose it when you want to compare a hero shot with the full model.
+- **Automatic** uses the lower-cost RTX 5090 whenever the shot fits in its memory. Most shots of 5 to 15 seconds do, up to 1 megapixel, with or without RefPacks and voices. Adapters, first or last frames, guides, several beats, a kept latent, **Turbo 8-step** and shots under five seconds need the RTX PRO 6000. Studio keeps your requested length and picture size.
+- **Maximum quality** selects the RTX PRO 6000 and the larger version of the model. Without RefPacks, that is a different H3 model, so expect a different movie from the same words. Choose it when you want to compare a hero shot with the full model.
 
 **Speed** is a separate choice. Turn on **Advanced** to see it, on the right in **Setup**. Leave **Full 30-step** selected for the ordinary take. For a quick five-second comparison, try **Pika Flex 6-step**. Watch both versions with sound. The action and the ambience can change even with the same text and reference pictures.
 
-The render review shows which computer Studio will use and what it can cost. Keeping a take for later refinement uses the larger worker. Check the price again after changing that option. The first request on a new machine can take several extra minutes while it gets the model ready.
+The render review shows which computer Studio will use and what it can cost. When a shot needs the larger one, the review says why. Keeping a take for later refinement uses the larger worker. Check the price again after changing that option. The first request on a new machine can take several extra minutes while it gets the model ready.
 
 ### Render several shots or reroll one
 
-Sign in to Hugging Face in **Settings**. In a supported H3 shot with RefPacks, set **Serverless quality** to **Automatic** and choose **Render…**. What the review offers depends on the shot.
+Sign in to Hugging Face in **Settings**. In a supported H3 shot, set **Serverless quality** to **Automatic** and choose **Render…**. What the review offers depends on the shot.
 
 - If you see only **Render one take**, Studio is ready to make this shot, and there is nothing else to choose.
 - **Through** appears when the next shot can join this one. Start on the first shot and choose the last one you want. Check the names in order and the total price before you confirm. The list stops at the first shot that needs a different setup. Studio prepares the next shot while the current one renders. Each movie appears in its own **Takes** list.
@@ -572,7 +572,7 @@ Sign in to Hugging Face in **Settings**. In a supported H3 shot with RefPacks, s
 
 ![Two render reviews for Arrival. On the left, Render is set to Through Railing and lists Arrival, then Railing. On the right it is set to Reroll last take with a new seed. Both show the graphics card, a time estimate and the highest rendering charge.](Images/render-review.png)
 
-*A sequence on the left, a reroll on the right. The time estimate comes from similar shots. Worker startup, idle time and storage cost extra.*
+*A sequence on the left, a reroll on the right. The time estimate is for a computer that is already running. Worker startup, idle time and storage cost extra.*
 
 If the render review shows **Allow access to the sequence and reroll model**, follow it before your first sequence or reroll. Accept the model terms with the Hugging Face account that owns your read token. If the token is restricted to selected repositories, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8), the [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4) and your private **conceptstudio-h3-cache** dataset.
 
@@ -1345,7 +1345,7 @@ If a result is waiting, use **Collect** when offered. Keep the original producti
 ### Find an option that isn’t there
 
 - **Speed**, frame controls and beat cues need **Advanced** at the top of the window.
-- **Serverless quality** appears only for H3 shots with references.
+- **Serverless quality** appears only for H3 shots.
 - **Appearance** and **Name…** appear when a character, place or prop has two looks.
 - **Through** and **Reroll last take with a new seed** appear in the render review only when [the shot allows it](#render-several-shots-or-reroll-one).
 - **Cast** appears in **New scene** when another scene in the film has a cast.
