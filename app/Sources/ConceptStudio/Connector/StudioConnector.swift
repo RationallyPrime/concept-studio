@@ -20,7 +20,10 @@ import MCP
     scene and shot, the screenplay and what the director has selected, if Studio has the film open. Read a scene \
     before you work on it: you get every shot's text, takes, verdicts with reasons, costs and failures. Everything \
     has an address, such as scenes/<scene>/shots/<shot>/text. Use the addresses read gives you. A reply too large to \
-    send lists what it left out by address.
+    send lists what it left out by address. To find words instead of reading everything, give read find.
+
+    When the director is setting Studio up, read with at set to setup says what is missing and who does each step. \
+    Never ask them for a key, a password or a code.
 
     A shot has one or more takes, and one of them is chosen. A placement is one use of a shot in the cut, with its own \
     trim. Frames count from zero and an out frame is excluded. A take's own frames differ from timeline frames, which \
@@ -118,7 +121,8 @@ import MCP
                 + "at to read one part: a scene has every shot's text, takes, verdicts, costs and failures. Other "
                 + "addresses are script, script/links, world, costs, and anything an earlier answer named. With a set "
                 + "it returns the captions. With find and a film or set it returns only what says those words, "
-                + "with the address of each.",
+                + "with the address of each. With at set to setup and nothing else, it says what Studio still "
+                + "needs before it can render.",
             inputSchema: Self.schema([
                 "film": Self.film, "set": Self.set, "at": Self.address,
                 "find": [

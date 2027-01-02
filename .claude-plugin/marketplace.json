@@ -1,0 +1,12 @@
+{
+  "name": "conceptstudio",
+  "owner": { "name": "RationallyPrime", "url": "https://github.com/RationallyPrime" },
+  "description": "The ConceptStudio plugin for AI apps.",
+  "plugins": [
+    {
+      "name": "conceptstudio",
+      "source": "./plugins/conceptstudio",
+      "description": "Set up ConceptStudio and work on its films."
+    }
+  ]
+}
