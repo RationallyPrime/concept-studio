@@ -262,6 +262,11 @@ struct PlainTakeTests {
         await #expect(throws: RenderLinks.Problem.needsToken) {
             _ = try await hub.links(in: ["adapter": .object(["url": .string(PlainTakeWire.pin)])])
         }
+        // An add-on with terms of its own names the page where they are accepted.
+        let error = await #expect(throws: RenderModelGated.self) {
+            _ = try await hub.links(in: ["ic_adapter": .object(["url": .string(PlainTakeWire.pin)])])
+        }
+        #expect(PlainTakeWire.pin.hasPrefix("https://huggingface.co/" + (error?.repo ?? "none") + "/resolve/"))
     }
 
     @Test func anOpenModelRendersWithoutATokenAnywhere() async throws {

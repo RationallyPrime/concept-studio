@@ -16,13 +16,16 @@ struct RenderLinks {
     static let margin: TimeInterval = 2 * 60
 
     enum Problem: LocalizedError, Equatable {
-        case unavailable, needsToken
+        case unavailable, twoPlaces, needsToken
 
         var errorDescription: String? {
             switch self {
             case .unavailable:
                 "Hugging Face did not give Studio a link to one of this take’s private files. Nothing was sent. "
                     + "Try again. If it happens again, paste a read token in Set up filmmaking."
+            case .twoPlaces:
+                "Hugging Face keeps this take’s private files in two places, and a render worker opens links to one. "
+                    + "Nothing was sent. Paste a read token in Set up filmmaking to render this take."
             case .needsToken:
                 "This model’s worker can read a private adapter only with a read token. Nothing was sent. "
                     + "Paste one in Set up filmmaking."
@@ -53,6 +56,10 @@ extension RenderHub {
             }
         }
         for file in fixed where try await !workerOpens(file) {
+            // An add-on of the model, which its maker shares under terms of its own.
+            if payload["ic_adapter"]?.hubFiles.contains(file) == true, let path = URL(string: file)?.pathComponents {
+                throw RenderModelGated(repo: path.dropFirst().prefix(2).joined(separator: "/"))
+            }
             throw RenderLinks.Problem.needsToken
         }
         var found = [String: (url: URL, expires: Date)]()
@@ -61,8 +68,8 @@ extension RenderHub {
         }
         guard let first = found.values.first, let host = first.url.host() else { return nil }
         let expires = found.values.reduce(first.expires) { min($0, $1.expires) }
-        guard found.values.allSatisfy({ $0.url.host() == host }),
-              expires > now.addingTimeInterval(lasting) else { throw RenderLinks.Problem.unavailable }
+        guard found.values.allSatisfy({ $0.url.host() == host }) else { throw RenderLinks.Problem.twoPlaces }
+        guard expires > now.addingTimeInterval(lasting) else { throw RenderLinks.Problem.unavailable }
         let linked = JSONValue.object(payload).replacingURLs(found.mapValues(\.url.absoluteString))
         return RenderLinks(payload: linked.objectValue ?? payload, host: host, expires: expires)
     }
