@@ -106,6 +106,10 @@ struct ShotTakesStep: View {
                     Text("The prompt rewrite did not happen. This take used your shot text.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                if let leftOut = take.request.promptLeftOut {
+                    Text("The prompt writer did not get everything. " + leftOut.joined(separator: " "))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 if let warning = take.execution.warning {
                     Label(warning, systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(InstantPrint.attentionText)
@@ -123,6 +127,7 @@ struct ShotTakesStep: View {
         }
         .task(id: takes.map(\.id)) { loadVerdicts() }
         .onChange(of: index.map { takes[$0].id }) { showOriginal = false }
+        .onChange(of: index.map { takes[$0].id }, initial: true) { _, id in session.shown.take = id }
         .onChange(of: liveTakeID) { old, _ in
             // Keep this attempt in view when its live feed closes and its movie lands.
             if selected == nil, let old { selected = old }

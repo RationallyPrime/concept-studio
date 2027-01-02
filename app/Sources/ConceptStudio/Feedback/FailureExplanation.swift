@@ -124,6 +124,7 @@ struct FailureExplanation: Equatable, Identifiable {
 extension StudioSession {
     /// Errors that don't name their service say it here, so the explanation can.
     static func describe(_ error: any Error) -> String {
+        if !OutsideEdit.isOutside, let conflict = error as? FilmConflict { return conflict.plainMessage }
         if let error = error as? HubError {
             switch error {
             case .http, .transport: return "Hugging Face: " + error.localizedDescription

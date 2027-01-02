@@ -429,17 +429,15 @@ extension ShotPlanTests {
             ShotRoute(slug: scarf.slug, method: .refpack, buildID: "v1"),
         ], requestedSeconds: seconds)
         plan.assignOutfit(scarf.slug, to: reader.slug, assets: project.assets)
-        let model = ShotPromptModelStub(seconds == 5
+        let model = StandInLab.writing(seconds == 5
             ? ["integrated_multimodal_description: <Subject 1> turns to the window."]
             : ["Turns to the window.", "The reader sits."])
         let take = try await project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(),
-            writePrompts: { input in try await ShotPromptWriter.write(
-                input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
-            ) },
+            writePrompts: model.writer,
             adapterFolder: { _ in throw CancellationError() }
         )
-        let message = try #require(await model.scene)
+        let message = try #require(await model.shot)
         #expect(message.contains("The reader: <Subject 1> <Character 1> <Picture 1>"))
         #expect(message.contains("a grey scarf: <Outfit 1> <Picture 2>"))
         #expect(!message.contains(reader.description))

@@ -44,6 +44,7 @@ struct FailureSummary: View {
             ForEach([failure.charge?.sentence, failure.next].compactMap(\.self).filter { !$0.isEmpty }, id: \.self) {
                 Text($0).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
+            if failure.isUnknown { FailureExplainer(failure: failure.details, opened: opened) }
             HStack(spacing: 12) {
                 if let fix = failure.fix { FailureFixButton(fix: fix, opened: opened) }
                 if failure.isUnknown { ReportProblemButton() }
@@ -151,7 +152,7 @@ extension View {
 
 /// The parts of Settings a failure or a notification can send someone to.
 enum SettingsAnchor: Hashable {
-    case setup, modelAccounts, huggingFace, runPod, notifications
+    case setup, modelAccounts, models, huggingFace, runPod, notifications
 }
 
 @MainActor @Observable
@@ -188,9 +189,11 @@ extension View {
     }
 }
 
-/// Lets a button or a notification reach the main window without holding the session.
+/// Lets a button or a notification reach the main window, and Help reach a model.
 @MainActor
 final class StudioNavigator {
     static let shared = StudioNavigator()
     var showCompute: () -> Void = {}
+    /// Nil until the window is up, so Help and failures offer no model before then.
+    weak var session: StudioSession?
 }

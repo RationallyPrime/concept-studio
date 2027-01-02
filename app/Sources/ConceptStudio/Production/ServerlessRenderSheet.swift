@@ -74,35 +74,39 @@ struct ServerlessRenderSheet: View {
     var priorTakes: [TakeRecord] = []
     var nativeShot: NativeH3Shot?
     var sequence: [NativeH3Plan] = []
-    var submitNative: ((NativeH3Review, String) -> Void)?
     /// Zero rerolls the last take. Higher numbers render that many shots.
     @State var selection = 1
+    /// Why this shot needs the larger card, when it does.
+    var cardReason: String?
+    var renderLimit: TimeInterval?
+    @Binding var renderRepos: String
+    var longTake = false
+    var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
+    @State private var credentialsChanged = false
+    @State private var retainLatent = false
+    let onCancel: () -> Void
+    let onSubmit: (RenderOffer, String) -> Void
 
-    private var cacheOwner: String? {
-        guard variant == .nativeH3, !sequence.isEmpty, submitNative != nil,
-              session.huggingFace.isConnected else { return nil }
-        return session.huggingFace.username
+    private var offer: RenderOffer {
+        RenderOffer(
+            project: project, draft: draft, model: model, account: session.gpu.runpodKeyFingerprint,
+            publisher: session.connectedPublisher, repositories: renderRepos, keys: keys, native: nativeShot,
+            sequence: sequence, priorTakes: priorTakes, renderLimit: renderLimit, longTake: longTake,
+            count: selection, retainLatent: retainLatent
+        )
     }
 
-    private var previous: TakeRecord? {
-        guard let first = sequence.first, let last = priorTakes.last, first.canReroll(last) else { return nil }
-        return last
+    private var largerCardReason: String? {
+        guard [.ref2va, .fl2va].contains(offer.variant) else { return nil }
+        return nativeShot == nil ? cardReason : "Only the RTX PRO 6000 can refine a kept latent."
     }
 
-    private var selected: [NativeH3Plan] {
-        cacheOwner == nil ? [] : Array(sequence.prefix(max(1, selection)))
-    }
-
-    private var action: String {
-        if cacheOwner != nil, selection == 0 { return "Reroll last take" }
-        return selected.count > 1 ? "Render \(selected.count) shots" : "Render one take"
-    }
-
-    @ViewBuilder private var nativeOptions: some View {
-        if let cacheOwner {
-            if sequence.count > 1 || previous != nil {
+    @ViewBuilder private func nativeOptions(_ offer: RenderOffer) -> some View {
+        let selected = offer.selected
+        if let cacheOwner = offer.cacheOwner {
+            if sequence.count > 1 || offer.previous != nil {
                 Picker("Render", selection: $selection) {
-                    if previous != nil { Text("Reroll last take with a new seed").tag(0) }
+                    if offer.previous != nil { Text("Reroll last take with a new seed").tag(0) }
                     Text("This shot").tag(1)
                     ForEach(Array(sequence.indices.dropFirst()), id: \.self) { index in
                         Text("Through \(sequence[index].shot.name) · \(index + 1) shots").tag(index + 1)
@@ -112,15 +116,13 @@ struct ServerlessRenderSheet: View {
             if selected.count > 1 {
                 let encoder = ServerlessRenderRoute.h3Encoder
                 let rate = StudioMoney.perHour(encoder.maximumRate)
-                let total = selected.reduce(0) { sum, item in
-                    sum + (encoder.maximumRate * encoder.timeout + variant.maximumRate * item.fit.limit) / 3600
-                }
+                let total = offer.prices.reduce(0) { $0 + $1.maximumExecutionCost }
                 Text(selected.map(\.shot.name).joined(separator: " → "))
                 Text("Prepare the next shot while this one renders. Preparation up to \(rate) for "
                     + "\(Int(encoder.timeout)) seconds per shot. All shots together up to "
                     + StudioMoney.format(total) + " for execution.")
             }
-            if session.filmSetup(for: accessRoute).modelGate == .gated {
+            if session.filmSetup(for: offer.accessRoute).modelGate == .gated {
                 Link(
                     "Allow access to the sequence and reroll model",
                     destination: ServerlessRenderRoute.h3Renderer.modelPageURL
@@ -129,62 +131,15 @@ struct ServerlessRenderSheet: View {
             Text("Save prepared prompts and pictures in \(cacheOwner)/\(NativeH3Cache.name) "
                 + "on Hugging Face for faster rerolls. This dataset is private and needs read access.")
                 .font(.callout)
-        } else if !sequence.isEmpty, variant == .nativeH3 {
+        } else if !sequence.isEmpty, offer.variant == .nativeH3 {
             Text("Sign in to Hugging Face in Settings for sequences and faster rerolls.")
         }
     }
 
-    private var variant: ServerlessRenderRoute {
-        if nativeShot != nil, !retainLatent { return .nativeH3 }
-        return ServerlessRenderRoute(model: model, plan: draft)
-    }
-
-    /// When this render stops. A sequence states its longest shot.
-    private var timeLimit: TimeInterval {
-        switch variant {
-        case .ref2va, .fl2va: renderLimit ?? variant.timeout
-        case .nativeH3: (selected.map(\.fit) + [nativeShot].compactMap(\.self)).map(\.limit).max() ?? variant.timeout
-        default: variant.timeout
-        }
-    }
-
-    private var largerCardReason: String? {
-        guard [.ref2va, .fl2va].contains(variant) else { return nil }
-        return nativeShot == nil ? cardReason : "Only the RTX PRO 6000 can refine a kept latent."
-    }
-
-    /// RefPacks and adapters come from Hugging Face, and a sequence keeps its prepared input there.
-    private var privateInputs: Bool {
-        draft?.routes.isEmpty == false || selected.contains { !$0.plan.routes.isEmpty } || accessRoute == .h3Renderer
-    }
-
-    private var accessRoute: ServerlessRenderRoute {
-        if cacheOwner != nil, selection != 1 { return .h3Renderer }
-        return variant
-    }
-
-    /// Why this shot needs the larger card, when it does.
-    var cardReason: String?
-    /// How long this shot may run on the RTX PRO 6000.
-    var renderLimit: TimeInterval?
-    @Binding var renderRepos: String
-    var longTake = false
-    var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
-    @State private var credentialsChanged = false
-    @State private var retainLatent = false
-    let onCancel: () -> Void
-    let onSubmit: (String, Bool, RefPackPublishing.Review?) -> Void
-
     var body: some View {
-        let plans = selected.isEmpty ? [draft].compactMap(\.self) : selected.map(\.plan)
-        let pending = plans.flatMap { project.refPacksPendingPublication(for: $0.routes) }
-        let publication = !pending.isEmpty && session.huggingFace.isConnected ? session.huggingFace.username.map {
-            RefPackPublishing.Review(owner: $0, files: pending.flatMap(\.files))
-        } : nil
-        let operation = FilmSetup.Operation.take(
-            publish: FilmSetup.needsPublisher(localPacks: !pending.isEmpty, repositories: renderRepos),
-            long: longTake, privateInputs: privateInputs
-        )
+        let offer = offer, pending = offer.pending, publication = offer.review(of: pending)
+        let operation = offer.operation(pending: pending)
+        let variant = offer.variant, accessRoute = offer.accessRoute, selected = offer.selected
         let missingKeys = variant == .ltx25 && (draft?.ltxKeyframeMode ?? .none) != .none && keys == nil
         let remaining = session.filmSetup(for: accessRoute).outstanding(for: operation)
         VStack(alignment: .leading, spacing: 14) {
@@ -193,7 +148,7 @@ struct ServerlessRenderSheet: View {
                 Spacer()
                 ScreenHelpButton(screen: .renderReview)
             }
-            nativeOptions
+            nativeOptions(offer)
             if let previous = Self.lastTiming(priorTakes, endpoint: session.gpu.renderEndpoint(accessRoute)) {
                 Text(previous).font(.callout).foregroundStyle(.secondary)
             }
@@ -212,10 +167,7 @@ struct ServerlessRenderSheet: View {
                     .font(.callout).foregroundStyle(.secondary)
             } else if let mode = variant.solarMode {
                 Text(variant.title + " · SolarRenderer INT8")
-                Text(mode == .economy
-                    ? "158 frames at 1344 × 768 took 170 seconds warm. The first run took 200 plus 282 in queue."
-                    :
-                    "158 frames at 1344 × 768 took 124–131 seconds warm. Startup can add several minutes.")
+                Text(mode.measuredSpeed)
                     .font(.callout).foregroundStyle(.secondary)
             } else if variant == .ref2va {
                 Text("RTX PRO 6000 · Singularity V2 BF16")
@@ -223,11 +175,7 @@ struct ServerlessRenderSheet: View {
                 Text("RTX PRO 6000 · " + H3VideoVariant.fl2va.title)
             }
             if let reason = largerCardReason { Text(reason).font(.callout).foregroundStyle(.secondary) }
-            let price = ServerlessPost.Price(
-                hourlyRate: variant.maximumRate,
-                seconds: timeLimit,
-                account: session.gpu.runpodKeyFingerprint
-            )
+            let price = offer.price
             Text((selected.count > 1 ? "Rendering per shot up to " : "Estimated execution charge up to ")
                 + "\(StudioMoney.format(price.maximumExecutionCost)) "
                 + "at \(StudioMoney.perHour(price.hourlyRate)) for the full \(Int(price.seconds)) seconds. "
@@ -244,7 +192,7 @@ struct ServerlessRenderSheet: View {
                 }
                 Text("One LTX-2.5 clip with sound. Rendering stores your Hugging Face read token "
                     + "as a RunPod secret to cache the model.")
-            } else if !privateInputs, session.filmSetup(for: accessRoute).modelGate == .open {
+            } else if !offer.privateInputs, session.filmSetup(for: accessRoute).modelGate == .open {
                 Text("The shot goes straight to your \(variant.title) worker. "
                     + "This take needs no Hugging Face account.")
             } else if remaining.isEmpty {
@@ -294,27 +242,26 @@ struct ServerlessRenderSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", action: onCancel)
-                Button(action) {
-                    guard remaining.isEmpty, !missingKeys else { return }
-                    guard let token = session.checkedRenderToken(
-                        for: accessRoute, privateInputs: privateInputs
-                    ) else {
-                        credentialsChanged = true
-                        Task { await session.filmAccounts.refresh(session, route: accessRoute, transport: transport) }
-                        return
+                Button(selection == 0 && offer.cacheOwner != nil ? "Reroll last take"
+                    : selected.count > 1 ? "Render \(selected.count) shots" : "Render one take") {
+                        guard remaining.isEmpty, !missingKeys else { return }
+                        guard let token = session.checkedRenderToken(
+                            for: accessRoute, privateInputs: offer.privateInputs
+                        ) else {
+                            credentialsChanged = true
+                            Task {
+                                await session.filmAccounts.refresh(session, route: accessRoute, transport: transport)
+                            }
+                            return
+                        }
+                        credentialsChanged = false
+                        var shown = offer
+                        shown.publication = publication
+                        onSubmit(shown, token)
                     }
-                    credentialsChanged = false
-                    if let cacheOwner, let submitNative {
-                        submitNative(NativeH3Review(
-                            plans: selected, owner: cacheOwner, reroll: selection == 0 ? previous : nil,
-                            publication: publication
-                        ), token)
-                    } else {
-                        onSubmit(token, retainLatent, publication)
-                    }
-                }
-                .disabled(!remaining.isEmpty || missingKeys || (selection == 0 && cacheOwner != nil && previous == nil))
-                .help("Starts a paid RunPod Serverless take.")
+                    .disabled(!remaining.isEmpty || missingKeys
+                        || (selection == 0 && offer.cacheOwner != nil && offer.previous == nil))
+                    .help("Starts a paid RunPod Serverless take.")
             }
         }
         .padding(24)

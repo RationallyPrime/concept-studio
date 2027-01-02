@@ -326,28 +326,6 @@ struct SceneFinishingTests {
     }
 }
 
-/// Keeps the pictures an editorial review request carried.
-private actor ReviewPictureRecorder: ModelClient {
-    nonisolated let requestedModel = "editorial-review-fixture"
-    private(set) var pictures: [Data] = []
-
-    func request(
-        instructions _: String, messages: [ChatMessage], output _: OutputRequest, settings _: RequestSettings,
-        onPartialText _: (@Sendable (String) async -> Void)?
-    ) async throws -> ModelReply {
-        pictures = messages.flatMap(\.content).compactMap { part in
-            if case let .image(data, _) = part { return data }
-            return nil
-        }
-        return ModelReply(text: """
-        {"summary": "One placement.", "notes": [{
-          "placementIndex": 0, "title": "Opening", "body": "Check the first frame.",
-          "startOffsetFrames": null, "endOffsetFrames": null, "alternatives": []
-        }]}
-        """, servedModel: requestedModel)
-    }
-}
-
 extension SceneFinishingTests {
     /// The placement is trimmed to start at frame 1 of its take, and its collected finish starts at zero.
     @Test func assistantReviewOfATrimmedFinishedPlacementSeesTheFinishedMoviesFirstFrame() async throws {
@@ -359,11 +337,18 @@ extension SceneFinishingTests {
         let cut = try await project.resolveCut(scene: f.scene, edit: f.edit)
         #expect(cut.placements.first?.url == finished)
 
-        let recorder = ReviewPictureRecorder()
+        let lab = StandInLab { _ in """
+        {"summary": "One placement.", "notes": [{
+          "placementIndex": 0, "title": "Opening", "body": "Check the first frame.",
+          "startOffsetFrames": null, "endOffsetFrames": null, "alternatives": []
+        }]}
+        """ }
         _ = try await EditorialReviewAssistant.reviewCut(
-            project: project, scene: f.scene, edit: f.edit, cut: cut, using: ResolvedEndpoint(client: recorder)
+            project: project, scene: f.scene, edit: f.edit, cut: cut, using: StudioSession.withLab(film: project),
+            transport: lab
         )
-        let first = try await MediaEditor.png(MediaEditor.frame(url: finished, at: .zero, pixels: 512).image)
-        #expect(await recorder.pictures == [first])
+        let first = try await TakeStills.jpeg(MediaEditor.frame(url: finished, at: .zero, pixels: 512).image)
+        let pictures = try #require(await lab.asked.first).media
+        #expect(pictures.count == 3 && pictures.first?.data == first)
     }
 }

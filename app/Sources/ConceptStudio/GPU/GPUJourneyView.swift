@@ -118,8 +118,8 @@ struct GPUJourneyView: View {
                         workspace.usesLocalDataset ? "Training inputs" : "Published dataset",
                         workspace.fittingDigest != nil ? "Paired photographs · Ref2VA"
                             : workspace.usesLocalDataset ? "Included media and saved captions in this project"
-                            : trainingDatasetRepo.isEmpty
-                            ? "Publish your training media first" : trainingDatasetRepo
+                            : session.trainingDatasetRepo.isEmpty
+                            ? "Publish your training media first" : session.trainingDatasetRepo
                     )
                     receiptRow(
                         workspace.usesLocalDataset ? "Transfer" : "Published revision",
@@ -239,12 +239,12 @@ struct GPUJourneyView: View {
                     workspace.needsTrainingImageSwap ? "Queue training" : "Start training",
                     systemImage: "play.fill"
                 ) {
-                    Task { await startTraining() }
+                    Task { await session.startTraining() }
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("Start training (⌘↩)")
-                .disabled(!canStartTraining)
+                .disabled(!session.canStartTraining)
                 if workspace.needsTrainingModel {
                     Text("Say what the adapter is for first.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)

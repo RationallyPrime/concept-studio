@@ -24,6 +24,7 @@ struct ReviewView: View {
     @State private var filter = ReviewFilter.all
     @State private var selectionAnchor: String?
     @State private var comparingImage: ProjectImage?
+    @State private var recaptioning: ProjectImage?
     @State private var sideA = ComparisonChoice(kind: "", model: "")
     @State private var sideB = ComparisonChoice(kind: "", model: "")
     @State private var resultA = ""
@@ -100,6 +101,9 @@ struct ReviewView: View {
         .instantPrintGround()
         .focusedSceneValue(\.captionSaveAction, saveAction)
         .sheet(item: $comparingImage) { image in comparisonSheet(for: image) }
+        .sheet(item: $recaptioning) { image in
+            RecaptionSheet(session: session, ids: [image.id]) { recaptioning = nil }
+        }
         .onAppear {
             if selection.isEmpty, let id = session.selectedImageID ?? images.first?.id {
                 session.reviewSelection = [id]
@@ -109,6 +113,14 @@ struct ReviewView: View {
             }
             if sideA.kind.isEmpty { sideA = ComparisonChoice(kind: session.endpointKind, model: session.modelName) }
             if sideB.kind.isEmpty { sideB = ComparisonChoice(kind: session.endpointKind, model: "") }
+        }
+        .onChange(of: session.shown.captionToShow, initial: true) { _, id in
+            guard let id else { return }
+            session.shown.captionToShow = nil
+            guard media.contains(where: { $0.id == id }) else { return }
+            filter = .all
+            session.reviewSelection = [id]
+            selectionAnchor = id
         }
         .onChange(of: session.reviewSelection) { _, ids in
             if ids.count == 1, let id = ids.first, images.contains(where: { $0.id == id }) {
@@ -317,7 +329,7 @@ struct ReviewView: View {
 
     private func captionActions(_ image: ProjectImage, excluded: Bool) -> some View {
         Menu {
-            Button("Re-caption") { session.recaptionSample(image.id) }
+            Button("Re-caption…") { recaptioning = image }
                 .disabled(session.busy || session.editing || excluded || !session.canRecaption(image))
             if session.canUndoRecaption(for: image.id) {
                 Button("Undo re-caption") { session.undoRecaption(for: image.id) }
@@ -340,25 +352,13 @@ struct ReviewView: View {
         return VStack(alignment: .leading, spacing: 12) {
             Text("\(selected.count) prints selected").font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(InstantPrint.ink)
-            Text("Re-captioning replaces their model captions with new ones from your Captioning choices.")
-                .font(.system(size: 13.5)).foregroundStyle(InstantPrint.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
             if skippedCount > 0 {
                 Text("\(skippedCount) of them are skipped: final captions are protected, and prints with unsaved "
                     + "edits must be saved or discarded first.")
                     .font(.system(size: 13.5)).foregroundStyle(InstantPrint.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button("Re-caption \(eligible.count) prints") {
-                session.caption(only: eligible, overwrite: true)
-            }
-            .buttonStyle(PrintButtonStyle(kind: .primary))
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(session.busy || eligible.isEmpty)
-            .help("Re-caption the selected prints (⌘↩)")
-            Text(session
-                .demoMode ? "Prepared offline captions; no provider request." : "Uses your provider account credits.")
-                .font(.system(size: 12.5)).foregroundStyle(InstantPrint.inkSecondary)
+            RecaptionForm(session: session, ids: eligible)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

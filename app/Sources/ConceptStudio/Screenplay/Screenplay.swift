@@ -131,7 +131,8 @@ struct Screenplay: Equatable, Sendable {
         text.replacing("’", with: "'").replacing("‘", with: "'").replacing("“", with: "\"").replacing("”", with: "\"")
     }
 
-    private static func plain(_ text: String) -> String {
+    /// A text as a search compares it: no case, no accents, straight quote marks.
+    static func plain(_ text: String) -> String {
         straight(text).folding(
             options: [.caseInsensitive, .diacriticInsensitive],
             locale: Locale(identifier: "en_US_POSIX")

@@ -73,14 +73,16 @@ private struct SceneEditView: View {
                             }
                         }
                         Spacer()
-                        if let change = history.done.last {
-                            Button("Undo \(change.name)") { history.undo() }.disabled(edit == nil)
-                        }
-                        if let change = history.undone.last {
-                            Button("Redo \(change.name)") { history.redo() }.disabled(edit == nil)
+                        if let undo = session.filmUndo {
+                            if let name = undo.undoName {
+                                Button("Undo \(name)") { undo.undo() }.disabled(edit == nil || !undo.canUndo)
+                            }
+                            if let name = undo.redoName {
+                                Button("Redo \(name)") { undo.redo() }.disabled(edit == nil || !undo.canRedo)
+                            }
                         }
                         SceneSplitButton(cut: cut, time: time, playing: playing) { item, frame in
-                            save("split") { selection = try $0.split(item, at: frame) }
+                            save("Split") { selection = try $0.split(item, at: frame) }
                         }
                         Button("Open shot") {
                             if let item = cut?.placements.first(where: { $0.id == selection }) {
@@ -129,17 +131,19 @@ private struct SceneEditView: View {
             if case let .productionFinish(sceneID, _) = $0.request { return sceneID == scene.id }
             return false
         }) { refresh() }
-        .onChange(of: history.steps) { refresh() }
-        .onChange(of: session.outsideEdits) { if !showingNote, !showingReview, history.follow(edit) { refresh() } }
+        .onChange(of: session.outsideEdits) {
+            if !showingNote, !showingReview, edit == nil || (try? project.edit(for: scene.id)) != edit { refresh() }
+        }
         .onDisappear { player.pause() }
         .onChange(of: selection) { _, id in
+            session.shown.placement = id
             session.screenplay.shotInEdit = edit?.placements.first { $0.placementID == id }?.shotID
         }
         .sheet(isPresented: $showingNote, onDismiss: refresh) {
             if let edit, let cut, let selection {
                 DirectorNoteSheet(
                     session: session, project: project, scene: scene, edit: edit, cut: cut,
-                    placementID: selection, endpoint: { try await session.promptEndpoint(for: .directorNote) }
+                    placementID: selection
                 )
             }
         }
@@ -174,10 +178,6 @@ private struct SceneEditView: View {
         chosenCodec ?? (mode == .movie ? .h264 : .proRes)
     }
 
-    private var history: SceneEditHistory {
-        session.editHistory(for: scene.id)
-    }
-
     private var exportSettings: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Finishing").font(.headline)
@@ -186,7 +186,7 @@ private struct SceneEditView: View {
             ForEach(SceneFinish.Settings.allCases, id: \.self) { setting in
                 Divider()
                 Toggle(isOn: Binding(get: { edit?.sceneFinish == setting }, set: { enabled in
-                    save("finishing") { $0.sceneFinish = enabled ? setting : nil }
+                    save("Change finishing") { $0.sceneFinish = enabled ? setting : nil }
                 })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(setting == .upscale ? "Upscale 2×" : "Smooth motion to 48 fps").bold()
@@ -294,7 +294,7 @@ private struct SceneEditView: View {
                 Button("Move later", systemImage: "arrow.right") { move(item.id, to: index + 1) }
                     .disabled(index + 1 == cut.placements.count)
                 Button("Repeat") { repeatPlacement(item.id) }
-                Button("Remove") { save("removal") { $0.placements.removeAll { $0.placementID == item.id } } }
+                Button("Remove") { save("Remove from cut") { $0.placements.removeAll { $0.placementID == item.id } } }
             }
             if let issue = item.issue {
                 Label(issue, systemImage: "exclamationmark.circle")
@@ -310,7 +310,7 @@ private struct SceneEditView: View {
                     placement: placement,
                     finishes: finishes
                 ) { settings in
-                    save("finishing") { updated in
+                    save("Change finishing") { updated in
                         guard let index = updated.placements.firstIndex(where: { $0.placementID == item.id })
                         else { return }
                         updated.placements[index].finishOverride = settings
@@ -319,17 +319,17 @@ private struct SceneEditView: View {
             }
             if let edit, let first = cut.joined(before: item.id, in: edit) {
                 SceneJoinControl(cut: cut, first: first, second: item) { frame in
-                    save("cut") { try $0.moveCut(between: first, and: item, to: frame, in: cut) }
+                    save("Move cut") { try $0.moveCut(between: first, and: item, to: frame, in: cut) }
                 }.id(item.id)
             }
             if item.url != nil {
                 SceneTrimControls(placement: item) { first, last in
-                    save("trim") { try $0.trim(item.id, first: first, last: last, frameCount: item.frameCount) }
+                    save("Trim") { try $0.trim(item.id, first: first, last: last, frameCount: item.frameCount) }
                 }.id(item.id)
             } else if let original = edit?.placements.first(where: { $0.placementID == item.id }),
                       original.inFrame != nil || original.outFrameExclusive != nil {
                 Button("Reset trim to full length") {
-                    save("trim") {
+                    save("Trim") {
                         try $0.trim(item.id, first: 0, last: item.frameCount - 1, frameCount: item.frameCount)
                     }
                 }
@@ -338,20 +338,20 @@ private struct SceneEditView: View {
     }
 
     private func add(_ shot: ShotID) {
-        save("added shot") { selection = project.place(shot, in: scene, edit: &$0) }
+        save("Add shot to cut") { selection = project.place(shot, in: scene, edit: &$0) }
     }
 
     private func repeatPlacement(_ id: UUID) {
-        save("repeat") { selection = $0.repeatPlacement(id) }
+        save("Repeat shot") { selection = $0.repeatPlacement(id) }
     }
 
     private func move(_ id: UUID, to index: Int) {
-        save("move") { $0.move(id, to: index) }
+        save("Move in cut") { $0.move(id, to: index) }
     }
 
     private var loudness: Binding<LoudnessTarget> {
         Binding(get: { edit?.loudness ?? .noChange }, set: { value in
-            save("loudness", reloadCut: false) { $0.loudness = value == .noChange ? nil : value }
+            save("Change loudness", reloadCut: false) { $0.loudness = value == .noChange ? nil : value }
         })
     }
 
@@ -360,13 +360,13 @@ private struct SceneEditView: View {
         do {
             var updated = edit
             try mutate(&updated)
-            try project.saveEdit(updated, replacing: edit, for: scene.id)
-            history.record(name, from: edit, to: updated)
+            guard updated != edit else { return }
+            try project.saveEdit(updated, replacing: edit, for: scene.id, as: name)
             if !reloadCut {
                 self.edit = updated
                 return
             }
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
         refresh()
     }
 
@@ -381,7 +381,6 @@ private struct SceneEditView: View {
     private func reload() async {
         do {
             let edit = try project.edit(for: scene.id)
-            history.reconcile(with: edit)
             let records = try session.compute.store.failure == nil
                 ? session.compute.jobs.sceneFinishes(in: project, sceneID: scene.id) : project
                 .finishes(sceneID: scene.id)
@@ -419,7 +418,7 @@ private struct SceneEditView: View {
                 _ = await player.seek(to: current.offset, toleranceBefore: .zero, toleranceAfter: .zero)
             }
         } catch {
-            if !Task.isCancelled { session.errorMessage = StudioSession.describe(error) }
+            if !Task.isCancelled { session.show(error) }
         }
     }
 }

@@ -460,7 +460,7 @@ extension ViewportHandlesTests {
 
         // 3. Invalid command (NaN position) reports through store.onError on release and still clears store.preview
         var capturedError: String?
-        store.onError = { capturedError = $0 }
+        store.onError = { capturedError = $0.localizedDescription }
         var badDrag = ViewportHandles.beginDrag(at: mGoalPx, in: store, mode: .move, camera: camEditor, size: size)
         badDrag?.latestCommands = [.setPlacement(
             "ent_000000000001",

@@ -61,7 +61,6 @@ extension ProductionProject {
         draft.plan.runName = nil
         draft.plan.runNumberOffset = nil
         draft.plan.routeIfAssigned = nil
-        draft.plan.frameHistory = nil
         restoreFrames(from: take, to: &draft)
         if take.ingredients != nil {
             draft.missing.append("Reference sheet: approve one for this shot before rendering with Ingredients.")
@@ -188,7 +187,7 @@ extension StudioSession {
                 errorMessage = "Before you render “\(draft.shot.name)”, check:\n"
                     + draft.missing.map { "• " + $0 }.joined(separator: "\n")
             }
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 
     func restyle(_ take: TakeRecord, in sceneID: SceneID, style: String) {
@@ -202,7 +201,7 @@ extension StudioSession {
             try openDraft(draft, after: last.id, in: sceneID, project: production, store: store)
             message = "Restyle draft ready. Check the prompt and references for the new look before rendering."
             if !draft.missing.isEmpty { errorMessage = draft.missing.joined(separator: "\n") }
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 
     /// Append the test so a later shot's "previous shot" still points at the original.
@@ -232,7 +231,6 @@ extension StudioSession {
             draft.plan.requestedSeconds = TakeDraft.testSeconds
             draft.plan.runName = nil
             draft.plan.runNumberOffset = nil
-            draft.plan.frameHistory = nil
             draft.plan.timedGuide = nil
             // The restyle guide is the whole original movie, so it cannot guide a 5-second test.
             draft.plan.restyle = nil
@@ -245,7 +243,7 @@ extension StudioSession {
             }
             try openDraft(draft, after: last, in: scene.id, project: production, store: store)
             message = "Screen test ready. Check the words and review the price before rendering."
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 
     /// The written shot, cast methods and render settings live beside the scene, so a copy needs its own.
@@ -256,16 +254,16 @@ extension StudioSession {
         var plan = try production.plan(sceneID: scene.id, shot: shot, scene: scene)
         plan.runName = nil
         plan.runNumberOffset = nil
-        plan.frameHistory = nil
-        try store.copyShot(shotID) { try production.savePlan(plan, sceneID: scene.id, shotID: $0) }
+        try store.copyShot(shotID) { try production.startPlan(plan, sceneID: scene.id, shotID: $0) }
     }
 
     private func openDraft(
         _ draft: TakeDraft, after source: ShotID, in sceneID: SceneID, project production: ProductionProject,
         store: ShotsStore
     ) throws {
-        try production.savePlan(draft.plan, sceneID: sceneID, shotID: draft.shot.id)
-        try store.perform(.restoreShot(sceneID, draft.shot, blocking: draft.blocking, after: source))
+        try store.perform(.restoreShot(sceneID, draft.shot, blocking: draft.blocking, after: source), alongside: {
+            try production.startPlan(draft.plan, sceneID: sceneID, shotID: draft.shot.id)
+        })
         store.selectShot(draft.shot.id)
         shotStep = .setup
     }

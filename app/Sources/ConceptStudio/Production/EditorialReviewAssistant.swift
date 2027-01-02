@@ -4,9 +4,8 @@ import Foundation
 import PrevisCore
 import ShotsMedia
 
-/// On-request editorial review powered by the existing shot prompt model (`StructuredStage` + `ResolvedEndpoint`).
-/// Reads the saved cut, placements, chosen takes, unused takes and sample frames, then prepares a reopenable
-/// `EditorialReviewSession`. Never edits `scene.json`, never quotes a fabricated price, and never starts a render.
+/// On-request editorial review. Reads the saved cut and the facts about its shots, then prepares a reopenable
+/// `EditorialReviewSession`. Never edits the cut, never quotes a fabricated price, and never starts a render.
 enum EditorialReviewAssistant {
     enum DraftAlternativeKind: String, Decodable, CaseIterable {
         case unusedTake = "unused_take"
@@ -84,78 +83,45 @@ enum EditorialReviewAssistant {
 
     private struct PreparedContext {
         let baseline: EditorialReviewBaseline
-        let content: [UserContent]
+        let summary: String
         let unusedTakesByShot: [ShotID: [TakeRecord]]
         let chosenMediaByShot: [ShotID: TakeMedia]
     }
 
-    private static let systemInstructions = """
-    You are an editorial assistant reviewing a saved film cut in ConceptStudio.
-    Prepare concise, timecoded editorial notes pointing straight to seams, pacing issues, framing options, \
-    or alternate performances already shot in this production.
-    You cannot edit the project, quote a price, or start any render.
-    For each note, reference an existing 0-based placementIndex.
-    startOffsetFrames and endOffsetFrames count 24 fps timeline frames from the start of that placement \
-    (end exclusive); null covers the whole placement.
-    - Use kind="unused_take" ONLY with an exact takeID listed under that placement's unusedTakes.
-    - Use kind="crop" with normalized 0..1 cropX, cropY, cropWidth, cropHeight when a tighter framing over \
-      identical dialogue could hide a seam or tighten a beat.
-    - Use kind="trim" with half-open source inFrame and outFrameExclusive inside that placement's source frame count.
-    - Use kind="repair" ONLY when existing takes cannot solve the problem and a new H3 render would be needed; \
-      the app will show the exact cost and require separate director approval.
-    Return every field; set a field that does not apply to null.
-    Keep original takes intact and keep notes specific and actionable.
-    """
+    struct Review {
+        let session: EditorialReviewSession
+        /// What the assistant could not be given.
+        let leftOut: [ModelFacts.LeftOut]
+    }
 
-    static func reviewCut(
+    @MainActor static func reviewCut(
         project: ProductionProject,
         scene: PrevisScene,
         edit: SceneEdit,
         cut: SceneCut,
         focusNote: String = "",
         contextFrames: Int = FrameGrid.fps,
-        using endpoint: ResolvedEndpoint
-    ) async throws -> EditorialReviewSession {
+        using session: StudioSession,
+        transport: any HTTPStreamingTransport = URLSessionTransport()
+    ) async throws -> Review {
         guard !edit.placements.isEmpty, edit.placements.count == cut.placements.count else {
             throw StudioError.message("Add at least one placement before asking the assistant to review the cut.")
         }
-        let prepared = try await prepareContext(
-            project: project, scene: scene, edit: edit, cut: cut, focusNote: focusNote
+        let prepared = try prepareContext(project: project, scene: scene, edit: edit, cut: cut, focusNote: focusNote)
+        let reader = CutFacts(
+            film: FilmFacts(project: project, openScene: scene), scene: scene.id, cut: cut,
+            shots: edit.placements.map(\.shotID)
         )
-        try Task.checkCancellation()
-        let stage = StructuredStage<DraftReview>(
-            name: "Editorial cut review",
-            endpoint: endpoint,
-            schemaName: "EditorialCutReview",
-            schema: DraftReview.schema,
-            retries: 0
+        let facts = try await session.gatherFacts(for: .reviewCut, read: reader.read)
+        let result = try await session.ask(
+            .reviewCut, about: [.text(prepared.summary)], knowing: facts, for: form(for: cut), film: project,
+            transport: transport
         )
-        let result = try await stage.run(
-            instructions: systemInstructions,
-            messages: [.user(prepared.content)]
-        ) { draft in
-            guard !draft.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return ["Provide a short summary of the cut review."]
-            }
-            guard !draft.notes.isEmpty else { return ["Return at least one review note."] }
-            return []
-        }
-
-        let notes = result.output.notes.enumerated().compactMap { offset, item in
-            convertNote(
-                item,
-                ordinal: offset + 1,
-                edit: edit,
-                cut: cut,
-                prepared: prepared,
-                contextFrames: contextFrames
-            )
-        }
-        guard !notes.isEmpty else {
-            throw StudioError.message("The assistant returned no notes matching placements in this cut.")
+        let notes = result.output.notes.enumerated().map { offset, item in
+            note(item, ordinal: offset + 1, edit: edit, cut: cut, prepared: prepared, contextFrames: contextFrames)
         }
         let now = Date()
-        return EditorialReviewSession(
+        return Review(session: EditorialReviewSession(
             sessionID: UUID(),
             sceneID: scene.id,
             title: "\(scene.name) · Assistant review",
@@ -164,7 +130,26 @@ enum EditorialReviewAssistant {
             updatedAt: now,
             baseline: prepared.baseline,
             notes: notes
-        )
+        ), leftOut: facts.leftOut)
+    }
+
+    /// Every note has to point at a moment the cut has.
+    private static func form(for cut: SceneCut) -> AnswerForm<DraftReview> {
+        let lengths = cut.placements.map { EditorialReviewRevision.timelineRange(of: $0).count }
+        return AnswerForm(name: "EditorialCutReview", schema: DraftReview.schema) { draft in
+            guard !draft.summary.isBlank else { return ["Provide a short summary of the cut review."] }
+            guard !draft.notes.isEmpty else { return ["Return at least one review note."] }
+            return draft.notes.compactMap { note in
+                guard lengths.indices.contains(note.placementIndex) else {
+                    return "There is no placement \(note.placementIndex). Use 0 to \(lengths.count - 1)."
+                }
+                let length = lengths[note.placementIndex]
+                let start = note.startOffsetFrames ?? 0, end = note.endOffsetFrames ?? length
+                return start >= 0 && start < end && end <= length ? nil
+                    : "Placement \(note.placementIndex) has timeline frames 0 to \(length). “\(note.title)” points "
+                    + "outside them."
+            }
+        }
     }
 
     private static func prepareContext(
@@ -173,9 +158,8 @@ enum EditorialReviewAssistant {
         edit: SceneEdit,
         cut: SceneCut,
         focusNote: String
-    ) async throws -> PreparedContext {
+    ) throws -> PreparedContext {
         let baseline = try EditorialReviewBaseline.capture(edit: edit, cut: cut, scene: scene)
-        var content: [UserContent] = []
         var lines: [String] = [
             "Scene: \(scene.name)",
             "Cut revision: \(baseline.revision)",
@@ -187,7 +171,6 @@ enum EditorialReviewAssistant {
 
         for (index, pair) in zip(edit.placements, cut.placements).enumerated() {
             let (saved, resolved) = pair
-            let timeline = EditorialReviewRevision.timelineRange(of: resolved)
             let chosenID = edit.chosenTakeByShot[saved.shotID]
             let allTakes = (try? project.readableTakes(sceneID: scene.id, shotID: saved.shotID).takes) ?? []
             let delivered = allTakes.filter { $0.completedMovie != nil }
@@ -200,21 +183,16 @@ enum EditorialReviewAssistant {
                 index: index,
                 saved: saved,
                 resolved: resolved,
-                timeline: timeline,
+                timeline: EditorialReviewRevision.timelineRange(of: resolved),
                 chosenID: chosenID,
                 chosenTake: chosenTake,
                 unused: unused
             ))
-            if let image = await sampleOpeningImage(resolved: resolved) {
-                content.append(.text("Placement \(index) (\(resolved.name)) opening frame \(resolved.inFrame):"))
-                content.append(image)
-            }
         }
         let trimmedFocus = focusNote.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedFocus.isEmpty { lines.append("Director focus: \(trimmedFocus)") }
-        content.insert(.text(lines.joined(separator: "\n")), at: 0)
         return PreparedContext(
-            baseline: baseline, content: content, unusedTakesByShot: unusedTakesByShot,
+            baseline: baseline, summary: lines.joined(separator: "\n"), unusedTakesByShot: unusedTakesByShot,
             chosenMediaByShot: chosenMediaByShot
         )
     }
@@ -231,6 +209,9 @@ enum EditorialReviewAssistant {
         var row = "[\(index)] placementID=\(saved.placementID.uuidString) shot=\"\(resolved.name)\" " +
             "sourceFrames=\(resolved.inFrame)..<\(resolved.outFrameExclusive) (of \(resolved.frameCount)) " +
             "timelineFrames=\(timeline.lowerBound)..<\(timeline.upperBound)"
+        if let crop = saved.crop {
+            row += " showsPart=x \(crop.x), y \(crop.y), width \(crop.width), height \(crop.height)"
+        }
         if let chosenID { row += " chosenTakeID=\(chosenID)" }
         if !unused.isEmpty {
             let list = unused.map { take in
@@ -245,32 +226,21 @@ enum EditorialReviewAssistant {
         return row
     }
 
-    /// The first picture a placement plays, read on the clock of the movie it resolves to. A collected finish
-    /// is its own movie starting at zero, so the original take's timestamp for the in-point is wrong there.
-    private static func sampleOpeningImage(resolved: SceneCut.Placement) async -> UserContent? {
-        guard let url = resolved.url,
-              let sample = try? await MediaEditor.frame(url: url, at: resolved.range.start, pixels: 512),
-              let png = try? MediaEditor.png(sample.image) else { return nil }
-        return .image(data: png, mediaType: "image/png")
-    }
-
-    private static func convertNote(
+    private static func note(
         _ item: DraftNote,
         ordinal: Int,
         edit: SceneEdit,
         cut: SceneCut,
         prepared: PreparedContext,
         contextFrames: Int
-    ) -> EditorialReviewNote? {
-        guard edit.placements.indices.contains(item.placementIndex) else { return nil }
+    ) -> EditorialReviewNote {
         let saved = edit.placements[item.placementIndex]
         let resolved = cut.placements[item.placementIndex]
         let timeline = EditorialReviewRevision.timelineRange(of: resolved)
         let chosenID = edit.chosenTakeByShot[saved.shotID]
         let unused = prepared.unusedTakesByShot[saved.shotID] ?? []
 
-        let localStart = max(0, min(timeline.count - 1, item.startOffsetFrames ?? 0))
-        let localEnd = max(localStart + 1, min(timeline.count, item.endOffsetFrames ?? timeline.count))
+        let localStart = item.startOffsetFrames ?? 0, localEnd = item.endOffsetFrames ?? timeline.count
         let source = sourceFrames(showing: localStart ..< localEnd, of: timeline.count, in: resolved)
         let sourceStart = source.lowerBound, sourceEnd = source.upperBound
 

@@ -2,12 +2,27 @@ import PrevisCore
 import ShotsMedia
 import SwiftUI
 
+/// A result stands until the words or the cast it was about change.
+private struct WordingInput: Hashable {
+    let shot: ShotID
+    let words: String
+    let cast: [String]
+
+    init(shot: ShotID, words: String, routes: [ShotRoute]) {
+        self.shot = shot
+        self.words = words
+        cast = routes.map { "\($0.slug)\n\($0.wornBy ?? "")\n\($0.method.rawValue)\n\($0.buildID ?? "")" }
+    }
+}
+
 struct ShotCastStep: View {
     let session: StudioSession
     let project: ProductionProject
     let store: ShotsStore
     let shot: Shot
     @Binding var plan: ShotPlan
+    /// For a larger step. It throws what setting `plan` only shows, so the whole step is dropped.
+    let savePlan: (ShotPlan) throws -> Void
     let remove: (String) -> Void
     @State private var selected: String?
 
@@ -32,9 +47,13 @@ struct ShotCastStep: View {
             if let usageReport {
                 Divider()
                 ShotCastReferenceUsageSummary(report: usageReport)
-                if let check = ShotWordingCheck(shot: plan.shotText(for: shot), report: usageReport) {
-                    ShotWordingCheckView(input: check, session: session).id(check)
-                }
+            }
+            if let scene = store.currentScene {
+                ShotWordingCheckView(
+                    session: session,
+                    film: FilmFacts(project: project, openScene: scene, openPlans: [shot.id: plan]),
+                    place: FactPlace(scene: scene.id, shot: shot.id), name: shot.name, words: plan.shotText(for: shot)
+                ).id(WordingInput(shot: shot.id, words: plan.shotText(for: shot), routes: plan.routes))
             }
             Divider()
             let unbound = project.assets.filter { asset in !plan.routes.contains { $0.slug == asset.slug } }
@@ -42,16 +61,19 @@ struct ShotCastStep: View {
                 ForEach(unbound) { asset in
                     Button(asset.title) {
                         do {
-                            try store.perform(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
                             var updated = plan
                             updated.routes.append(project.defaultRoute(for: asset.slug, model: shot.model))
                             let scene = store.currentScene.map { project.sceneCast($0.id) } ?? []
                             if let person = scene.first(where: { $0.slug == asset.slug })?.wornBy {
                                 updated.assignOutfit(asset.slug, to: person, assets: project.assets)
                             }
-                            plan = updated
+                            try store.together(named: "Add to shot", shot: shot.id) {
+                                let slugs = shot.referenceAssetSlugs + [asset.slug]
+                                try store.perform(.setShotReferenceAssets(shot.id, slugs))
+                                try savePlan(updated)
+                            }
                             selected = asset.slug
-                        } catch { session.errorMessage = StudioSession.describe(error) }
+                        } catch { session.show(error) }
                     }
                 }
             } label: {
@@ -99,7 +121,7 @@ struct ShotCastStep: View {
                     do {
                         try project.recast(shot, to: project.swapping(slug, for: next, in: plan.cast), in: store)
                         selected = next
-                    } catch { session.errorMessage = StudioSession.describe(error) }
+                    } catch { session.show(error) }
                 }.disabled(store.isReadOnly).help("Only this shot changes.")
                 ShotRouteEditor(
                     session: session, project: project, route: Binding(

@@ -126,7 +126,8 @@ struct ManualStateChecksTests {
             let controls = ShotControls(
                 content: ShotSetupStep(
                     session: session, project: project, store: store, scene: scene, shot: shot, takes: [],
-                    plan: plan, requirements: requirements, changeFrame: { _, _ in }
+                    plan: plan, savePlan: { plan.wrappedValue = $0 }, requirements: requirements,
+                    changeFrame: { _, _ in }
                 )
                 .pickerStyle(.inline),
                 size: CGSize(width: 1200, height: 860)
@@ -393,9 +394,9 @@ struct ManualStateChecksTests {
         ShotControls(
             content: ServerlessRenderSheet(
                 session: fixture.session, project: fixture.project, draft: fixture.plan, priorTakes: priorTakes,
-                nativeShot: sequence.first?.fit, sequence: sequence, submitNative: { _, _ in },
+                nativeShot: sequence.first?.fit, sequence: sequence,
                 renderRepos: .constant(""), transport: FilmAccountFixture(),
-                onCancel: {}, onSubmit: { _, _, _ in }
+                onCancel: {}, onSubmit: { _, _ in }
             )
             .pickerStyle(.inline),
             size: CGSize(width: 600, height: 820)

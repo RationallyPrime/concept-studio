@@ -42,11 +42,15 @@ struct NativeH3Review {
     let owner: String
     let reroll: TakeRecord?
     let publication: RefPackPublishing.Review?
+    /// The name of a single take, when it is known beforehand.
+    var takeID: UUID?
 }
 
 extension ProductionProject {
-    func nativeReroll(_ source: TakeRecord, sceneID: String, plan: ShotPlan) throws -> TakeRecord {
-        var take = try replay(source)
+    func nativeReroll(
+        _ source: TakeRecord, sceneID: String, plan: ShotPlan, id: UUID = UUID()
+    ) throws -> TakeRecord {
+        var take = try replay(source, id: id)
         var seed = Int.random(in: 0 ... Int(Int32.max))
         while seed == source.request.seed {
             seed = Int.random(in: 0 ... Int(Int32.max))
@@ -71,7 +75,8 @@ extension ProductionProject {
 extension StudioSession {
     func renderReviewedSequence(
         _ review: NativeH3Review, project: ProductionProject, scene: PrevisScene, store: ShotsStore,
-        token: String, repositories: String, account: String
+        token: String, repositories: String, account: String,
+        hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30)
     ) async throws {
         try requireServerlessAccount(account)
         guard !review.plans.isEmpty, !store.isReadOnly, store.document.scenes.contains(scene),
@@ -81,12 +86,12 @@ extension StudioSession {
             for: review.plans.count > 1 || review.reroll != nil ? .h3Renderer : .nativeH3,
             // The prepared input is kept in a private dataset, whatever the shots use.
             hasPendingRefPacks: pending, privateInputs: true, publication: review.publication,
-            repositories: repositories, token: token
+            repositories: repositories, token: token, hubTransport: hubTransport
         )
         let takes = try await prepareNativeTakes(review, project: project, scene: scene, store: store)
         try await submitNativeTakes(
             takes, project: project, sceneID: scene.id, repositories: repositories, token: token,
-            access: access, owner: review.owner
+            access: access, owner: review.owner, hubTransport: hubTransport
         )
     }
 
@@ -107,7 +112,8 @@ extension StudioSession {
                 guard let (index, item) = waiting.next() else { return }
                 group.addTask {
                     try await (index, self.prepareNativeTake(
-                        item, reroll: review.reroll, project: project, scene: scene, store: store
+                        item, id: review.takeID ?? UUID(), reroll: review.reroll, project: project, scene: scene,
+                        store: store
                     ))
                 }
             }
@@ -124,7 +130,8 @@ extension StudioSession {
     }
 
     private func prepareNativeTake(
-        _ item: NativeH3Plan, reroll: TakeRecord?, project: ProductionProject, scene: PrevisScene, store: ShotsStore
+        _ item: NativeH3Plan, id: UUID, reroll: TakeRecord?, project: ProductionProject, scene: PrevisScene,
+        store: ShotsStore
     ) async throws -> TakeRecord {
         let plan = try project.plan(sceneID: scene.id, shot: item.shot, scene: scene)
         guard plan == item.plan, item.fit == NativeH3Shot(shot: item.shot, plan: plan, project: project) else {
@@ -132,11 +139,15 @@ extension StudioSession {
         }
         if let reroll {
             guard item.canReroll(reroll) else { throw StudioError.message("Review this take again.") }
-            return try project.nativeReroll(reroll, sceneID: scene.id, plan: plan)
+            return try project.nativeReroll(reroll, sceneID: scene.id, plan: plan, id: id)
         }
         var take = try await project.freezeTake(
-            scene: scene, shot: item.shot, plan: plan, catalog: store.catalog,
-            runNamer: takeRunNamer(), writePrompts: shotPromptWriter(for: .clip),
+            id: id, scene: scene, shot: item.shot, plan: plan, catalog: store.catalog,
+            runNamer: takeRunNamer(film: project),
+            writePrompts: shotPromptWriter(
+                for: .clip, about: FactPlace(scene: scene.id, shot: item.shot.id),
+                in: FilmFacts(project: project, openScene: scene)
+            ),
             adapterFolder: adapterLibrary.resolve
         )
         try item.fit.prepare(&take)

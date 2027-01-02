@@ -207,7 +207,7 @@ extension ViewportLookThroughTests {
             saveURL: nil
         )
         var reportedErrors: [String] = []
-        store.onError = { reportedErrors.append($0) }
+        store.onError = { reportedErrors.append($0.localizedDescription) }
 
         let session = ShotCameraPreviewSession { frame, _ in
             if frame.index == 4 {

@@ -503,7 +503,7 @@ extension HuggingFaceAuthTests {
         try secrets.save("worker-read", account: session.gpu.renderTokenKey)
         let sheet = ShotControls(content: ServerlessRenderSheet(
             session: session, project: project, draft: ShotPlan(routes: [route]), renderRepos: .constant(""),
-            transport: FilmAccountFixture(), onCancel: {}, onSubmit: { _, _, review in submitted = review }
+            transport: FilmAccountFixture(), onCancel: {}, onSubmit: { offer, _ in submitted = offer.publication }
         ))
         defer { sheet.close() }
         try await sheet.requireText("Render one take")

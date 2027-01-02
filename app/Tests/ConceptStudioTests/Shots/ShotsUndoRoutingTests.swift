@@ -78,6 +78,22 @@ struct ShotsUndoRoutingTests {
         #expect(editor.string == "Text edit")
     }
 
+    /// Words an AI app put in the field you are in are not something you typed, so the field can't take them back.
+    @Test func aFieldWithNothingTypedInItLetsTheFilmsUndoThrough() throws {
+        let store = try makeStore()
+        let scene = try #require(store.currentScene)
+        try store.perform(.renameScene(scene.id, name: "Changed"))
+        let window = makeWindow()
+        defer { window.close() }
+        let state = ShotsUndoCommandState(currentWindow: { window })
+        let editor = NSTextView(frame: .zero)
+        editor.allowsUndo = true
+        window.contentView?.addSubview(editor)
+        #expect(window.makeFirstResponder(editor))
+        state.undo(in: store)
+        #expect(store.currentScene?.name == scene.name)
+    }
+
     @Test func commandEnablementRefreshesWithNativeNotifications() throws {
         let store = try makeStore()
         let window = makeWindow()

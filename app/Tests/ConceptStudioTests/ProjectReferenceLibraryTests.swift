@@ -401,6 +401,63 @@ struct ProjectReferenceLibraryTests {
     }
 }
 
+@MainActor
+extension ProjectReferenceLibraryTests {
+    /// Typed words that were never saved must not be paid for, or come back over the saved ones, once the person has
+    /// chosen the saved ones.
+    @Test func aRebuildUsesTheTextThePersonChoseToKeep() async throws {
+        let folder = temporaryTestDirectory("refpack-kept-text")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var production = try ProductionProject.create(at: folder.appendingPathComponent("prod"))
+        var asset = production.newAsset(name: "Violet", role: .character)
+        asset.description = "A grey coat."
+        try production.storeAsset(asset)
+        let picture = folder.appendingPathComponent("violet.png")
+        let image = try MediaEditor.png(MediaFixtures.image())
+        try image.write(to: picture)
+        let config = ConceptReferenceConfig(role: .character, referenceDescription: "A grey coat.")
+        let concept = try Concept(trigger: "VIOLET", targetConcept: .facialIdentity)
+        let old = try writeOwnedBuild(
+            in: production.directory, concept: concept, config: config, picture: picture, image: image
+        )
+        try ProjectReferenceSources.save(ReferenceAssetBuildRequest(
+            slug: asset.slug, name: asset.name, trigger: nil, config: config,
+            visualInputs: [.init(sampleID: picture.lastPathComponent, fileURL: picture, kind: .image)],
+            audioInput: nil
+        ), buildID: old.buildID, in: production.directory)
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let (session, agent) = try await buildSession(
+            project: StudioProject.create(at: folder.appendingPathComponent("helper")),
+            preferences: preferences.defaults, outputs: [:], slug: asset.slug
+        )
+        session.production = production
+        session.castSelection = asset.id
+        session.selectCast()
+        let controls = ShotControls(content: CastWorldView(session: session))
+        defer { controls.close() }
+        try await controls.write(" A scar.", in: "RefPack text")
+        let other = try ProductionProject.open(at: production.directory), part = FilmPart.description(asset.id)
+        try other.change(part, to: "A red coat.", basedOn: other.read(part).version, by: .agent, named: "Describe")
+
+        try await controls.press("Rebuild RefPack")
+        let conflict = try #require(session.conflict)
+        #expect(conflict.saved == "A red coat." && conflict.mine.contains("A scar."))
+        #expect(!session.busy)
+        session.conflict = nil
+        conflict.keepSaved()
+        try #require(await eventually { controls.words(in: "RefPack text") == "A red coat." })
+
+        try await controls.press("Rebuild RefPack")
+        try #require(await eventually { !session.busy })
+        let uploads = await agent.uploads.filter { $0.name == "manifest.json" }
+        let built = try uploads.map { try JSONDecoder().decode(ReferenceAssetManifest.self, from: $0.data).description }
+        #expect(built == ["A red coat."])
+        #expect(session.conflict == nil)
+        #expect(try ProductionProject.open(at: production.directory).read(part).text == "A red coat.")
+    }
+}
+
 private extension ProjectReferenceLibraryTests {
     func expectUploadedManifest(
         from agent: FakeReferenceAssetAgent, matching request: ReferenceAssetBuildRequest

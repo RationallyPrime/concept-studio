@@ -315,14 +315,15 @@ extension ProductionProject {
     @discardableResult
     mutating func saveVoiceAudition(
         _ result: VoiceAuditionResult,
+        as recordingID: UUID = UUID(),
         measuredFormat: VoiceAudioMetadata? = nil,
+        keepsScript: Bool = false,
         for assetID: UUID
     ) throws -> VoiceAuditionRecord {
         try requireWritable()
         guard var asset = assets.first(where: { $0.id == assetID }) else {
             throw StudioError.message("Choose a character in Cast & World.")
         }
-        let recordingID = UUID()
         let ext = result.audioFormat.fileExtension.isEmpty ? "wav" : result.audioFormat.fileExtension
         let relativePath = "Cast & World/\(asset.id.uuidString)/voices/\(recordingID.uuidString).\(ext)"
         guard let target = ReferenceAssetCatalog.safeRelativeURL(relativePath, base: directory) else {
@@ -354,12 +355,14 @@ extension ProductionProject {
                 audioFormat: measuredFormat ?? result.audioFormat
             )
             var casting = asset.voiceCasting ?? CharacterVoiceCasting()
-            casting.lines = result.request.lines
-            casting.direction = result.request.direction
-            casting.language = result.request.language
+            if !keepsScript || casting.lines.isEmpty {
+                casting.lines = result.request.lines
+                casting.direction = result.request.direction
+                casting.language = result.request.language
+            }
             casting.recordings.append(record)
             asset.voiceCasting = casting
-            try storeAsset(asset)
+            try storeAsset(asset, undoable: false)
             return record
         } catch {
             try? FileManager.default.removeItem(at: target)
@@ -383,7 +386,7 @@ extension ProductionProject {
             casting.approvedRecordingID = nil
         }
         asset.voiceCasting = casting
-        try storeAsset(asset)
+        try storeAsset(asset, undoable: false)
         if let url = ReferenceAssetCatalog.safeRelativeURL(removed.audioRelativePath, base: directory) {
             try? FileManager.default.removeItem(at: url)
         }

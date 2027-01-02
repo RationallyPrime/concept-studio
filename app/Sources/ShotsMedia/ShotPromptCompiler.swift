@@ -451,6 +451,14 @@ public enum ShotPromptCompiler {
         return result
     }
 
+    /// Reference labels a model wrote that the shot doesn't have. What a model reads about other shots can hold
+    /// theirs, and a label points at nothing outside its own shot.
+    public static func foreignLabelProblems(in text: String, known: Set<String>) -> [String] {
+        (nativeTags(in: text) + aliasTags(in: text)).filter { !known.contains($0) }.map {
+            "Do not use \($0); this shot has no such label."
+        }
+    }
+
     /// Missing native reference tags and unexpanded alias tags (when `Allow Raw Prompt` applies).
     public static func referenceTagProblems(_ prompt: ShotPrompt, referenceMap: ShotReferenceMap?) -> [String] {
         var problems: [String] = []
@@ -489,71 +497,47 @@ public enum ShotPromptCompiler {
         return problems
     }
 
-    /// Asks the endpoint to write the prompt under model-specific instructions:
+    /// What to ask a model so that it writes the shot's prompt, under instructions for its render model:
     /// - MiniMax H3: Cockpit `h3-prompt-writing` skill + 3-section FL2VA or 6-section RefPack schema.
     /// - LTX-2.5: continuous audiovisual prose with no H3 markers, field labels or reference tags.
-    public static func write(_ facts: PromptFacts, endpoint: ResolvedEndpoint) async throws -> ShotPrompt {
-        if facts.renderModel == .ltx25 {
-            return try await writeLTX(facts, endpoint: endpoint)
-        }
-        guard facts.references.isEmpty else {
-            return try await ReferencePromptTemplate.write(facts, endpoint: endpoint)
-        }
+    public static func request(for facts: PromptFacts) throws -> ShotPromptRequest {
+        if facts.renderModel == .ltx25 { return try ltxRequest(for: facts) }
+        guard facts.references.isEmpty else { return try ReferencePromptTemplate.request(for: facts) }
         guard let directory = Bundle.module.url(
             forResource: "h3-shot-prompt", withExtension: nil, subdirectory: "Resources/Skills"
         ) else { throw ShotsMediaError("The bundled h3-shot-prompt skill is missing from this build.") }
         let skill = try H3PromptSkill.instructions(hasReferences: false, isLongTake: false)
         let task = try Skills.load(directory).instructions()
-        let factsJSON = try facts.modelFactsJSON()
-        let stage = StructuredStage<WrittenSections>(
-            name: "shot prompt", endpoint: endpoint, schemaName: WrittenSections.schemaName,
-            schema: WrittenSections.jsonSchema
-        )
         // The header and the section keys share the budget with the sections.
         let budget = targetCharacters - header(facts).count - sectionKeys.map { $0.count + 4 }.reduce(0, +)
-        let run = try await stage.run(
+        return try ShotPromptRequest(
             instructions: skill + "\n\n" + task,
-            messages: [.user(
-                "Write the three sections for this shot, under \(budget) characters together. "
-                    + facts.dialogueInstruction + "Its facts:\n\n" + factsJSON
-            )],
-            validate: { $0.problems }
-        )
-        return assemble(
-            facts, sections: run.output.texts, writtenBy: endpoint.requested, servedModel: run.servedModel
-        )
+            message: "Write the three sections for this shot, under \(budget) characters together. "
+                + facts.dialogueInstruction + "Its facts:\n\n" + facts.modelFactsJSON(),
+            form: WrittenSections.form
+        ) { assemble(facts, sections: WrittenSections.texts($0, keys: sectionKeys), writtenBy: $1, servedModel: $2) }
     }
 
-    private static func writeLTX(_ facts: PromptFacts, endpoint: ResolvedEndpoint) async throws -> ShotPrompt {
-        let instructions = try LTXPromptSkill.instructions()
-        let factsJSON = try facts.ltxFactsJSON()
+    private static func ltxRequest(for facts: PromptFacts) throws -> ShotPromptRequest {
         let requiredDialogue = facts.dialogue ?? []
-        let stage = StructuredStage<WrittenLTXPrompt>(
-            name: "LTX-2.5 shot prompt",
-            endpoint: endpoint,
-            schemaName: WrittenLTXPrompt.schemaName,
-            schema: WrittenLTXPrompt.jsonSchema
-        )
         let dialogueGuidance = requiredDialogue.isEmpty
             ? "Do not invent spoken dialogue. "
             : "Preserve every spoken line in `dialogue` verbatim in quotation marks with its speaker, "
             + "without omitting or duplicating any line. "
-        let run = try await stage.run(
-            instructions: instructions,
-            messages: [.user(
-                "Write one continuous LTX-2.5 audiovisual description for this shot, under \(targetCharacters) "
-                    + "characters. " + dialogueGuidance + "Its facts:\n\n" + factsJSON
-            )],
-            validate: { $0.problems(requiredDialogue: requiredDialogue) }
-        )
-        let body = run.output.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ShotPrompt(
-            sections: [],
-            text: body,
-            sceneRevision: facts.sceneRevision,
-            writtenBy: endpoint.requested,
-            servedModel: run.servedModel
-        )
+        return try ShotPromptRequest(
+            instructions: LTXPromptSkill.instructions(),
+            message: "Write one continuous LTX-2.5 audiovisual description for this shot, under \(targetCharacters) "
+                + "characters. " + dialogueGuidance + "Its facts:\n\n" + facts.ltxFactsJSON(),
+            form: WrittenLTXPrompt.form(requiredDialogue: requiredDialogue)
+        ) { written, writtenBy, servedModel in
+            ShotPrompt(
+                sections: [],
+                text: WrittenLTXPrompt.text(written),
+                sceneRevision: facts.sceneRevision,
+                writtenBy: writtenBy,
+                servedModel: servedModel
+            )
+        }
     }
 
     /// FL2VA's picture-alignment line, with Picture 2 at the last frame's time to two decimals.

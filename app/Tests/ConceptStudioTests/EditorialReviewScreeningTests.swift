@@ -219,7 +219,7 @@ struct EditorialReviewScreeningTests {
         let savedBefore = try Data(contentsOf: f.project.editURL(for: f.scene.id))
         let takesBefore = try f.project.takeIDs(sceneID: f.scene.id, shotID: f.shot.id)
 
-        let client = ReviewAssistantStub(validUnusedTakeID: f.take2.id.uuidString)
+        let lab = Self.reviewLab(validUnusedTakeID: f.take2.id.uuidString)
         let generated = try await EditorialReviewAssistant.reviewCut(
             project: f.project,
             scene: f.scene,
@@ -227,14 +227,14 @@ struct EditorialReviewScreeningTests {
             cut: cut,
             focusNote: "Check the repeated cut seam.",
             contextFrames: 1,
-            using: ResolvedEndpoint(client: client)
-        )
+            using: StudioSession.withLab(film: f.project), transport: lab
+        ).session
 
         // An OpenAI endpoint sends this schema with strict output, which refuses any declared property that is
         // not required; the stub answers as such an endpoint does, every field present and null where unused.
-        let schema = try #require(await client.schema)
-        expectStrictObjects(schema)
-        let promptText = await client.promptText
+        let asked = try #require(await lab.asked.first)
+        try expectStrictObjects(#require(asked.schema))
+        let promptText = asked.words
         #expect(promptText.contains(f.p1.uuidString) && promptText.contains(f.p2.uuidString))
         #expect(promptText.contains(f.take2.id.uuidString) && promptText.contains("Check the repeated cut seam."))
         #expect(generated.notes.count == 2)
@@ -464,32 +464,14 @@ struct EditorialReviewScreeningTests {
     }
 }
 
-private actor ReviewAssistantStub: ModelClient {
-    nonisolated let requestedModel = "editorial-review-fixture"
-    let validUnusedTakeID: String
-    private(set) var promptText = ""
-    private(set) var schema: JSONValue?
-
-    init(validUnusedTakeID: String) {
-        self.validUnusedTakeID = validUnusedTakeID
-    }
-
-    func request(
-        instructions: String, messages: [ChatMessage], output: OutputRequest, settings: RequestSettings,
-        onPartialText: (@Sendable (String) async -> Void)?
-    ) async throws -> ModelReply {
-        #expect(output.name == "EditorialCutReview")
-        schema = output.schema
-        promptText = messages.flatMap(\.content).compactMap {
-            if case let .text(text) = $0 { return text }
-            return nil
-        }.joined(separator: "\n")
+private extension EditorialReviewScreeningTests {
+    static func reviewLab(validUnusedTakeID: String) -> StandInLab {
         let invalidTake = "00000000-0000-0000-0000-000000000000"
         let unused = """
         "inFrame": null, "outFrameExclusive": null, "cropX": null, "cropY": null, "cropWidth": null, \
         "cropHeight": null, "repairOperation": null, "repairChange": null
         """
-        return ModelReply(text: """
+        return StandInLab { _ in """
         {
           "summary": "Check the repeated cut seam and compare the unused take before rendering any repair.",
           "notes": [
@@ -528,6 +510,6 @@ private actor ReviewAssistantStub: ModelClient {
             }
           ]
         }
-        """, servedModel: requestedModel)
+        """ }
     }
 }

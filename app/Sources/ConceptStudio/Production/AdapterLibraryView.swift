@@ -56,7 +56,7 @@ struct AdapterLibraryView: View {
                     guard let directory = ProjectAccess.chooseFolder(prompt: "Add adapter") else { return }
                     do {
                         try session.adapterLibrary.register(directory)
-                    } catch { session.errorMessage = StudioSession.describe(error) }
+                    } catch { session.show(error) }
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.return, modifiers: .command)

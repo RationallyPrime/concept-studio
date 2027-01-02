@@ -81,6 +81,12 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
+    /// What a new RefPack is made from: the pictures as they are now, or the clip.
+    func buildInputs(in directory: URL) throws -> [ReferenceAssetBuildInput] {
+        if role.defaultMediaKind == .image { return currentPictureBuildInputs(in: directory) }
+        return try clip.map { try [$0.buildInput(in: directory)] } ?? []
+    }
+
     /// Rebuilds a prior request using the asset's live pictures (after edits, crops, reorders, or re-cuts)
     /// while preserving prior build options and companion audio.
     func rebuiltRequest(
@@ -126,7 +132,8 @@ struct ProductionPicture: Identifiable, Codable, Equatable, Sendable {
 }
 
 extension ProductionProject {
-    mutating func storeAsset(_ asset: ProductionAsset) throws {
+    /// `undoable` is false for a recording: Undo may not lose one or bring a deleted one back.
+    mutating func storeAsset(_ asset: ProductionAsset, undoable: Bool = true) throws {
         var entries = entries
         var materials = materials
         let refiled = WorldEntry(asset)
@@ -150,7 +157,7 @@ extension ProductionProject {
             try requireFreeSlug(asset.slug)
             if let refiled { entries.append(refiled) } else { materials.append(asset) }
         }
-        try saveWorld(entries: entries, materials: materials)
+        try saveWorld(entries: entries, materials: materials, undoable: undoable)
     }
 
     private func requireFreeSlug(_ slug: String) throws {
@@ -269,7 +276,6 @@ extension ProductionProject {
     mutating func replaceCut(_ cutURL: URL?, for pictureID: UUID, in assetID: UUID) throws {
         guard var asset = assets.first(where: { $0.id == assetID }),
               let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
-        let oldCutPath = asset.pictures[index].approvedCut
         var written: URL?
         do {
             asset.pictures[index].originalApproved = cutURL == nil ? true : nil
@@ -292,10 +298,6 @@ extension ProductionProject {
             if let written { try? FileManager.default.removeItem(at: written) }
             throw error
         }
-        if let oldCutPath,
-           let oldURL = ReferenceAssetCatalog.safeRelativeURL(oldCutPath, base: directory) {
-            try? FileManager.default.removeItem(at: oldURL)
-        }
     }
 
     /// Crops an existing picture to `rectangle` (normalized top-left coordinates) at native pixel resolution
@@ -305,8 +307,6 @@ extension ProductionProject {
               let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
         let originalURL = try asset.pictures[index].source(in: directory, useCut: false)
         let croppedData = try MediaEditor.cropped(Data(contentsOf: originalURL), rectangle: rectangle)
-        let oldOriginalPath = asset.pictures[index].original
-        let oldCutPath = asset.pictures[index].approvedCut
         let newPath = "Cast & World/\(asset.id.uuidString)/pictures/\(UUID().uuidString).png"
         guard let target = ReferenceAssetCatalog.safeRelativeURL(newPath, base: directory) else {
             throw StudioError.message("Restore this asset’s picture folder.")
@@ -330,26 +330,14 @@ extension ProductionProject {
             }
             throw error
         }
-        try? FileManager.default.removeItem(at: PictureReceipt.sidecar(originalURL))
-        for oldPath in [oldOriginalPath, oldCutPath].compactMap(\.self) where oldPath != newPath {
-            if let oldURL = ReferenceAssetCatalog.safeRelativeURL(oldPath, base: directory) {
-                try? FileManager.default.removeItem(at: oldURL)
-            }
-        }
     }
 
-    /// Removes one source picture from an asset and cleans up its stored original and cutout files.
+    /// Takes one source picture out of an asset. Its files stay in the film's folder, so Undo can bring it back.
     mutating func removePicture(_ pictureID: UUID, from assetID: UUID) throws {
         guard var asset = assets.first(where: { $0.id == assetID }),
               let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
-        let removed = asset.pictures.remove(at: index)
+        asset.pictures.remove(at: index)
         try storeAsset(asset)
-        for relative in [removed.original, removed.approvedCut].compactMap(\.self) {
-            if let url = ReferenceAssetCatalog.safeRelativeURL(relative, base: directory) {
-                try? FileManager.default.removeItem(at: url)
-                try? FileManager.default.removeItem(at: PictureReceipt.sidecar(url))
-            }
-        }
     }
 
     /// Moves a picture by `offset` (`-1` earlier, `+1` later) within the asset's ordered reference pictures.

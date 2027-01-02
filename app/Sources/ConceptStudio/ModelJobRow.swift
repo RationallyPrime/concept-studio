@@ -69,7 +69,6 @@ struct ModelJobRow: View {
 
     private var notes: [String] {
         var notes: [String] = []
-        let name = session.models.name(of: choice.model, on: choice.account)
         if job == .caption {
             notes.append("Also compares captions and describes regularisation pictures.")
             if let kept = session.project?.job.endpoints?.captioner.model, !session.demoMode {
@@ -77,14 +76,7 @@ struct ModelJobRow: View {
                 notes.append("The open project keeps \(was). This choice is for new projects.")
             }
         }
-        if job.sendsClips, !choice.model.isEmpty {
-            let takes = session.models.traits(for: choice.model, on: choice.account).takes
-            if session.models.seesFrames(choice.model, on: choice.account) {
-                notes.append("\(name) sees still frames from a clip and won't hear it.")
-            } else if let takes, !takes.contains(.sound) {
-                notes.append("\(name) doesn't hear the sound of a clip.")
-            }
-        }
+        notes += session.mediaNotes(for: job)
         if choice.account != session.mainAccount, session.modelChoices[job]?.model == nil,
            let size = session.models.sizeNote(session.modelTier, on: choice.account) {
             notes.append(size)

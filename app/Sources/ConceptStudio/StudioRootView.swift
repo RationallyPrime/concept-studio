@@ -56,7 +56,17 @@ struct StudioRootView: View {
         .onReceive(DistributedNotificationCenter.default().publisher(for: OutsideEdit.saved)) {
             session.followOutsideEdit($0)
         }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: OutsideEdit.captionsSaved)) {
+            session.followOutsideCaptions($0)
+        }
         .sheet(isPresented: $session.showingNewScene) { NewSceneSheet(session: session) }
+        .background {
+            Color.clear.sheet(item: $session.conflict) { WordsConflictSheet(session: session, conflict: $0) }
+        }
+        .overlay(alignment: .bottom) {
+            if let undo = session.filmUndo { FilmUndoNotice(session: session, undo: undo) }
+        }
+        .modifier(AgentBudgetsPresenter(budgets: session.agentBudgets))
         .alert("Locate adapter folder?", isPresented: Binding(
             get: { session.adapterToRelink != nil }, set: { if !$0 { session.adapterToRelink = nil } }
         ), presenting: session.adapterToRelink) { pending in
@@ -132,6 +142,7 @@ struct StudioRootView: View {
             Text(breadcrumb).font(.system(size: 13)).foregroundStyle(InstantPrint.frameMuted)
                 .lineLimit(1).truncationMode(.middle).layoutPriority(1)
             if !trailingBreadcrumb { Spacer(minLength: 0) }
+            AgentBudgetsButton(session: session)
             if session.workspace.isOpenScene { ShowInScriptButton(session: session) }
             if case .sceneShots = session.workspace, session.sceneShots?.currentShot != nil, !session.editingBlockout {
                 HStack(spacing: 4) {
@@ -151,6 +162,7 @@ struct StudioRootView: View {
                     }
                     .padding(.trailing, 6)
             }
+            FilmSearchButton(session: session) { mediaViewer = nil }.foregroundStyle(InstantPrint.frameItem)
             ScreenHelpButton(screen: session.screenHelp).foregroundStyle(InstantPrint.frameItem)
             if session.demoMode { DemoBadge() }
         }

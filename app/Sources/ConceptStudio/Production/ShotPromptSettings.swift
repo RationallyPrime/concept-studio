@@ -11,7 +11,12 @@ extension StudioSession {
         customBaseURL.isBlank && !usingPodCaptioner ? vllmTargetURL : customBaseURL
     }
 
+    /// Why `job` can't run now: no usable account, or a film its owner keeps away from labs.
     func promptModelUnavailableReason(for job: ModelJob) -> String? {
+        promptAccountProblem(for: job) ?? filmNotSentReason(for: job)
+    }
+
+    private func promptAccountProblem(for job: ModelJob) -> String? {
         if demoMode {
             return ShotPromptWriter.Failure.demoMode.localizedDescription
         }
@@ -36,14 +41,43 @@ extension StudioSession {
     }
 
     var hasPromptModel: Bool {
-        promptModelUnavailableReason == nil
+        promptAccountProblem(for: .writeShotPrompt) == nil
     }
 
     static func describePromptError(_ error: any Error) -> String {
         ShotPromptWriter.redact(StudioSession.describe(error))
     }
 
+    /// The model that does `job`. For a film, this is also where Studio asks before its first trip to a lab, after the
+    /// account turned out to work. A training set and a help question are not a film.
     func promptEndpoint(
+        for job: ModelJob,
+        film: ProductionProject? = nil,
+        transport: any HTTPStreamingTransport = URLSessionTransport()
+    ) async throws -> ResolvedEndpoint {
+        guard job.readsFilms else { return try await studioEndpoint(for: job, transport: transport) }
+        // Another film can be opened while the account answers. Permission is for the one whose material is being sent.
+        let film = film ?? filmInHand
+        let account = model(for: job).account
+        let endpoint = try await resolvePromptEndpoint(for: job, transport: transport)
+        try await requireFilmMayGo(to: account, film: film)
+        return endpoint
+    }
+
+    /// Asked the way captioning is, so the caption server on a rented GPU answers it too.
+    private func studioEndpoint(
+        for job: ModelJob,
+        transport: any HTTPStreamingTransport
+    ) async throws -> ResolvedEndpoint {
+        if !demoMode, model(for: job).account == .chatgpt {
+            await loadShotPromptChatGPTModels()
+            try Task.checkCancellation()
+        }
+        return try endpoint(for: job, transport: transport)
+    }
+
+    /// The model a job would reach, without asking about the film. Nothing of the film goes with it.
+    func resolvePromptEndpoint(
         for job: ModelJob,
         transport: any HTTPStreamingTransport = URLSessionTransport()
     ) async throws -> ResolvedEndpoint {
@@ -55,7 +89,7 @@ extension StudioSession {
         if choice.account == .ownServer, promptServer.isBlank, usingPodCaptioner {
             throw ShotPromptWriter.Failure.podCaptionerUnsupported
         }
-        if let reason = promptModelUnavailableReason(for: job) {
+        if let reason = promptAccountProblem(for: job) {
             throw ShotPromptWriter.Failure.unconfigured(reason)
         }
         try Task.checkCancellation()
@@ -132,35 +166,17 @@ extension StudioSession {
     }
 
     func takeRunNamer(
+        film: ProductionProject? = nil,
         transport: any HTTPStreamingTransport = URLSessionTransport(),
-        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
-            try await Task.sleep(until: deadline, clock: .continuous)
-        }
+        waitForDeadline: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil
     ) -> TakeRunNamer? {
         guard !demoMode else { return nil }
+        // The take belongs to its film, whatever the window shows by the time it is named.
+        let film = film ?? filmInHand
         return TakeRunNamer(
-            endpoint: { try await self.promptEndpoint(for: .nameTake, transport: transport) },
-            waitForDeadline: waitForDeadline
+            endpoint: { try await self.promptEndpoint(for: .nameTake, film: film, transport: transport) },
+            waitForDeadline: waitForDeadline ?? { [filmSharing] in try await filmSharing.wait(until: $0) }
         )
-    }
-
-    func shotPromptWriter(
-        for recipe: ShotRecipe,
-        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
-            try await Task.sleep(until: deadline, clock: .continuous)
-        },
-        using endpoint: (@MainActor () async throws -> ResolvedEndpoint)? = nil
-    ) -> ShotPromptWriter.Write? {
-        guard rewriteShortShotPrompts || recipe == .longTake else { return nil }
-        return { input in
-            let previous = self.message
-            self.message = "Writing shot prompts…"
-            defer { self.message = previous }
-            return try await ShotPromptWriter.write(
-                input, using: endpoint ?? { try await self.promptEndpoint(for: .writeShotPrompt) },
-                waitForDeadline: waitForDeadline
-            )
-        }
     }
 }
 

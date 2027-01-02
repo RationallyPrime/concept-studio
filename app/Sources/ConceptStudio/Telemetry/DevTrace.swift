@@ -189,12 +189,18 @@ final class DevTrace: Sendable {
         return value
     }
 
+    static let textLimit = 4096
+
     static func scrub(_ text: String) -> String {
+        String(withoutSecrets(text).prefix(textLimit))
+    }
+
+    static func withoutSecrets(_ text: String) -> String {
         var clean = text
         for pattern in secretPatterns {
             clean = clean.replacingOccurrences(of: pattern, with: "[redacted]", options: .regularExpression)
         }
-        return String(clean.prefix(4096))
+        return clean
     }
 
     /// Query parameter names only; their values may hold anything.

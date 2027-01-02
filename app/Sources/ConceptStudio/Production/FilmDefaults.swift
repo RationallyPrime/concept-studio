@@ -22,22 +22,16 @@ extension ProductionProject {
 
     /// Nil when the scene has the film's style.
     func sceneStyle(_ scene: SceneID) -> ShotStyle? {
-        try? JSONDecoder().decode(ShotStyle.self, from: Data(contentsOf: sceneStyleURL(scene)))
+        try? history.read(ShotStyle.self, from: .style(scene))
     }
 
     /// Choosing the film's own style lets the scene follow the film again.
     func saveSceneStyle(_ style: ShotStyle, for scene: SceneID) throws {
         try requireWritableScene(scene)
-        let url = sceneStyleURL(scene)
-        if style != chosenStyle ?? .photorealistic {
-            try AtomicFile.write(JSONEncoder().encode(style), to: url)
-        } else if FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.removeItem(at: url)
+        let own = style == chosenStyle ?? .photorealistic ? nil : style
+        try history.save(FilmChange(name: "Change scene style", place: place(scene))) { film in
+            try film.write(own.map(FilmFile.json), to: .style(scene))
         }
-    }
-
-    private func sceneStyleURL(_ scene: SceneID) -> URL {
-        shotsURL(for: scene).deletingLastPathComponent().appendingPathComponent(Self.sceneStyleFile)
     }
 
     mutating func createScene(named name: String, start: SceneStart, asFilm: Bool) throws -> PrevisScene {
@@ -62,13 +56,7 @@ extension ProductionProject {
 
 extension StudioSession {
     func saveFilmDefaults(shape: ShotAspect? = nil, style: ShotStyle? = nil) {
-        do {
-            try production?.saveDefaults(shape: shape, style: style)
-            guard let production else { return }
-            for open in sceneStores.values {
-                open.defaultCanvas = production.defaultShape.startingCanvas
-            }
-        } catch { errorMessage = Self.describe(error) }
+        do { try production?.saveDefaults(shape: shape, style: style) } catch { show(error) }
     }
 }
 
@@ -159,7 +147,7 @@ struct SceneStyleLink: View {
                 do {
                     try project.saveSceneStyle(style, for: scene)
                     saved += 1
-                } catch { session.errorMessage = StudioSession.describe(error) }
+                } catch { session.show(error) }
             }
             .buttonStyle(.link).controlSize(.small).disabled(!project.isSceneWritable(scene))
         }

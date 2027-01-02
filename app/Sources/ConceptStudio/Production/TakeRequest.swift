@@ -24,6 +24,8 @@ struct TakeRequest: Codable {
     var beats: [TakeBeat] = []
     var refPackWindows: [TakeRefPackWindow]?
     var promptRewriteFailed: Bool?
+    /// What the prompt writer could not be told about the film, in sentences for a person.
+    var promptLeftOut: [String]?
     var reviewedPrompt = ""
     var labels: [String: String] = [:]
     var requestedSeconds: Double?
@@ -153,6 +155,7 @@ extension ShotPlan {
             reviewedPrompt: reviewed
         )
         request.requestedSeconds = duration(for: shot)
+        request.promptLeftOut = written.flatMap { $0.leftOut.isEmpty ? nil : $0.leftOut }
         request.seedPolicy = fixedSeed == nil ? .independentRandom : .fixed
         request.automaticVRAMProfile = !self.controls.keys
             .contains { $0 == "50.profile" || $0.hasPrefix("50.profile.") }

@@ -32,7 +32,8 @@ under its own terms, in your account.
   Gateway, Pydantic AI Gateway or a server of your own) receives the material needed for the
   feature you ask it to run. A gateway passes it on to the company whose model you chose.
   - *Captioning* sends each picture or clip you caption, with the captioning instructions, your
-    concept descriptions and your trigger words.
+    concept descriptions and your trigger words. Re-captioning with a note also sends the note and
+    the caption the picture has now.
   - *Clips* reach a model in one of two ways, here and wherever else a clip is sent. Google's
     Gemini (also through Pydantic AI Gateway), Meta's Muse, models on OpenRouter and your own
     server receive the video file itself, which can carry its sound and the file's metadata.
@@ -46,23 +47,39 @@ under its own terms, in your account.
     and its audio, with their file names.
   - *Writing and checking shot prompts, staging, take names and help* send the words involved,
     such as your shot text, directions and the names of the film, scene, shot and cast.
+    Checking a shot's wording also sends the words of the shots before and after it, the
+    descriptions and wardrobe of its cast, and the screenplay passages linked to it. Writing a
+    shot's prompt sends the same, and why you rejected earlier takes of it.
   - *Director's notes and cut review* send still frames from your takes, with your note, the
-    shot's words and its names.
+    shots' words and names, the screenplay passages linked to them and why you rejected takes.
+    A director's note also sends the shots before and after, and the descriptions and wardrobe of
+    the cast. Cut review also sends the sound of the cut to a model that can hear.
   - *Reading training samples* sends sample pictures, or the first frame of sample clips, with the
     prompts that made them.
   - *Voice auditions* send the line and your voice direction to Gemini or OpenAI.
   - *Make or edit with AI* sends your direction, selected pictures and any markup to the
     image provider you choose. Keeping a result saves a receipt beside the picture in your
     project, including the prompt, input names and hashes, settings, markup and usage.
-  - *Improve prompt* sends your direction and text instructions to the model shown for
-    **Improve a picture direction** under Models in Settings. It includes the number of pictures,
-    frame shape and whether markup is present. It sends no pictures or markup.
-  - *Concept drafting* sends the description you type.
+  - *Improve prompt* sends your direction, the frame shape and the pictures the direction is
+    about, made smaller, to the model shown for **Improve a picture direction** under Models in
+    Settings. Marks you drew are drawn onto the first picture. For an H3 Image still these are the
+    picture being edited, or one picture of each person and thing you chose, with their names.
+  - *Concept drafting* sends the description you type and up to eight of your training pictures
+    at reduced size, or a few frames of a clip.
+  - *Help* sends the question you type under “How do I…” and parts of the user manual.
+  - *Ask what this means*, on an error Studio doesn't recognise, sends the error text. Studio
+    first takes out keys and tokens, file paths, the names of picture, clip and sound files,
+    email addresses, and the words of your open film and training set that it recognises. A web
+    address is cut down to its host. It can't recognise everything, so you can read the exact
+    text before you send it.
   - *Reference mapping* sends the picture, your reference pictures and your concepts.
 - **An AI app you connect to Studio** (for example Claude or ChatGPT, from **Accounts & settings
-  → Connect an AI app**) receives what it asks for from the films you have opened: names of films,
-  scenes, shots and characters, details of takes and the cut, cost estimates, still frames from takes and
-  passages of the film's screenplay.
+  → Connect an AI app**) receives what it asks for from the films and training sets you have opened:
+  names of films, scenes, shots and characters; shot text, the screenplay and Cast & World
+  descriptions; details of takes and the cut, including your verdicts and reasons, failures and the
+  words sent to a model; cost estimates; what you have selected in Studio; still frames from takes,
+  blocking and Cast & World pictures; and a training set's captions, pictures and stills from its
+  clips.
 - **RunPod** receives requests made with your RunPod key to rent, check and stop computers,
   including the time by which each rented computer must stop. If you connect by email, your
   address and then the six-digit code go straight from your Mac to RunPod, which returns a key

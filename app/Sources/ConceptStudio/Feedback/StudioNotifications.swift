@@ -53,6 +53,16 @@ final class StudioNotifications {
         delivery.deliver(id: id, title: event.title, body: event.body)
     }
 
+    /// For a request that may come before any long work has asked macOS for permission.
+    func postAskingFirst(_ event: WorkEvent) {
+        guard enabled, !isFront(), let delivery else { return }
+        asked = true
+        Task {
+            await delivery.askPermission()
+            post(event)
+        }
+    }
+
     func target(of id: String) -> NotificationTarget? {
         targets[id]
     }
@@ -70,6 +80,7 @@ final class StudioNotifications {
             showWindow()
             target(of: id).map(session.open)
         }
+        StudioNavigator.shared.session = session
         StudioNavigator.shared.showCompute = { [weak session] in
             session?.workspace = .compute
             showWindow()

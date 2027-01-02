@@ -94,7 +94,8 @@ frame around them.
   shot**, a divider and **Edit** (showing cut duration). Selecting a shot expands its four numbered
   steps—**1 Setup**, **2 Cast & References**, **3 Staging**, **4 Takes**—and collapses the
   previous shot.
-- **Title strip (`38 pt`):** shows **ConceptStudio**, context breadcrumb (`project › scene › shot ›
+- **Title strip (`38 pt`):** shows **ConceptStudio**, the search button (a magnifying glass that opens the search
+  box under it), context breadcrumb (`project › scene › shot ›
   step`), the **Advanced** toggle (when viewing a shot outside Blockout), the **Definitions**
   popover button (on shot screens and adapter training screens), and the **Demo** badge when in
   demo mode.
@@ -136,7 +137,7 @@ frame around them.
 ## Menus and keyboard model
 
 All shortcuts below are verified against `ConceptStudioApp.swift`, `ShotsUndoCommands.swift`,
-`TakeReview.swift`, `TakeReviewTransport.swift`, `SceneCutViewer.swift`, `SceneSplit.swift`,
+`TakeReview.swift`, `TakeReviewTransport.swift`, `FilmSearchView.swift`, `SceneCutViewer.swift`, `SceneSplit.swift`,
 `ReviewView.swift` and `ShotsTimelineView.swift`.
 
 | Context | Shortcut | Action |
@@ -148,7 +149,9 @@ All shortcuts below are verified against `ConceptStudioApp.swift`, `ShotsUndoCom
 | **Go menu (productions)** | `⌘⌥1` / `⌘⌥2` / `⌘⌥3` / `⌘⌥4` / `⌘⌥5` | **Production** / **Cast & World** / **Scene Shots** / **Scene Edit** / **Screenplay** when available |
 | **Go menu (training)** | `⌘1`–`⌘9`, `⌘[` / `⌘]` | Training journey steps; Back / Next within the training journey |
 | **Go menu** | `⌘0` | **Shots** for the selected scene or adapter workspace |
-| **Edit menu** | `⌘Z` / `⌘⇧Z` | Context-aware **Undo** / **Redo** (text field, Blockout or Scene Edit) |
+| **Edit menu** | `⌘F` | **Find…**: on the Screenplay page, **Find in Script**; elsewhere the same as **Search film…** |
+| **Edit menu** | `⌘⇧F` | **Search film…** (**Search captions…** when only a training set is open), also the magnifying glass in the title strip |
+| **Edit menu** | `⌘Z` / `⌘⇧Z` | **Undo** / **Redo**, with the change named: first what was typed in the text field in use, then the film’s latest change on any screen |
 | **Edit workspace** | `Space`, `J` / `K` / `L`, `⌘B` | Play/pause; shuttle reverse/pause/forward up to 4× (or step back 1 frame if reverse playback is unavailable); **Split** |
 | **Take review** | `Space`, `←` / `→`, `I` / `O`, `⌘↩`, `Esc` | Play/pause both reels; step 1 frame; mark In/Out; **Choose** active take; close Take review |
 | **Blockout** | `Space`, `←` / `→`, `Home` / `End`, `Delete`, `Esc` | Play/pause; step frame; jump start/end; delete selection; cancel drag or clear selection |

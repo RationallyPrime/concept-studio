@@ -58,6 +58,42 @@ struct CaptionDraftTests {
         #expect(session.unsavedCaptionCount == 1)
     }
 
+    /// The other writer can be Terminal or a connected AI app, which the open window knows nothing about.
+    @Test(arguments: [true, false])
+    func aCaptionSavedElsewhereIsNeverWrittenOverUnseen(announced: Bool) async throws {
+        let session = try await makeSession()
+        let project = try #require(session.project)
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let image = try #require(project.images.first)
+        session.setCaptionDraft(CaptionDraft(text: "NORA7 by the window.", isFinal: false), for: image.id)
+        func saveElsewhere(_ text: String, over version: String) async throws {
+            try await StudioProject.writeCaption(
+                id: image.id, text: text, final: true, imagesDirectory: project.imagesDirectory,
+                skill: project.skillName, profile: project.job.profile, basedOn: version
+            )
+        }
+        let sink = try SidecarSink(directory: project.imagesDirectory), read = sink.saved(image.id).version
+        try await saveElsewhere("NORA7 in the garden.", over: read)
+        let refused = await #expect(throws: CaptionConflict.self) { try await saveElsewhere("NORA7.", over: read) }
+        #expect(refused?.current.text == "NORA7 in the garden.")
+        if announced {
+            session.followOutsideCaptions(Notification(
+                name: OutsideEdit.captionsSaved, object: OutsideEdit.name(of: project.imagesDirectory)
+            ))
+            #expect(session.project?.images.first?.caption == "NORA7 in the garden.")
+        }
+
+        session.saveCaption(id: image.id, text: "NORA7 by the window.", final: false)
+        await session.editTask?.value
+        let conflict = try #require(session.conflict)
+        #expect(conflict.saved == "NORA7 in the garden." && conflict.mine == "NORA7 by the window.")
+        #expect(sink.saved(image.id).text == "NORA7 in the garden." && session.unsavedCaptionCount == 1)
+        conflict.keepMine()
+        await session.editTask?.value
+        #expect(sink.saved(image.id) == SavedCaption(text: "NORA7 by the window.", isFinal: false))
+        #expect(session.unsavedCaptionCount == 0)
+    }
+
     @Test func failedDiskSaveRetainsDraftForSuccessfulRetry() async throws {
         let session = try await makeSession()
         let project = try #require(session.project)
@@ -172,7 +208,7 @@ struct CaptionDraftTests {
         #expect(!session.needsCloseConfirmation)
     }
 
-    @Test func recaptionSampleStashesPreviousCaptionAndUndoRestoresIt() async throws {
+    @Test func recaptionStashesPreviousCaptionAndUndoRestoresIt() async throws {
         let session = try await makeSession()
         let project = try #require(session.project)
         defer { try? FileManager.default.removeItem(at: project.directory) }
@@ -182,7 +218,7 @@ struct CaptionDraftTests {
         await session.editTask?.value
         #expect(session.errorMessage == nil)
 
-        session.recaptionSample(image.id)
+        session.recaption([image.id], replacingEdited: true)
         await session.task?.value
         let recaptioned = try #require(session.project?.images.first)
         #expect(session.errorMessage == nil)
@@ -263,7 +299,7 @@ struct CaptionDraftTests {
         let image = try #require(project.images.first)
         session.saveCaption(id: image.id, text: "NORA7 beside a tree.", final: false)
         await session.editTask?.value
-        session.recaptionSample(image.id)
+        session.recaption([image.id], replacingEdited: true)
         await session.task?.value
         #expect(session.canUndoRecaption(for: image.id))
 
@@ -272,7 +308,7 @@ struct CaptionDraftTests {
         #expect(session.project?.images.first?.status == .skipped)
         #expect(session.canUndoRecaption(for: image.id))
         session.scenario = .failed
-        session.recaptionSample(image.id)
+        session.recaption([image.id], replacingEdited: true)
         await session.task?.value
         #expect(session.project?.images.first?.status == .failed)
         #expect(session.canUndoRecaption(for: image.id))
@@ -298,7 +334,7 @@ struct CaptionDraftTests {
         let second = project.images[1]
         session.saveCaption(id: first.id, text: "NORA7 before recaption.", final: false)
         await session.editTask?.value
-        session.recaptionSample(first.id)
+        session.recaption([first.id], replacingEdited: true)
         await session.task?.value
         #expect(session.canUndoRecaption(for: first.id))
 
@@ -311,13 +347,41 @@ struct CaptionDraftTests {
         #expect(session.recaptionBackups.isEmpty)
     }
 
+    @Test func aCaptionEditedByHandIsReplacedOnlyWhenThePersonChoosesIt() async throws {
+        let session = try await makeSession()
+        let project = try #require(session.project)
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let mine = project.images[0], models = project.images[1]
+        session.saveCaption(id: mine.id, text: "NORA7 in my own words.", final: false)
+        await session.editTask?.value
+        session.caption(only: [models.id])
+        await session.task?.value
+        session.project?.images[1].caption = "NORA7 as it was."
+        func caption(_ id: String) -> String? {
+            session.project?.images.first { $0.id == id }?.caption
+        }
+
+        session.recaption([mine.id, models.id], note: "stop mentioning the earring")
+        await session.task?.value
+        #expect(caption(mine.id) == "NORA7 in my own words.")
+        session.caption(overwrite: true)
+        await session.task?.value
+        #expect(caption(mine.id) == "NORA7 in my own words.")
+
+        session.recaption([mine.id], replacingEdited: true)
+        await session.task?.value
+        #expect(session.errorMessage == nil)
+        #expect(caption(mine.id) != "NORA7 in my own words.")
+        #expect(session.recaptionBackups[mine.id]?.text == "NORA7 in my own words.")
+    }
+
     @Test func recaptionWithBlankCaptionDoesNotStashBackup() async throws {
         let session = try await makeSession()
         let project = try #require(session.project)
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let image = try #require(project.images.first)
         session.project?.images[0].caption = "   "
-        session.recaptionSample(image.id)
+        session.recaption([image.id], replacingEdited: true)
         await session.task?.value
         #expect(session.errorMessage == nil)
         #expect(session.recaptionBackups[image.id] == nil)

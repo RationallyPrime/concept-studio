@@ -55,7 +55,8 @@ struct SceneEditResolutionTests {
         let later = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot.id, frames: 4)
         let replacement = try await project.prepareChoice(sceneID: scene.id, shotID: shot.id, takeID: later.id)
         try project.commitChoice(replacement)
-        #expect(throws: StudioError.self) { try project.updatePlacements(for: scene.id, edit: extended, placements: [])
+        #expect(throws: FilmConflict.self) {
+            try project.updatePlacements(for: scene.id, edit: extended, placements: [])
         }
         let current = try project.edit(for: scene.id)
         #expect(try await project.resolveCut(scene: scene, edit: current).placements.map(\.url) ==

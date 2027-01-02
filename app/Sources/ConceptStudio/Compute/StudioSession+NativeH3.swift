@@ -39,7 +39,8 @@ struct NativeH3Queue {
 extension StudioSession {
     func submitNativeTakes(
         _ takes: [TakeRecord], project: ProductionProject, sceneID: String, repositories: String,
-        token: String, access: HubRenderAccess, owner: String
+        token: String, access: HubRenderAccess, owner: String,
+        hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30)
     ) async throws {
         let provider = try requireServerlessComputeReady()
         try requireServerlessAccount(access.account)
@@ -47,7 +48,7 @@ extension StudioSession {
               try await refPackPublisher() == owner else {
             throw StudioError.message("Review the current Hugging Face account and shot settings.")
         }
-        let hub = RenderHub(token: token, transport: URLSessionTransport(timeout: 30))
+        let hub = RenderHub(token: token, transport: hubTransport)
         let cache = try NativeH3Cache(
             repo: RepoID(owner + "/" + NativeH3Cache.name), writer: hubClient(),
             reader: HubClient(token: token, transport: hub.transport)

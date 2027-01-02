@@ -2,59 +2,39 @@ import MCP
 
 // The arguments of each tool, and how they are described to the AI app.
 
-struct ConnectorFilmArguments: Decodable {
-    let film: String
-}
-
-struct ConnectorSceneArguments: Decodable {
-    let film: String
-    let scene: String
-}
-
-struct ConnectorScriptArguments: Decodable {
-    let film: String
+struct ConnectorReadArguments: Decodable {
+    let film: String?
+    let set: String?
+    let at: String?
     let find: String?
-    let passage: String?
-    let heading: String?
-    let scene: String?
-    let shot: String?
-    let wholeScript: Bool?
-    let nearby: Int?
-
-    enum CodingKeys: String, CodingKey {
-        case film, find, passage, heading, scene, shot, nearby
-        case wholeScript = "whole_script"
-    }
-
-    /// The same options Terminal takes.
-    var options: [String] {
-        let given = [
-            ("--find", find), ("--passage", passage), ("--heading", heading), ("--scene", scene), ("--shot", shot),
-            ("--nearby", nearby.map(String.init)),
-        ]
-        return given.flatMap { name, value in value.map { [name, $0] } ?? [] } + (wholeScript == true ? ["--all"] : [])
-    }
 }
 
-struct ConnectorViewArguments: Decodable {
-    let film: String
-    let scene: String
-    let shot: String
-    let take: String
-    let frames: [Int]?
+struct ConnectorLookArguments: Decodable {
+    let film: String?
+    let set: String?
+    let at: String
+    let show: [Int]?
+}
+
+struct ConnectorSaveArguments: Decodable {
+    let film: String?
+    let set: String?
+    let at: String
+    let version: String
+    let text: String?
+    let passages: [String]?
+    let targets: [String]?
 }
 
 struct ConnectorChooseArguments: Decodable {
     let film: String
-    let scene: String
-    let shot: String
-    let take: String
-    let revision: String
+    let at: String
+    let version: String
     let dryRun: Bool?
     let acceptMovedTrims: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case film, scene, shot, take, revision
+        case film, at, version
         case dryRun = "dry_run"
         case acceptMovedTrims = "accept_moved_trims"
     }
@@ -62,15 +42,14 @@ struct ConnectorChooseArguments: Decodable {
 
 struct ConnectorTrimArguments: Decodable {
     let film: String
-    let scene: String
-    let placement: String
+    let at: String
+    let version: String
     let inFrame: Int
     let outFrame: Int
-    let revision: String
     let dryRun: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case film, scene, placement, revision
+        case film, at, version
         case inFrame = "in_frame"
         case outFrame = "out_frame_exclusive"
         case dryRun = "dry_run"
@@ -79,19 +58,26 @@ struct ConnectorTrimArguments: Decodable {
 
 struct ConnectorExportArguments: Decodable {
     let film: String
-    let scene: String?
+    let at: String?
     let codec: String?
     let subtitles: Bool?
 }
 
 extension StudioConnector {
-    nonisolated static let film: Value = ["type": "string", "description": "A film ID from list_films."]
-    nonisolated static let scene: Value = ["type": "string", "description": "A scene ID from inspect_film."]
-    nonisolated static let shot: Value = ["type": "string", "description": "A shot ID from inspect_scene."]
-    nonisolated static let take: Value = ["type": "string", "description": "A take ID from inspect_scene."]
-    nonisolated static let revision: Value = [
+    nonisolated static let film: Value = ["type": "string", "description": "A film ID that read lists."]
+    nonisolated static let set: Value = [
+        "type": "string", "description": "A training set ID that read lists, instead of a film.",
+    ]
+    nonisolated static let address: Value = [
         "type": "string",
-        "description": "The scene's revision from inspect_scene. The call stops if the cut has changed.",
+        "description": "Where in the film or set, as read names it, such as scenes/<scene>/shots/<shot>/text.",
+    ]
+    nonisolated static let version: Value = [
+        "type": "string", "description": "The version you read. The call stops if it has changed since.",
+    ]
+    nonisolated static let cutVersion: Value = [
+        "type": "string",
+        "description": "The cut's version from read of the scene. The call stops if the cut has changed.",
     ]
     nonisolated static let dryRun: Value = [
         "type": "boolean", "description": "Show the resulting cut without saving it.",

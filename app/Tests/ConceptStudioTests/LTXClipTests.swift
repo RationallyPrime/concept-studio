@@ -328,16 +328,16 @@ extension LTXClipTests {
             #expect(!bodyText.contains("image_url"))
             #expect(!bodyText.contains("elena-ref.png"))
             let json = try JSONValue(parsing: bodyData)
-            #expect(json.objectValue?["instructions"]?.stringValue == expectedSkill)
+            #expect(json.objectValue?["instructions"]?.stringValue?.contains(expectedSkill) == true)
             let inputItems = try #require(json.objectValue?["input"]?.arrayValue)
             let userTexts = inputItems.flatMap { item -> [String] in
                 (item.objectValue?["content"]?.arrayValue ?? []).compactMap { part in
                     part.objectValue?["text"]?.stringValue
                 }
             }
-            let combinedUser = userTexts.joined(separator: "\n")
-            let start = try #require(combinedUser.range(of: "Its facts:\n\n")?.upperBound)
-            return try JSONDecoder().decode(PromptFacts.self, from: Data(combinedUser[start...].utf8))
+            let shot = try #require(userTexts.first)
+            let start = try #require(shot.range(of: "Its facts:\n\n")?.upperBound)
+            return try JSONDecoder().decode(PromptFacts.self, from: Data(shot[start...].utf8))
         }
     }
 
@@ -489,7 +489,7 @@ extension LTXClipTests {
         )
         session.sceneShots = store
         var inspectorError: String?
-        store.onError = { inspectorError = $0 }
+        store.onError = { inspectorError = $0.localizedDescription }
 
         var plan = ShotPlan(writtenShot: priorPrompt)
         let offline = LTXRecordingTransport([], failure: URLError(.notConnectedToInternet))

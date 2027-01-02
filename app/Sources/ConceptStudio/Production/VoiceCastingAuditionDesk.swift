@@ -6,6 +6,8 @@ struct VoiceCastingAuditionDesk: View {
     let role: ProductionAsset
     let casting: CharacterVoiceCasting
     let selectedVoice: VoiceCatalogEntry
+    /// The most one audition can cost.
+    let mostUSD: Double?
     let recordingsForVoice: [VoiceAuditionRecord]
     let activeRecording: VoiceAuditionRecord?
     let canStep: Bool
@@ -296,7 +298,7 @@ struct VoiceCastingAuditionDesk: View {
                     ProgressView().controlSize(.small)
                     Button("Cancel", action: onCancelAudition)
                 } else {
-                    Text(model)
+                    Text(model + (mostUSD.map { " · up to \(StudioMoney.format($0)), usually far less" } ?? ""))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

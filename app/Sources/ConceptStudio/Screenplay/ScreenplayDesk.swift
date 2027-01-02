@@ -88,25 +88,29 @@ extension StudioSession {
         do {
             try production.addScreenplay(from: url)
             selectScreenplay()
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 
     func useScreenplay(_ source: String) {
         guard let production else { return }
-        do { try production.useScreenplay(source) } catch { errorMessage = Self.describe(error) }
+        do { try production.useScreenplay(source) } catch { show(error) }
         screenplay.reload(production)
     }
 
     /// Saves a change to the links, or says why not and shows what is on disk.
     func editScreenplay(_ change: (inout ProductionScreenplay) -> Void) {
+        do { try saveScreenplay(change) } catch { show(error) }
+        screenplay.reload(production)
+    }
+
+    /// For a change to the links that is part of a larger step. It throws, so the step is dropped whole. Whoever
+    /// began the step reloads the script once the step has ended.
+    func saveScreenplay(_ change: (inout ProductionScreenplay) -> Void) throws {
         guard let production, let original = screenplay.screenplay else { return }
         var updated = original
         change(&updated)
         guard updated.record != original.record else { return }
-        do { try production.saveScreenplay(updated, replacing: original) } catch {
-            errorMessage = Self.describe(error)
-        }
-        screenplay.reload(production)
+        try production.saveScreenplay(updated, replacing: original)
     }
 
     /// The shot open on the page, or selected in Edit.

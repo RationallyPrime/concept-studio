@@ -7,34 +7,6 @@ import Testing
 import UniformTypeIdentifiers
 
 /// Records every request and answers with one fixed piece of dataset advice.
-private actor AdviceRecorder {
-    private(set) var requests: [(instructions: String, output: String, images: [UserContent])] = []
-
-    func record(_ instructions: String, _ output: String, _ messages: [ChatMessage]) {
-        let images = messages.flatMap(\.content).filter { if case .image = $0 { true } else { false } }
-        requests.append((instructions, output, images))
-    }
-}
-
-private struct AdviceClient: ModelClient {
-    let recorder: AdviceRecorder
-    var requestedModel = "advice-test"
-
-    func request(
-        instructions: String,
-        messages: [ChatMessage],
-        output: OutputRequest,
-        settings: RequestSettings,
-        onPartialText: (@Sendable (String) async -> Void)? = nil
-    ) async throws -> ModelReply {
-        await recorder.record(instructions, output.name, messages)
-        return ModelReply(
-            text: #"{"summary":"Vary the backgrounds.","suggestions":["Add outdoor photos."]}"#,
-            servedModel: requestedModel
-        )
-    }
-}
-
 @Suite("project contract and app-only state")
 @MainActor
 struct ProjectContractTests {
@@ -431,16 +403,15 @@ struct StudioVocabularyTests {
 }
 
 @Suite("dataset advice and on-device analysis")
+@MainActor
 struct DatasetAdviceTests {
-    @Test func sampledAdviceProgressNamesTheWholeSetAndSamplingRule() {
-        #expect(StudioAssistant.critiqueProgress(done: 12, total: 69)
-            == "Reviewing the training data… preparing sampled review: 12 of 48 samples prepared; "
-            + "48 of 69 chosen evenly")
-        #expect(StudioAssistant.critiqueProgress(done: 8, total: 8)
-            == "Reviewing the training data… 8 of 8 samples")
+    private static func answer(_ samples: [String]) -> String {
+        let names = samples.map { "\"\($0)\"" }.joined(separator: ",")
+        return #"{"summary":"Vary the backgrounds.","suggestions":[{"advice":"Add outdoor photos.","samples":["#
+            + names + "]}]}"
     }
 
-    @Test func adviceSamplesBatchesThumbnailsAndMerges() async throws {
+    @Test func adviceNamesOnlySamplesItWasShownAndChangesNothing() async throws {
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
         project.job = try Job(concepts: [Concept(trigger: "SUBJECT8")])
@@ -448,57 +419,55 @@ struct DatasetAdviceTests {
         for index in 0 ..< 50 - project.images.count {
             _ = try project.importData(original, name: "copy-\(index).jpg")
         }
-        #expect(project.images.count == 50)
-        let recorder = AdviceRecorder()
-        let assistant = StudioAssistant(
-            endpoint: ResolvedEndpoint(client: AdviceClient(recorder: recorder)),
-            demo: false
-        )
-        let advice = try await assistant.critique(project, warnings: [:])
-        #expect(advice.contains("Vary the backgrounds."))
-        #expect(advice.contains("• Add outdoor photos."))
-        let requests = await recorder.requests
-        // 50 photos: 48 chosen evenly in batches of 12, then one text-only merge.
-        #expect(requests.map(\.images.count) == [12, 12, 12, 12, 0])
-        #expect(requests.allSatisfy { $0.output == "DatasetAdvice" })
-        #expect(requests.dropLast().allSatisfy {
-            $0.instructions.contains("configured diffusion LoRA concept category")
-        })
-        #expect(requests.last?.instructions.contains("Merge them into one review") == true)
-        #expect(advice.contains("Sampled review: 48 of 50 samples, chosen evenly across the set."))
-        for case let .image(data, mediaType) in requests.flatMap(\.images) {
-            #expect(mediaType == "image/jpeg")
+        let names = project.images.map(\.id)
+        // Every reply names the first sample, the last one and one that does not exist.
+        let reply = Self.answer([names[0], names[49], "made-up.jpg", names[0]])
+        let lab = StandInLab { _ in reply }
+        let session = StudioSession.withLab()
+        session.chooseAccount(.anthropic, for: .datasetAdvice)
+        session.project = project
+
+        let advice = try await session.datasetAdvice(about: project, warnings: [:], transport: lab)
+
+        // 50 photos: 48 chosen evenly in batches of 12, then one merge of their words.
+        let pictures = await lab.asked.map { $0.media.map(\.data) }
+        #expect(pictures.map(\.count) == [12, 12, 12, 12, 0])
+        for data in pictures.flatMap(\.self) {
             let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
             let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
             let width = try #require(properties[kCGImagePropertyPixelWidth] as? Int)
             #expect(width <= StudioAssistant.critiqueThumbnailPixels)
         }
+        // Each batch may only name its own samples; the made-up name never reaches a button.
+        #expect(advice.suggestions.map(\.samples) == [[names[0], names[49]].filter {
+            DatasetAdvice.sample(project.images).map(\.id).contains($0)
+        }])
+        #expect(advice.sampled == "Sampled review: 48 of 50 samples, chosen evenly across the set.")
+        #expect(session.project?.images.map(\.id) == names)
+        #expect(session.project?.excludedImages.isEmpty == true)
     }
 
     @Test func datasetAdviceCanStartBeforeAConceptIsDefined() async throws {
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
         project.job = try Job(concepts: [])
-        let recorder = AdviceRecorder()
-        let assistant = StudioAssistant(
-            endpoint: ResolvedEndpoint(client: AdviceClient(recorder: recorder)),
-            demo: false
-        )
+        let reply = Self.answer([])
+        let lab = StandInLab { _ in reply }
+        let session = StudioSession.withLab()
+        session.chooseAccount(.anthropic, for: .datasetAdvice)
 
-        let advice = try await assistant.critique(project, warnings: [:])
-        #expect(advice.contains("Vary the backgrounds."))
-        let requests = await recorder.requests
-        #expect(requests.first?.instructions.contains("There is no concept configured yet") == true)
-        #expect(requests.first?.instructions.contains("general dataset quality") == true)
+        _ = try await session.datasetAdvice(about: project, warnings: [:], transport: lab)
+
+        #expect(await lab.asked.first?.instructions.contains("There is no concept configured yet") == true)
     }
 
     @Test func largeSetsAreSampledEvenly() {
         let images = (0 ..< 200).map { ProjectImage(url: URL(fileURLWithPath: "/photos/\($0).png")) }
-        let sample = StudioAssistant.critiqueSample(images)
-        #expect(sample.count == StudioAssistant.critiquePhotoLimit)
+        let sample = DatasetAdvice.sample(images)
+        #expect(sample.count == DatasetAdvice.sampleLimit)
         #expect(sample.first?.id == "0.png")
         #expect(Set(sample.map(\.id)).count == sample.count)
-        #expect(StudioAssistant.critiqueSample(Array(images.prefix(5))).count == 5)
+        #expect(DatasetAdvice.sample(Array(images.prefix(5))).count == 5)
         checkStrict(DatasetAdvice.schema)
     }
 

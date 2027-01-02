@@ -58,7 +58,7 @@ struct ProductionHome: View {
                             (try? session.adapterLibrary.triggers(for: $0)) ?? []
                         }
                     }
-                } catch { if !Task.isCancelled { session.errorMessage = StudioSession.describe(error) } }
+                } catch { if !Task.isCancelled { session.show(error) } }
             }
             .task(id: summary.nextReminder) {
                 guard let date = summary.nextReminder else { return }

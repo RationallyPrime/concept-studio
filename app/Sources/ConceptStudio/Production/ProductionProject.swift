@@ -63,6 +63,10 @@ private struct ProductionRecord: Codable {
     var storyboard: [SceneID]?
     var world: WorldPin
 
+    var assets: [ProductionAsset] {
+        entries.flatMap(\.appearances) + materials
+    }
+
     private enum CodingKeys: String, CodingKey {
         case version, projectID, name, entries, materials, defaultRenderModel, defaultShape, defaultStyle, storyboard,
              world
@@ -143,7 +147,7 @@ struct ProductionProject: Identifiable {
 
     /// Everything a shot can bind to by slug: every appearance, then the film's material.
     var assets: [ProductionAsset] {
-        record.entries.flatMap(\.appearances) + record.materials
+        record.assets
     }
 
     private var scenesDirectory: URL {
@@ -175,7 +179,8 @@ struct ProductionProject: Identifiable {
         guard try ProjectFolderKind.identify(at: directory) == .production else {
             throw StudioError.message("Choose a production project folder containing production.json.")
         }
-        let data = try Data(contentsOf: ProjectFolderKind.production.recordURL(in: directory))
+        FilmHistory(film: directory).recover()
+        let data = try Data(contentsOf: FilmFile.film.url(in: directory))
         let record = try JSONDecoder().decode(ProductionRecord.self, from: data)
         guard record.version == ProductionRecord.currentVersion else {
             throw StudioError.message("This production uses an unsupported project version (\(record.version)).")
@@ -192,8 +197,7 @@ struct ProductionProject: Identifiable {
     mutating func saveDefaultRenderModel(_ model: ShotRenderModel) throws {
         var updated = record
         updated.defaultRenderModel = model == .h3 ? nil : model
-        try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
-        record = updated
+        try save(updated, as: FilmChange(name: "Change model for new shots", place: place))
     }
 
     /// The shape new shots in this film start with.
@@ -212,8 +216,9 @@ struct ProductionProject: Identifiable {
         var updated = record
         updated.defaultShape = shape ?? record.defaultShape
         updated.defaultStyle = style ?? record.defaultStyle
-        try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
-        record = updated
+        try save(updated, as: FilmChange(
+            name: shape == nil ? "Change film style" : "Change film shape", place: place
+        ))
     }
 
     /// The one World this film belongs to, and the exact version of it the film uses.
@@ -221,15 +226,41 @@ struct ProductionProject: Identifiable {
         record.world
     }
 
-    mutating func saveWorld(entries: [WorldEntry], materials: [ProductionAsset]) throws {
-        try saveWorld(entries: entries, materials: materials, pin: record.world)
+    /// A change a person can take back. Pass false for what nobody may: a recording made or removed.
+    mutating func saveWorld(
+        entries: [WorldEntry], materials: [ProductionAsset], undoable: Bool = true
+    ) throws {
+        try requireWritable()
+        var updated = record
+        updated.entries = entries
+        updated.materials = materials
+        let change = FilmChange(world: assets, to: entries.flatMap(\.appearances) + materials)
+        try save(updated, as: undoable ? change : nil)
     }
 
-    mutating func saveWorld(entries: [WorldEntry], materials: [ProductionAsset], pin: WorldPin) throws {
-        try saveWorld(entries: entries, materials: materials, pin: pin, style: record.defaultStyle)
+    /// `basis` is the description the new one was written over, which can be older than this project: a person types
+    /// for
+    /// a while before saving. Refused when a different one is saved by now.
+    mutating func saveDescription(_ text: String, replacing basis: String, of id: UUID) throws {
+        try requireWritable()
+        guard let asset = assets.first(where: { $0.id == id }) else { return }
+        func describing(_ words: String) -> ProductionRecord {
+            func describe(_ asset: ProductionAsset) -> ProductionAsset {
+                var asset = asset
+                if asset.id == id { asset.description = words }
+                return asset
+            }
+            var copy = record
+            copy.entries = record.entries.map { $0.mapAppearances(describe) }
+            copy.materials = record.materials.map(describe)
+            return copy
+        }
+        let change = FilmChange(name: "Edit description", place: asset.place)
+        try save(describing(text), replacing: describing(basis), as: change)
     }
 
-    /// `style` becomes the film's own, also when it is nil.
+    /// Moving between versions of a World also files RefPacks and adapters, which Undo leaves alone. Its versions are
+    /// the way back, so this isn't a step. `style` becomes the film's own, also when it is nil.
     mutating func saveWorld(
         entries: [WorldEntry], materials: [ProductionAsset], pin: WorldPin, style: ShotStyle?
     ) throws {
@@ -239,8 +270,46 @@ struct ProductionProject: Identifiable {
         updated.entries = entries
         updated.materials = materials
         updated.world = pin
-        try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
-        record = updated
+        try save(updated, as: nil)
+    }
+
+    mutating func saveWorld(entries: [WorldEntry], materials: [ProductionAsset], pin: WorldPin) throws {
+        try saveWorld(entries: entries, materials: materials, pin: pin, style: record.defaultStyle)
+    }
+
+    /// Without a change to name it isn't a step of Undo. What another copy of Studio saved since this film was read
+    /// stays, and
+    /// is here afterwards.
+    private mutating func save(
+        _ updated: ProductionRecord, replacing original: ProductionRecord? = nil, as change: FilmChange?
+    ) throws {
+        let base = original ?? record, place = change?.place ?? place
+        record = try history.save(change) { film in
+            let merged = try film.merge(
+                updated, replacing: base, over: film.read(ProductionRecord.self, from: .film), in: .film, at: place
+            )
+            let slugs = merged.assets.map { $0.slug.lowercased() }
+            guard Set(slugs).count == slugs.count else {
+                throw StudioError.message("Another asset already uses this reference slug.")
+            }
+            return merged
+        }
+    }
+
+    private var place: FilmPlace {
+        FilmPlace(title: name)
+    }
+
+    static func checkRecord(_ data: Data) throws {
+        let record = try JSONDecoder().decode(ProductionRecord.self, from: data)
+        guard record.version == ProductionRecord.currentVersion else {
+            throw StudioError.message("This production uses an unsupported project version (\(record.version)).")
+        }
+    }
+
+    /// What Cast & World holds once `film` is saved.
+    static func assets(in film: FilmTransaction) throws -> [ProductionAsset] {
+        try film.read(ProductionRecord.self, from: .film)?.assets ?? []
     }
 
     var isWritable: Bool {
@@ -283,7 +352,10 @@ struct ProductionProject: Identifiable {
     /// Refused for a broken scene, so every edit that starts by reading the edit also stops there.
     func edit(for sceneID: SceneID) throws -> SceneEdit {
         try requireNotBroken(sceneID)
-        return try Self.readEdit(at: editURL(for: sceneID))
+        guard let edit = try history.read(SceneEdit.self, from: .cut(sceneID)) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        return try Self.supported(edit)
     }
 
     func requireNotBroken(_ sceneID: SceneID) throws {
@@ -293,25 +365,26 @@ struct ProductionProject: Identifiable {
     }
 
     private static func readEdit(at url: URL) throws -> SceneEdit {
-        let edit = try JSONDecoder().decode(SceneEdit.self, from: Data(contentsOf: url))
+        try supported(JSONDecoder().decode(SceneEdit.self, from: Data(contentsOf: url)))
+    }
+
+    private static func supported(_ edit: SceneEdit) throws -> SceneEdit {
         guard edit.version == 1 else { throw StudioError.message("This scene edit needs a newer app.") }
         return edit
     }
 
     /// The one readability and version check for a scene folder's files, used when listing scenes.
-    private static func readScene(in folder: URL) throws -> PrevisScene {
+    private static func readScene(_ id: SceneID, in film: URL) throws -> PrevisScene {
+        let blockout = try FilmFile.blockout(id).url(in: film), cut = try FilmFile.cut(id).url(in: film)
         let loaded: ShotsDocumentFile.Loaded
-        do {
-            loaded = try ShotsDocumentFile.load(
-                from: folder.appendingPathComponent("shots.json"), recoverUnreadable: false
-            )
-        } catch { throw StudioError.message("The planning file could not be read.") }
+        do { loaded = try ShotsDocumentFile.load(from: blockout, recoverUnreadable: false) } catch {
+            throw StudioError.message("The planning file could not be read.")
+        }
         guard !loaded.readOnly else { throw StudioError.message("The planning file needs a newer ConceptStudio.") }
-        guard loaded.document.scenes.count == 1, let scene = loaded.document.scenes.first,
-              scene.id == folder.lastPathComponent else {
+        guard loaded.document.scenes.count == 1, let scene = loaded.document.scenes.first, scene.id == id else {
             throw StudioError.message("The planning file does not match its scene folder.")
         }
-        do { _ = try readEdit(at: folder.appendingPathComponent("scene.json")) } catch let error as StudioError {
+        do { _ = try readEdit(at: cut) } catch let error as StudioError {
             throw error
         } catch { throw StudioError.message("The scene edit could not be read.") }
         return scene
@@ -331,6 +404,7 @@ struct ProductionProject: Identifiable {
         scene.shots[0].canvas = defaultShape.startingCanvas
         scene.shots[0].setRenderModel(defaultRenderModel)
         scene.shots[0].referenceAssetSlugs = cast.map(\.slug)
+        _ = try FilmFile.blockout(scene.id).url(in: directory)
         let files = FileManager.default
         let staging = scenesDirectory.appendingPathComponent(".\(scene.id)", isDirectory: true)
         try files.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -347,7 +421,7 @@ struct ProductionProject: Identifiable {
             try AtomicFile.write(JSONEncoder().encode(style), to: staging.appendingPathComponent(Self.sceneStyleFile))
         }
         // The order goes first: a listed scene with no folder is ignored, so a failed move leaves nothing behind.
-        try saveStoryboard(storyboard + [scene.id])
+        try saveStoryboard(storyboard + [scene.id], as: nil)
         try files.moveItem(at: staging, to: scenesDirectory.appendingPathComponent(scene.id, isDirectory: true))
         scenes.append(scene)
         sortScenes()
@@ -368,7 +442,7 @@ struct ProductionProject: Identifiable {
         var broken: [BrokenScene] = []
         for folder in folders {
             guard try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { continue }
-            do { try good.append(Self.readScene(in: folder)) } catch {
+            do { try good.append(Self.readScene(folder.lastPathComponent, in: directory)) } catch {
                 broken.append(BrokenScene(id: folder.lastPathComponent, reason: error.localizedDescription))
             }
         }
@@ -390,16 +464,15 @@ struct ProductionProject: Identifiable {
         var order = storyboard.filter { $0 != id }
         order.insert(id, at: next.flatMap(order.firstIndex) ?? order.endIndex)
         guard order != storyboard else { return }
-        try saveStoryboard(order)
+        try saveStoryboard(order, as: "Move scene")
         sortScenes()
     }
 
-    private mutating func saveStoryboard(_ order: [SceneID]) throws {
+    private mutating func saveStoryboard(_ order: [SceneID], as name: String?) throws {
         try requireWritable()
         var updated = record
         updated.storyboard = order
-        try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
-        record = updated
+        try save(updated, as: name.map { FilmChange(name: $0, place: place) })
     }
 
     private mutating func sortScenes() {

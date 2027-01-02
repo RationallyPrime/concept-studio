@@ -392,7 +392,7 @@ struct RepairMaskButton: View {
                     movie: project.reviewMovieURL(output, sceneID: sceneID, shotID: take.shotID, takeID: take.id),
                     media: media, marked: marked
                 )
-            } catch { session.errorMessage = StudioSession.describe(error) }
+            } catch { session.show(error) }
         }
         .help("Follow a garment or area through the marked frames on this Mac")
         .sheet(item: $opened) { opened in

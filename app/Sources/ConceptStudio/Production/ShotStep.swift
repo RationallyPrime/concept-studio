@@ -42,11 +42,11 @@ extension StudioSession {
             try store.perform([
                 .addShot(sceneID, id: shotID, name: "New shot", cameraMarkID: store.newID("camera")),
                 .setCanvas(shotID, (production?.defaultShape ?? .portrait).startingCanvas),
-                .setRenderModel(shotID, store.defaultRenderModel),
+                .setRenderModel(shotID, production?.defaultRenderModel ?? .h3),
                 .setShotReferenceAssets(shotID, production?.sceneCast(sceneID).map(\.slug) ?? []),
             ])
             openScene(sceneID, shotID: shotID)
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 }
 

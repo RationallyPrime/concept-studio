@@ -76,6 +76,7 @@ extension GPUWorkspace {
             )
             self.recordVerifiedProviderPod(created, keyFingerprint: rentingKey)
             self.saved?.templateID = template
+            self.saved?.agentJob = self.agentJob
             self.saved?.networkVolume = volume
             self.saved?.temporaryStorage = volume == nil && created.keepsNoFiles != false
             self.erasedStorageNote = nil
@@ -107,7 +108,8 @@ extension GPUWorkspace {
             agentSecret: credentials.agentSecret, keepsRunningWhenIdle: keepsRunningWhenIdle,
             rentsCaptionServer: rentsCaptionServer, hubTokenOnPod: credentials.holdsHubToken,
             templateID: podTemplateID, trainer: trainer,
-            volumeID: volume?.id
+            volumeID: volume?.id,
+            agentJob: agentJob
         )
         try saveAgentToken(agentToken, "pending." + name)
         try compute.store.update { $0.pending = pending }

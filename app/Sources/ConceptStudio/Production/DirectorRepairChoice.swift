@@ -12,8 +12,7 @@ struct DirectorRepairChoice {
     let cut: SceneCut
 
     @MainActor func undo(in project: ProductionProject) throws {
-        try project.requireWritableScene(sceneID)
-        try project.saveEdit(original, replacing: edit, for: sceneID)
+        try project.takeBack(edit, to: original, for: sceneID, as: "Put take back")
     }
 }
 
@@ -50,13 +49,13 @@ extension DirectorNote {
         guard choice.proposed.placements == original.placements else {
             throw StudioError.message("This repair would change the cut’s trims. Choose it in Take review.")
         }
-        try project.commitChoice(choice)
+        try project.commitChoice(choice, as: "Use repair")
         let edit = try project.edit(for: sceneID)
         do {
             let repaired = try await project.resolveCut(scene: scene, edit: edit).withCanvas(cut.size)
             return DirectorRepairChoice(sceneID: sceneID, original: original, edit: edit, cut: repaired)
         } catch {
-            try project.saveEdit(original, replacing: edit, for: sceneID)
+            try project.takeBack(edit, to: original, for: sceneID, as: "Put take back")
             throw error
         }
     }
@@ -67,7 +66,7 @@ struct DirectorRepairReview: View {
     let project: ProductionProject
     let note: DirectorNote
     let repair: TakeRecord
-    let pauseApplied: Bool
+    let cutChanged: Bool
     let working: Bool
     let use: () -> Void
     @State private var frame: Int?
@@ -92,8 +91,8 @@ struct DirectorRepairReview: View {
                 if let next = repair.repair?.next {
                     Text("Then: \(next) The pause is checked again on the repaired take.").font(.caption)
                 }
-                if pauseApplied {
-                    Text("Undo the pause first. It was made for the take you have now.").font(.callout)
+                if cutChanged {
+                    Text("Undo the changes to the cut first. They were made for the take you have now.").font(.callout)
                 } else {
                     Button("Use this repair") { use() }.buttonStyle(.borderedProminent).disabled(working)
                     Text("Puts it in the cut with the same trims. To compare in motion, open Take review.")

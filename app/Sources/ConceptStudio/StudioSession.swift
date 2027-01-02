@@ -111,13 +111,9 @@ final class StudioSession {
     }
 
     var demoMode = false
-    var workspace = StudioWorkspace.training {
-        didSet {
-            if case .sceneEdit = oldValue, workspace != oldValue { shotPageFloor = UndoOrder.next() }
-        }
-    }
-
+    var workspace = StudioWorkspace.training
     let compute: ComputeService
+    let agentBudgets: AgentBudgets
     var cockpit: H3CockpitRun? {
         didSet {
             cockpit?.computeJobs = compute.jobs
@@ -139,7 +135,8 @@ final class StudioSession {
         didSet {
             guard let production, production.id == oldValue?.id else {
                 sceneStores.removeAll()
-                editHistories.removeAll()
+                filmUndo = production.map { FilmUndo(session: self, film: $0.directory) }
+                conflict = nil
                 stillDraft = StillDraft()
                 sceneShots = nil
                 screenplay.open(production)
@@ -153,7 +150,7 @@ final class StudioSession {
 
     let screenplay = ScreenplayDesk()
     var showRenderQuote = false
-    var castSelection: UUID?
+    var shown = ShownSelection()
     var stillDraft = StillDraft()
     var productionAccess: URL?
     let adapterLibrary: AdapterLibrary
@@ -165,20 +162,15 @@ final class StudioSession {
     let runPodSignIn = RunPodSignIn()
     var showingNewScene = false
     var adapterShots: ShotsStore?
-    /// Counts the cuts saved by Terminal or a connected AI app while this production is open.
+    /// Counts the times the open film was read again because its files changed without the page in front: by Undo, by
+    /// Terminal or by a connected AI app.
     var outsideEdits = 0
+    var filmUndo: FilmUndo?
+    /// Words that weren't saved because newer ones were there first.
+    var conflict: WordsConflict?
     @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]
-    @ObservationIgnored var editHistories: [String: SceneEditHistory] = [:]
     var shotStep = ShotStep.setup
-    var editingBlockout = false {
-        didSet {
-            if oldValue, !editingBlockout { shotPageFloor = UndoOrder.next() }
-        }
-    }
-
-    /// The shot page's Undo stops at steps taken before this, out of its sight in Blockout or Edit.
-    @ObservationIgnored var shotPageFloor = 0
-    @ObservationIgnored var shotPageHistory: ShotPageHistory?
+    var editingBlockout = false
     var sceneShots: ShotsStore?
     var selectedSceneID: String? {
         sceneShots?.currentSceneID
@@ -229,7 +221,7 @@ final class StudioSession {
     @ObservationIgnored var analysisTask: Task<Void, Never>?
     @ObservationIgnored var analysisGeneration = 0
     @ObservationIgnored var activePublishID: UUID?
-    var datasetAdvice = ""
+    var datasetAdvice: DatasetAdvice?
     var mappingProposals: [String: Job.Mapping] {
         get { projectState.mappingSuggestions.mapValues { Job.Mapping($0.sorted { $0.key < $1.key }.map { (
             $0.key,
@@ -261,6 +253,8 @@ final class StudioSession {
     var mappingUndo: [MappingUndo] = []
     var comparison = ""
     var captionDrafts: [String: CaptionDraft] = [:]
+    /// The version of the saved caption that each draft was written over.
+    @ObservationIgnored var captionBases: [String: String] = [:]
     var recaptionBackups: [String: CaptionDraft] = [:]
     var usingPodCaptioner = false
     var startupRestored = false
@@ -278,6 +272,8 @@ final class StudioSession {
 
     /// Which model each job uses and what the models can do. See StudioModelChoices.swift.
     var modelSetup: ModelSetup
+    /// Which films may go to AI labs.
+    let filmSharing: FilmSharing
 
     var openAIUsesChatGPT = false
     var chatGPT: ChatGPTAccounts
@@ -333,6 +329,7 @@ final class StudioSession {
         self.preferences = preferences
         rewriteShortShotPrompts = preferences.object(forKey: "rewriteShortShotPrompts") as? Bool ?? true
         modelSetup = ModelSetup(preferences: preferences)
+        filmSharing = FilmSharing(preferences: preferences)
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
         voiceCastingAvailability = VoiceCastingAvailability.load(from: preferences)
         self.secrets = secrets
@@ -353,6 +350,7 @@ final class StudioSession {
             transport: workspace.transport
         )
         compute = ComputeService(gpu: workspace, rental: rental, store: store)
+        agentBudgets = AgentBudgets(for: compute)
         compute.jobs.ready = { [weak self] in Task { @MainActor in self?.dispatchReadyComputeJob() } }
         do { try adapterLibrary.load() } catch { errorMessage = Self.describe(error) }
         recentPaths = recents.paths
@@ -385,6 +383,7 @@ final class StudioSession {
         guard let image = project?.images.first(where: { $0.id == id }) else { return }
         let saved = CaptionDraft(text: image.caption, isFinal: image.isFinal)
         if draft != saved { recaptionBackups[id] = nil }
+        if captionDrafts[id] == nil { captionBases[id] = image.savedCaption.version }
         captionDrafts[id] = draft == saved ? nil : draft
     }
 

@@ -131,7 +131,9 @@ struct ShotReveal {
     func requireCurrent(in project: ProductionProject) throws {
         let scene = original.scene, shot = original.shot
         try project.requireWritableScene(scene.id)
-        let saved = try ShotsDocumentFile.load(from: project.shotsURL(for: scene.id), recoverUnreadable: false)
+        let saved = try ShotsDocumentFile.load(
+            from: FilmFile.blockout(scene.id).url(in: project.directory), recoverUnreadable: false
+        )
         guard !saved.readOnly, saved.document.scenes.contains(scene),
               try project.edit(for: scene.id) == edit,
               try project.plan(sceneID: scene.id, shot: shot, scene: scene) == plan else {
@@ -163,7 +165,11 @@ struct ShotReveal {
         guard plan.hasValidDuration(for: original.shot) else { throw StudioError.message(ShotPlan.durationError) }
         let history = try project.takes(sceneID: original.scene.id, shotID: original.shot.id)
         var results = [TakeRecord]()
-        var writer = session.shotPromptWriter(for: plan.recipe(for: original.shot))
+        var writer = session.shotPromptWriter(
+            for: plan.recipe(for: original.shot),
+            about: FactPlace(scene: original.scene.id, shot: original.shot.id),
+            in: FilmFacts(project: project, openScene: original.scene)
+        )
         for setup in pair {
             var draft = renderPlan
             draft.runName = "\(name) · reveal at frame \(setup.frame)"

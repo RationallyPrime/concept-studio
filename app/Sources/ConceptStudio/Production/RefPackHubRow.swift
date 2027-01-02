@@ -49,7 +49,7 @@ struct RefPackHubRow: View {
                         do {
                             review = try await .init(owner: session.refPackPublisher(), files: pending)
                         } catch {
-                            session.errorMessage = StudioSession.describe(error)
+                            session.show(error)
                         }
                     }
                 }

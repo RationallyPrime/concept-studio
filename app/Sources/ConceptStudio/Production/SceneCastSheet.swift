@@ -143,7 +143,7 @@ struct SceneCastControls: View {
                 Button("Use the scene’s cast") {
                     do {
                         try project.recast(shot, to: whole, in: store)
-                    } catch { session.errorMessage = StudioSession.describe(error) }
+                    } catch { session.show(error) }
                 }
                 .help("Bring in what the scene has. Anything only this shot has stays.")
             }

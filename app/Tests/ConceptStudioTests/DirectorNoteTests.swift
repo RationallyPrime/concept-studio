@@ -4,7 +4,6 @@ import ConceptCore
 import Foundation
 import PrevisCore
 import ShotsMedia
-import SwiftUI
 import Testing
 
 @MainActor
@@ -81,7 +80,7 @@ struct DirectorNoteTests {
         #expect(pause.proposed.placements[1].inFrame == nil)
         let clock = TakeReviewClock()
         defer { clock.pause() }
-        try await pause.compare(with: f.cut, clock: clock)
+        try await pause.compare(on: clock)
         #expect(clock.reels.map(\.timing.endFrameExclusive) == [6, 18])
         #expect(clock.audible?.reel == clock.reels.last?.id)
         #expect(clock.audible?.index == nil)
@@ -127,19 +126,61 @@ struct DirectorNoteTests {
         repeatedHead.placements[2].outFrameExclusive = 6
         for edit in [short, repeated, finished, repeatedTail, repeatedHead] {
             let cut = try await f.project.resolveCut(scene: f.scene, edit: edit)
-            let proposal = try await DirectorPause.prepare(
-                project: f.project, scene: f.scene, edit: edit, cut: cut, index: 1
+            let proposal = try await DirectorCutChange.prepare(
+                .pause, for: edit.placements[1].placementID, in: f.project, scene: f.scene, edit: edit, cut: cut
             )
             #expect(proposal == nil)
         }
         let pause = try #require(try await f.note().pause)
         try f.project.saveEdit(short, replacing: f.edit, for: f.scene.id)
-        #expect(throws: StudioError.self) { try pause.apply(in: f.project) }
+        #expect(throws: FilmConflict.self) { try pause.apply(in: f.project) }
         try f.project.saveEdit(f.edit, replacing: short, for: f.scene.id)
         try pause.apply(in: f.project)
         try f.project.saveEdit(finished, replacing: pause.proposed, for: f.scene.id)
-        #expect(throws: StudioError.self) { try pause.undo(in: f.project) }
+        #expect(throws: FilmConflict.self) { try pause.undo(in: f.project) }
         #expect(try f.project.edit(for: f.scene.id) == finished)
+    }
+
+    /// A hand, a coat and a pause in one note.
+    nonisolated static let threeThings = "Fix her hand, restore the coat, let him hesitate."
+    nonisolated static let threeAnswers = [
+        answer(["Fix her hand"], .region, "Relax the left hand.", box: [500, 250, 750, 500]),
+        answer(["restore the coat"], .region, "Match the red tweed coat.", box: [0, 0, 500, 1000], earlier: true),
+        answer(["let him hesitate"], .pause, "Let him hesitate."),
+    ]
+
+    /// One answer as a model writes it.
+    nonisolated static func answer(
+        _ words: [String], _ route: DirectorNote.Route, _ change: String, box: [Int] = [],
+        frames: ClosedRange<Int>? = nil, earlier: Bool = false
+    ) -> JSONValue {
+        .object([
+            "words": .array(words.map(JSONValue.string)), "route": .string(route.rawValue), "change": .string(change),
+            "box": .array(box.map(JSONValue.int)),
+            "firstFrame": frames.map { .int($0.lowerBound) } ?? .null,
+            "lastFrame": frames.map { .int($0.upperBound) } ?? .null, "matchesEarlierScene": .bool(earlier),
+        ])
+    }
+
+    nonisolated static func reply(_ answers: [JSONValue], keep: [String] = []) -> String {
+        JSONValue.object(["answers": .array(answers), "keep": .array(keep.map(JSONValue.string))]).pythonDumps()
+    }
+
+    func ask(
+        _ words: String, about note: DirectorNote, frames: Range<Int> = 6 ..< 8, in f: Fixture, lab: StandInLab
+    ) async throws -> DirectorNote.Proposal {
+        let session = StudioSession.withLab(film: f.project)
+        let facts = try await note.facts(from: FilmFacts(project: f.project), for: session)
+        return try await note.propose(
+            words, frames: frames, knowing: facts, using: session, film: f.project, transport: lab
+        )
+    }
+
+    func sheet(for f: Fixture, in session: StudioSession, lab: StandInLab) -> DirectorNoteSheet {
+        DirectorNoteSheet(
+            session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
+            placementID: f.edit.placements[1].placementID, transport: lab
+        )
     }
 
     @Test func modelSeesTheActualEarlierCoatAndReturnsIndependentSourcePixelRegions() async throws {
@@ -147,36 +188,34 @@ struct DirectorNoteTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let f = try await fixture(root)
         let note = try await f.note()
-        let model = NoteClient()
-        let result = try await note.propose("Hand, coat, wait.", frames: 6 ..< 8, using: .init(client: model)).actions
-        #expect(result.map(\.kind) == [.hand, .coat, .pause])
-        let queued = Set([result[0].id])
-        let revised = try await note.propose("Hand again.", frames: 8 ..< 9, using: .init(client: NoteClient())).actions
-        #expect(!queued.contains(revised[0].id))
-        let messages = await model.input
-        #expect(messages.count(where: { if case .image = $0 { true } else { false } }) == 2)
-        let text = messages.compactMap { if case let .text(value) = $0 { value } else { nil } }.joined(separator: "\n")
-        #expect(text.contains("He answers in the doorway."))
-        #expect(text.contains("Marked source frames 6–7"))
-        #expect(text.contains("Wardrobe") && text.contains("ava wears red-tweed"))
-        #expect(text.contains("restore frames 3–8") && text.contains("restore frames 0–5"))
-        #expect(!text.contains(root.path))
+        let lab = StandInLab { _ in Self.reply(Self.threeAnswers) }
+        let result = try await ask(Self.threeThings, about: note, in: f, lab: lab).answers
+        #expect(result.map(\.route) == [.region, .region, .pause])
+        let asked = try #require(await lab.asked.first)
+        // The marked frame, the earlier scene, and three frames of what the shot plays.
+        #expect(asked.media.count == 5)
+        #expect(asked.words.contains("He answers in the doorway."))
+        #expect(asked.words.contains("Marked source frames 6–7"))
+        #expect(asked.words.contains("The shot plays 6–8"))
+        #expect(asked.words.contains("Wardrobe") && asked.words.contains("ava wears red-tweed"))
+        #expect(asked.words.contains("restore frames 3–8") && asked.words.contains("restore frames 0–5"))
+        #expect(!asked.words.contains(root.path))
         let media = note.current.media
         #expect(result[0].region(in: media) ==
             RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 32, y: 8, width: 16, height: 8))
         #expect(result[1].region(in: media) ==
             RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 0, y: 0, width: 32, height: 32))
         #expect(result[2].region(in: media) == nil)
-        let bad = DirectorNote.Action(kind: .hand, change: "Fingers", box: [0, 0, 1500, 200])
+        let bad = DirectorNote.Answer(words: [], route: .region, change: "Fingers", box: [0, 0, 1500, 200])
         #expect(bad.region(in: media) == nil)
 
         var masks = Set<String>()
-        for action in result where action.kind != .pause {
+        for answer in result where answer.route == .region {
             let child = try await f.project.freezeRepair(
                 parentID: note.current.take.id, sceneID: f.scene.id, shotID: note.current.take.shotID,
-                operation: .region, frames: 6 ..< 8, change: action.change, region: action.region(in: media)
+                operation: .region, frames: 6 ..< 8, change: answer.change, region: answer.region(in: media)
             )
-            #expect(child.repair?.change == action.change)
+            #expect(child.repair?.change == answer.change)
             #expect(child.parentTakeID == note.current.take.id)
             try masks.insert(#require(child.inputs.first { $0.role == "mask" }?.digest))
         }
@@ -184,7 +223,7 @@ struct DirectorNoteTests {
         #expect(try f.project.edit(for: f.scene.id) == f.edit)
     }
 
-    @Test func failedContinuityLeavesHandAndPauseAvailableButTheActiveSourceIsRequired() async throws {
+    @Test func failedContinuityLeavesTheRestAvailableButTheActiveSourceIsRequired() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let f = try await fixture(root)
@@ -197,11 +236,10 @@ struct DirectorNoteTests {
             #expect(note.previous == nil)
             #expect(note.previousIssue?.contains("select another scene") == true)
             #expect(note.pause != nil)
-            let model = NoteClient()
-            let actions = try await note.propose("Hand", frames: 6 ..< 8, using: .init(client: model)).actions
-            #expect(actions.first?.kind == .hand)
-            let input = await model.input
-            #expect(input.count(where: { if case .image = $0 { true } else { false } }) == 1)
+            let lab = StandInLab { _ in Self.reply([Self.answer(["Hand"], .region, "Relax the hand.")]) }
+            let answers = try await ask("Hand", about: note, in: f, lab: lab).answers
+            #expect(answers.first?.route == .region)
+            #expect(await lab.asked.first?.media.count == 4)
         }
         try FileManager.default.removeItem(at: baseline.current.url)
         await #expect(throws: (any Error).self) { try await f.note() }
@@ -211,29 +249,23 @@ struct DirectorNoteTests {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let f = try await fixture(root)
-        let session = makeTestSession()
-        session.production = f.project
-        let model = NoteClient()
-        let history = session.editHistory(for: f.scene.id)
-        let sheet = DirectorNoteSheet(
-            session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
-            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: model) }
-        )
-        let controls = ShotControls(content: sheet)
+        let session = StudioSession.withLab(film: f.project)
+        let undo = try #require(session.filmUndo)
+        let controls = ShotControls(content: sheet(
+            for: f, in: session, lab: StandInLab { _ in Self.reply(Self.threeAnswers) }
+        ))
         defer { controls.close() }
-        try await controls.write("Fix her hand, restore the coat, let him hesitate.", in: "Director’s instructions")
+        try await controls.write(Self.threeThings, in: "Director’s instructions")
         try await controls.press("Propose changes")
-        try await controls.requireText("Review hand and price…")
-        try await controls.requireText("Review coat and price…")
+        try await controls.requireText("Review repair and price…")
         try await controls.press("Apply pause only")
         try await controls.requireText("Undo pause")
-        #expect(try f.project.edit(for: f.scene.id) == history.done.last?.after)
-        #expect(history.done.map(\.name) == ["pause"])
-        try await controls.requireText("Review coat and price…")
-        try await controls.requireText("Review hand and price…")
+        #expect(try f.project.edit(for: f.scene.id) != f.edit && undo.undoName == "Add pause")
+        try await controls.requireText("Review repair and price…")
         try await controls.press("Undo pause")
+        try await controls.requireText("Apply pause only")
         #expect(try f.project.edit(for: f.scene.id) == f.edit)
-        #expect(!history.canUndo && history.canRedo)
+        #expect(undo.redoName == "Add pause")
         #expect(session.compute.jobs.records.isEmpty)
         #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.scene.shots[1].id).count == 1)
     }
@@ -243,18 +275,22 @@ struct DirectorNoteTests {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let f = try await fixture(root)
-        let session = makeTestSession()
-        session.production = f.project
-        let model = NoteClient(tail: #""keep":["sound","length"],"unsupported":["Make it rain"]"#)
-        let sheet = DirectorNoteSheet(
-            session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
-            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: model) }
-        )
-        let controls = ShotControls(content: sheet)
+        let session = StudioSession.withLab(film: f.project)
+        let refusal = Self.answer(["Put a title over it."], .none, "Studio has no titles.")
+        let wish = Self.answer(["Keep the sound and the length."], .nothing, "")
+        let controls = ShotControls(content: sheet(for: f, in: session, lab: StandInLab { _ in
+            Self.reply(Self.threeAnswers + [refusal, wish], keep: ["sound", "length"])
+        }))
         defer { controls.close() }
-        try await controls.write("Keep the sound and the length.", in: "Director’s instructions")
+        try await controls.write(
+            Self.threeThings + " Put a title over it. Keep the sound and the length. And the tie?",
+            in: "Director’s instructions"
+        )
         try await controls.press("Propose changes")
-        try await controls.requireText("• Make it rain")
+        try await controls.requireText("Studio has no titles.")
+        try await controls.requireText("You wrote: “Put a title over it.”")
+        try await controls.requireText("• And the tie?")
+        #expect(controls.find("• Keep the sound and the length.") == nil)
         try await controls.requireText("You asked to keep this.")
         try await controls.requireText("The take’s soundtrack is copied.")
         #expect(RevisionScope.pause.conflicts(with: [.sound, .length]) == [.sound, .length])
@@ -290,11 +326,11 @@ struct DirectorNoteTests {
         }
         #expect(RevisionScope.repair(.dialogue, frames: 6 ..< 8, media: media)
             .conflicts(with: [.picture, .performance, .sound, .length]) == [.performance, .sound])
-        #expect(TakeRepair.regionIssue(take, frames: 6 ..< 8) == nil)
-        #expect(TakeRepair.regionIssue(take, frames: 6 ..< 20)?.contains("interval") == true)
+        #expect(TakeRepair.issue(.region, of: take, frames: 6 ..< 8) == nil)
+        #expect(TakeRepair.issue(.region, of: take, frames: 6 ..< 20)?.contains("interval") == true)
         var ltx = take
         ltx.request.renderModel = .ltx25
-        #expect(TakeRepair.regionIssue(ltx, frames: 6 ..< 8)?.contains("require an H3 take") == true)
+        #expect(TakeRepair.issue(.region, of: ltx, frames: 6 ..< 8)?.contains("needs an H3 take") == true)
     }
 
     @Test func aProposalStopsWhenItsTakeOrTrimChangesButSurvivesThePause() async throws {
@@ -323,43 +359,5 @@ struct DirectorNoteTests {
         rechosen.chosenTakeByShot[other.shotID] = other.id.uuidString
         try project.saveEdit(rechosen, replacing: f.edit, for: f.scene.id)
         #expect(throws: StudioError.self) { try note.requireCurrent(6 ..< 8, in: project) }
-    }
-
-    @Test func aFailedModelCallProposesNothing() async throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let f = try await fixture(root)
-        let note = try await f.note()
-        // A promise outside the app's own list is refused, and nothing is substituted for it.
-        let model = NoteClient(tail: #""keep":["everything"],"unsupported":[]"#)
-        await #expect(throws: (any Error).self) {
-            try await note.propose("Hand", frames: 6 ..< 8, using: .init(client: model))
-        }
-        #expect(try f.project.edit(for: f.scene.id) == f.edit)
-    }
-}
-
-actor NoteClient: ModelClient {
-    nonisolated let requestedModel = "note-fixture"
-    private(set) var input: [UserContent] = []
-    var tail = #""keep":[],"unsupported":[]"#
-
-    init(tail: String? = nil) {
-        if let tail { self.tail = tail }
-    }
-
-    func request(
-        instructions: String, messages: [ChatMessage], output: OutputRequest, settings: RequestSettings,
-        onPartialText: (@Sendable (String) async -> Void)?
-    ) async throws -> ModelReply {
-        #expect(output.name == "DirectorNote")
-        input = messages.flatMap(\.content)
-        return ModelReply(text: """
-        {"actions":[
-          {"kind":"hand","change":"Relax the left hand.","box":[500,250,750,500]},
-          {"kind":"coat","change":"Match the red tweed coat.","box":[0,0,500,1000]},
-          {"kind":"pause","change":"Let him hesitate.","box":[]}
-        ],\(tail)}
-        """, servedModel: requestedModel)
     }
 }

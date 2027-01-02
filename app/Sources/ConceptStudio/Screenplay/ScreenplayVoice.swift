@@ -118,6 +118,6 @@ struct ScreenplayVoiceSection: View {
                 url: recording.verifiedSource(in: project.directory), recordingID: recording.id,
                 audioFormat: recording.audioFormat
             )
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 }

@@ -199,10 +199,7 @@ struct CockpitPromptReview: View {
                             defer { writing = false }
                             do {
                                 let input = try run.cockpitWritingInput()
-                                let written = try await ShotPromptWriter.write(
-                                    input, using: { try await session.promptEndpoint(for: .writeShotPrompt) }
-                                )
-                                prompts = written.prompts
+                                prompts = try await session.writeShotPrompts(input).prompts
                             } catch { failure = StudioSession.describePromptError(error) }
                         }
                     }

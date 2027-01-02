@@ -5,23 +5,30 @@ import PrevisCore
 import ShotsMedia
 
 extension ProductionProject {
-    /// Match Choose's optimistic check. Reordering and trimming can publish only the placements,
-    /// and cannot overwrite a choice or placement made since the editor opened.
-    @MainActor func updatePlacements(
-        for sceneID: SceneID,
-        edit original: SceneEdit,
-        placements: [SceneEdit.Placement]
+    /// Saves the whole cut, or refuses when it isn't the one this change was made on.
+    func saveEdit(
+        _ updated: SceneEdit, replacing original: SceneEdit, for sceneID: SceneID, as name: String = "Change cut",
+        shot: ShotID? = nil, by author: FilmChange.Author = .person
     ) throws {
-        var updated = original
-        updated.placements = placements
-        try saveEdit(updated, replacing: original, for: sceneID)
+        try requireNotBroken(sceneID)
+        let place = place(sceneID, shot: shot)
+        try history.save(FilmChange(name: name, author: author, place: place)) { film in
+            guard let current = try film.read(SceneEdit.self, from: .cut(sceneID)) else {
+                throw StudioError.message("The scene edit could not be read.")
+            }
+            guard current == original else {
+                throw try FilmConflict(FilmPart.cut(sceneID), now: FilmPart.text(of: current), at: place)
+            }
+            try film.write(FilmFile.json(updated), to: .cut(sceneID))
+        }
     }
 
-    @MainActor func saveEdit(_ updated: SceneEdit, replacing original: SceneEdit, for sceneID: SceneID) throws {
-        guard try edit(for: sceneID) == original else {
-            throw StudioError.message("The scene changed. Review the current edit and try again.")
-        }
-        try AtomicFile.write(JSONEncoder().encode(updated), to: editURL(for: sceneID))
+    /// Puts back the cut a sheet's own button replaced. That is Undo when nothing has happened since, and a new step
+    /// when something has.
+    func takeBack(_ updated: SceneEdit, to original: SceneEdit, for sceneID: SceneID, as name: String) throws {
+        try requireWritableScene(sceneID)
+        if try history.undo(FilmFile.json(updated), to: FilmFile.json(original), in: .cut(sceneID)) { return }
+        try saveEdit(original, replacing: updated, for: sceneID, as: name)
     }
 
     /// A placement plays its own finish, else the finished version of its take, else the take. `finishRecords` holds

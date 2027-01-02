@@ -54,31 +54,13 @@ public struct SceneLoudness: Sendable {
     ) throws -> Self {
         var meter = ProgramLoudnessMeter()
         guard !tracks.isEmpty else { return meter.result(target: target) }
-        let end = duration.convertScale(ScenePCM.rate, method: .roundHalfAwayFromZero).value
-        let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: ScenePCM.readSettings)
-        guard reader.canAdd(output) else { throw ShotsMediaError("Cannot decode the scene’s audio mix.") }
-        reader.add(output)
-        guard reader.startReading() else { throw reader.error ?? ShotsMediaError("Cannot read the scene’s audio.") }
-        defer { if reader.status == .reading { reader.cancelReading() } }
-        var position: Int64 = 0
-        while let sample = output.copyNextSampleBuffer() {
-            try Task.checkCancellation()
-            let start = sample.presentationTimeStamp.convertScale(ScenePCM.rate, method: .roundHalfAwayFromZero).value
-            try meter.addSilence(frames: min(start, end) - position)
-            position = max(position, min(start, end))
-            var samples = try ScenePCM.samples(sample)
-            if let levels, !levels.isUnity { levels.scale(&samples, from: start) }
-            let skip = Int(min(max(0, position - start), Int64(samples.count / 2))) * 2
-            let length = min(Int(end - position) * 2, samples.count - skip)
-            for index in stride(from: skip, to: skip + length, by: 2) {
+        try ScenePCM.read(asset, tracks: tracks, duration: duration, levels: levels) {
+            try meter.addSilence(frames: $0)
+        } sound: { samples in
+            for index in stride(from: samples.startIndex, to: samples.endIndex, by: 2) {
                 meter.add(left: Double(samples[index]), right: Double(samples[index + 1]))
             }
-            position += Int64(length / 2)
         }
-        guard reader.status == .completed
-        else { throw reader.error ?? ShotsMediaError("The audio read stopped early.") }
-        try meter.addSilence(frames: end - position)
         return meter.result(target: target)
     }
 }
@@ -92,6 +74,37 @@ enum ScenePCM {
             AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
             AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
         ]
+    }
+
+    /// Reads the whole mix once, in order. `silence` gets a count of frames with no sound in them, and `sound` gets
+    /// interleaved stereo samples. Together they last exactly as long as `duration`.
+    static func read(
+        _ asset: AVAsset, tracks: [AVAssetTrack], duration: CMTime, levels: SceneLevels?,
+        silence: (Int64) throws -> Void, sound: (ArraySlice<Float>) -> Void
+    ) throws {
+        let end = duration.convertScale(rate, method: .roundHalfAwayFromZero).value
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: readSettings)
+        guard reader.canAdd(output) else { throw ShotsMediaError("Cannot decode the scene’s audio mix.") }
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? ShotsMediaError("Cannot read the scene’s audio.") }
+        defer { if reader.status == .reading { reader.cancelReading() } }
+        var position: Int64 = 0
+        while let sample = output.copyNextSampleBuffer() {
+            try Task.checkCancellation()
+            let start = sample.presentationTimeStamp.convertScale(rate, method: .roundHalfAwayFromZero).value
+            try silence(min(start, end) - position)
+            position = max(position, min(start, end))
+            var samples = try samples(sample)
+            if let levels, !levels.isUnity { levels.scale(&samples, from: start) }
+            let skip = Int(min(max(0, position - start), Int64(samples.count / 2))) * 2
+            let length = min(Int(end - position) * 2, samples.count - skip)
+            sound(samples[skip ..< skip + length])
+            position += Int64(length / 2)
+        }
+        guard reader.status == .completed
+        else { throw reader.error ?? ShotsMediaError("The audio read stopped early.") }
+        try silence(end - position)
     }
 
     static func samples(_ sample: CMSampleBuffer) throws -> [Float] {

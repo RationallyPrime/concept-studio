@@ -5,6 +5,7 @@ enum NotificationTarget: Equatable {
     case job(ComputeJob)
     case captions(folder: URL?)
     case compute
+    case agentBudgets
 }
 
 /// What someone is told about. The words are fixed, so no film, project, file or caption can appear in them.
@@ -12,7 +13,7 @@ struct WorkEvent: Equatable {
     enum Kind: Equatable {
         case takeReady, takeFailed, takeToCollect, sequenceReady, stillsReady, stillsFailed, refPackReady
         case refPackFailed, trainingFinished, trainingFailed, upscaleReady, upscaleFailed, resultToCollect
-        case captionsReady, captionsNeedYou, rentalStopping
+        case captionsReady, captionsNeedYou, rentalStopping, budgetRequest
     }
 
     let kind: Kind
@@ -36,6 +37,7 @@ struct WorkEvent: Equatable {
         case .captionsReady: "Captions are written"
         case .captionsNeedYou: "Captioning needs you"
         case .rentalStopping: "Your rented GPU is about to stop"
+        case .budgetRequest: "An AI app asks for a budget"
         }
     }
 
@@ -49,6 +51,7 @@ struct WorkEvent: Equatable {
         case .captionsReady: "Open Studio to review them."
         case .captionsNeedYou: "Some could not be written. Open Studio to see why."
         case .rentalStopping: "It stops within five minutes. Open Studio to keep working or save results."
+        case .budgetRequest: "Open Studio to approve or decline it."
         }
     }
 }

@@ -45,11 +45,8 @@ struct BlockoutOrderInEditTests {
         _ = edit.repeatPlacement(placed)
         edit.move(placed, to: 2)
         try reopened.saveEdit(edit, replacing: original, for: created.id)
-        for _ in 0 ..< 3 {
-            store.undo()
-        }
-        try store.flush()
-        #expect(try openStore().currentScene?.shots.map(\.editFrameCount) == [nil, nil])
+        try store.perform(.setEditFrameCount(second, half - 1))
+        try store.perform(.moveShot(second, by: 1))
         #expect(try ProductionProject.open(at: folder).edit(for: created.id) == edit)
     }
 

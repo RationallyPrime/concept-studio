@@ -756,15 +756,15 @@ If the film has a screenplay, **Script coverage** shows how much of the scene’
 
 *What the scene still needs, passage by passage.*
 
-For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends opening frames, trims, prompts and the list of unused takes to the model shown for **Review your cut** under **Models** in **Settings**. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
+For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends the first, middle and last frame of each shot to the model shown for **Review your cut** under **Models** in **Settings**. The trims, shot text, linked script, unused takes and your reasons for rejecting takes go along. A model that can hear also gets the sound of a cut up to five minutes long. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
 
 ### Give a note at the cut
 
-For your own footage, pause on a frame and open **Director’s note**. A note can ask for three things: a hand redrawn, a coat matched to an earlier scene, or a half-second pause before the answer. Describe what you want and select **Propose changes**. For anything else, repair the take in **Take review**. If you request a repair and a pause, review the repair first.
+For your own footage, pause on a frame and open **Director’s note**. Write any remark about the take and select **Propose changes**. Studio answers each part of it with a trim, a half-second pause, a tighter framing, a repair or drafted text for a new take. When it can’t do something, it says why. Trims, pauses and framings are free, and you compare both cuts before you apply one. A repair shows its price first. Text for a new take opens on the shot page, where **Render…** shows the price. If a note needs two repairs, use the first one, and the note goes on with the rest.
 
 ### Try an alternative safely
 
-Press Command-Z or choose **Undo**. **Redo** restores the change. The undo history lasts while the production is open.
+Press Command-Z or choose **Undo**. **Redo** restores the change. A film has one Undo for all its screens, and it is still there after you quit. The menu names the change, and a message says where it was.
 
 For a finished movie, choose a delivered take for every placement.
 
@@ -1280,11 +1280,21 @@ Choose **Freeze blind exam plan** and **Review & quote Ref2VA pair**. Check the 
 
 ### What the connector can see
 
-MCP means Model Context Protocol. It gives an AI app a way to ask Studio for information or an edit. The connection runs on this Mac. The AI provider can receive what its app reads. Check that you can share the material in your recent productions before enabling it.
+MCP means Model Context Protocol. It gives an AI app a way to ask Studio for information or an edit. The connection runs on this Mac. The AI provider can receive what its app reads. Check that you can share the material in your recent productions and training sets before enabling it.
 
 ### Edit with an AI app
 
-Ask a compatible AI app to look through your takes, choose one, trim the cut or export the scene. It works on films you have opened in Studio. It can’t start a render or spend money.
+Ask a compatible AI app to read your film, rewrite a shot or a Cast & World description, link screenplay lines to shots, choose a take, trim the cut or export. It can also read and rewrite the captions of a training set. It works on films and training sets you have opened in Studio.
+
+### Let an AI app spend money
+
+An AI app can start paid work in the film that is open in Studio: a take, a RefPack, a picture, a voice line or a training run. It first asks you for an amount to spend on one task. The request appears at the top of the Studio window. Nothing is spent until you choose **Approve**, and no AI app can approve or raise an amount.
+
+Before each job, Studio holds back the most that job could cost. When the job ends, its estimated cost takes the place of that amount. A job that no longer fits is refused. Retries come out of the same amount. If a job needs RefPacks that exist only on this Mac, Studio first uploads them to your private Hugging Face dataset, as it does when you render. Open the budget at the top of the window to see each job and what it cost, or to choose **End budget**. Ending a budget starts no more jobs. To stop one that is running, use **Compute**.
+
+You still accept licences, sign in to accounts and decide whether a film may go to a lab. If a job needs one of these, it stops and Studio shows you the question. To train, have the training set open in Studio. Studio then rents the GPU with the held amount as its spending limit, and the budget is settled once RunPod confirms that the GPU has stopped.
+
+The costs are estimates. RunPod bills by the hour, and starting a GPU and its idle time cost extra. Words written by a language model, such as a take’s name, go to the account you chose for them and are not counted.
 
 ### Set up a local connection
 
@@ -1296,9 +1306,9 @@ Ask a compatible AI app to look through your takes, choose one, trim the cut or 
 
 Unpack a fresh copy of [03 · Edit](City%20Lights.zip) in a separate folder and open it in Studio. The timing below assumes the original, untrimmed scene. Ask “List the films you can open. In City Lights, compare the pictures from Takes 1 and 3 of Arrival. Leave the cut untouched.” If several copies appear, check the last-opened time before asking for changes.
 
-Then ask “Preview a trim of 24 frames from the end of Arrival. Tell me the new duration without saving.” The preview should take the original cut from 372 to 348 frames. Ask the app to save only after checking its answer. With **Edit** open, the cut changes while you watch, and **Undo** takes it back. Undo is offered only while **Edit** is showing that scene, so ask for a dry run first when it isn’t.
+Then ask “Preview a trim of 24 frames from the end of Arrival. Tell me the new duration without saving.” The preview should take the original cut from 372 to 348 frames. Ask the app to save only after checking its answer. With **Edit** open, the cut changes while you watch, and **Undo** takes it back. The Edit menu names the change first, and it works from any screen of the film.
 
-The AI app sees still frames without sound. Watch a take yourself before trusting its opinion of a movement or a line. It can also find a line in the screenplay and tell you which shots cover it, but only you can link them. The names, frames and lines it reads are sent to the company behind that app.
+The AI app sees still frames without sound. Watch a take yourself before trusting its opinion of a movement or a line. Its film changes are saved at once and **Undo** takes them back. A caption it rewrites has no Undo, and it can’t change one you have edited by hand or marked final. What it reads, including your script, captions and pictures, is sent to the company behind that app.
 
 ### If it doesn’t connect
 
@@ -1507,7 +1517,7 @@ Choose **Definitions** on a shot or training screen for terms used there. For mo
 
 **Mask**  A map of the part of the picture you want to keep or change. A moving mask follows the subject from frame to frame.
 
-**MCP**  Model Context Protocol, the connection between Studio and a compatible AI app. The app can inspect films, edit and export. It cannot start a paid render through this connection.
+**MCP**  Model Context Protocol, the connection between Studio and a compatible AI app. The app can inspect films, edit and export. It can start paid work only within an amount you approved in Studio.
 
 **Megapixel**  One million pixels. Studio uses the megapixel setting and aspect ratio together to choose a render size.
 

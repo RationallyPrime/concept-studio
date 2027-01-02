@@ -84,14 +84,15 @@ extension CockpitComfyClientTests {
         try f.project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         let count = seconds == 24 ? 2 : 4
         let beats = (1 ... count).map { "Beat \($0)." }
-        let model = ShotPromptModelStub(beats)
+        let model = StandInLab.writing(beats)
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = makeTestSession(preferences: defaults.defaults)
+        let session = StudioSession.withLab(preferences: defaults.defaults)
         session.rewriteShortShotPrompts = false
         let writer = session.shotPromptWriter(
-            for: plan.recipe(for: shot), waitForDeadline: ShotPromptWriter.neverExpires
-        ) { ResolvedEndpoint(client: model) }
+            for: plan.recipe(for: shot), about: FactPlace(scene: scene.id, shot: shot.id),
+            in: FilmFacts(project: f.project), waitForDeadline: ShotPromptWriter.neverExpires, transport: model
+        )
         let take = try await f.project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(), writePrompts: writer
         ) { _ in throw CancellationError() }
@@ -116,10 +117,10 @@ extension CockpitComfyClientTests {
         #expect(!inputs.keys.contains { $0.hasPrefix("text_") })
         let boxes = try JSONValue(parsing: #require(inputs["shots_json"]?.stringValue)).arrayValue
         // The opening is written once and pasted, so every window starts with the same text.
-        let windows = beats.map { model.opening + " " + $0 }
+        let windows = beats.map { StandInLab.opening + " " + $0 }
         #expect(boxes?.compactMap { $0.objectValue?["text"]?.stringValue } == windows)
         #expect(try f.read(take).submittedPrompt == windows.joined(separator: "\n\n"))
-        let message = try #require(await model.scene)
+        let message = try #require(await model.shot)
         let timing = try plan.promptTiming(for: shot)
         #expect(message.hasPrefix("Window count: \(count)\n"))
         let handOver = "Hand-over: the first \(timing.handOverSeconds) seconds of every beat after the first"

@@ -10,6 +10,8 @@ struct ShotSetupStep: View {
     let shot: Shot
     let takes: [TakeRecord]
     @Binding var plan: ShotPlan
+    /// For a larger step. It throws what setting `plan` only shows, so the whole step is dropped.
+    let savePlan: (ShotPlan) throws -> Void
     let requirements: ShotRequirements
     let changeFrame: (ShotAspect?, Double?) -> Void
     @State private var triggers: [String] = []
@@ -306,15 +308,20 @@ struct ShotSetupStep: View {
         numberField("Duration", unit: "seconds", value: Binding(get: { plan.duration(for: shot) }, set: { seconds in
             guard seconds.isFinite, seconds > 0, seconds <= shot.model.maximumShotSeconds else { return }
             do {
-                try store.perform(.setFrameCount(shot.id, ShotPlan.frameCount(seconds: seconds, model: shot.model)))
-                plan.requestedSeconds = seconds
-            } catch { session.errorMessage = StudioSession.describe(error) }
+                var updated = plan
+                updated.requestedSeconds = seconds
+                try store.together(named: "Change duration", shot: shot.id, repeats: true) {
+                    let frames = ShotPlan.frameCount(seconds: seconds, model: shot.model)
+                    try store.perform(.setFrameCount(shot.id, frames))
+                    try savePlan(updated)
+                }
+            } catch { session.show(error) }
         }), range: 1 ... shot.model.maximumShotSeconds, step: 1, precision: .fractionLength(0 ... 3))
         Divider()
     }
 
     @ViewBuilder private var speed: some View {
-        let address = H3CockpitFieldAddress(node: "49", input: "preset")
+        let address = ShotPlan.speed
         if let graph = ShotAdvancedControls.graph,
            let field = ShotPlan.catalog?.fields.first(where: { $0.address == address }) {
             let current = plan.value(for: field, graph: graph)?.stringValue ?? ""
@@ -331,7 +338,7 @@ struct ShotSetupStep: View {
                         ShotSpeedSettings(plan: $plan, custom: current == "Custom", readOnly: store.isReadOnly)
                     }
                 }
-                let options = (field.options ?? []).filter { session.advancedUser || $0 != "Custom" }
+                let options = session.advancedUser ? field.options ?? [] : ShotPlan.speeds
                 dropdown(
                     "Speed",
                     current: current == "Custom" && !session.advancedUser ? "Saved speed" : current,
@@ -438,12 +445,7 @@ private extension ShotSetupStep {
         Picker("New shots", selection: Binding(
             get: { project.defaultRenderModel },
             set: { model in
-                do {
-                    try session.production?.saveDefaultRenderModel(model)
-                    for open in session.sceneStores.values {
-                        open.defaultRenderModel = model
-                    }
-                } catch { session.errorMessage = StudioSession.describe(error) }
+                do { try session.production?.saveDefaultRenderModel(model) } catch { session.show(error) }
             }
         )) {
             ForEach(ShotRenderModel.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -457,7 +459,7 @@ private extension ShotSetupStep {
             do {
                 try store.perform(.setRenderModel(shot.id, model))
                 cancelLTXPromptWrite()
-            } catch { session.errorMessage = StudioSession.describe(error) }
+            } catch { session.show(error) }
         })) {
             ForEach(ShotRenderModel.allCases, id: \.self) { Text($0.title).tag($0) }
         }
@@ -552,9 +554,7 @@ extension ShotSetupStep {
         session: StudioSession,
         adapterTriggers: [UUID: [String]] = [:],
         transport: any HTTPStreamingTransport = URLSessionTransport(),
-        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
-            try await Task.sleep(until: deadline, clock: .continuous)
-        },
+        waitForDeadline: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil,
         currentShotID: (@MainActor () -> ShotID?)? = nil,
         currentWrittenShot: (@MainActor () -> String?)? = nil,
         persist: ((ShotPlan) throws -> Void)? = nil
@@ -565,11 +565,11 @@ extension ShotSetupStep {
             let facts = try project.ltxPromptFacts(
                 scene: scene, shot: shot, plan: plan, catalog: catalog, adapterTriggers: adapterTriggers
             )
-            let prompt = try await ShotPromptWriter.writeLTX(
-                facts,
-                using: { try await session.promptEndpoint(for: .writeShotPrompt, transport: transport) },
-                waitForDeadline: waitForDeadline
-            )
+            let film = FilmFacts(project: project, openScene: scene, openPlans: [shot.id: plan])
+            let around = try await session.shotPromptFacts(about: FactPlace(scene: scene.id, shot: shot.id), in: film)
+            let prompt = try await ShotPromptWriter.withDeadline(waitForDeadline ?? session.untilPromptDeadline) {
+                try await session.writeShotPrompt(facts, knowing: around, film: project, transport: transport)
+            }
             try Task.checkCancellation()
             if let currentShotID, currentShotID() != shot.id { return false }
             if let currentWrittenShot, currentWrittenShot() != prior { return false }

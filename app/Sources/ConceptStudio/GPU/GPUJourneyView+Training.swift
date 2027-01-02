@@ -34,30 +34,6 @@ extension GPUJourneyView {
 }
 
 extension GPUJourneyView {
-    var trainingDatasetRepo: String {
-        workspace.publishedRepeatRun?.datasetRepo ?? datasetRepo
-    }
-
-    var canStartTraining: Bool {
-        session.canPrepareTraining && !workspace.isBusy && !workspace.isTraining && !workspace.needsTrainingModel
-            &&
-            (workspace
-                .needsTrainingImageSwap || (workspace.hasRunningPod && workspace.trainingUnavailableReason == nil))
-            && workspace.fittingTrainingIssue == nil && (workspace.usesLocalDataset || !trainingDatasetRepo.isEmpty)
-    }
-
-    func startTraining() async {
-        guard canStartTraining else { return }
-        await session.fillDefaultTrainingOutput()
-        if workspace.usesRegularization { await session.prepareChatGPTModels() }
-        guard canStartTraining, workspace === session.gpu else { return }
-        await workspace.train(
-            datasetRepo: datasetRepo, output: session.trainingOutput,
-            captureLocal: session.captureTrainingInputs,
-            regularizationCaptioning: session.regularizationCaptioning
-        )
-    }
-
     /// Where the repeated run's inputs come from, told from the dataset training will actually use.
     var repeatNotice: String {
         if workspace.fittingDigest != nil {

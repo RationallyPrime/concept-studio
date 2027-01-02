@@ -102,6 +102,21 @@ public enum Prompt {
         "Review this proposed caption against the attached training target:\n\n" + caption
     }
 
+    /// The person's note comes last, so it wins over what the skill and profile would otherwise have written.
+    /// It doesn't lift the rules for triggers, which the reply is still checked against.
+    public static func adding(_ note: String, to instructions: String) -> String {
+        let note = trimmed(note)
+        guard !note.isEmpty else { return instructions }
+        return instructions + "\nTHE PERSON'S NOTE\nFollow this over the guidance above about what to mention "
+            + "and how to word it. Keep the triggers as configured.\n\n" + note + "\n"
+    }
+
+    public static func userTurn(note: String, current: String?) -> String {
+        guard !trimmed(note).isEmpty, let current, !trimmed(current).isEmpty else { return userTurn }
+        return userTurn + "\n\nThe caption it has now is below. Change what the note asks for and keep what is "
+            + "still right.\n\n" + current
+    }
+
     // MARK: - Assembly
 
     /// The sections every stage shares, in order: the skill's instructions (body plus inlined

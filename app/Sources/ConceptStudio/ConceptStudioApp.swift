@@ -9,6 +9,7 @@ enum ConceptStudioLaunch {
     @MainActor
     static func main() async {
         let arguments = CommandLine.arguments.dropFirst()
+        OutsideEdit.isOutside = ["production", "caption", "mcp"].contains(arguments.first)
         if arguments.first == "production" {
             do {
                 try await print(ProductionCommand.run(Array(arguments.dropFirst())))
@@ -59,6 +60,7 @@ struct ConceptStudioApp: App {
         let session = StudioSession(
             preferences: .standard, secrets: KeychainStore(), computeURL: ComputeStore.defaultURL
         )
+        session.filmSharing.present = { await FilmLabQuestion.review($0) }
         session.compute.presentLicenceNotice = { await ModelLicenceNotice.review($0) }
         session.compute.presentRefPackEndpointNotice = { await ModelLicenceNotice.reviewRefPackEndpoint() }
         session.compute.confirmRefPackStop = { [weak session] warning in
@@ -77,6 +79,7 @@ struct ConceptStudioApp: App {
             StudioRootView(session: session).disclosureGroupStyle(StudioDisclosureStyle()).onAppear {
                 delegate.showStudioWindow = { openWindow(id: "studio") }
                 delegate.attach(session)
+                session.openToAIApps()
             }
             .task { await session.collectServerlessRenders() }
             .sheet(isPresented: $showNewHub) { NewHubProjectSheet(session: session) }
@@ -138,6 +141,7 @@ struct ConceptStudioApp: App {
             AppUpdateCommands()
             JourneyCommands(session: session)
             ShotsUndoCommands(session: session)
+            SearchCommands()
             CommandGroup(replacing: .help) {
                 Button("ConceptStudio Help") { openWindow(id: "help") }
                     .keyboardShortcut("?", modifiers: .command)
@@ -224,6 +228,7 @@ struct JourneyCommands: Commands {
                 .disabled(!session.canShowShots)
             Button("Training workspace") { session.showTraining() }.disabled(session.project == nil)
             Button("Adapter library") { session.selectAdapterLibrary() }
+            Button("Budgets for AI apps…") { session.agentBudgets.isPresented = true }
             Divider()
             ForEach(session.journeySteps) { step in
                 let button = Button(step.title) { session.showTraining(step) }

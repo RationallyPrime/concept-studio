@@ -35,6 +35,6 @@ struct SceneOrderMenu: View {
         do {
             try current.moveScene(project.scenes[index].id, before: next)
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 }

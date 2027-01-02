@@ -205,7 +205,7 @@ extension StudioSession {
         projectState = ProjectAppState()
         analyses = [:]
         mappingProposals = [:]
-        datasetAdvice = ""
+        datasetAdvice = nil
         comparison = ""
         captionDrafts = [:]
         runPendingIDs = []

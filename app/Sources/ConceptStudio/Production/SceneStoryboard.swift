@@ -27,7 +27,7 @@ extension ProductionProject {
             if let url = item.url {
                 do {
                     let picture = try await MediaEditor.frame(url: url, at: item.range.start, pixels: 1280).image
-                    panel.picture = item.crop.flatMap { picture.filling(cut.size, with: $0) } ?? picture
+                    panel.picture = item.framed(picture, in: cut)
                 } catch {
                     try Task.checkCancellation()
                     panel.stand = "the take’s picture could not be read"
@@ -69,6 +69,13 @@ private extension SceneCut.Placement {
         // Files may round their frame times to the millisecond.
         let time = FrameGrid.time(ofFrame: shotFrame) + 0.001
         return (frameTimes[inFrame] - first).seconds <= time && time < (frameTimes[outFrameExclusive] - first).seconds
+    }
+}
+
+extension SceneCut.Placement {
+    /// What the cut shows of a picture from this placement's movie.
+    func framed(_ picture: CGImage, in cut: SceneCut) -> CGImage {
+        crop.flatMap { picture.filling(frame ?? cut.size, with: $0) } ?? picture
     }
 }
 
@@ -124,7 +131,7 @@ struct SceneStoryboardButton: View {
                 try document.pdf().write(to: url, options: .atomic)
                 didSave(url)
             } catch {
-                if !Task.isCancelled { session.errorMessage = StudioSession.describe(error) }
+                if !Task.isCancelled { session.show(error) }
             }
         }
     }

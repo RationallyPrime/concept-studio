@@ -138,8 +138,10 @@ struct TakeSettingsTests {
         expected.runName = nil
         #expect(try project.plan(sceneID: scene.id, shot: copy, scene: store.currentScene) == expected)
 
-        try project.savePlan(ShotPlan(writtenShot: "Ava leaves."), sceneID: scene.id, shotID: copy.id)
+        try project.editPlan(copy, in: scene) { $0.writtenShot = "Ava leaves." }
         #expect(try project.plan(sceneID: scene.id, shot: original, scene: store.currentScene) == plan)
+        store.undo()
+        #expect(try project.plan(sceneID: scene.id, shot: copy, scene: store.currentScene) == expected)
         store.undo()
         #expect(store.currentScene?.shots == [original])
     }

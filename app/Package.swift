@@ -25,7 +25,10 @@ let package = Package(
         .target(
             name: "ConceptCore",
             dependencies: [.product(name: "Yams", package: "Yams")],
-            resources: [.copy("Resources/Skills"), .copy("Resources/ModelList.json")],
+            resources: [
+                .copy("Resources/Skills"), .copy("Resources/ModelList.json"),
+                .copy("Resources/JobInstructions"),
+            ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .target(
@@ -55,6 +58,8 @@ let package = Package(
                 .copy("Resources/compute_policy.py"), .copy("Resources/Version.txt"),
                 .copy("Resources/Glossary"), .copy("Resources/Fonts"), .copy("Resources/Cockpit"),
                 .copy("Resources/ShotPromptWriter.md"),
+                // The manual that ships in the app, which Help answers from.
+                .copy("../../docs/manual/Manual.md"),
             ],
             swiftSettings: [.swiftLanguageMode(.v6)],
             linkerSettings: [.linkedFramework("AVKit")],

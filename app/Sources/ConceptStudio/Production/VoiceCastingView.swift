@@ -104,6 +104,7 @@ struct VoiceCastingView: View {
                         role: role,
                         casting: casting,
                         selectedVoice: selectedVoice,
+                        mostUSD: auditionRequest.mostUSD,
                         recordingsForVoice: recordingsForSelectedVoice,
                         activeRecording: activeRecording,
                         canStep: !visibleVoices.isEmpty
@@ -438,41 +439,27 @@ private extension VoiceCastingView {
             : "Approved \(record.provider.displayName) · \(record.voiceID) performance for \(role.name)."
     }
 
-    func auditionSelectedVoice(role: ProductionAsset) {
-        guard auditionTask == nil, !readOnly, !session.demoMode else { return }
-        let direction = directionText.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// What Audition sends, and what its price is worked out from.
+    private var auditionRequest: VoiceAuditionRequest {
         let language = languageText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let request = VoiceAuditionRequest(
-            provider: selectedVoice.provider,
-            voiceID: selectedVoice.voiceID,
-            lines: parsedLines,
-            direction: direction,
+        return VoiceAuditionRequest(
+            provider: selectedVoice.provider, voiceID: selectedVoice.voiceID, lines: parsedLines,
+            direction: directionText.trimmingCharacters(in: .whitespacesAndNewlines),
             language: language.isEmpty ? "en" : language
         )
-        let client = VoiceCastingClient(
-            keys: session.keyStore,
-            transport: transport,
-            realtimeTransport: realtimeTransport
-        )
-        let expectedProjectID = currentProject.id
-        let roleID = role.id
+    }
+
+    func auditionSelectedVoice(role: ProductionAsset) {
+        guard auditionTask == nil, !readOnly, !session.demoMode else { return }
+        let request = auditionRequest, film = currentProject, roleID = role.id
         errorText = ""
         statusMessage = ""
         auditionTask = Task {
             defer { auditionTask = nil }
             do {
-                let result = try await client.audition(request)
-                try Task.checkCancellation()
-                let measured = try await VoiceAudioInspector.inspect(
-                    data: result.audioData,
-                    fileExtension: result.audioFormat.fileExtension
+                let saved = try await session.recordVoice(
+                    request, for: roleID, in: film, transport: transport, realtimeTransport: realtimeTransport
                 )
-                try Task.checkCancellation()
-                guard var updated = session.production,
-                      updated.id == expectedProjectID,
-                      updated.assets.contains(where: { $0.id == roleID }) else { return }
-                let saved = try updated.saveVoiceAudition(result, measuredFormat: measured, for: roleID)
-                session.production = updated
                 if selectedRole?.id == roleID { selectedRecordingID = saved.id }
                 statusMessage = "Recorded \(saved.provider.displayName) · \(saved.voiceID) "
                     + "(\(saved.effectiveModelLabel))."
