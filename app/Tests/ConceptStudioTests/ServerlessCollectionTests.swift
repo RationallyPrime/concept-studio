@@ -37,6 +37,25 @@ extension RunPodServerlessTests {
         #expect(await wire.runRequests == 0)
     }
 
+    /// A worker that starts after the links expired would be paid to fail.
+    @Test func aTakeLeavesTheQueueBeforeItsLinksExpire() async throws {
+        let wire = ServerlessLifecycleWire(streams: [
+            .items(state: "IN_QUEUE", items: []), .items(state: "CANCELLED", items: []),
+        ], status: ("CANCELLED", nil, nil))
+        let f = try await makeServerlessTakeFixture(wire: wire)
+        defer { f.cleanup() }
+        var row = try #require(f.session.compute.jobs.records.first)
+        row.linksExpire = Date().addingTimeInterval(60)
+        f.session.compute.jobs.restore([row])
+        await #expect(throws: RenderLinks.Expired.self) {
+            try await f.session.followHubRender(f.take, project: f.project, sceneID: f.sceneID)
+        }
+        #expect(await wire.cancelRequests == 1)
+        let saved = try f.project.take(sceneID: f.sceneID, shotID: f.shotID, id: f.take.id)
+        #expect(saved.execution.state == .failed)
+        #expect(saved.execution.failure == RenderLinks.Expired().localizedDescription)
+    }
+
     @Test func aDroppedConnectionIsCollectedWithItsErrorStillOnScreen() async throws {
         let wire = ServerlessLifecycleWire(streams: [.fail(.networkConnectionLost)])
         let f = try await makeServerlessTakeFixture(wire: wire)

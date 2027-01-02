@@ -36,7 +36,7 @@ struct HuggingFaceAuthTests {
         #expect(connection.isConnected && connection.status.usesOAuth)
         #expect(connection.username == "fixture-user")
         #expect(store.values["huggingface"] == "existing-manual")
-        let encoded = try #require(store.values[HuggingFaceSession.oauthAccount])
+        let encoded = try #require(store.values[HuggingFaceGrant.person.account])
         let saved = try JSONDecoder().decode(HuggingFaceOAuthRecord.self, from: Data(encoded.utf8))
         #expect(saved.tokens?.accessToken == "fresh-access")
         #expect(saved.tokens?.refreshToken == "fresh-refresh")
@@ -49,7 +49,7 @@ struct HuggingFaceAuthTests {
             .queryItems?.map { ($0.name, $0.value!) }))
         #expect(query["client_id"] == "fixture-public-client")
         #expect(try Set(#require(query["scope"]?.split(separator: " ").map(String.init))) ==
-            Set(HuggingFaceAuthorization.scopes))
+            Set(HuggingFaceGrant.person.scopes))
         #expect(query["code_challenge_method"] == "S256")
         let request = try #require(await fixture.requests.first)
         let fields = Self.fields(request)
@@ -60,6 +60,30 @@ struct HuggingFaceAuthTests {
             .encode(Data(SHA256.hash(data: Data(#require(fields["code_verifier"]?.utf8))))))
         #expect(await fixture.requests.last?.url == HuggingFaceAuthorization.userInfoURL)
         #expect(await fixture.callbackCancelled)
+    }
+
+    /// A worker holds this approval, so one that could write or open private files is never kept.
+    @Test func theWorkersApprovalCanOnlyRead() async throws {
+        let store = HuggingFaceTestSecrets(), fixture = HuggingFaceAuthFixture()
+        let session = StudioSession(
+            preferences: isolatedPreferences(), huggingFace: huggingFaceTestConnection(store, fixture),
+            modelReader: huggingFaceTestConnection(store, fixture, grant: .modelReader),
+            secrets: store, computeURL: temporaryTestDirectory().appendingPathComponent("jobs")
+        )
+        try store.save("hf_pasted", account: session.gpu.renderTokenKey)
+        for extra in [" write-repos", " read-repos"] {
+            await fixture.configure(scope: "openid profile gated-repos" + extra)
+            await session.approveModelReading()
+            #expect(!session.modelReader.isConnected && session.modelReader.errorMessage != nil)
+        }
+        #expect(store.values == [session.gpu.renderTokenKey: "hf_pasted"])
+        await fixture.configure(scope: "openid profile gated-repos")
+        await session.approveModelReading()
+        #expect(session.modelReader.isConnected && !session.huggingFace.isConnected)
+        // The token keeps working until the person removes it.
+        #expect(session.pastedReadToken == "hf_pasted")
+        try session.removePastedReadToken()
+        #expect(session.pastedReadToken.isEmpty && session.modelReader.isConnected)
     }
 
     @Test(arguments: ["denied", "state", "scopes", "redirect", "profile"])
@@ -81,7 +105,7 @@ struct HuggingFaceAuthTests {
     @Test(arguments: ["", "{broken", "expired"])
     func storedOAuthAlwaysWinsBeforeMetadataLoads(record: String) async throws {
         let saved = try record == "expired" ? huggingFaceSavedRecord(expired: true, refreshToken: nil) : record
-        let store = HuggingFaceTestSecrets(["huggingface": "stale-manual", HuggingFaceSession.oauthAccount: saved])
+        let store = HuggingFaceTestSecrets(["huggingface": "stale-manual", HuggingFaceGrant.person.account: saved])
         let fixture = HuggingFaceAuthFixture()
         let connection = huggingFaceTestConnection(store, fixture)
         let configuration = try connection.storedTokenConfiguration()
@@ -203,7 +227,7 @@ struct HuggingFaceAuthTests {
     }
 
     @Test func sharedRefreshRotatesAndPersistsBeforeBothCallersReturn() async throws {
-        let store = try HuggingFaceTestSecrets([HuggingFaceSession.oauthAccount: huggingFaceSavedRecord(expired: true)])
+        let store = try HuggingFaceTestSecrets([HuggingFaceGrant.person.account: huggingFaceSavedRecord(expired: true)])
         let fixture = HuggingFaceAuthFixture()
         await fixture.configure(holdToken: true)
         let session = huggingFaceTestSession(store, fixture)
@@ -226,7 +250,7 @@ struct HuggingFaceAuthTests {
     }
 
     @Test func cancellingOneConsumerDoesNotCancelSharedRotation() async throws {
-        let store = try HuggingFaceTestSecrets([HuggingFaceSession.oauthAccount: huggingFaceSavedRecord(expired: true)])
+        let store = try HuggingFaceTestSecrets([HuggingFaceGrant.person.account: huggingFaceSavedRecord(expired: true)])
         let fixture = HuggingFaceAuthFixture(); await fixture.configure(holdToken: true)
         let session = huggingFaceTestSession(store, fixture)
         let cancelled = Task { try await session.optionalAccessToken() }
@@ -243,7 +267,7 @@ struct HuggingFaceAuthTests {
     @Test(arguments: [400, 503])
     func refreshFailureNeverFallsBackToManual(status: Int) async throws {
         let store = try HuggingFaceTestSecrets([
-            HuggingFaceSession.oauthAccount: huggingFaceSavedRecord(expired: true), "huggingface": "stale-manual",
+            HuggingFaceGrant.person.account: huggingFaceSavedRecord(expired: true), "huggingface": "stale-manual",
         ])
         let fixture = HuggingFaceAuthFixture()
         await fixture.configure(
@@ -260,7 +284,7 @@ struct HuggingFaceAuthTests {
     }
 
     @Test func refreshRetainsOmittedRefreshTokenAndDoesNotInventExpiry() async throws {
-        let store = try HuggingFaceTestSecrets([HuggingFaceSession.oauthAccount: huggingFaceSavedRecord(expired: true)])
+        let store = try HuggingFaceTestSecrets([HuggingFaceGrant.person.account: huggingFaceSavedRecord(expired: true)])
         let fixture = HuggingFaceAuthFixture(); await fixture.configure(rotateRefresh: false, expiresIn: nil)
         let connection = huggingFaceTestConnection(store, fixture)
         #expect(try await connection.accessToken() == "fresh-access")
@@ -270,8 +294,8 @@ struct HuggingFaceAuthTests {
     }
 
     @Test func failedRotationPersistenceDoesNotReleaseNewToken() async throws {
-        let store = try HuggingFaceTestSecrets([HuggingFaceSession.oauthAccount: huggingFaceSavedRecord(expired: true)])
-        store.rejectWrites(to: HuggingFaceSession.oauthAccount)
+        let store = try HuggingFaceTestSecrets([HuggingFaceGrant.person.account: huggingFaceSavedRecord(expired: true)])
+        store.rejectWrites(to: HuggingFaceGrant.person.account)
         let connection = huggingFaceTestConnection(store, HuggingFaceAuthFixture())
         await #expect(throws: StudioError.self) { try await connection.accessToken() }
         #expect(connection.status.needsSignIn)
@@ -281,7 +305,7 @@ struct HuggingFaceAuthTests {
 
     @Test func signOutDrainsLateRefreshAndRemovesManualFirst() async throws {
         let store = try HuggingFaceTestSecrets([
-            HuggingFaceSession.oauthAccount: huggingFaceSavedRecord(expired: true), "huggingface": "stale-manual",
+            HuggingFaceGrant.person.account: huggingFaceSavedRecord(expired: true), "huggingface": "stale-manual",
         ])
         let fixture = HuggingFaceAuthFixture(); await fixture.configure(holdToken: true)
         let session = huggingFaceTestSession(store, fixture)
@@ -293,7 +317,7 @@ struct HuggingFaceAuthTests {
         try await signingOut.value
         await #expect(throws: CancellationError.self) { try await refreshing.value }
         #expect(store.values.isEmpty)
-        #expect(store.writes == ["huggingface", HuggingFaceSession.oauthAccount])
+        #expect(store.writes == ["huggingface", HuggingFaceGrant.person.account])
         #expect(try await session.optionalAccessToken() == nil)
     }
 
@@ -307,14 +331,14 @@ struct HuggingFaceAuthTests {
         if change == "signout" { try await session.signOut() } else { try await session.saveManualToken("replacement") }
         await fixture.releaseToken()
         await #expect(throws: CancellationError.self) { try await signingIn.value }
-        #expect(store.values[HuggingFaceSession.oauthAccount] == nil)
+        #expect(store.values[HuggingFaceGrant.person.account] == nil)
         #expect(store.values["huggingface"] == (change == "manual" ? "replacement" : nil))
     }
 
     @Test(arguments: ["huggingface", "huggingface.oauth"])
     func failedSignOutDoesNotExposeOldManualCredential(failedAccount: String) async throws {
         let store = try HuggingFaceTestSecrets([
-            HuggingFaceSession.oauthAccount: huggingFaceSavedRecord(), "huggingface": "stale-manual",
+            HuggingFaceGrant.person.account: huggingFaceSavedRecord(), "huggingface": "stale-manual",
         ])
         store.rejectWrites(to: failedAccount)
         let connection = huggingFaceTestConnection(store, HuggingFaceAuthFixture())
@@ -322,13 +346,13 @@ struct HuggingFaceAuthTests {
         #expect(await !connection.signOut())
         #expect(connection.status.usesOAuth)
         await #expect(throws: HuggingFaceAuthError.self) { try await connection.accessToken() }
-        #expect(store.values[HuggingFaceSession.oauthAccount] != nil)
+        #expect(store.values[HuggingFaceGrant.person.account] != nil)
         #expect((store.values["huggingface"] != nil) == (failedAccount == "huggingface"))
     }
 
     @Test func failedOAuthRemovalDuringManualSwitchKeepsOAuthSelected() async throws {
-        let store = try HuggingFaceTestSecrets([HuggingFaceSession.oauthAccount: huggingFaceSavedRecord()])
-        store.rejectWrites(to: HuggingFaceSession.oauthAccount)
+        let store = try HuggingFaceTestSecrets([HuggingFaceGrant.person.account: huggingFaceSavedRecord()])
+        store.rejectWrites(to: HuggingFaceGrant.person.account)
         let connection = huggingFaceTestConnection(store, HuggingFaceAuthFixture())
         #expect(await !connection.saveManualToken("replacement"))
         #expect(connection.status.usesOAuth)
@@ -353,7 +377,9 @@ struct HuggingFaceAuthTests {
     @Test(arguments: ["origin", "port", "path", "state", "duplicate", "empty", "fragment"])
     func callbackRefusesMismatchedOrAmbiguousInput(problem: String) throws {
         let attempt =
-            try HuggingFaceAuthorization(redirectURI: #require(URL(string: "http://127.0.0.1:14555/auth/callback")))
+            try HuggingFaceAuthorization(
+                redirectURI: #require(URL(string: "http://127.0.0.1:14555/auth/callback")), scopes: ["openid"]
+            )
         var parts = try #require(URLComponents(string: "http://127.0.0.1:14555/auth/callback"))
         parts.queryItems = [
             URLQueryItem(name: "state", value: attempt.state),
@@ -379,7 +405,7 @@ struct HuggingFaceAuthTests {
     }
 
     private static func record(_ store: HuggingFaceTestSecrets) throws -> HuggingFaceOAuthRecord {
-        let text = try #require(store.values[HuggingFaceSession.oauthAccount])
+        let text = try #require(store.values[HuggingFaceGrant.person.account])
         return try JSONDecoder().decode(HuggingFaceOAuthRecord.self, from: Data(text.utf8))
     }
 }

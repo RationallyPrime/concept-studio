@@ -241,12 +241,7 @@ struct StillSheet: View {
                 Text("Collect the finished H3 Image batch in Compute before rendering another.")
                     .font(.caption).foregroundStyle(.red)
             }
-            if !remaining.isEmpty {
-                ForEach(remaining, id: \.self) { Label($0.title, systemImage: "circle.dotted") }
-                FilmSetupButton(
-                    session: session, operation: operation, route: .h3Image, transport: hubTransport
-                )
-            }
+            RenderAccounts(session: session, operation: operation, route: .h3Image, transport: hubTransport)
             Text("Only these stills will run. Video needs a separate approval.").font(.caption)
             HStack {
                 Button("Back") { prepared = nil; error = nil }
@@ -259,12 +254,6 @@ struct StillSheet: View {
                         || (batch.adapters != nil && !loadsAdapters)
                 )
             }
-        }
-        .task(id: session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
-            await session.loadFilmConnections(operation)
-            await session.filmAccounts.refresh(
-                session, route: .h3Image, transport: hubTransport
-            )
         }
     }
 

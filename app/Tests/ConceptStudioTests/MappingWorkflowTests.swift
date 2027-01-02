@@ -330,13 +330,6 @@ struct MappingWorkflowTests {
 @Suite("mapping friction fixes")
 @MainActor
 struct MappingFrictionTests {
-    @Test func forwardNavigationNeverWrapsAndSkipsUncertain() {
-        #expect(StudioSession
-            .nextUnconfirmed(after: "b", order: ["a", "b", "c", "d"], confirmed: [], notSure: ["c"]) == "d")
-        #expect(StudioSession
-            .nextUnconfirmed(after: "d", order: ["a", "b", "c", "d"], confirmed: [], notSure: []) == nil)
-    }
-
     @Test func batchConfirmationSkipsUncertainAndUndoRestoresAll() async throws {
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }

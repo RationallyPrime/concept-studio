@@ -202,7 +202,7 @@ class PackedLayout:  # the plugin goes by the class name
 def test_the_h3_stream_without_a_batch_axis_gets_a_profile_per_latent_frame():
     from podtrace.plugins import minimax_h3
 
-    minimax_h3.reset()
+    minimax_h3._layouts.clear()
     try:
         layout = PackedLayout(text=3, frames=4, rows_per_frame=5, audio=2)
         assert minimax_h3._on_init(layout, "PackedLayout")["layout"]["seq_len"] == 25
@@ -220,7 +220,7 @@ def test_the_h3_stream_without_a_batch_axis_gets_a_profile_per_latent_frame():
         # a tensor that only happens to be two-dimensional gets nothing
         assert "profile" not in s.summarize(torch.ones(24, 6), "full", set())
     finally:
-        minimax_h3.reset()
+        minimax_h3._layouts.clear()
 
 
 def test_a_huge_accelerator_tensor_is_sampled_with_its_profile_axis_whole(monkeypatch):
@@ -229,7 +229,7 @@ def test_a_huge_accelerator_tensor_is_sampled_with_its_profile_axis_whole(monkey
     monkeypatch.setattr(tensors, "_on_accelerator", lambda device_type: True)
     monkeypatch.setattr(tensors, "GPU_SAMPLE_ABOVE", 1 << 10)
     monkeypatch.setattr(tensors, "GPU_SAMPLE_TARGET", 1 << 9)
-    minimax_h3.reset()
+    minimax_h3._layouts.clear()
     try:
         layout = PackedLayout(text=3, frames=4, rows_per_frame=5, audio=2)
         minimax_h3._on_init(layout, "PackedLayout")
@@ -247,7 +247,7 @@ def test_a_huge_accelerator_tensor_is_sampled_with_its_profile_axis_whole(monkey
         # the same tensor twice gives the same summary
         assert s.summarize(t.clone(), "full", set())["fp"] == out["fp"]
     finally:
-        minimax_h3.reset()
+        minimax_h3._layouts.clear()
 
 
 def test_large_tensor_is_reduced_in_bounded_temporaries(monkeypatch):

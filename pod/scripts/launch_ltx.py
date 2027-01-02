@@ -257,25 +257,10 @@ def train_script() -> Path:
 
 def build_dataset_entries(dataset_dir: Path, caption_ext: str) -> tuple[list[dict[str, str]], int]:
     """``(entries, skipped)``: one entry per media file with a non-empty caption sidecar."""
-    rules = runpy.run_path(str(Path(__file__).with_name("training_transforms.py")))
-    try:
-        rules["reject_unsupported_masks"](dataset_dir, "LTX")
-    except ValueError as error:
-        raise ConfigError(str(error)) from error
-    entries: list[dict[str, str]] = []
-    skipped = 0
-    for media in sorted(p for p in dataset_dir.rglob("*") if p.is_file()):
-        if media.suffix.lower() not in MEDIA_SUFFIXES:
-            continue
-        sidecar = media.with_suffix("." + caption_ext)
-        caption = sidecar.read_text(encoding="utf-8").strip() if sidecar.is_file() else ""
-        if not caption:
-            skipped += 1
-            continue
-        # `caption` is the preprocessor's caption column; `media_path` its legacy alias of the
-        # `video` column (stills go through the same column with a 1-frame bucket; VERIFY on a pod)
-        entries.append({"caption": caption, "media_path": str(media)})
-    return entries, skipped
+    captioned, skipped = common.captioned_files(dataset_dir, caption_ext, MEDIA_SUFFIXES, "LTX")
+    # `caption` is the preprocessor's caption column; `media_path` its legacy alias of the
+    # `video` column (stills go through the same column with a 1-frame bucket; VERIFY on a pod)
+    return [{"caption": text, "media_path": str(media)} for media, text in captioned], skipped
 
 
 def preprocess_options(cfg: dict[str, Any]) -> tuple[str, list[str]]:

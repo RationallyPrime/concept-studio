@@ -265,7 +265,7 @@ private final class RedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable
 /// What the three provider clients share: POST a JSON body, map failures to `ModelError`, parse
 /// the JSON envelope.
 enum ProviderHTTP {
-    /// Error bodies are truncated to this many bytes in `ModelError.http`.
+    /// Error bodies are truncated to this many bytes in `ModelError.http` and `HubError.http`.
     static let errorBodyLimit = 4096
 
     static func post(
@@ -297,6 +297,18 @@ enum ProviderHTTP {
             return try JSONValue(parsing: response.body)
         } catch {
             throw ModelError.malformedReply("response is not JSON: \(truncatedText(response.body))")
+        }
+    }
+
+    /// `post`, for a client that sends a thinking level: a refusal of that level says so.
+    static func post(
+        _ body: JSONObject, to url: URL, headers: [String: String], transport: any HTTPTransport,
+        model: String, settings: RequestSettings
+    ) async throws -> JSONValue {
+        do {
+            return try await post(body, to: url, headers: headers, transport: transport)
+        } catch let error as ModelError {
+            throw explainThinkingRejection(error, model: model, settings: settings)
         }
     }
 

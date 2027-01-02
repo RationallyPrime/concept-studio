@@ -39,11 +39,8 @@ struct ViewportKeyCaptureOverlay: NSViewRepresentable {
         }
     }
 
-    final class KeyCapturingView: NSView {
-        var onClaimedFocus: (() -> Void)?
-        var onKeyDown: ((String?, UInt16, NSEvent.ModifierFlags) -> Bool)?
+    final class KeyCapturingView: ViewportKeyView {
         var onPointer: ((PointerPhase, CGPoint) -> Void)?
-        private var pendingFocusRequest = false
 
         private func point(of event: NSEvent) -> CGPoint {
             let local = convert(event.locationInWindow, from: nil)
@@ -58,45 +55,9 @@ struct ViewportKeyCaptureOverlay: NSViewRepresentable {
             onPointer?(.up, point(of: event))
         }
 
-        override var acceptsFirstResponder: Bool {
-            true
-        }
-
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-            true
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if pendingFocusRequest {
-                requestFocusIfNeeded()
-            }
-        }
-
-        func requestFocusIfNeeded() {
-            guard let window else {
-                pendingFocusRequest = true
-                return
-            }
-            pendingFocusRequest = false
-            window.makeFirstResponder(self)
-            onClaimedFocus?()
-        }
-
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
             onPointer?(.down, point(of: event))
-        }
-
-        override func keyDown(with event: NSEvent) {
-            if let responder = window?.firstResponder {
-                if responder is NSText { return }
-                if responder !== self, responder !== window { return }
-            }
-            if onKeyDown?(event.charactersIgnoringModifiers, event.keyCode, event.modifierFlags) == true {
-                return
-            }
-            super.keyDown(with: event)
         }
     }
 }

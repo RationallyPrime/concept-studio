@@ -401,11 +401,8 @@ extension ReviewView {
                 $0.isFinal && !session.hasUnsavedCaption(for: $0)
             }.map(\.id))
             let excludedIDs = Set((session.project?.excludedImages ?? []).map(\.id))
-            if let next = ReviewSelection.nextNonFinal(
-                after: image.id,
-                order: order,
-                finalIDs: finalIDs,
-                excludedIDs: excludedIDs
+            if let next = ReviewSelection.next(
+                after: image.id, in: order, skipping: finalIDs.union(excludedIDs)
             ) {
                 session.reviewSelection = [next]
                 selectionAnchor = next

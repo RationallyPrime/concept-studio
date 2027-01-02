@@ -59,9 +59,8 @@ extension StudioSession {
         let provider = try requireServerlessComputeReady()
         try requireServerlessAccount(account)
         try await gpu.requireLicence(for: route)
-        let hub = try await RenderHub(
-            token: token.trimmingCharacters(in: .whitespacesAndNewlines), transport: hubTransport
-        ).access(to: route, privateInputs: review.destination != nil)
+        let hub = try await renderHub(token: token, transport: hubTransport)
+            .access(to: route, privateInputs: review.destination != nil)
         var client = RunPodServerless(
             key: provider.key, transport: provider.transport, render: route, readsHub: !hub.token.isEmpty
         )
@@ -94,12 +93,17 @@ extension StudioSession {
         await H3CockpitCompletion.prepareNotifications(enabled: request.notify)
         try verify()
         _ = try requireServerlessComputeReady()
-        try await startCockpit(run, request: request, endpoint: endpoint, payload: payload, client: client, rate: rate)
+        let (input, linksExpire) = try await client.linked(payload, hub: hub, on: endpoint, watched: true)
+        try verify()
+        try await startCockpit(
+            run, request: request, endpoint: endpoint, payload: input, client: client, rate: rate,
+            linksExpire: linksExpire
+        )
     }
 
     private func startCockpit(
         _ run: H3CockpitRun, request: CockpitServerlessRequest, endpoint: RunPodServerless.Endpoint,
-        payload: JSONObject, client: RunPodServerless, rate: Double
+        payload: JSONObject, client: RunPodServerless, rate: Double, linksExpire: Date?
     ) async throws {
         let jobs = compute.jobs
         var row = ComputeJob(kind: .render, origin: run.project)
@@ -126,7 +130,7 @@ extension StudioSession {
             try run.save(receipt)
             run.receipt = receipt
             let wait = (client.transport as? URLSessionTransport)?.timeout ?? 600
-            try jobs.beginServerlessSubmission(row.id, lifetime: wait + client.lifetime)
+            try jobs.beginServerlessSubmission(row.id, lifetime: wait + client.lifetime, linksExpire: linksExpire)
         } catch {
             try jobs.update(row.id, state: .failed, detail: error.localizedDescription)
             if run.pendingTakeID == row.id { try run.removeReceipt() }

@@ -9,15 +9,17 @@ struct WindowRequest: Codable {
         case reportBudget(UUID)
         /// What the director has in front of them, so “this shot” means something.
         case reportSelection
+        /// What setup still needs. About no film.
+        case reportSetup
         /// Without a budget it only says what the job would cost.
         case startJob(AgentWork, budget: UUID?)
     }
 
     /// Raise this when a request or an answer changes shape.
-    static let currentVersion = 2
+    static let currentVersion = 3
 
     var version = Self.currentVersion
-    /// As the connector names it (`StudioConnector.id(for:)`).
+    /// As the connector names it (`StudioConnector.id(for:)`). Empty for a question about no film.
     let film: String
     /// What the AI app calls itself.
     let app: String?
@@ -60,15 +62,17 @@ extension StudioSession {
             let film = try requireOpenFilm(request.film)
             return try AgentBudgetReport(agentBudgets.ask(
                 film: request.film, named: film.name, app: request.app, task: task, dollars: dollars
-            ), in: film.directory, windowIsBusy: Self.windowIsBusy).json()
+            ), in: film.directory, windowIsBusy: windowIsBusy()).json()
         case let .reportBudget(id):
             if let problem = agentBudgets.problem { throw StudioError.message(problem) }
             guard let budget = agentBudgets.all.first(where: { $0.id == id && $0.film == request.film }) else {
                 throw StudioError.message("This film has no such budget. Ask for one with a task and an amount.")
             }
-            return try AgentBudgetReport(budget, in: production?.directory, windowIsBusy: Self.windowIsBusy).json()
+            return try AgentBudgetReport(budget, in: production?.directory, windowIsBusy: windowIsBusy()).json()
         case .reportSelection:
             return try ProductionInspection.json(selectionReport(for: request.film))
+        case .reportSetup:
+            return try await ProductionInspection.json(setupReport())
         case let .startJob(work, budget):
             return try await FilmChange.$app.withValue(request.app) {
                 try await startJob(work, budget: budget, in: request.film)
@@ -88,7 +92,7 @@ extension StudioSession {
 
     /// The person is in the middle of something: a sheet, an alert or a file panel. Work that needs the window's own
     /// questions must wait, because a second question would cancel the first.
-    static var windowIsBusy: Bool {
+    static func somethingIsInFront() -> Bool {
         guard let app = NSApp else { return false }
         return app.modalWindow != nil || app.windows.contains { $0.attachedSheet != nil }
     }

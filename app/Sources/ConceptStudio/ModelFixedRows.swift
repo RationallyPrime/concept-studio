@@ -49,12 +49,18 @@ struct FixedModelRow: View {
     private var voices: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(job.title)
-            Text("Chosen for each voice in Cast & World: Gemini (\(VoiceCastingProvider.geminiModel)) or OpenAI "
-                + "(\(VoiceCastingProvider.openAIModel)). Each uses that lab's API key and is billed to it, "
-                + "not to a plan.")
+            Text("Chosen for each voice in Cast & World: \(Self.voiceLabs). Each uses that lab's API key and is "
+                + "billed to it, not to a plan. Muse speaks only in Meta’s live voice service, so there are no "
+                + "Muse voices.")
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private static var voiceLabs: String {
+        VoiceCastingProvider.allCases.compactMap { provider in
+            provider.requestedModel.map { "\(provider.displayName) (\($0))" }
+        }.formatted(.list(type: .or))
     }
 }
 
@@ -75,10 +81,14 @@ private struct PictureModelRow: View {
                 }
             }
             .fixedSize()
-            Text("Pictures need an OpenAI or Gemini API key. A ChatGPT plan does not make them.")
+            Text("Pictures need an API key from \(labs). A ChatGPT plan does not make them.")
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var labs: String {
+        PictureModel.labs.map(\.lab).formatted(.list(type: .or))
     }
 
     private static let mixed = "mixed"
@@ -112,7 +122,7 @@ private struct PictureModelRow: View {
         }
         let chosen = saved.first.flatMap(\.self).flatMap(PictureModel.init)
         guard let model = chosen.flatMap({ usable.contains($0) ? $0 : nil }) ?? usable.first else {
-            return "Not connected · Add an OpenAI or Gemini API key"
+            return "Not connected · Add an API key from \(labs)"
         }
         return "\(model.title) · \(ProviderChoices.title(model.provider.rawValue))"
     }

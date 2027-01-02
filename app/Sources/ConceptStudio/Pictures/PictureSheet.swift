@@ -83,8 +83,8 @@ struct PictureSheet: View {
         recipe.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var provider: String {
-        recipe.model == .banana ? "Google" : "OpenAI"
+    private var lab: String {
+        recipe.model.traits.lab
     }
 
     private var running: Bool {
@@ -109,7 +109,8 @@ struct PictureSheet: View {
                 ContentUnavailableView {
                     Label("Connect an image provider", systemImage: "key")
                 } description: {
-                    Text("You only need an OpenAI or Gemini API key for pictures.")
+                    Text("You only need one API key for pictures, from "
+                        + "\(PictureModel.labs.map(\.lab).formatted(.list(type: .or))).")
                 } actions: {
                     FilmSetupButton(session: session, operation: .picture, onReturn: loadModels)
                 }
@@ -168,26 +169,33 @@ struct PictureSheet: View {
     }
 
     private var settings: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let traits = recipe.model.traits
+        return VStack(alignment: .leading, spacing: 8) {
             Picker("Model", selection: $recipe.model) {
                 ForEach(models, id: \.self) { model in Text(model.title).tag(model) }
             }.onChange(of: recipe.model) { _, model in
-                if model == .banana { markup = nil; recipe.transparent = false }
+                if !model.traits.marksAreas { markup = nil }
+                recipe.fitModel()
             }
+            Text(traits.limits).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Picker("Frame", selection: $recipe.shape) {
                 ForEach(PictureRecipe.Shape.allCases, id: \.self) { shape in
                     let (w, h) = shape.pixels
-                    Text(recipe.model == .banana ? shape.rawValue : "\(shape.rawValue) · \(w) × \(h)").tag(shape)
+                    Text(traits.exactPixels ? "\(shape.rawValue) · \(w) × \(h)" : shape.rawValue).tag(shape)
                 }
             }
-            if recipe.model == .banana {
+            if !traits.resolutions.isEmpty {
                 Picker("Size", selection: $recipe.resolution) {
-                    ForEach(PictureRecipe.Resolution.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(traits.resolutions, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
-            } else {
+            }
+            if !traits.qualities.isEmpty {
                 Picker("Quality", selection: $recipe.quality) {
-                    ForEach(PictureRecipe.Quality.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(traits.qualities, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+            }
+            if traits.transparent {
                 Toggle("Transparent background", isOn: $recipe.transparent)
             }
             if case .training = purpose {
@@ -245,7 +253,7 @@ struct PictureSheet: View {
                         }.labelStyle(.iconOnly)
                     }
                 }
-                if recipe.model != .banana {
+                if recipe.model.traits.marksAreas {
                     HStack {
                         Button(markup == nil ? "Mark an area…" : "Redraw markup…") { marking = true }
                         if markup != nil { Button("Clear markup") { markup = nil }}
@@ -290,12 +298,18 @@ struct PictureSheet: View {
             }
             FilmSetupButton(session: session, operation: .prompt, label: "Set up prompt writing…")
                 .disabled(running)
-            Text("Send the prompt and \(sources.count) picture(s) to \(provider) from this Mac. No rental.")
+            Text("Send the prompt and \(sources.count) picture(s) to \(lab) from this Mac. No rental.")
                 .font(.callout)
-            Text("Output ≈ $\(recipe.outputUSD, specifier: "%.3f") USD. Inputs, reasoning and previews may cost extra.")
+            Text("≈ $\(recipe.usd(sending: sources.count), specifier: "%.3f") USD \(recipe.model.traits.priceNote)")
                 .font(.caption).foregroundStyle(.secondary)
-            Button(attempts.isEmpty ? "Generate with \(provider)" : "Generate again with \(provider)") { generate() }
-                .buttonStyle(.borderedProminent).disabled(empty || session.demoMode)
+                .fixedSize(horizontal: false, vertical: true)
+            if sources.count > recipe.model.traits.maxPictures {
+                Text("Remove \(sources.count - recipe.model.traits.maxPictures) picture(s) to use this model.")
+                    .font(.callout).foregroundStyle(InstantPrint.attentionText)
+            }
+            Button(attempts.isEmpty ? "Generate with \(lab)" : "Generate again with \(lab)") { generate() }
+                .buttonStyle(.borderedProminent)
+                .disabled(empty || session.demoMode || sources.count > recipe.model.traits.maxPictures)
         }
     }
 

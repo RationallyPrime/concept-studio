@@ -64,14 +64,14 @@ struct WelcomeView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Waiting on you").font(.system(size: 13, weight: .bold))
                     ForEach(item.waiting.prefix(3)) { decision in
-                        link(decision.title) { open(item, at: decision.scene) }.multilineTextAlignment(.leading)
+                        TextLink(decision.title) { open(item, at: decision.scene) }.multilineTextAlignment(.leading)
                     }
-                    if item.waiting.count > 3 { link("\(item.waiting.count - 3) more") { open(item, at: nil) } }
+                    if item.waiting.count > 3 { TextLink("\(item.waiting.count - 3) more") { open(item, at: nil) } }
                 }.padding(.top, 4)
             }
             HStack(spacing: 16) {
                 primary("Continue") { open(item, at: item.scene?.id) }
-                if item.scene != nil { link("All scenes") { open(item, at: nil) } }
+                if item.scene != nil { TextLink("All scenes") { open(item, at: nil) } }
             }.padding(.top, 6)
         })
         .contextMenu { options(item) }
@@ -88,7 +88,7 @@ struct WelcomeView: View {
                     .font(.system(size: 14)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 16) {
                     primary("Open City Lights…") { practise(practiceFilm) }
-                    link("New film…") { newFilm() }
+                    TextLink("New film…") { newFilm() }
                 }.padding(.top, 6)
             } else {
                 title("Make your first film")
@@ -137,8 +137,8 @@ struct WelcomeView: View {
     private func adapters(_ items: [RecentWork]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             heading("Adapters") {
-                link("Library") { session.workspace = .adapterLibrary }
-                link("Train an adapter…") {
+                TextLink("Library") { session.workspace = .adapterLibrary }
+                TextLink("Train an adapter…") {
                     if let url = ProjectAccess.chooseNewProject() { session.createProject(at: url) }
                 }
             }
@@ -146,7 +146,7 @@ struct WelcomeView: View {
                 Text("Teach the model one person, outfit, style or movement from your own photos or clips, "
                     + "then use it in any film.")
                     .font(.system(size: 13)).foregroundStyle(StudioStyle.supportingText)
-                link("Try training with practice photos") { session.useDemo() }
+                TextLink("Try training with practice photos") { session.useDemo() }
                     .disabled(session.gpu.hasRunningPod || session.gpu.isBusy)
                     .help("The runs are simulated. Nothing is rented or charged.")
             } else { grid(items) {} }
@@ -247,11 +247,6 @@ struct WelcomeView: View {
     private func primary(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action).buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
             .controlSize(.large).keyboardShortcut(.defaultAction)
-    }
-
-    private func link(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).underline().font(.system(size: 13, weight: .semibold)) }
-            .buttonStyle(.plain).foregroundStyle(StudioStyle.accent)
     }
 
     private func plain(_ title: String, action: @escaping () -> Void) -> some View {

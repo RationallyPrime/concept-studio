@@ -62,7 +62,7 @@ actor HuggingFaceAuthFixture: ChatGPTCallback, HTTPTransport {
     private var cancellationObservers: [CheckedContinuation<Void, Never>] = []
     private var tokenStatus = 200
     private var tokenError = "invalid_grant"
-    private var scope = HuggingFaceAuthorization.scopes.joined(separator: " ")
+    private var scope = HuggingFaceGrant.person.scopes.joined(separator: " ")
     private var rotateRefresh = true
     private var expiresIn: Double? = 3600
     private var deny = false
@@ -81,7 +81,7 @@ actor HuggingFaceAuthFixture: ChatGPTCallback, HTTPTransport {
     ) {
         self.holdCallback = holdCallback; self.holdToken = holdToken
         self.tokenStatus = tokenStatus; self.tokenError = tokenError
-        self.scope = scope ?? HuggingFaceAuthorization.scopes.joined(separator: " ")
+        self.scope = scope ?? HuggingFaceGrant.person.scopes.joined(separator: " ")
         self.rotateRefresh = rotateRefresh; self.expiresIn = expiresIn
         self.deny = deny; self.badState = badState; self.profileStatus = profileStatus
     }
@@ -197,7 +197,7 @@ func huggingFaceSavedRecord(expired: Bool = false, refreshToken: String? = "old-
         tokens: HuggingFaceTokens(
             accessToken: "old-access", refreshToken: refreshToken,
             expiresAt: huggingFaceTestNow.addingTimeInterval(expired ? -10 : 3600),
-            scopes: Set(HuggingFaceAuthorization.scopes)
+            scopes: Set(HuggingFaceGrant.person.scopes)
         )
     )
     return try #require(String(bytes: JSONEncoder().encode(record), encoding: .utf8))
@@ -208,17 +208,19 @@ func huggingFaceTestSession(
     _ fixture: HuggingFaceAuthFixture
 ) -> HuggingFaceSession {
     HuggingFaceSession(
-        secrets: secrets, transport: fixture, clientID: "fixture-public-client", callbackFactory: { fixture },
-        openBrowser: { await fixture.open($0) }, now: { huggingFaceTestNow }
+        grant: .person, secrets: secrets, transport: fixture, clientID: "fixture-public-client",
+        callbackFactory: { fixture }, openBrowser: { await fixture.open($0) }, now: { huggingFaceTestNow }
     )
 }
 
 @MainActor
 func huggingFaceTestConnection(
     _ secrets: HuggingFaceTestSecrets,
-    _ fixture: HuggingFaceAuthFixture
+    _ fixture: HuggingFaceAuthFixture,
+    grant: HuggingFaceGrant = .person
 ) -> HuggingFaceConnection {
     HuggingFaceConnection(
+        grant: grant,
         secrets: secrets, clientID: "fixture-public-client", transport: fixture, callbackFactory: { fixture },
         openBrowser: { await fixture.open($0) }, now: { huggingFaceTestNow }
     )

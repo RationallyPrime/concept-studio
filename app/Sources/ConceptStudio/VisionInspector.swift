@@ -41,9 +41,6 @@ struct VisionCache: Codable, Equatable {
     }
 
     func save(to projectDirectory: URL) throws {
-        try FileManager.default.createDirectory(
-            at: ProjectAppState.folder(in: projectDirectory), withIntermediateDirectories: true
-        )
         try AtomicFile.write(JSONEncoder().encode(self), to: Self.url(in: projectDirectory))
     }
 }

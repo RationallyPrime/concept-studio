@@ -190,14 +190,14 @@ struct ServerlessRenderSheet: View {
                     Text(adapters.map { "\($0.slug) at \($0.strength.formatted())" }.joined(separator: " · "))
                     Text("The worker downloads each checkpoint from its pinned Hub revision.")
                 }
-                Text("One LTX-2.5 clip with sound. Rendering stores your Hugging Face read token "
-                    + "as a RunPod secret to cache the model.")
+                Text("One LTX-2.5 clip with sound. Your read-only Hugging Face access goes to RunPod as a secret, "
+                    + "so the worker can download the model.")
             } else if !offer.privateInputs, session.filmSetup(for: accessRoute).modelGate == .open {
                 Text("The shot goes straight to your \(variant.title) worker. "
                     + "This take needs no Hugging Face account.")
             } else if remaining.isEmpty {
-                Text("Your \(variant.title) worker reads the model and this shot’s assets with your saved "
-                    + "Hugging Face read token. Rendering stores the token as a secret on your RunPod account.")
+                Text("Your \(variant.title) worker downloads the model and this shot’s files from Hugging Face. "
+                    + "It can read them for this render and can’t change anything in your account.")
             }
             if !remaining.isEmpty {
                 ForEach(remaining, id: \.self) { item in
@@ -285,8 +285,7 @@ struct ServerlessRenderSheet: View {
         let mediaNote = RefPackPublishing.mediaNotice(pendingFiles)
         let destination = if let owner {
             "Any not already in your repos upload first to your private Hugging Face dataset "
-                + "datasets/\(owner)/\(RefPackPublishing.repoName) before RunPod is charged. "
-                + "A fine-grained read token needs read access to that dataset repo."
+                + "datasets/\(owner)/\(RefPackPublishing.repoName) before RunPod is charged."
         } else if session.huggingFace.isBusy {
             "Checking your Hugging Face sign-in…"
         } else {

@@ -176,10 +176,6 @@ def _finish_stats(
 # ----------------------------------------------------------------------------- torch
 
 
-def torch_module() -> Any:
-    return sys.modules.get("torch")
-
-
 def is_torch_tensor(v: object) -> bool:
     torch = sys.modules.get("torch")
     if torch is None:
@@ -446,10 +442,6 @@ def _assemble(
 
 
 # ----------------------------------------------------------------------------- numpy
-
-
-def numpy_module() -> Any:
-    return sys.modules.get("numpy")
 
 
 def is_numpy_array(v: object) -> bool:

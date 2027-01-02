@@ -101,13 +101,10 @@ extension LTXIdentityComparison {
     }
 
     func storageDirectory(in projectFolder: URL) throws -> URL {
-        let relative = "results/\(Self.folderName)/\(id.uuidString)"
-        guard let url = ReferenceAssetPaths.confinedURL(
-            relativePath: relative, in: projectFolder, requireExisting: false
-        ) else {
-            throw StudioError.message("Comparison storage folder falls outside this project.")
-        }
-        return url
+        try ReferenceAssetPaths.resultsURL(
+            "\(Self.folderName)/\(id.uuidString)", in: projectFolder,
+            problem: "Comparison storage folder falls outside this project."
+        )
     }
 
     @discardableResult
@@ -324,7 +321,7 @@ private extension LTXIdentityComparison {
         let promptWithTrigger = spec.promptWithTrigger.trimmingCharacters(in: .whitespacesAndNewlines)
         let promptWithoutTrigger = spec.promptWithoutTrigger.trimmingCharacters(in: .whitespacesAndNewlines)
         let shuffleKey = "\(planDigest):\(spec.blindShuffleSeed)"
-        var rng = DeterministicPRNG(seedString: shuffleKey)
+        var rng = BlindShuffle(seedText: shuffleKey)
         let prefix = String(sha256Hex(Data(shuffleKey.utf8)).prefix(8))
         let total = spec.seeds.count * arms.count
         var codePool = (1 ... total).map { String(format: "%@-%02d", prefix, $0) }
@@ -430,34 +427,5 @@ private extension LTXIdentityComparison {
 
     static func sha256Hex(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-private struct DeterministicPRNG {
-    private var state: UInt64
-
-    init(seedString: String) {
-        let digest = SHA256.hash(data: Data(seedString.utf8))
-        var value: UInt64 = 0
-        for byte in digest.prefix(8) {
-            value = (value << 8) | UInt64(byte)
-        }
-        state = value == 0 ? 0x9E37_79B9_7F4A_7C15 : value
-    }
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
-
-    mutating func shuffle(_ items: inout [some Any]) {
-        guard items.count > 1 else { return }
-        for index in stride(from: items.count - 1, through: 1, by: -1) {
-            let swapIndex = Int(next() % UInt64(index + 1))
-            if swapIndex != index { items.swapAt(index, swapIndex) }
-        }
     }
 }

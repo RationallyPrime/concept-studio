@@ -1,6 +1,6 @@
 # ConceptStudio and your data
 
-*Version 3, 31 December 2026.*
+*Version 3, 2 January 2027.*
 
 In short: your projects stay on your Mac and in accounts that are yours. The only thing we
 receive is a small set of usage and crash reports, and only while you leave sharing switched
@@ -14,7 +14,12 @@ Your projects: pictures, clips, captions, adapters, renders and their settings. 
 Apple Photos brings the pictures you pick into your project; it sends nothing anywhere.
 
 Your keys and sign-ins are stored in your Mac's Keychain. If you tell Studio which AI plans you
-pay for, the answer stays on your Mac.
+pay for, the answer stays on your Mac. So does your answer to whether a film may go to AI labs.
+
+Each film's folder keeps an Undo history with earlier versions of what you wrote, so it goes with
+the folder if you copy it or give it to someone. The budgets you give AI apps are recorded on your
+Mac: the film's name, the app's name, the task it described, the amounts and what each job cost or
+why it failed. Searching a film reads its files on your Mac and saves nothing.
 
 Mac notifications about finished work are made on your Mac. Their wording is fixed: they never
 name a film, project or file, and hold no caption or prompt.
@@ -26,7 +31,9 @@ shows GitHub those versions.
 ## 2. What goes to services you choose
 
 ConceptStudio sends your material only to services you connect yourself. Each receives it
-under its own terms, in your account.
+under its own terms, in your account. Before anything from a film first goes to an AI lab, Studio
+asks you, once for each film. A server of your own isn't a lab. This question does not cover an AI
+app you connect, which reads as described below.
 
 - **The AI provider you choose** (Google, Anthropic, OpenAI, xAI, Meta, OpenRouter, Vercel AI
   Gateway, Pydantic AI Gateway or a server of your own) receives the material needed for the
@@ -56,7 +63,8 @@ under its own terms, in your account.
     the cast. Cut review also sends the sound of the cut to a model that can hear.
   - *Reading training samples* sends sample pictures, or the first frame of sample clips, with the
     prompts that made them.
-  - *Voice auditions* send the line and your voice direction to Gemini or OpenAI.
+  - *Voice auditions* send the line and your voice direction to Gemini or OpenAI, whichever
+    voice you chose. A Grok voice sends the line and its language to xAI, without the direction.
   - *Make or edit with AI* sends your direction, selected pictures and any markup to the
     image provider you choose. Keeping a result saves a receipt beside the picture in your
     project, including the prompt, input names and hashes, settings, markup and usage.
@@ -79,29 +87,36 @@ under its own terms, in your account.
   descriptions; details of takes and the cut, including your verdicts and reasons, failures and the
   words sent to a model; cost estimates; what you have selected in Studio; still frames from takes,
   blocking and Cast & World pictures; and a training set's captions, pictures and stills from its
-  clips.
+  clips. When it helps with setup it also learns which steps are done, and what went wrong with an
+  account check, never a key. A job it starts within a budget you approved sends what the same
+  button in Studio would send.
 - **RunPod** receives requests made with your RunPod key to rent, check and stop computers,
   including the time by which each rented computer must stop. If you connect by email, your
   address and then the six-digit code go straight from your Mac to RunPod, which returns a key
   for your account. Studio keeps the key in your Keychain and does not save the address or code.
   **Serverless workers** receive the prompts, settings and media needed to render or
   build a RefPack. A continued Cockpit run can include earlier clips and their prompts.
-  Workers can use read access saved in your RunPod account to fetch models and inputs.
+  They get links that expire for your private files on Hugging Face. For a model that asks for
+  an account, they use a read-only approval saved as a secret in your RunPod account.
   **The computer you rent** receives the pictures, clips and captions of the job you start on
-  it, and the sign-ins that job needs, such as your Hugging Face token to download a model.
-  Training pictures and captions go straight from your Mac to that computer, and are published
-  only if you choose to publish them.
+  it. Training pictures and captions go straight from your Mac to that computer, and are
+  published only if you choose to publish them.
+  On Secure Cloud, if you are signed in to Hugging Face, the computer also gets that sign-in, or
+  the write token you pasted. It can change your Hugging Face repositories, not only read them.
+  The computer uses it to download models and your private files, and to publish what you chose
+  to publish, such as the adapter. A computer on Community Cloud never gets it.
   On Secure Cloud, running one of ConceptStudio's own images, it may also receive your RunPod
-  key so that it can stop itself. For Secure Cloud rentals your Hugging Face token, and your
-  Logfire token if you saved one, are also stored as secrets in your RunPod account so that the
-  rented computer can read them. Those copies stay there after the pod is removed, until you
-  delete them in RunPod.
+  key so that it can stop itself. For Secure Cloud rentals your Hugging Face sign-in or token,
+  and your Logfire token if you saved one, are also stored as secrets in your RunPod account so
+  that the rented computer can read them. Those copies stay there after the pod is removed,
+  until you delete them in RunPod.
 - **Hugging Face** receives the datasets and adapters you choose to publish, in your account.
   Studio can also store RefPacks, prepared H3 inputs and files you agree to stage for
   a render in private datasets on your account. These can include local adapters,
   pictures, voices, movies and saved runs. They can stay there after the job ends.
   You can manage them on Hugging Face. Removing files can prevent retries. When a take uses an
-  adapter, the worker reads it from Hugging Face with your read token. An adapter that exists
+  adapter or another private file, the worker downloads it through a link that expires after about
+  an hour, or with a read token if you pasted one. An adapter that exists
   only on your Mac is first uploaded to your own private storage there, after you agree. The
   same will apply to pictures once they can use adapters, which they can't yet.
   New repositories are private unless you choose otherwise.

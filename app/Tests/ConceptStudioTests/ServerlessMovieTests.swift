@@ -44,6 +44,17 @@ struct ServerlessMovieTests {
         #expect(try Data(contentsOf: target) == data)
     }
 
+    @Test(arguments: [["not a digest"], [String(repeating: "a", count: 64), String(repeating: "a", count: 64)]])
+    func aListWithoutADigestOrWithOneNameTwiceIsRefused(digests: [String]) throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var pages = try ServerlessMovie(output: root)
+        try pages.save([.object(["files": .array(digests.map {
+            .object(["path": .string("child.mov"), "size": .int(data.count), "sha256": .string($0)])
+        })])])
+        #expect(throws: StudioError.self) { try pages.indexedFiles { _ in true } }
+    }
+
     @Test func rejectCorruptMissingRepeatedAndWrongMovie() throws {
         for items in [
             [chunk(0), chunk(1), inventory(corrupt: true)],

@@ -36,7 +36,7 @@ struct FilmAccountFixture: HTTPTransport {
     }
 }
 
-private struct NeverCalledTransport: HTTPTransport {
+struct NeverCalledTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         Issue.record("Unexpected network request: \(request.url?.absoluteString ?? "nil")")
         return HTTPResponse(status: 500, body: Data())
@@ -164,7 +164,7 @@ struct CleanAccountWalkthroughTests {
             try await RenderHub(token: "bad", transport: rejectedToken).access(to: .ref2va, privateInputs: true)
         }
         #expect(tokenError?.localizedDescription.contains("rejected this read token") == true)
-        #expect(tokenError?.localizedDescription.contains("Token Settings") == true)
+        #expect(tokenError?.localizedDescription.contains("paste a new read token") == true)
 
         let missingModelGate = CleanAccountTransport { request in
             if request.url?.path == "/api/whoami-v2" {
@@ -242,7 +242,7 @@ struct CleanAccountWalkthroughTests {
         )
         defer { sheetNoAccounts.close() }
         try await sheetNoAccounts.requireText("Set up filmmaking")
-        for item in [FilmSetup.Requirement.runPod, .readToken, .modelAccess, .publishing] {
+        for item in [FilmSetup.Requirement.runPod, .modelAccess, .publishing] {
             try await sheetNoAccounts.requireText(item.title)
         }
         let disabledSubmit = try #require(sheetNoAccounts.find("Render one take", control: true))
@@ -283,7 +283,7 @@ struct CleanAccountWalkthroughTests {
         // Versions 1.0 to 1.3 filed the token under the RunPod key.
         let renderTokenAccount = "\(H3VideoVariant.secret).\(SavedPod.fingerprint(runpodKey))"
         try secrets.save("  hf_saved_read_token  ", account: renderTokenAccount)
-        try secrets.save(huggingFaceSavedRecord(), account: HuggingFaceSession.oauthAccount)
+        try secrets.save(huggingFaceSavedRecord(), account: HuggingFaceGrant.person.account)
 
         let fixture = try makeLocalRefPackFixture(root: root, preferences: preferences.defaults, secrets: secrets)
         // Cold launch: neither configureGPU() nor huggingFace.load() has run yet.
@@ -373,7 +373,7 @@ struct CleanAccountWalkthroughTests {
 
         // Cold launch with saved HF credentials loads sign-in lazily before checking local RefPack eligibility.
         let coldSecrets = HuggingFaceTestSecrets()
-        try coldSecrets.save(huggingFaceSavedRecord(), account: HuggingFaceSession.oauthAccount)
+        try coldSecrets.save(huggingFaceSavedRecord(), account: HuggingFaceGrant.person.account)
         let coldSession = StudioSession(
             preferences: preferences.defaults,
             huggingFace: huggingFaceTestConnection(coldSecrets, HuggingFaceAuthFixture()),

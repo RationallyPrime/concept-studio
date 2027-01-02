@@ -93,7 +93,3 @@ def _layout_for(shape: tuple[int, ...]) -> TokenLayout | None:
 def install(rt: Any) -> None:
     rt.add_init_hook(_on_init)
     rt.add_layout_provider(_layout_for)
-
-
-def reset() -> None:
-    _layouts.clear()

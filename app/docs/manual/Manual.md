@@ -72,9 +72,14 @@ Use a Mac with Apple silicon running macOS 15 or later. Open the disk image and 
 3. Return to **Takes**, select Take 3 and click **Choose**. Open **Edit**. Play from *Skyline* through *Railing*. Drag the right edge of *Arrival* one second earlier. The three shots now last 14½ seconds. Play again. Which cut makes you wait for her to turn?
 4. Under **Export**, choose **One movie**. Click **Export scene**, then **Choose folder…**. Open the movie and watch the join. If Nora looks away too soon, put half a second back.
 
-### What’s new in 1.3
+### What’s new since 1.3
 
-[Follow a screenplay into the cut](#follow-the-script-through-the-cut), [connect an AI app](#connect-an-ai-app), or try [Full scene](#carry-movement-into-the-take) to guide a new render with your rehearsal. [ReFrame](#rebuild-a-detail-with-reframe) can repair a moving detail.
+- [Find anything in your film](#find-anything-in-your-film) from one search box.
+- [Let an AI app set Studio up](#let-an-ai-app-set-studio-up), work on your film and, [within an amount you approve](#let-an-ai-app-spend-money), render it.
+- The buttons that ask a model now [see more of your film](#what-the-model-is-given).
+- A film has [one Undo](#try-an-alternative-safely), and Studio never saves over words it hasn’t shown you.
+- One Hugging Face sign-in [replaces the pasted token](#know-which-key-does-what).
+- Grok and Muse can [make pictures](#choose-a-starting-picture), and Grok can [read lines](#audition-a-voice-for-nora).
 
 ### From production to edit
 
@@ -104,9 +109,17 @@ Use a shot twice and you can trim each placement separately. Choose another take
 
 The rooftop takes use different crops of one photograph. The bus clip is a silent Blockout rehearsal. These let you practise timing and framing without paying for generated footage. To keep your own film, continue in its folder and use your own takes.
 
+### Find anything in your film
+
+Choose the magnifying glass at the top of the window, or **Edit → Search film…**, or press `Command-Shift-F`. Type a few words. Studio looks in scene and shot names, shot text, soundscape and music, Blockout notes and spoken lines, take names, the reasons in your verdicts, repair and blind A/B notes, the script, Cast & World, and the captions of the training sets your film uses. Capitals, accents, the kind of quote mark and half-typed words don’t matter. With several words, all of them must be there.
+
+Each result says what it is and where. Click it, or use the arrow keys and `Return`, to go there. With only a training set open, the box is called **Search captions**. Lines and directions in **Voice casting…**, notes in the cut review and prompts already sent are not searched. Nothing is saved to disk for the search.
+
 ### Help while you work
 
 Every main screen has **Help** at the top right. It opens this manual in its own window, at the part about that screen. The opening screen, Settings, account setup, the render review, take review, the viewer for pictures and clips and most failure messages that open their own window have the same button. **Help → Help for This Screen**, or `Command-Option-/`, does the same from the menu bar.
+
+At the top of that window, under **How do I…**, you can ask a question in your own words. Studio sends the question and parts of this manual to the model shown under **Models**, answers, and links to the part it used. A failure Studio doesn’t recognise has **Ask what this means**. Studio first takes out keys, file paths and your own words, and you can read the exact text before you send it. Your provider can charge for both.
 
 **Definitions**, with a book icon, explains the words on a shot or training screen. For the whole list, open **Help → ConceptStudio Help → Glossary**. Leave **Advanced** off for your first scene so you can concentrate on the picture and the timing. Hiding the extra controls keeps your settings.
 
@@ -211,8 +224,8 @@ Planning, Blockout, comparing the supplied takes, cutting and exporting cost not
 ### Set up a serverless take
 
 1. **RunPod · Render and build RefPacks**. Serverless means RunPod provides a computer for the job and handles shutdown. Type your email address and choose **Email me a code**. Type the six digits from RunPod’s email and choose **Connect**. This works for a new or an existing account. Studio receives an **API key**, the private code that connects it to your account, and keeps it in your Mac’s Keychain. RunPod charges against money you add first, so use **Add money at RunPod** once you’re connected. You can close setup to read your email and come back. New to RunPod? You can instead choose **Sign up for RunPod** and sign up with Google. RunPod then adds bonus credit once you load $10. An account made with an email code does not get that bonus.
-2. **Hugging Face · Give the worker read access**. Studio asks for this only when the render model needs an account, or when a take uses RefPacks, adapters or other private or large files, including sequences and rerolls. A plain H3 take asks for no token once its model is open to everyone. The worker is the computer that renders the shot. Create a *read-only token* on Hugging Face so it can download files without changing them. Enter the token and choose **Check and save**.
-3. **Access to the render model**. If Studio says the model is open, there is nothing to do. Otherwise open its page from setup. Sign in with the same Hugging Face account and check that you can download the files.
+2. **Hugging Face · Sign in for your own files**. Studio lists this only when a take uses RefPacks, adapters or other private or large files, including sequences and rerolls. Choose **Sign in with Hugging Face** and approve in your browser. Studio keeps those files in your private storage and gives the worker a link to each one. The worker is the computer that renders the shot. The links expire, and the worker never gets your sign-in. A plain H3 take needs no Hugging Face account once its model is open to everyone.
+3. **Access to the render model**. If Studio says the model is open, there is nothing to do. Otherwise open its page from setup, sign in with the same Hugging Face account and accept the terms there. Studio then also lists **Hugging Face · Give the worker read access**. Choose **Approve read access** there. This second approval can only read, because the worker holds it while it downloads the model. LTX-2.5 needs this.
 4. Return to Studio and choose **Check again**. Expand any outstanding row. When every listed row shows **Connected**, choose **Done**.
 
 ![Set up filmmaking lists RunPod, worker read access and render model access under For your serverless take. Check again and Continue later appear below.](Images/accounts.png)
@@ -225,7 +238,7 @@ After a wrong code, Studio says how many tries you have left. If the email doesn
 
 To paste a key, open [RunPod Credentials](https://docs.runpod.io/get-started/credentials) and choose *API Keys → Create API Key*. Name the key and choose *Restricted*. Studio needs read/write access to set up the worker (templates, endpoints and secrets) and to submit, check and cancel Serverless jobs. A read-only key cannot start a take. Copy the key into a password manager when you create it. In setup, enter it under **RunPod API key** and choose **Check and save**.
 
-After an email sign-in, Studio reads what the new key can open and names anything it can’t. It can’t try making a queue without changing your account, so only your first render shows that. **Check key again** repeats the check. If you change the key later, Studio keeps your Hugging Face token and, for the same account, the queues it made. Studio won’t connect a new key by email or in setup while work is running on RunPod. **Settings** asks first, because a missing key or one for another account can’t stop that work.
+After an email sign-in, Studio reads what the new key can open and names anything it can’t. It can’t try making a queue without changing your account, so only your first render shows that. **Check key again** repeats the check. If you change the key later, Studio keeps your Hugging Face sign-in and, for the same account, the queues it made. Studio won’t connect a new key by email or in setup while work is running on RunPod. **Settings** asks first, because a missing key or one for another account can’t stop that work.
 
 ### Choose a model for each job
 
@@ -234,6 +247,8 @@ Language models write captions and shot prompts, check wording and review your c
 Connect an account in **Settings** under **Connect a model account**. Choose **Continue with ChatGPT** for a ChatGPT plan, connect OpenRouter, or paste a key for Claude, Gemini, GPT, Grok, Muse or a gateway. For your own server, turn on **Advanced user** and enter its address under **Advanced: custom servers and cloud GPU**. A Grok plan doesn’t pay for what a Grok key uses, and a Muse Code plan’s key doesn’t work in Studio.
 
 Some AI plans include credit for a key. Before you pay, open **Do you already pay for an AI plan?** and tick yours. Studio says what each one includes, as read on 31 December 2026, and links to the page where you claim it. In setup, Studio asks this before it offers to save a new paid key. Your answer only changes what Studio shows. It never chooses a model or an account.
+
+Before anything from a film first goes to an AI lab, Studio asks **Send** or **Don’t Send**, once for each film. The answer stays on this Mac, so a film you hand to someone else asks them. Without a yes, everything that needs no lab still works. Change the answer under **Models** in **Settings**. A server of your own isn’t a lab.
 
 Under **Models** in **Settings**, every job has the model it uses now and the account that pays.
 
@@ -249,21 +264,25 @@ After upgrading from 1.3 or earlier, open **Models** before you send any work. M
 
 **Write prompts with AI** drafts shot descriptions. You’ve already written this one.
 
-**Make and edit pictures** connects OpenAI or Gemini for still images.
+**Make and edit pictures** connects Google (Gemini), Meta (Muse), OpenAI (GPT) or xAI (Grok) for still images.
 
-**Hugging Face · Publish local assets** lets you upload reference material. Check the destination first.
+**Hugging Face · Sign in for your own files** also lets you publish reference material. Check the destination first.
 
 ### Know which key does what
 
-Hugging Face has two separate jobs in Studio, so it has two separate connections.
+Most films need one Hugging Face sign-in. A model that asks for an account needs a second approval, because that one goes to the worker and must not be able to change your files.
 
 | Connection | What it can do | What it needs |
 |---|---|---|
 | **RunPod API key** | Starts and stops the computers you pay for. | The key from your email sign-in, or one you paste. |
-| **Hugging Face read token** | Lets the worker download the render model and your private reference files. A plain take from an open model needs none. | Read access only. If you limit the token to certain repositories, include the render model, **conceptstudio-refpacks**, **conceptstudio-h3-cache**, `conceptstudio-takes` and the repository of any private adapter you use. [Sequences and rerolls](#render-several-shots-or-reroll-one) need two more models. |
-| **Hugging Face · Publish local assets** | Uploads files from your Mac and creates the private datasets. | Your own sign-in, with permission to write. |
+| **Hugging Face · Sign in for your own files** | Uploads files from your Mac, creates the private datasets, makes the links a worker downloads from, and publishes. | One sign-in in your browser. It can write, so render workers never get it. A computer you rent on Secure Cloud does get it, to download and publish for you. |
+| **Hugging Face · Give the worker read access** | Lets the worker download a model that asks for an account, such as LTX-2.5. | A second approval in your browser. It can only read, and it can’t open your private files. |
 
-Studio saves credentials in macOS Keychain. The worker needs the read token too, so when you render, Studio also stores that one as a secret on your RunPod account. If you revoke the token on Hugging Face, create a new read-only token. Enter the replacement in Studio before rendering again.
+Studio saves credentials in macOS Keychain. When a render needs the read approval, Studio also stores that one as a secret on your RunPod account. When you rent a computer on Secure Cloud, it stores your sign-in, or the write token you pasted, there too. That copy stays after the computer is removed, until you delete it in RunPod.
+
+If the approval doesn’t work, open **Paste a read token instead** in the same row. **Create a read token** opens Hugging Face with the right permissions filled in. Create the token there and paste it in Studio. You also need this to use a private adapter with LTX-2.5, because its worker can’t use links for adapters. Studio uses a pasted token for every render until you choose **Remove pasted token** in the same row. Your sign-ins take over after that. You can then delete the token on Hugging Face too.
+
+The links to your private files last about an hour. If RunPod’s queue is so slow that they are about to expire, Studio takes the job out before it starts. Nothing is rendered, and you can render again.
 
 Collaborators connect their own accounts.
 
@@ -350,6 +369,12 @@ Try changing the last sentence in **Shot**. What if only one window catches the 
 
 Studio can also write for you, with the model shown for **Write shot prompts** under **Models** in **Settings**. Your provider can charge for each draft.
 
+### What the model is given
+
+The writer is given more than the shot: the passages of the script linked to it, the shots before and after, what its cast wears, and why you rejected earlier takes. Your own words win over all of that. The take notes anything the writer could not be given.
+
+In the shot’s **Cast & References**, **Check shot wording** compares the shot with its neighbours, cast, wardrobe and script. If a coat is red in one shot and green in the next, it quotes both. It changes nothing.
+
 - *You’ve staged the shot in Blockout.* Choose **Write H3 prompt** in the Blockout shot inspector. The draft describes who moves where. If you have already typed your own words in **Setup**, they stay. Choose **Use Blockout draft** above them to switch to the new draft.
 - *You’re making an LTX shot.* Choose **Write LTX prompt** above the text in **Setup**.
 - *You’ve written a short H3 shot yourself.* **Rewrite short shot prompts** in **Settings** decides what happens at render time. On, the model puts your words into H3’s format. Off, Studio sends them without a rewrite. H3 shots longer than 15 seconds are [always rewritten](#time-a-long-h3-performance).
@@ -423,7 +448,7 @@ For saved versions and sharing, see [Share the cast with your next film](#share-
 In **Cast & World**, choose **Voice casting…** and select *NORA7*. Try a line with two possible meanings, such as *You came back.* How does the scene change if she sounds relieved? What if she’s afraid?
 
 1. Enter the line and language. In **Direction**, write *She’s been waiting all night. She hardly dares to raise her voice.* Choose **Save lines & direction**.
-2. Use **Import…** to bring in a recording from your Mac. To hear a new reading, choose a voice, connect its provider if Studio asks and click the audition button bearing its name. Your provider can charge for each new reading.
+2. Use **Import…** to bring in a recording from your Mac. To hear a new reading, choose a voice, connect its provider if Studio asks and click the audition button bearing its name. Your provider can charge for each new reading, and Studio shows the most it can cost beside the button. Voices come from Gemini, OpenAI and Grok, and some run on your Mac. A Grok voice takes no written direction. Muse has no voices here.
 3. Turn on **Matched level (−16 LUFS)** so a louder voice doesn’t win by accident. LUFS measures perceived loudness. Use **Auto-play** to hear saved readings in sequence. Star the voices you want to hear again for Nora.
 4. Choose the voice you want for Nora. Try a second reading with different direction. On the recording you want to keep, choose **Approve performance**.
 
@@ -511,7 +536,7 @@ This is optional and costs money. The downloads contain source pictures. The pac
 
 1. In **Cast & World**, select the character and review her pictures. For most shots, one clear picture at the angle you plan to film is a good start.
 2. Read **RefPack text**. Describe what stays the same, such as her face and hair. Leave the action for the shot. Choose **Save text**. The pack gets your words exactly as you wrote them. If the field is empty, the captioning model writes the text when you build. **Rewrite with captioner** replaces your words only when you press it.
-3. Choose **Build RefPack…** and check the cost. Studio uses Serverless even when a training computer is available. Keep Studio open until the pack is saved. If you close it during the build, Studio asks RunPod to stop, and you can’t collect that build later.
+3. Choose **Build RefPack…** and check the cost, including the most one build can cost. Studio uses Serverless even when a training computer is available. Keep Studio open until the pack is saved. If you close it during the build, Studio asks RunPod to stop, and you can’t collect that build later.
 4. Open a shot. In **Cast & References**, add the character and set **Method** to **RefPack**.
 
 Change a picture later and the pack stays as it was built. Choose **Build new RefPack…** when you want the change. Takes you already made don’t change.
@@ -574,7 +599,7 @@ Sign in to Hugging Face in **Settings**. In a supported H3 shot, set **Serverles
 
 *A sequence on the left, a reroll on the right. The time estimate is for a computer that is already running. Worker startup, idle time and storage cost extra.*
 
-If the render review shows **Allow access to the sequence and reroll model**, follow it before your first sequence or reroll. Accept the model terms with the Hugging Face account that owns your read token. If the token is restricted to selected repositories, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8), the [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4) and your private **conceptstudio-h3-cache** dataset.
+If the render review shows **Allow access to the sequence and reroll model**, follow it before your first sequence or reroll. Accept the model terms with the Hugging Face account you use in Studio. If you pasted a read token that is restricted to selected repositories, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8), the [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4) and your private **conceptstudio-h3-cache** dataset.
 
 Studio keeps the prepared words and pictures in that dataset, so a reroll can skip that step. [Where your work goes](#where-your-work-goes) explains what it holds.
 
@@ -596,13 +621,15 @@ In *Arrival → Staging*, select **First frame** to inspect the wide picture of 
 
 *The first frame sets the composition. Leave the last frame empty to let the action find its own ending.*
 
-Do you need the same roof in the rain? Choose **A picture** and pick a photograph of it, then **Make or edit with AI…**. Under **Direction**, say what changes and what stays, such as *Rain falls and the roof is wet. Keep the railing, the skyline and the camera angle.* Compare it with the original and keep it in the first frame. The take starts from that picture, and the roof’s own pictures and RefPack stay as they are. This needs an OpenAI or Gemini key, and your provider charges for each picture.
+Do you need the same roof in the rain? Choose **A picture** and pick a photograph of it, then **Make or edit with AI…**. Under **Direction**, say what changes and what stays, such as *Rain falls and the roof is wet. Keep the railing, the skyline and the camera angle.* Compare it with the original and keep it in the first frame. The take starts from that picture, and the roof’s own pictures and RefPack stay as they are. This needs an OpenAI, Gemini, xAI or Meta key, and your provider charges for each picture. Each model says how many pictures it takes and what it can’t do: Grok Imagine takes up to 5 and Muse Image up to 10, and neither uses marks you draw or makes a transparent background.
+
+**Improve prompt…** looks at your pictures and rewrites the direction. Read it before you make a picture. **Undo rewrite** brings your words back.
 
 ### Make a starting picture with H3 Image
 
 In **Cast & World**, choose **H3 Image…**. Describe the picture, check its **Shape** and choose **One** or **Four variations**. A new picture starts in your film’s shape. For a familiar face or outfit, select its saved visual RefPack. Leave the packs unchecked for a picture from words alone. Audio stays out. Studio can train adapters on H3 Image, but these pictures can’t use them yet.
 
-Choose **Review inputs and price…**. Check the RunPod Serverless charge and any private RefPack uploads before choosing **Make one picture** or **Make four pictures**. You can do this while an adapter trains. If you have a separate rented computer (pod) running for renders, stop it in **Compute** first.
+**Improve prompt…** works here too. Choose **Review inputs and price…**. Check the RunPod Serverless charge and any private RefPack uploads before choosing **Make one picture** or **Make four pictures**. You can do this while an adapter trains. If you have a separate rented computer (pod) running for renders, stop it in **Compute** first.
 
 Select a result and choose **Edit this one** to send a copy with new directions. The original stays in the project. **Make again…** repeats a picture with the same direction, cast and settings and new seeds. You see the price again before anything runs. Check the scene and shot, then choose **Set first frame**. Studio starts on the shot you had open. This replaces the opening guide. Rendering the video is a separate decision.
 
@@ -764,7 +791,9 @@ For your own footage, pause on a frame and open **Director’s note**. Write any
 
 ### Try an alternative safely
 
-Press Command-Z or choose **Undo**. **Redo** restores the change. A film has one Undo for all its screens, and it is still there after you quit. The menu names the change, and a message says where it was.
+Press Command-Z or choose **Undo**. **Redo** restores the change. A film has one Undo for all its screens, and it is still there after you quit. The menu names the change, and a message says where it was. It also takes back what a connected AI app changed. Undo won’t bring back something you have deleted, such as a voice recording.
+
+Studio never saves over newer words without telling you. If a connected app changes the text you are editing, Studio shows both versions. Choose **Keep the saved text** or **Use my text**.
 
 For a finished movie, choose a delivered take for every placement.
 
@@ -922,7 +951,7 @@ You can render while an adapter trains on its own rented GPU. You can also choos
 
 A **pod** is a rented cloud computer. Studio uses one for adapter training. **Render…** and **Retry…** use Serverless even if a rental is open. Each has its own charges. A render does not extend the training computer’s idle timer. In **Compute**, check any older rental for unfinished work and stop it when your files are safe.
 
-Small pictures and clips can go directly to the worker. For local adapters and larger files, Studio shows what it needs to put in your private Hugging Face dataset. You can cancel before uploading. Files stay there for reuse. The worker needs read access to that dataset and to the selected model. A timed guide uses the frames and sound you chose in Staging.
+Small pictures and clips can go directly to the worker. For local adapters and larger files, Studio shows what it needs to put in your private Hugging Face dataset. You can cancel before uploading. Files stay there for reuse. The worker gets a link to each file it needs. A timed guide uses the frames and sound you chose in Staging.
 
 For **Direct a reveal**, choose **Review two takes on Serverless…**. Check the frame where each version first shows the actor and the price for both. Studio checks the first movie before requesting the second. If Studio closes, it can collect the job you already sent. Review any remaining take before spending more.
 
@@ -976,7 +1005,7 @@ Your film lives on your Mac. Studio can use four places on Hugging Face, and eac
 | `conceptstudio-takes`, private | Local adapters and large inputs you agree to upload for a render, repair or finish. | Wait for the jobs to finish. Keep the files for retries or when you need to use the same inputs again. |
 | A World you publish | The characters, places and artifacts you chose to share, with pictures, RefPacks and chosen voices. | Only if nobody else uses it. Films keep their own copies. |
 
-The render review names the dataset before anything is uploaded. Your worker’s read token needs access to the private datasets that the take uses.
+The render review names the dataset before anything is uploaded. Your Hugging Face sign-in needs access to the private datasets that the take uses.
 
 ### Before stopping a rental
 
@@ -1120,8 +1149,8 @@ Keep your *City Lights* folder. Studio stores training in a separate adapter fol
 
 *All 24 pictures are included. The warning on eyes-closed.jpg asks you to check face visibility. Keep the picture if the face is clear and you want that expression.*
 
-3. Inspect duplicates, blur and unwanted text. Select a picture and use **Include in training** to decide whether to keep it in this batch. Check the selected frame range on video clips.
-4. In **Concepts**, define the recurring subject and its trigger word. You’ll use the trigger, *NORA7*, to call up Nora in a shot.
+3. Inspect duplicates, blur and unwanted text. Select a picture and use **Include in training** to decide whether to keep it in this batch. Check the selected frame range on video clips. **Ask for dataset advice** names the pictures it means, with **Exclude** and **Crop…** beside each. Nothing changes until you press one.
+4. In **Concepts**, define the recurring subject and its trigger word. You’ll use the trigger, *NORA7*, to call up Nora in a shot. **Draft boundary with AI** looks at up to eight of your training pictures. Check what it writes.
 
 ### Crop for the feature you want to teach
 
@@ -1189,7 +1218,7 @@ The nine frames support the walk, the stop and the turn, because each shows a ne
 
 ### Review captions beside their pictures
 
-In **Review**, check each caption, edit the wording and click **Save caption**. Choose **Mark final** to protect it from later model runs. **Not final** shows the remaining captions. Click a picture, then use the arrow keys to move to the one before or after.
+In **Review**, check each caption, edit the wording and click **Save caption**. Choose **Re-caption…** to ask again, with a note such as *stop mentioning the earring*, for one picture or many. A caption you edited by hand is kept unless you choose to replace it. Choose **Mark final** to protect a caption from later model runs. **Not final** shows the remaining captions. Click a picture, then use the arrow keys to move to the one before or after.
 
 ![The review shows 19 final captions and three excluded pictures in a set of 24. A portrait of Nora in a burgundy turtleneck is open.](Images/review.png)
 
@@ -1278,13 +1307,21 @@ Choose **Freeze blind exam plan** and **Review & quote Ref2VA pair**. Check the 
 
 ## Connect an AI app
 
+### Let an AI app set Studio up
+
+Give an AI app on this Mac the [setup page](https://github.com/RationallyPrime/concept-studio/blob/main/plugins/conceptstudio/skills/conceptstudio/SKILL.md) and say *Set up ConceptStudio for me*. It can install Studio, connect itself, tell you what is still missing and walk you through it. You still accept the terms, type the code RunPod emails you, sign in to Hugging Face, add money and accept licences. Never give an AI app a password, a key or a code.
+
+The app has to run on this Mac, such as Claude, ChatGPT, Codex, Antigravity, Grok Build or Muse Code. A website or phone app can’t reach Studio.
+
 ### What the connector can see
 
 MCP means Model Context Protocol. It gives an AI app a way to ask Studio for information or an edit. The connection runs on this Mac. The AI provider can receive what its app reads. Check that you can share the material in your recent productions and training sets before enabling it.
 
 ### Edit with an AI app
 
-Ask a compatible AI app to read your film, rewrite a shot or a Cast & World description, link screenplay lines to shots, choose a take, trim the cut or export. It can also read and rewrite the captions of a training set. It works on films and training sets you have opened in Studio.
+Ask a compatible AI app to read your film, rewrite a shot or a Cast & World description, link screenplay lines to shots, choose a take, trim the cut or export. It can also read and rewrite the captions of a training set. It works on films and training sets you have opened in Studio. It can search them the way the search box does.
+
+An app reads the whole film or one part of it, looks at still frames, and saves against the version it read. If you have changed something since, nothing is saved and it is told what is there now. It can’t change a caption you edited by hand or marked final.
 
 ### Let an AI app spend money
 
@@ -1300,7 +1337,7 @@ The costs are estimates. RunPod bills by the hour, and starting a GPU and its id
 
 1. Open **Settings** and scroll to **Connect an AI app**.
 2. For Claude, choose **Add to Claude…** and approve the installation there.
-3. For another app, open its settings for local MCP servers. Choose *STDIO* (standard input and output). This local connection starts Studio’s connector with the **Command** and **Argument** shown in Studio.
+3. For another app, open its settings for local MCP servers. Choose *STDIO* (standard input and output). This local connection starts Studio’s connector with the **Command** and **Argument** shown in Studio. The [setup page](#let-an-ai-app-set-studio-up) has the one command for each app, and plugins for some.
 
 ### Check the connection on City Lights
 
@@ -1388,7 +1425,8 @@ Choose **Help → Report a problem on GitHub…** to write it up where others ca
 - `Command-Option-1` opens Production. `Command-Option-2` opens Cast & World. With a scene selected, `Command-Option-3` opens Scene Shots and `Command-Option-4` opens Scene Edit. `Command-Option-5` opens Screenplay when the film has one.
 - In adapter training, `Command-[` goes back and `Command-]` goes forward. `Command-?` opens ConceptStudio Help.
 - `Command-Option-/` opens this manual at the screen you’re on.
-- In **Screenplay**, select a passage and press the `Up` or `Down` arrow for the one before or after. `Command-F` finds words in the script.
+- `Command-F` and `Command-Shift-F` search the film. In **Screenplay**, `Command-F` finds words in the script instead.
+- In **Screenplay**, select a passage and press the `Up` or `Down` arrow for the one before or after.
 - In **Review**, click a picture and press an arrow key for the one before or after.
 - In **Take review**, press `Space` for play or pause, the `Left` and `Right` arrows to step, `I` and `O` to mark the range, and `Command-Return` to choose the active take.
 - In Blockout’s camera view, press `Escape` before releasing the mouse to cancel a drag.
@@ -1397,7 +1435,7 @@ Choose **Help → Report a problem on GitHub…** to write it up where others ca
 
 ### Move a project
 
-Save, close the project and copy the whole folder. Open the copy and play a chosen take before removing the old folder. Copy separately linked media and adapter files too. Account credentials stay on the original Mac. The film brings its own copy of everything it uses from its World. The World’s earlier versions stay on the original Mac. On the new Mac, open **Cast & World**. If the World is on Hugging Face, choose **Download** followed by its name. If it isn’t, choose **Keep** followed by its name to go on saving to it there.
+Save, close the project and copy the whole folder. A film’s folder also holds its Undo history, with earlier versions of your words, so whoever gets the folder gets those too. Open the copy and play a chosen take before removing the old folder. Copy separately linked media and adapter files too. Account credentials stay on the original Mac. The film brings its own copy of everything it uses from its World. The World’s earlier versions stay on the original Mac. On the new Mac, open **Cast & World**. If the World is on Hugging Face, choose **Download** followed by its name. If it isn’t, choose **Keep** followed by its name to go on saving to it there.
 
 [Contents](#contents)
 

@@ -133,7 +133,6 @@ class LogfireSink:
         self._ids: Any = None
         self._pending = 0
         self._api: Any = None
-        self.flush_failures = 0
 
     def start(self) -> None:
         wanted, why = logfire_wanted(self.cfg)
@@ -284,9 +283,7 @@ class LogfireSink:
         if not final and on_server_loop():
             return
         self._pending = 0
-        ok = self._lf.force_flush(int(self.cfg.logfire_flush_timeout_s * 1000))
-        if ok is False:
-            self.flush_failures += 1
+        self._lf.force_flush(int(self.cfg.logfire_flush_timeout_s * 1000))
 
     def shutdown(self) -> None:
         if not self.active:

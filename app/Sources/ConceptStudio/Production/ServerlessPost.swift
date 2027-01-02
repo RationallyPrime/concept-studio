@@ -117,7 +117,7 @@ struct ServerlessPost: Equatable {
             return pins.merging(retainedPins) { _, parent in parent }
         } catch {
             throw StudioError.message(
-                "The media is in \(destination.id). Check the worker’s read access to that private dataset. "
+                "The media is in \(destination.id). Check that your account or token can read it. "
                     + "Nothing was rented. " + error.localizedDescription
             )
         }

@@ -330,7 +330,7 @@ struct RefPackPublishingTests {
             #expect(message.contains("uploaded to your private repo artist/conceptstudio-refpacks"))
             #expect(message.contains("Ava") && message.contains("Suit"))
             #expect(message.contains("HTTP \(status)") && message.contains("nothing was rented"))
-            #expect(message.contains("read access") == (status == 403))
+            #expect(message.contains("read permission") == (status == 403))
             #expect(message.contains("Try again.") == (status != 403))
             #expect(!message.contains("Nothing was uploaded"))
         }

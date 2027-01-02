@@ -48,39 +48,31 @@ public extension WorldHubSync {
     }
 
     static func gitBlobSHA1Hex(fileAt url: URL, size: Int) throws -> String {
-        try CommitSource.read(url) { handle in
-            var hasher = Insecure.SHA1()
-            hasher.update(data: Data("blob \(size)\0".utf8))
-            var readBytes = 0
-            while let chunk = try handle.read(upToCount: CommitSource.hashChunkBytes), !chunk.isEmpty {
-                readBytes += chunk.count
-                hasher.update(data: chunk)
-            }
-            guard readBytes == size else {
-                throw HubError.transport("file '\(url.path)' changed size while hashing")
-            }
-            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        }
+        try gitBlobHex(Insecure.SHA1(), fileAt: url, size: size)
     }
 
     static func gitBlobSHA256Hex(fileAt url: URL, size: Int) throws -> String {
-        try CommitSource.read(url) { handle in
-            var hasher = SHA256()
-            hasher.update(data: Data("blob \(size)\0".utf8))
-            var readBytes = 0
-            while let chunk = try handle.read(upToCount: CommitSource.hashChunkBytes), !chunk.isEmpty {
-                readBytes += chunk.count
-                hasher.update(data: chunk)
-            }
-            guard readBytes == size else {
-                throw HubError.transport("file '\(url.path)' changed size while hashing")
-            }
-            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        }
+        try gitBlobHex(SHA256(), fileAt: url, size: size)
     }
 }
 
 extension WorldHubSync {
+    private static func gitBlobHex(_ empty: some HashFunction, fileAt url: URL, size: Int) throws -> String {
+        try CommitSource.read(url) { handle in
+            var hasher = empty
+            hasher.update(data: Data("blob \(size)\0".utf8))
+            var readBytes = 0
+            while let chunk = try handle.read(upToCount: CommitSource.hashChunkBytes), !chunk.isEmpty {
+                readBytes += chunk.count
+                hasher.update(data: chunk)
+            }
+            guard readBytes == size else {
+                throw HubError.transport("file '\(url.path)' changed size while hashing")
+            }
+            return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        }
+    }
+
     static func confinedTargetURL(relativePath: String, in canonicalRoot: URL) throws -> URL {
         guard HubArtifactLocation.validPath(relativePath) else {
             throw HubError.malformed("Invalid relative path '\(relativePath)'.")
@@ -205,7 +197,7 @@ extension WorldHubSync {
         } catch let error as HubError {
             throw error
         } catch {
-            throw HubError.transport("Failed downloading '\(file.path)': \(HubClient.describe(error))")
+            throw HubError.transport("Failed downloading '\(file.path)': \(ProviderHTTP.describe(error))")
         }
 
         let actualSize = try CommitSource.fileSize(partURL)

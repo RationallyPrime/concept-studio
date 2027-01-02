@@ -52,12 +52,22 @@ extension StudioConnector {
         }
     }
 
+    /// What is still missing before Studio can render. It works before any film exists.
+    func setupReport(app: String?) async throws -> String {
+        do {
+            // Studio checks the accounts before it answers.
+            return try await askWindow(.reportSetup, film: nil, app: app, patience: 90)
+        } catch WindowLink.Failure.closed {
+            return try ProductionInspection.json(SetupReport.closed)
+        }
+    }
+
     /// Everything that needs the open window goes through here.
     func askWindow(
-        _ action: WindowRequest.Action, film: String, app: String?, patience: TimeInterval = 20
+        _ action: WindowRequest.Action, film: String?, app: String?, patience: TimeInterval = 20
     ) async throws -> String {
-        _ = try path(film)
-        let request = try JSONEncoder().encode(WindowRequest(film: film, app: app, action: action))
+        if let film { _ = try path(film) }
+        let request = try JSONEncoder().encode(WindowRequest(film: film ?? "", app: app, action: action))
         let reply = try await WindowLink.ask(request, at: window, patience: self.patience ?? patience)
         guard let answer = try? JSONDecoder().decode(WindowAnswer.self, from: reply) else {
             throw WindowLink.Failure.otherVersion

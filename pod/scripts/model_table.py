@@ -12,12 +12,10 @@ one table file, ``app/Sources/ConceptStudio/Resources/Training/model-table.json`
 bundles. The images ``COPY`` it to ``/opt/pod/scripts/model-table.json``; that file is read when
 it exists, otherwise the one in the repository checkout this script sits in.
 
-Three lookups, used consistently (docs/model-table.md, "Lookup rules"):
+Two lookups, used consistently (docs/model-table.md, "Lookup rules"):
 
 - ``exact_row(base_model, trainer)``: the row whose ``model_ref`` equals ``base_model``. Hooks,
   generation, GPU verification and project-profile following use it;
-- ``effective_row(trainer, base_model)``: the exact row, else the trainer's default model. Defaults
-  and capabilities use it;
 - ``aitoolkit_model_block(base_model)``: the AI Toolkit ``model`` section, from the exact row,
   else from a family match (custom paths such as ``/workspace/models/MiniMax-H3``), else the
   name only. A family match supplies the block and nothing else.
@@ -166,14 +164,6 @@ def trainer_resumes(trainer: str, table: dict[str, Any] | None = None) -> bool:
     """``trainers[trainer].resume``: whether a run on this trainer can continue from a checkpoint."""
     settings = _table(table)["trainers"].get(trainer)
     return bool(settings["resume"]) if settings else True
-
-
-def effective_row(
-    trainer: str, base_model: Any, table: dict[str, Any] | None = None
-) -> dict[str, Any]:
-    """The exact row, else the trainer's default: a custom model behaves like that default."""
-    document = _table(table)
-    return exact_row(base_model, trainer, document) or trainer_default_row(trainer, document)
 
 
 def _family_matches(family: dict[str, Any], lowered: str) -> bool:

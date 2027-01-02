@@ -3,7 +3,7 @@ import Foundation
 import ShotsMedia
 
 /// Puts built RefPack files in one private dataset on the user's Hub account so a serverless
-/// worker can read them. The publishing credential stays on this Mac.
+/// worker can read them. The worker never gets the publishing credential.
 enum RefPackPublishing {
     static let repoName = "conceptstudio-refpacks"
 
@@ -122,7 +122,7 @@ enum RefPackPublishing {
 @MainActor
 extension RenderHub {
     /// Pin every frozen file on the Hub. Only RefPack files that no readable repo holds are published.
-    /// A repo the read token cannot open stops the render before any rental, and the message says
+    /// A repo this person cannot open stops the render before any rental, and the message says
     /// whether a RefPack had already left the Mac by then.
     func pin(
         _ take: inout TakeRecord, in project: ProductionProject, repositories: [String],
@@ -176,7 +176,7 @@ extension RenderHub {
 
 extension ProductionProject {
     /// The sheet and preflight exclude any digest already published by any build. Pinning further
-    /// narrows this to the frozen bundle parts that the read token couldn't find in the supplied repos.
+    /// narrows this to the frozen bundle parts that Studio couldn't find in the supplied repos.
     func refPacksPendingPublication(
         for routes: [ShotRoute], matching digests: Set<String>? = nil
     ) -> [RefPackPublishing.Upload] {

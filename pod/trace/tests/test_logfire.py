@@ -187,7 +187,6 @@ def test_a_burst_of_spans_into_a_slow_receiver_loses_nothing(tmp_path, monkeypat
         sink.shutdown()
         assert len(slow.spans) == n
         assert len({sp.span_id for _, sp in slow.spans}) == n
-        assert sink.flush_failures == 0
     finally:
         slow.close()
 

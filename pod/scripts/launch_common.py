@@ -397,6 +397,32 @@ def load_run(
     return run_dir, cfg
 
 
+def captioned_files(
+    dataset_dir: Path, caption_ext: str, suffixes: frozenset[str], trainer: str
+) -> tuple[list[tuple[Path, str]], int]:
+    """``(files, skipped)``: each media file with its caption, and how many have no caption text.
+
+    For trainers that read one flat list of files; a dataset with loss masks is refused.
+    """
+    rules = runpy.run_path(str(Path(__file__).resolve().with_name("training_transforms.py")))
+    try:
+        rules["reject_unsupported_masks"](dataset_dir, trainer)
+    except ValueError as error:
+        raise ConfigError(str(error)) from error
+    found: list[tuple[Path, str]] = []
+    skipped = 0
+    for media in sorted(p for p in dataset_dir.rglob("*") if p.is_file()):
+        if media.suffix.lower() not in suffixes:
+            continue
+        sidecar = media.with_suffix("." + caption_ext)
+        caption = sidecar.read_text(encoding="utf-8").strip() if sidecar.is_file() else ""
+        if caption:
+            found.append((media, caption))
+        else:
+            skipped += 1
+    return found, skipped
+
+
 def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """``base`` updated by ``override``: mappings merge recursively, anything else is replaced."""
     merged = dict(base)

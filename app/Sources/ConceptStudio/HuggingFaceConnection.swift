@@ -18,11 +18,13 @@ final class HuggingFaceConnection {
     }
 
     @ObservationIgnored private let session: HuggingFaceSession
+    @ObservationIgnored private let grant: HuggingFaceGrant
     @ObservationIgnored private let secrets: any SecretStore
     @ObservationIgnored private var operationTask: Task<Bool, Never>?
     @ObservationIgnored private var operationID = UUID()
 
     init(
+        grant: HuggingFaceGrant = .person,
         secrets: any SecretStore = KeychainStore(),
         clientID: String = HuggingFaceAuthorization.clientID,
         transport: any HTTPTransport = OpenRouterAuthorizationTransport(),
@@ -38,9 +40,10 @@ final class HuggingFaceConnection {
         },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.grant = grant
         self.secrets = secrets
         session = HuggingFaceSession(
-            secrets: secrets, transport: transport, clientID: clientID, callbackFactory: callbackFactory,
+            grant: grant, secrets: secrets, transport: transport, clientID: clientID, callbackFactory: callbackFactory,
             openBrowser: openBrowser, now: now
         )
     }
@@ -50,7 +53,7 @@ final class HuggingFaceConnection {
     func storedTokenConfiguration() throws -> (
         manualToken: String, oauthToken: (@Sendable () async throws -> String)?
     ) {
-        switch try HuggingFaceStoredCredential.read(from: secrets) {
+        switch try HuggingFaceStoredCredential.read(from: secrets, grant: grant) {
         case .oauth:
             ("", { try await self.accessToken() })
         case let .manual(token):
@@ -82,7 +85,8 @@ final class HuggingFaceConnection {
         await run {
             self.message = "Approve ConceptStudio in your browser to connect Hugging Face."
             try await self.session.signIn()
-            self.message = "Connected to Hugging Face for publishing and gated models."
+            self.message = self.grant.forWorkers ? "Approved. This access can only read."
+                : "Connected to Hugging Face."
         }
     }
 
@@ -115,9 +119,9 @@ final class HuggingFaceConnection {
     }
 
     /// nil means genuinely disconnected. An OAuth account needing renewal always throws.
-    func optionalAccessToken() async throws -> String? {
+    func optionalAccessToken(lasting: TimeInterval? = nil) async throws -> String? {
         do {
-            let token = try await session.optionalAccessToken()
+            let token = try await session.optionalAccessToken(lasting: lasting)
             status = await session.cachedStatus()
             return token
         } catch {

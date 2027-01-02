@@ -68,7 +68,9 @@ extension StudioConnector {
                     "type": "array", "items": ["type": "string"],
                     "description": "For a voice: the words to say. Otherwise those saved for the character.",
                 ],
-                "direction": ["type": "string", "description": "For a voice: how to say them."],
+                "direction": [
+                    "type": "string", "description": "For a voice: how to say them. Not every voice takes it.",
+                ],
                 "voice": ["type": "string", "description": "For a voice: another voice than the chosen one."],
             ], optional: [
                 "budget", "dry_run", "at", "gpu", "speed", "megapixels", "prompt", "cast", "shape", "count", "lines",

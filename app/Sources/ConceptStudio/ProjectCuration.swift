@@ -34,10 +34,6 @@ struct ProjectMediaState: Codable {
     }
 
     func save(in directory: URL) throws {
-        try FileManager.default.createDirectory(
-            at: ProjectAppState.folder(in: directory),
-            withIntermediateDirectories: true
-        )
         try AtomicFile.write(JSONEncoder().encode(self), to: Self.url(in: directory))
     }
 }

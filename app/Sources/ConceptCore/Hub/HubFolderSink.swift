@@ -199,7 +199,9 @@ public actor HubFolderSink: CaptionSink {
                 )
                 try data.write(to: file)
             } catch {
-                throw HubError.transport("could not stage '\(path)' in \(staging.path): \(HubClient.describe(error))")
+                throw HubError.transport(
+                    "could not stage '\(path)' in \(staging.path): \(ProviderHTTP.describe(error))"
+                )
             }
             return file
         case let .folder(source):

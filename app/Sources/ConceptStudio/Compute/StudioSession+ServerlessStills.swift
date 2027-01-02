@@ -38,9 +38,8 @@ extension StudioSession {
         var batch = original
         let account = gpu.runpodKeyFingerprint
         message = "Checking the model and frozen files…"
-        let hub = try await RenderHub(
-            token: token.trimmingCharacters(in: .whitespacesAndNewlines), transport: hubTransport
-        ).access(to: route, privateInputs: !original.requiredHubDigests.isEmpty)
+        let hub = try await renderHub(token: token, transport: hubTransport)
+            .access(to: route, privateInputs: !original.requiredHubDigests.isEmpty)
         let runpod = RunPodServerless(
             key: provider.key, transport: provider.transport, render: route, readsHub: !hub.token.isEmpty
         )
@@ -75,8 +74,11 @@ extension StudioSession {
             throw StudioError.message("The Compute account, rental or queue changed during preparation.")
         }
 
+        // RunPod drops this job before its links expire.
+        let (input, _) = try await runpod.linked(payload, hub: hub, on: endpoint, watched: false)
+        try Task.checkCancellation()
         let submitted = try await startHubStillJob(
-            batch, in: project, runpod: runpod, endpoint: endpoint, payload: payload
+            batch, in: project, runpod: runpod, endpoint: endpoint, payload: input
         )
         try await followServerlessStills(submitted, in: project)
     }
@@ -304,17 +306,10 @@ extension StudioSession {
     }
 
     private func savedHubStillJob(_ batch: StillBatch) throws -> (RunPodServerless.Endpoint, String) {
-        guard let endpoint = batch.renderEndpoint, let job = batch.promptID,
-              let row = compute.jobs.records.first(where: { $0.id == batch.id }),
-              row.externalEndpoint == endpoint.queueURL, batch.server == endpoint.queueURL,
-              !job.isEmpty, row.remoteID == job || (row.remoteID == nil && row.state == .unknown) else {
-            throw StudioError
-                .message("Check this H3 Image submission on the original RunPod account before trying again.")
-        }
-        if row.remoteID == nil {
-            try compute.jobs.update(row.id, state: .submitted, remoteID: job, detail: "Reconnected to the saved job.")
-        }
-        return (endpoint, job)
+        try savedServerlessJob(
+            batch.id, endpoint: batch.renderEndpoint, job: batch.promptID, server: batch.server,
+            problem: "Check this H3 Image submission on the original RunPod account before trying again."
+        )
     }
 
     private func settleMissingStillID(_ original: StillBatch, in project: ProductionProject) throws -> Bool {

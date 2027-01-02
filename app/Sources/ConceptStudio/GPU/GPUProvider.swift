@@ -225,11 +225,16 @@ enum PodSecrets {
     }
 
     static func newAgentSecretName() throws -> String {
-        var bytes = [UInt8](repeating: 0, count: 12)
+        try agentPrefix + randomHex(bytes: 12)
+    }
+
+    /// Random bytes from the system's secure generator, hex encoded.
+    static func randomHex(bytes count: Int) throws -> String {
+        var bytes = [UInt8](repeating: 0, count: count)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
             throw StudioError.message("Your Mac could not generate a key for the cloud GPU. Try again.")
         }
-        return agentPrefix + bytes.map { String(format: "%02x", $0) }.joined()
+        return bytes.map { String(format: "%02x", $0) }.joined()
     }
 }
 

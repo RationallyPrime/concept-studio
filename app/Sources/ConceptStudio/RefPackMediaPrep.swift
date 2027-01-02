@@ -105,6 +105,16 @@ struct RefPackVisualPrepAudit: Equatable, Sendable {
 }
 
 /// Lossless local leading-silence trimmer for RefPack audio clips. Preserves exact sample rate and channels.
+enum RefPackTrims {
+    /// A new temporary file for a trimmed copy of `source`, named after it.
+    static func newURL(for source: URL, in folder: String, as ext: String) -> URL {
+        let stem = source.deletingPathExtension().lastPathComponent
+        let cleanStem = stem.hasSuffix("-trimmed") ? stem : "\(stem)-trimmed"
+        return FileManager.default.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)
+            .appendingPathComponent("\(cleanStem)-\(UUID().uuidString.prefix(8)).\(ext)")
+    }
+}
+
 enum RefPackAudioTrimmer {
     static let safetyLeadInSeconds = 0.02
 
@@ -144,7 +154,7 @@ enum RefPackAudioTrimmer {
             throw StudioError.message("No audible frames remained after trimming \(sourceURL.lastPathComponent).")
         }
 
-        let targetURL = destinationURL ?? defaultTrimmedURL(for: sourceURL)
+        let targetURL = destinationURL ?? RefPackTrims.newURL(for: sourceURL, in: "refpack-trimmed-audio", as: "wav")
         try FileManager.default.createDirectory(
             at: targetURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -201,14 +211,6 @@ enum RefPackAudioTrimmer {
             AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsNonInterleaved: false,
         ]
-    }
-
-    private static func defaultTrimmedURL(for sourceURL: URL) -> URL {
-        let stem = sourceURL.deletingPathExtension().lastPathComponent
-        let cleanStem = stem.hasSuffix("-trimmed") ? stem : "\(stem)-trimmed"
-        return FileManager.default.temporaryDirectory
-            .appendingPathComponent("refpack-trimmed-audio", isDirectory: true)
-            .appendingPathComponent("\(cleanStem)-\(UUID().uuidString.prefix(8)).wav")
     }
 
     private static func findFirstAudibleFrame(

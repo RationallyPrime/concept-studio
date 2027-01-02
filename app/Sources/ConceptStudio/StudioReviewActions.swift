@@ -62,14 +62,10 @@ struct ReviewSelection: Equatable, Sendable {
         return Self(selectedIDs: [id], anchorID: id)
     }
 
-    static func nextNonFinal(
-        after id: String,
-        order: [String],
-        finalIDs: Set<String>,
-        excludedIDs: Set<String> = []
-    ) -> String? {
+    /// The first sample after `id` that is not in `skipped`. It never starts again from the top.
+    static func next(after id: String, in order: [String], skipping skipped: Set<String>) -> String? {
         guard let index = order.firstIndex(of: id) else { return nil }
-        return order.dropFirst(index + 1).first { !finalIDs.contains($0) && !excludedIDs.contains($0) }
+        return order.dropFirst(index + 1).first { !skipped.contains($0) }
     }
 }
 

@@ -15,7 +15,6 @@ from pydantic import ValidationError
 
 from podagent.catalog import (
     CATALOG,
-    SERVICE_NAMES,
     TRAINER_SETTINGS,
     VLLM_EXTRA_FLAGS,
     DrawRegularizationParams,
@@ -211,7 +210,7 @@ def service_inputs(name: str, paths: Paths) -> dict[str, Any]:
     }[name]
 
 
-@pytest.mark.parametrize("name", SERVICE_NAMES)
+@pytest.mark.parametrize("name", CATALOG)
 def test_child_credentials_and_gpu_assignment(
     name: str, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

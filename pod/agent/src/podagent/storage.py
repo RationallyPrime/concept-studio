@@ -65,6 +65,14 @@ def tree_bytes(root: Path) -> int:
     return total
 
 
+def _provided_set(config: dict[str, Any]) -> Any:
+    """The path a run names for a regularisation set of its own; ``None`` when it names none."""
+    block = config.get("regularization")
+    if not isinstance(block, dict) or block.get("source") != "folder":
+        return None
+    return block.get("path")
+
+
 def regularization_folder(paths: Paths, config: dict[str, Any]) -> Path | None:
     """The ``datasets/`` folder a run's provided regularisation set was read from, if any.
 
@@ -72,10 +80,7 @@ def regularization_folder(paths: Paths, config: dict[str, Any]) -> Path | None:
     restart, but it is protected exactly like ``dataset.path``: while its run is active or
     resumable it stays, afterwards it is as removable as any other run input.
     """
-    block = config.get("regularization")
-    if not isinstance(block, dict) or block.get("source") != "folder":
-        return None
-    return dataset_folder(paths, block.get("path"))
+    return dataset_folder(paths, _provided_set(config))
 
 
 def nested_regularization_ancestor(paths: Paths, config: dict[str, Any]) -> Path | None:
@@ -83,12 +88,8 @@ def nested_regularization_ancestor(paths: Paths, config: dict[str, Any]) -> Path
 
     Like a nested primary dataset, it is never removed: it may be another run's input.
     """
-    block = config.get("regularization")
-    if not isinstance(block, dict) or block.get("source") != "folder":
-        return None
-    if dataset_folder(paths, block.get("path")) is not None:
-        return None
-    return dataset_ancestor(paths, block.get("path"))
+    provided = _provided_set(config)
+    return None if dataset_folder(paths, provided) else dataset_ancestor(paths, provided)
 
 
 @dataclass(frozen=True)

@@ -41,20 +41,9 @@ struct ReviewSelectionTests {
             == ReviewSelection(selectedIDs: ["c.jpg"], anchorID: "c.jpg"))
     }
 
-    @Test func nextNonFinalAdvancesForwardSkipsFinalAndExcludedAndNeverWraps() {
-        #expect(ReviewSelection.nextNonFinal(
-            after: "a.jpg",
-            order: order,
-            finalIDs: ["b.jpg"],
-            excludedIDs: ["c.jpg"]
-        ) == "d.jpg")
-
-        #expect(ReviewSelection.nextNonFinal(
-            after: "d.jpg",
-            order: order,
-            finalIDs: ["e.jpg"],
-            excludedIDs: []
-        ) == nil)
+    @Test func theNextSampleIsTheFirstOneNotSkippedAndNeverWraps() {
+        #expect(ReviewSelection.next(after: "a.jpg", in: order, skipping: ["b.jpg", "c.jpg"]) == "d.jpg")
+        #expect(ReviewSelection.next(after: "d.jpg", in: order, skipping: ["e.jpg"]) == nil)
     }
 
     @Test func notFinalFilterMatchesOnlyIncludedNonFinalStates() {
