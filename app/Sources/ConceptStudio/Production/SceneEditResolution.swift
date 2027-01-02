@@ -27,8 +27,7 @@ extension ProductionProject {
     /// when something has.
     func takeBack(_ updated: SceneEdit, to original: SceneEdit, for sceneID: SceneID, as name: String) throws {
         try requireWritableScene(sceneID)
-        if try edit(for: sceneID) == updated,
-           try history.undo(putting: FilmFile.json(original), backIn: .cut(sceneID)) { return }
+        if try history.undo(FilmFile.json(updated), to: FilmFile.json(original), in: .cut(sceneID)) { return }
         try saveEdit(original, replacing: updated, for: sceneID, as: name)
     }
 

@@ -63,6 +63,10 @@ private struct ProductionRecord: Codable {
     var storyboard: [SceneID]?
     var world: WorldPin
 
+    var assets: [ProductionAsset] {
+        entries.flatMap(\.appearances) + materials
+    }
+
     private enum CodingKeys: String, CodingKey {
         case version, projectID, name, entries, materials, defaultRenderModel, defaultShape, defaultStyle, storyboard,
              world
@@ -143,7 +147,7 @@ struct ProductionProject: Identifiable {
 
     /// Everything a shot can bind to by slug: every appearance, then the film's material.
     var assets: [ProductionAsset] {
-        record.entries.flatMap(\.appearances) + record.materials
+        record.assets
     }
 
     private var scenesDirectory: URL {
@@ -284,7 +288,7 @@ struct ProductionProject: Identifiable {
             let merged = try film.merge(
                 updated, replacing: base, over: film.read(ProductionRecord.self, from: .film), in: .film, at: place
             )
-            let slugs = (merged.entries.flatMap(\.appearances) + merged.materials).map { $0.slug.lowercased() }
+            let slugs = merged.assets.map { $0.slug.lowercased() }
             guard Set(slugs).count == slugs.count else {
                 throw StudioError.message("Another asset already uses this reference slug.")
             }
@@ -301,6 +305,11 @@ struct ProductionProject: Identifiable {
         guard record.version == ProductionRecord.currentVersion else {
             throw StudioError.message("This production uses an unsupported project version (\(record.version)).")
         }
+    }
+
+    /// What Cast & World holds once `film` is saved.
+    static func assets(in film: FilmTransaction) throws -> [ProductionAsset] {
+        try film.read(ProductionRecord.self, from: .film)?.assets ?? []
     }
 
     var isWritable: Bool {
@@ -395,6 +404,7 @@ struct ProductionProject: Identifiable {
         scene.shots[0].canvas = defaultShape.startingCanvas
         scene.shots[0].setRenderModel(defaultRenderModel)
         scene.shots[0].referenceAssetSlugs = cast.map(\.slug)
+        _ = try FilmFile.blockout(scene.id).url(in: directory)
         let files = FileManager.default
         let staging = scenesDirectory.appendingPathComponent(".\(scene.id)", isDirectory: true)
         try files.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -404,7 +414,6 @@ struct ProductionProject: Identifiable {
             to: staging.appendingPathComponent("shots.json")
         )
         try AtomicFile.write(JSONEncoder().encode(SceneEdit()), to: staging.appendingPathComponent("scene.json"))
-        _ = try FilmFile.blockout(scene.id).url(in: directory)
         if !cast.isEmpty {
             try AtomicFile.write(JSONEncoder().encode(cast), to: staging.appendingPathComponent(Self.sceneCastFile))
         }

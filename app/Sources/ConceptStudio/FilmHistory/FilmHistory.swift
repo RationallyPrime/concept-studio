@@ -21,6 +21,8 @@ struct FilmHistory {
         case moved(FilmStep)
         /// Something newer is where the step left off. The step is gone and the film is as it was.
         case changedSince(FilmStep)
+        /// The step would bring back something that has been deleted. The step is gone and the film is as it was.
+        case gone(FilmStep)
     }
 
     private enum State: String {
@@ -180,16 +182,22 @@ struct FilmHistory {
         try move(takingBack: false)
     }
 
-    /// Undo, but only when the last step is the one that left `file` holding something else than `value`.
-    func undo(putting value: JSONValue, backIn file: FilmFile) throws -> Bool {
-        guard let step = latest().undo, step.parts.count == 1, let part = step.parts.first, part.path == file.path,
-              let data = try FilmTransaction.data(at: file.url(in: film)) else { return false }
-        let undone = try part.delta.applied(to: FilmFile.json(reading: data), takingBack: true)
-        guard undone.conflicts.isEmpty, undone.value == value, case .moved = try undo() else { return false }
+    /// Undo, but only when the last step did nothing else than turn `old` into `value` in `file`, and that is still
+    /// what the film holds.
+    func undo(_ value: JSONValue, to old: JSONValue, in file: FilmFile) throws -> Bool {
+        let outcome = try move(takingBack: true) { step, edits in
+            guard step.parts.count == 1, edits.count == 1, edits[0].file == file, edits[0].value == old,
+                  let original = edits[0].original else { return false }
+            return try FilmFile.json(reading: original) == value
+        }
+        guard case .moved = outcome else { return false }
         return true
     }
 
-    private func move(takingBack: Bool) throws -> Outcome {
+    /// `isExpected` is asked while nobody else can save. When it says no, the step stays and nothing happens.
+    private func move(
+        takingBack: Bool, only isExpected: ((FilmStep, [Edit]) throws -> Bool)? = nil
+    ) throws -> Outcome {
         let outcome = try FolderLock.hold(film) {
             finishInterrupted()
             while let entry = next(takingBack: takingBack) {
@@ -198,9 +206,15 @@ struct FilmHistory {
                     try FileManager.default.removeItem(at: entry.url)
                     continue
                 }
+                if let isExpected, try !conflicts.isEmpty || !isExpected(step, edits) { return Outcome.nothing }
                 guard conflicts.isEmpty else {
                     try drop(entry, conflicts: conflicts, takingBack: takingBack)
-                    return Outcome.changedSince(step)
+                    return .changedSince(step)
+                }
+                guard try !bringsBackSomethingGone(edits) else {
+                    let pieces = Dictionary(step.parts.map { ($0.path, $0.delta.changes) }) { $0 + $1 }
+                    try drop(entry, conflicts: pieces, takingBack: takingBack)
+                    return .gone(step)
                 }
                 let moving = try rename(entry, to: takingBack ? .undoing : .redoing)
                 do { try write(edits) } catch {
@@ -217,6 +231,14 @@ struct FilmHistory {
         if case .nothing = outcome { return outcome }
         announce()
         return outcome
+    }
+
+    private func bringsBackSomethingGone(_ edits: [Edit]) throws -> Bool {
+        let after = FilmTransaction(film: film)
+        for edit in edits {
+            try after.write(edit.value, to: edit.file)
+        }
+        return try after.bringsBackSomethingGone()
     }
 
     private func next(takingBack: Bool) -> Entry? {

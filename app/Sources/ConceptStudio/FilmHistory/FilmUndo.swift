@@ -97,6 +97,12 @@ final class FilmUndo: StudioUndoTarget {
                     text: "“\(step.name)” can’t be \(failed): \(step.place.title) has changed since. Nothing was lost.",
                     place: step.place
                 )
+            case let .gone(step):
+                notice = Notice(
+                    text: "“\(step.name)” can’t be \(failed): it needs something that is no longer in the film. "
+                        + "Nothing was changed.",
+                    place: step.place
+                )
             }
         } catch { session.show(error) }
         refresh()
