@@ -35,8 +35,13 @@ private struct SceneEditView: View {
     @State private var canvas: ShotCanvas?
     @State private var mode = SceneExportMode.movie
     @State private var chosenCodec: SceneCodec?
-    @State private var showingExport = false
-    @State private var exportCut: SceneCut?
+    /// The cut an export opens with, fixed when it opens. Page state set just before a sheet can arrive too late.
+    private struct OpenedExport: Identifiable {
+        let id = UUID()
+        let cut: SceneCut
+    }
+
+    @State private var export: OpenedExport?
     @State private var lastExport: URL?
     /// In a short window the settings scroll beside the viewer, so the strip of shots stays in view.
     @State private var short = false
@@ -149,14 +154,12 @@ private struct SceneEditView: View {
         .sheet(isPresented: $showingReview, onDismiss: refresh) {
             EditorialReviewSheet(session: session, project: project, scene: scene) { showingReview = false }
         }
-        .sheet(isPresented: $showingExport) {
-            if let cut = exportCut {
-                SceneExportSheet(
-                    session: session, cut: cut, mode: mode, codec: codec,
-                    project: project, scene: scene, edit: edit, target: loudness
-                ) {
-                    lastExport = $0
-                }
+        .sheet(item: $export) { opened in
+            SceneExportSheet(
+                session: session, cut: opened.cut, mode: mode, codec: codec,
+                project: project, scene: scene, edit: edit, target: loudness
+            ) {
+                lastExport = $0
             }
         }
         .preference(
@@ -167,8 +170,7 @@ private struct SceneEditView: View {
             title: "Export scene", context: scene.name, detail: cutDetail, disabled: cut?.placements.isEmpty != false
         ) {
             player.pause()
-            exportCut = cut
-            showingExport = true
+            export = cut.map { OpenedExport(cut: $0) }
         })
     }
 

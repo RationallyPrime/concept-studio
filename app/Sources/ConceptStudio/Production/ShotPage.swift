@@ -23,9 +23,14 @@ struct ShotPage: View {
     @State private var live = H3CockpitLiveFeed()
     @State private var previewTakeID: UUID?
     @State private var renderError: String?
-    @State private var showingServerless = false
-    @State private var preparedKeys: LTXKeyReview?
-    @State private var offer: RenderOffer?
+    /// What the render review opens with, fixed when it opens. A `sheet(isPresented:)` reading page state drew before
+    /// the offer was set, and priced a shot that fits the RTX 5090 on the larger card.
+    private struct RenderReview: Identifiable {
+        let id = UUID()
+        let offer: RenderOffer
+    }
+
+    @State private var renderReview: RenderReview?
     @AppStorage(RenderOffer.repositoriesKey) private var renderRepos = ""
 
     private var playable: [TakeRecord] {
@@ -107,23 +112,24 @@ struct ShotPage: View {
             }
             status
         }
-        .sheet(isPresented: $showingServerless) {
-            if let preparedKeys, preparedKeys.needsTransferReview, let draft {
+        .sheet(item: $renderReview) { opened in
+            let offer = opened.offer
+            if let keys = offer.keys, keys.needsTransferReview, let draft {
                 ServerlessPostSheet(
                     session: session, project: project, sceneID: scene.id,
-                    freeze: { try preparedKeys.reviewedTake(shot: shot, scene: scene, plan: draft) },
-                    collected: { _ in refreshTakes() }, ltxKeys: preparedKeys
+                    freeze: { try keys.reviewedTake(shot: shot, scene: scene, plan: draft) },
+                    collected: { _ in refreshTakes() }, ltxKeys: keys
                 )
             } else {
                 ServerlessRenderSheet(
                     session: session,
-                    project: project, draft: draft, model: shot.model, keys: preparedKeys,
-                    priorTakes: playable, nativeShot: offer?.native, sequence: offer?.sequence ?? [],
+                    project: project, draft: draft, model: shot.model, keys: offer.keys,
+                    priorTakes: playable, nativeShot: offer.native, sequence: offer.sequence,
                     cardReason: NativeH3Shot.largerCardReason(shot: shot, plan: draft, project: project),
-                    renderLimit: offer?.renderLimit, renderRepos: $renderRepos, longTake: offer?.longTake == true,
-                    onCancel: { showingServerless = false },
+                    renderLimit: offer.renderLimit, renderRepos: $renderRepos, longTake: offer.longTake,
+                    onCancel: { renderReview = nil },
                     onSubmit: { offer, token in
-                        showingServerless = false
+                        renderReview = nil
                         submit(offer, token: token)
                     }
                 )
@@ -428,23 +434,23 @@ extension ShotPage {
 
     private func reviewServerless() {
         guard let draft else { return }
-        preparedKeys = nil
-        offer = session.renderOffer(
+        let offer = session.renderOffer(
             shot, plan: draft, scene: scene, project: project, edit: edit, priorTakes: playable,
             repositories: renderRepos
         )
         guard shot.model == .ltx25, draft.freezesBeforeReview else {
             // The licence comes before the price, and only for the first take made with the model.
             let route = ServerlessRenderRoute(model: shot.model, plan: draft)
-            Task { if await session.gpu.reviewLicence(for: route) { showingServerless = true } }
+            Task { if await session.gpu.reviewLicence(for: route) { renderReview = RenderReview(offer: offer) } }
             return
         }
         guard canRender, session.flushShots() else { return }
         session.perform("Preparing the LTX inputs for review…", usesPod: false) {
-            preparedKeys = try await session.ltxReview(
+            var reviewed = offer
+            reviewed.keys = try await session.ltxReview(
                 shot, plan: draft, scene: scene, store: store, project: project
             )
-            showingServerless = true
+            renderReview = RenderReview(offer: reviewed)
         }
     }
 

@@ -9,8 +9,13 @@ struct TakeReview: View {
     let takes: [TakeRecord]
     @State private var refreshedTakes: [TakeRecord]?
     @State private var reportedUnreadable = 0
-    @State private var repairing = false
-    @State private var retry: TakeRecord?
+    /// The failed repair to try again, or none for a new one, fixed when the sheet opens.
+    private struct OpenedRepair: Identifiable {
+        let id = UUID()
+        var retry: TakeRecord?
+    }
+
+    @State private var repair: OpenedRepair?
     @State private var requestedChild: UUID?
     let selectedTakeID: UUID
     var readOnly = false
@@ -181,13 +186,13 @@ struct TakeReview: View {
         }
         .onChange(of: session.compute.jobs.records) { _, _ in refresh() }
         .onChange(of: session.outsideEdits) { readChoice() }
-        .sheet(isPresented: $repairing) {
+        .sheet(item: $repair) { opened in
             if let current {
                 TakeRepairSheet(
                     session: session,
                     project: project, sceneID: scene.id, parent: current,
-                    frames: retry?.repair?.frames ?? clock.marked,
-                    retry: retry, operation: $operation,
+                    frames: opened.retry?.repair?.frames ?? clock.marked,
+                    retry: opened.retry, operation: $operation,
                     queued: { requestedChild = $0; refresh() }
                 )
             }
@@ -236,9 +241,8 @@ struct TakeReview: View {
             if isLTX { Text("The other repairs render with H3 and need an H3 take.").font(.callout) }
             HStack {
                 Button(operation.rawValue + "…") {
-                    retry = nil
                     clock.scrub(to: clock.marked.lowerBound)
-                    repairing = true
+                    repair = OpenedRepair()
                 }.disabled(current == nil).focused($repairFocused)
                 Text(TakeRepair.priceBasis).font(.caption)
             }
@@ -360,8 +364,7 @@ struct TakeReview: View {
                 clock.selected = parent.id
                 rebuildPair()
                 clock.scrub(to: repair.frames.lowerBound)
-                retry = selected
-                repairing = true
+                self.repair = OpenedRepair(retry: selected)
                 return
             }
             if compareRepair(selected) { return }
@@ -477,12 +480,12 @@ private extension TakeReview {
         open()
         focused = true
         if openingRepair, !readOnly {
-            guard let current, current.id == (retry?.parentTakeID ?? selectedTakeID) else {
+            guard let current, current.id == (repair?.retry?.parentTakeID ?? selectedTakeID) else {
                 onClose()
                 session.errorMessage = "This take must finish collecting and have a readable movie before repair."
                 return
             }
-            if !repairing, let media = current.completedMovie?.media {
+            if repair == nil, let media = current.completedMovie?.media {
                 clock.markOut(at: media.frameCount - 1)
                 repairFocused = true
             }
