@@ -5,14 +5,17 @@ import Testing
 /// The ledger with stand-in jobs: nothing here is sent anywhere.
 @MainActor struct AgentBudgetTests {
     /// Compute's rows, which the ledger reads the end of a job from.
-    private final class Rows {
+    @MainActor private final class Rows {
         var all: [UUID: ComputeJob] = [:]
+        /// Compute tells the ledger of every change at once.
+        var changed: @MainActor () -> Void = {}
 
         func set(_ id: UUID, _ state: ComputeJob.State, cost: Double? = nil, sent: Bool = true) {
             var row = ComputeJob(id: id, kind: .render, origin: URL(fileURLWithPath: "/film"), state: state)
             row.cost = cost
             if sent { (row.startedAt, row.remoteID) = (Date(), "job") }
             all[id] = row
+            changed()
         }
     }
 
@@ -23,6 +26,7 @@ import Testing
     private func open() -> AgentBudgets {
         let budgets = AgentBudgets(url: url) { [rows] in rows.all[$0] }
         budgets.open(computeReadable: true)
+        rows.changed = { [weak budgets] in budgets?.settleFinished() }
         return budgets
     }
 

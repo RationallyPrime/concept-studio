@@ -9,6 +9,8 @@ import MCP
 @MainActor struct StudioConnector {
     let recents: RecentProjects
     var window = WindowLink.standardPath
+    /// How long to wait for the window to answer, in place of each request's own limit.
+    var patience: TimeInterval?
 
     nonisolated static let instructions = """
     ConceptStudio is a Mac app for directing generative films. These tools read and edit the saved cut of films the \

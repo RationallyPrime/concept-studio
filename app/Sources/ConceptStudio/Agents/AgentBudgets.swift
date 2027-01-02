@@ -15,6 +15,8 @@ final class AgentBudgets {
     @ObservationIgnored private var lock: FileLock?
     @ObservationIgnored private let computeRow: @MainActor (UUID) -> ComputeJob?
     @ObservationIgnored private let rental: @MainActor (UUID) -> AgentRental
+    /// Jobs whose `work` has not returned yet.
+    @ObservationIgnored private var starting: Set<UUID> = []
 
     init(
         url: URL, rental: @escaping @MainActor (UUID) -> AgentRental = { _ in .mayBill },
@@ -158,13 +160,17 @@ final class AgentBudgets {
         _ job: AgentJob, from id: UUID, film: String, work: @escaping @MainActor () async throws -> Double?
     ) throws -> Task<Void, any Error> {
         try hold(job, from: id, film: film)
+        starting.insert(job.id)
         return Task {
             do {
-                if let cost = try await work() { return try settle(job.id, cost: cost) }
+                let cost = try await work()
+                starting.remove(job.id)
+                if let cost { return try settle(job.id, cost: cost) }
                 // It had nothing to send.
                 if job.kind.hasComputeRow, computeRow(job.id) == nil { return try settle(job.id, cost: 0) }
                 settleFinished()
             } catch {
+                starting.remove(job.id)
                 let problem = StudioSession.describe(error)
                 // First, because a row that ended is settled as the most it could cost.
                 if let cost = knownCost(job, error) { try? settle(job.id, cost: cost, problem: problem) }
@@ -201,6 +207,8 @@ final class AgentBudgets {
         for job in running {
             if job.kind.hasComputeRow, let row = computeRow(job.id), row.state == .done || row.state == .failed {
                 let problem = row.state == .failed && !row.detail.isEmpty ? row.detail : nil
+                // A refused job's row ends before `start` hears the refusal, which says that it cost nothing.
+                guard row.settledCost != nil || !starting.contains(job.id) else { continue }
                 try? settle(job.id, cost: row.settledCost ?? job.most, problem: problem)
             } else if job.kind.isRental, case let .stopped(cost) = rental(job.id) {
                 try? settle(job.id, cost: cost ?? job.most)

@@ -67,7 +67,7 @@ import Testing
         try session.recents.remember(project.directory)
         session.enterProduction(project)
         session.openToAIApps(at: path)
-        let server = await StudioConnector(recents: session.recents, window: path).makeServer()
+        let server = await StudioConnector(recents: session.recents, window: path, patience: 300).makeServer()
         let client = Client(name: "Test agent", version: "1")
         let (clientSide, serverSide) = InMemoryTransport.makePair()
         try await server.start(transport: serverSide)

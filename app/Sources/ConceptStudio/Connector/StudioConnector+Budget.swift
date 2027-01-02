@@ -58,7 +58,7 @@ extension StudioConnector {
     ) async throws -> String {
         _ = try path(film)
         let request = try JSONEncoder().encode(WindowRequest(film: film, app: app, action: action))
-        let reply = try await WindowLink.ask(request, at: window, patience: patience)
+        let reply = try await WindowLink.ask(request, at: window, patience: self.patience ?? patience)
         guard let answer = try? JSONDecoder().decode(WindowAnswer.self, from: reply) else {
             throw WindowLink.Failure.otherVersion
         }
