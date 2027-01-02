@@ -239,7 +239,10 @@ extension StudioSession {
                     preparingAfter: previous
                 )
             }
-            let (input, linksExpire) = try await runpod.linked(payload, hub: hub, on: endpoint, watched: true)
+            // Only movies are taken out of the queue in time. See `collectServerlessMovie`.
+            let (input, linksExpire) = try await runpod.linked(
+                payload, hub: hub, on: endpoint, watched: runpod.render != .h3Encoder
+            )
             try Task.checkCancellation()
             take.execution.state = .unknown
             take.execution.submittedAt = Date()

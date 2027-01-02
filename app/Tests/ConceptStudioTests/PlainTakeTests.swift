@@ -142,13 +142,15 @@ struct PlainTakeTests {
         )
     }
 
-    private func signedIn(approved: Bool = false) async throws -> StudioSession {
+    private func signedIn(approved: Bool = false, hours: Double = 8) async throws -> StudioSession {
         let store = try HuggingFaceTestSecrets([HuggingFaceGrant.person.account: huggingFaceSavedRecord()])
         if approved {
             try store.save(huggingFaceSavedRecord(), account: HuggingFaceGrant.modelReader.account)
         }
         let fixture = HuggingFaceAuthFixture(), reading = HuggingFaceAuthFixture()
-        await reading.configure(scope: HuggingFaceGrant.modelReader.scopes.joined(separator: " "))
+        await reading.configure(
+            scope: HuggingFaceGrant.modelReader.scopes.joined(separator: " "), expiresIn: hours * 3600
+        )
         let session = StudioSession(
             preferences: isolatedPreferences(), huggingFace: huggingFaceTestConnection(store, fixture),
             modelReader: huggingFaceTestConnection(store, reading, grant: .modelReader),
@@ -193,6 +195,13 @@ struct PlainTakeTests {
         }
         #expect(await wire.ranJobs == 0)
         #expect(saved?.execution.failure?.contains("Nothing was sent") == true)
+    }
+
+    @Test func anApprovalThatEndsBeforeARenderCouldIsNotSent() async throws {
+        let wire = PlainTakeWire(gated: true, acceptedToken: "fresh-access")
+        let session = try await signedIn(approved: true, hours: 1)
+        await #expect(throws: StudioError.self) { try await submit(wire, in: session) }
+        #expect(await wire.posts.isEmpty)
     }
 
     /// Nobody takes a picture job out of the queue, and RunPod may start it 26 minutes after it was sent.

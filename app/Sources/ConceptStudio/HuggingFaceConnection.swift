@@ -123,7 +123,7 @@ final class HuggingFaceConnection {
     }
 
     /// nil means genuinely disconnected. An OAuth account needing renewal always throws.
-    func optionalAccessToken(lasting: TimeInterval = 60) async throws -> String? {
+    func optionalAccessToken(lasting: TimeInterval? = nil) async throws -> String? {
         do {
             let token = try await session.optionalAccessToken(lasting: lasting)
             status = await session.cachedStatus()
