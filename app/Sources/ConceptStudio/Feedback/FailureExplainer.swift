@@ -22,7 +22,7 @@ struct FailureExplainer: View {
                             .disabled(task != nil || sent.isEmpty)
                         if let task {
                             ProgressView().controlSize(.small)
-                            Button("Cancel") { task.cancel() }
+                            Button("Cancel") { task.cancel(); self.task = nil }
                         }
                     }
                     note("Sends the error to a model, without the keys, paths and words of yours that Studio "
@@ -39,6 +39,9 @@ struct FailureExplainer: View {
                 if let error { StudioNotice(error, symbol: "exclamationmark.triangle") }
             }
             .task(id: failure) {
+                // An answer still on its way is about the failure before this one.
+                task?.cancel()
+                task = nil
                 meaning = nil
                 error = nil
                 sent = session.textToExplain(failure)
@@ -61,12 +64,15 @@ struct FailureExplainer: View {
     private func ask(_ session: StudioSession) {
         error = nil
         task = Task {
-            defer { task = nil }
             do {
-                meaning = try await session.explainFailure(sent)
+                let answer = try await session.explainFailure(sent)
+                try Task.checkCancellation()
+                meaning = answer
             } catch {
                 if !Task.isCancelled { self.error = StudioSession.describePromptError(error) }
             }
+            // When the failure changed, `task` may already be a newer request.
+            if !Task.isCancelled { task = nil }
         }
     }
 }
