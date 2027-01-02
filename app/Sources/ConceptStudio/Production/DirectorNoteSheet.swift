@@ -167,10 +167,6 @@ struct DirectorNoteSheet: View {
         } else if !applied {
             Button("Revise note or marks") { desk?.clock.pause(); proposal = .init(); problem = nil }
         }
-        if asked, !leftOut.isEmpty {
-            Text("The model did not get everything. " + leftOut.joined(separator: " "))
-                .font(.caption).fixedSize(horizontal: false, vertical: true)
-        }
     }
 
     private func frame(_ source: DirectorNote.Source, at index: Int) -> some View {
@@ -185,6 +181,10 @@ struct DirectorNoteSheet: View {
     @ViewBuilder private func answers(_ context: DirectorNote) -> some View {
         let refused = proposal.answers.filter { $0.route == .none }
         let missed = proposal.unanswered(in: note)
+        if !leftOut.isEmpty {
+            Text("The model did not get everything. " + leftOut.joined(separator: " "))
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
+        }
         if !refused.isEmpty || !missed.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 if !refused.isEmpty { Text("Not possible from a note").font(.headline) }
@@ -285,6 +285,7 @@ struct DirectorNoteSheet: View {
         desk = nil
         context = nil
         proposal = .init()
+        leftOut = []
         problem = nil
         do {
             let loaded = try await DirectorNote.load(
@@ -361,6 +362,7 @@ struct DirectorNoteSheet: View {
     }
 
     private func offer(_ proposal: DirectorNote.Proposal) {
+        leftOut = []
         Task { @MainActor in
             do { try await show(proposal) } catch { problem = StudioSession.describe(error) }
         }
