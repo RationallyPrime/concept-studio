@@ -171,9 +171,8 @@ final class FilmAccounts {
         } catch is RenderModelGated {
             guard valid() else { return }
             checks[route]?.modelGate = .gated
-            if checks[route]?
-                .states[.readToken] ==
-                .missing { checks[route]?.states[.modelAccess] = .unknown("Approve read access first.") }
+            let unread = checks[route]?.states[.readToken] == .missing
+            if unread { checks[route]?.states[.modelAccess] = .unknown("Approve read access first.") }
         } catch {
             guard valid() else { return }
             checks[route]?.states[.modelAccess] = .unknown(StudioSession.describe(error))
