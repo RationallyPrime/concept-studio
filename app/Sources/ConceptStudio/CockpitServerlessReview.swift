@@ -6,7 +6,6 @@ struct CockpitServerlessReview: View {
     @Bindable var run: H3CockpitRun
     @Environment(\.dismiss) private var dismiss
     @State private var review: StudioSession.CockpitReview?
-    @State private var token = ""
     @State private var failure: String?
 
     var body: some View {
@@ -48,9 +47,11 @@ struct CockpitServerlessReview: View {
                     Text("Large files stay in your private Hugging Face dataset \(repo.id). A saved run can "
                         + "include prompts, voices, pictures and previous takes. Unchanged files are reused.")
                 }
-                RenderTokenField(
-                    session: session, route: request.route, privateInputs: review.destination != nil, token: $token
-                ) {}
+                RenderAccounts(
+                    session: session,
+                    operation: .take(publish: false, long: false, privateInputs: review.destination != nil),
+                    route: request.route
+                )
                 Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) s of execution. "
                     + "Maximum execution charge \(StudioMoney.format(price.maximumExecutionCost)). "
                     + ComputePresentation.serverlessExtras)
@@ -69,41 +70,40 @@ struct CockpitServerlessReview: View {
                 Spacer()
                 if let review, review.price.account == account {
                     Button("Send and run") {
-                        let readToken = token
+                        guard let token = session.checkedRenderToken(
+                            for: review.request.route, privateInputs: review.destination != nil
+                        ) else { return }
                         if session.perform(
                             "Preparing the Cockpit job…",
                             reporting: .render,
                             usesPod: false,
                             operation: {
-                                try await session.submitCockpit(run, review: review, token: readToken)
+                                try await session.submitCockpit(run, review: review, token: token)
                             }
                         ) { dismiss() }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(session.busy || !run.renderBudget.isFinite ||
                         run.renderBudget < review.price.maximumExecutionCost ||
-                        session.needsRenderToken(
-                            for: review.request.route, privateInputs: review.destination != nil, typed: token
-                        ) != false)
+                        session.checkedRenderToken(
+                            for: review.request.route, privateInputs: review.destination != nil
+                        ) == nil)
                 }
             }
         }
         .padding(22).frame(width: 510)
         .onAppear { if session.gpu.provider == nil { session.configureGPU() } }
         .task(id: account) {
-            token = ""
             failure = nil
             review = nil
             guard !account.isEmpty else { return }
             do {
-                token = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
                 let reviewed = try await session.reviewCockpit(run)
                 if !Task.isCancelled { review = reviewed }
             } catch {
                 if !Task.isCancelled { failure = StudioSession.describe(error) }
             }
         }
-        .onDisappear { token = "" }
     }
 }
 

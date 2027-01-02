@@ -404,7 +404,11 @@ private struct FittingExamPairReviewSheet: View {
     let review: FittingExam.PairRenderReview
     let model: FittingExamModel
     let onCancel: () -> Void
-    @State private var readToken = ""
+    private let route = ServerlessRenderRoute.ref2va
+
+    private var privateInputs: Bool {
+        review.quote?.destination != nil
+    }
 
     var session: StudioSession {
         model.session
@@ -446,9 +450,10 @@ private struct FittingExamPairReviewSheet: View {
                 } else {
                     Text("The pictures and any required checkpoint go straight to the worker.")
                 }
-                SecureField("Hugging Face read token", text: $readToken).disabled(model.mutating)
-                Text("RunPod stores this read token as a secret. Publishing credentials stay on this Mac.")
-                    .font(.caption)
+                RenderAccounts(
+                    session: session, operation: .take(publish: false, long: false, privateInputs: privateInputs),
+                    route: route
+                )
             }
             HStack {
                 Button("Close", action: onCancel).keyboardShortcut(.cancelAction)
@@ -462,20 +467,19 @@ private struct FittingExamPairReviewSheet: View {
                     }
                 } else {
                     Button("Send and run") {
-                        let token = readToken
+                        guard let token = session.checkedRenderToken(for: route, privateInputs: privateInputs)
+                        else { return }
                         session.perform("Preparing the blind exam…", usesPod: false) {
                             await model.queueReviewedPair(review, token: token)
                         }
                     }
                     .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .disabled(session.busy || review.quote?.price.account != session.gpu.runpodKeyFingerprint
-                        || readToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        || session.checkedRenderToken(for: route, privateInputs: privateInputs) == nil)
                 }
             }
         }
         .padding(22)
         .frame(width: 560)
-        .onAppear { readToken = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? "" }
-        .onDisappear { readToken = "" }
     }
 }

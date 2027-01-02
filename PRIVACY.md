@@ -87,7 +87,8 @@ under its own terms, in your account.
   for your account. Studio keeps the key in your Keychain and does not save the address or code.
   **Serverless workers** receive the prompts, settings and media needed to render or
   build a RefPack. A continued Cockpit run can include earlier clips and their prompts.
-  Workers can use read access saved in your RunPod account to fetch models and inputs.
+  They get links that expire for your private files on Hugging Face. For a model that asks for
+  an account, they use a read-only approval saved as a secret in your RunPod account.
   **The computer you rent** receives the pictures, clips and captions of the job you start on
   it, and the sign-ins that job needs, such as your Hugging Face token to download a model.
   Training pictures and captions go straight from your Mac to that computer, and are published
@@ -102,7 +103,8 @@ under its own terms, in your account.
   a render in private datasets on your account. These can include local adapters,
   pictures, voices, movies and saved runs. They can stay there after the job ends.
   You can manage them on Hugging Face. Removing files can prevent retries. When a take uses an
-  adapter, the worker reads it from Hugging Face with your read token. An adapter that exists
+  adapter or another private file, the worker downloads it through a link that expires after about
+  an hour, or with a read token if you pasted one. An adapter that exists
   only on your Mac is first uploaded to your own private storage there, after you agree. The
   same will apply to pictures once they can use adapters, which they can't yet.
   New repositories are private unless you choose otherwise.

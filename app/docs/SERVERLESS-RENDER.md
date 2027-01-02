@@ -6,9 +6,24 @@ Each job runs one frozen graph. Cut assembly stays in the project.
 In a shot choose **Render…**. A new take goes to Serverless. A previously submitted rental job can still be collected. An unsent rental job needs a fresh price review in its project. The app checks the current
 rate, the configured RunPod account and the model files before submitting a paid
 job. A take whose model is open and that uses no RefPack, adapter or other private
-file needs no Hugging Face token, and its worker gets none. Otherwise supply a read
-token with access to the gated model and your selected files. The app stores it in
-Keychain and as a separate RunPod account secret. The worker never needs write access.
+file needs no Hugging Face account, and its worker gets no token.
+
+Private files need the Hugging Face sign-in, which can write, so no render worker gets it.
+Just before the request, the app asks Hugging Face for each file the worker cannot open
+itself and puts the signed storage address it is redirected to in the job. The worker's
+`RENDER_ASSET_HOST` allows that one host. Takes, receipts and the preparation cache keep
+the pinned `huggingface.co` address. Hugging Face does not document how long a link
+lasts. The app reads the expiry from the link (an hour when measured on public files on
+2 January 2027) and sends nothing if less than 20 minutes are left. A picture or fitting job needs links
+that outlast the time RunPod may keep it. RunPod drops a normal
+job before that hour is over. A render with a longer limit is cancelled while it is still
+queued, two minutes before its links expire.
+
+A gated model, such as LTX-2.5, needs a second approval with the scopes `openid`,
+`profile` and `gated-repos`. The app refuses one that grants more. It renews the approval
+before a job and stores it as the RunPod secret `conceptstudio_render_read`. A pasted read
+token takes the place of both until the person removes it in setup. LTX-2.5 with a private adapter
+still needs one, because that worker accepts adapters only as pinned `huggingface.co` files.
 The model licence is accepted in the app before the first H3 take.
 
 RunPod limits the sum of every queue's maximum workers. When a queue has to be made or
@@ -30,17 +45,16 @@ is uploaded before the take is submitted and before anything is charged. It goes
 one private dataset on the signed-in account, `<user>/conceptstudio-refpacks`, with the
 Hugging Face sign-in from Settings. The receipt records the pinned commit, so the
 upload happens once per build. The same upload is available ahead of time from
-"Publish to Hub" on a built RefPack. A fine-grained read token needs that repo added.
+"Publish to Hub" on a built RefPack.
 Bytes already in that repo are pinned where they are and not sent again, so a copied
-project uploads nothing. A pinned source the read token cannot reach stops the render
+project uploads nothing. A pinned source the account or token cannot reach stops the render
 with the repo's name before any rental. If a RefPack had already been uploaded by then
-(a fine-grained token without the new repo), the message says which RefPacks went to
+(a pasted fine-grained token without the new repo), the message says which RefPacks went to
 which repo and that they stay there; otherwise it says nothing was uploaded.
 When a local adapter has no matching pin, or an input is too large for a direct
 request, Studio lists the files and asks before staging them in the signed-in
 owner’s private `conceptstudio-takes` dataset. Declining stops the submission.
-The account must still match when staging starts. The worker gets a read-only
-reference to each exact file. Uploaded files stay in that account.
+The account must still match when staging starts. The worker gets a link to each exact file. Uploaded files stay in that account.
 
 ## Keep a take for H3 refinement
 
@@ -246,7 +260,7 @@ base64 data. Use the same digest in the filename and the asset record.
 | 88–98 images, 100 pose video | `<sha256>.png`, `<sha256>.mp4` or the corresponding staged extension |
 
 * Prefer `{"sha256":"…","url":"https://huggingface.co/owner/repo/resolve/<commit>/<file>"}`
-  for existing Hub assets. Set a read-only `HF_TOKEN` secret for private inputs.
+  for existing Hub assets. Set a read-only `HF_TOKEN` secret for private inputs, or send signed links as the app does.
 * For a scene, send the Mac bundle digest, `layout` and `sources`. The layout
   contains the exact base64 header including its length prefix and padding.
   Each target tensor name maps to the input file digest and tensor key.

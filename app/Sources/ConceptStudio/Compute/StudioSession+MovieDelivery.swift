@@ -12,6 +12,7 @@ extension StudioSession {
         if pages.drained { return pages }
         var completed = false
         var source = pages.resends.last ?? job
+        var outdated = false
         while true {
             try Task.checkCancellation()
             let read = try await client.stream(of: source, on: endpoint)
@@ -44,9 +45,15 @@ extension StudioSession {
                     pages.collecting ? .collecting : .running
                 }
                 try compute.jobs.update(takeID, state: state, detail: message)
+                if read.state == .queued, !outdated {
+                    outdated = await leaveQueue(client, job: job, endpoint: endpoint, takeID: takeID)
+                }
                 if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
             case .failed, .timedOut, .cancelled:
-                guard source != job else { throw StoppedRender(status: read.state) }
+                guard source != job else {
+                    let stopped = StoppedRender(status: read.state)
+                    throw outdated && read.state == .cancelled ? RenderLinks.Expired() as any Error : stopped
+                }
                 // Stop cancelled an earlier request, so ask once more. Otherwise the worker no longer has the take.
                 // The render itself finished, so report the missing data.
                 if read.state == .cancelled,
@@ -87,6 +94,15 @@ extension StudioSession {
         } catch {
             errorMessage = "RunPod did not confirm the stop. Check Compute. " + Self.describe(error)
         }
+    }
+
+    /// A worker that starts after the links expired would only be paid to fail.
+    private func leaveQueue(
+        _ client: RunPodServerless, job: String, endpoint: RunPodServerless.Endpoint, takeID: UUID
+    ) async -> Bool {
+        guard let links = compute.jobs.records.first(where: { $0.id == takeID })?.linksExpire,
+              links < Date().addingTimeInterval(RenderLinks.margin) else { return false }
+        return await (try? client.cancel(job, on: endpoint)) == true
     }
 
     /// The render's own status, with the time RunPod billed for sending its movie again.

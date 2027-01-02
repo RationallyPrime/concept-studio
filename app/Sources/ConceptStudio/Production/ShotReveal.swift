@@ -257,16 +257,15 @@ extension ShotReveal {
             try check()
         }
         try await checkPrice()
-        let readToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         let access = try await session.preflightHubRender(
             for: route, hasPendingRefPacks: !project.refPacksPendingPublication(for: renderPlan.routes).isEmpty,
             privateInputs: !renderPlan.routes.isEmpty, publication: publication,
-            repositories: repositories, token: readToken, hubTransport: hubTransport
+            repositories: repositories, token: token, hubTransport: hubTransport
         )
         try check()
         let takes = try await freeze(selected: review.selected, project: project, catalog: catalog, session: session)
-        client.readsHub = !access.token.isEmpty
-        let hub = RenderHub(token: access.token, transport: hubTransport)
+        let hub = access.hub
+        client.readsHub = !hub.token.isEmpty
         var prepared = [(TakeRecord, JSONObject)]()
         for var take in takes {
             try check()
@@ -284,7 +283,7 @@ extension ShotReveal {
             prepared.append((take, payload))
         }
         try check()
-        try await session.storeRenderToken(access.token, provider: provider)
+        try await session.storeRenderToken(hub.token, provider: provider)
         try check()
         let gpu = session.gpu
         let endpoint = try await gpu.readyQueue(client, key: gpu.renderEndpointKey(route), image: route.image())
@@ -305,7 +304,7 @@ extension ShotReveal {
             take.execution.modelRevisions = [route.repo: route.revision]
             take.execution.imageDigest = endpoint.image.components(separatedBy: "@").last
             let submitted = try await session.startHubJob(
-                take, project: project, sceneID: sceneID, runpod: client, endpoint: endpoint, payload: payload
+                take, project: project, sceneID: sceneID, runpod: client, endpoint: endpoint, payload: payload, hub: hub
             )
             try await session.followHubRender(submitted, project: project, sceneID: sceneID)
             try jobs.requireDelivered(take.id)

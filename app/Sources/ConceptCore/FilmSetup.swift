@@ -2,7 +2,7 @@
 /// An existing rental or cached result can satisfy a build without a new account.
 public struct FilmSetup: Equatable, Sendable {
     public enum Operation: Equatable, Sendable {
-        /// `privateInputs`: the worker must read RefPacks, adapters or staged media from Hugging Face.
+        /// `privateInputs`: the worker needs RefPacks, adapters or staged media from Hugging Face.
         case take(publish: Bool, long: Bool, privateInputs: Bool = false)
         case refPack(needsWorker: Bool)
         case training(gated: Bool, publishedDataset: Bool)
@@ -11,7 +11,7 @@ public struct FilmSetup: Equatable, Sendable {
     }
 
     public enum Requirement: CaseIterable, Sendable {
-        case runPod, readToken, modelAccess, publishing, prompt, picture
+        case runPod, modelAccess, publishing, readToken, prompt, picture
     }
 
     public enum State: Equatable, Sendable {
@@ -29,6 +29,8 @@ public struct FilmSetup: Equatable, Sendable {
 
     public var states: [Requirement: State] = [:]
     public var modelGate = ModelGate.unchecked
+    /// A read token typed into an earlier version still does everything a worker needs.
+    public var usesPastedToken = false
 
     public init() {}
 
@@ -36,9 +38,9 @@ public struct FilmSetup: Equatable, Sendable {
         switch operation {
         case let .take(publish, long, privateInputs):
             var required: [Requirement] = [.runPod]
-            if publish || privateInputs || modelGate == .gated { required.append(.readToken) }
+            if publish || (privateInputs && !usesPastedToken) { required.append(.publishing) }
+            if modelGate == .gated || (usesPastedToken && (publish || privateInputs)) { required.append(.readToken) }
             if modelGate != .open || states[.modelAccess] != .met { required.append(.modelAccess) }
-            if publish { required.append(.publishing) }
             if long { required.append(.prompt) }
             return required
         case let .training(gated, publishedDataset):

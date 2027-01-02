@@ -38,9 +38,8 @@ extension StudioSession {
         var batch = original
         let account = gpu.runpodKeyFingerprint
         message = "Checking the model and frozen files…"
-        let hub = try await RenderHub(
-            token: token.trimmingCharacters(in: .whitespacesAndNewlines), transport: hubTransport
-        ).access(to: route, privateInputs: !original.requiredHubDigests.isEmpty)
+        let hub = try await renderHub(token: token, transport: hubTransport)
+            .access(to: route, privateInputs: !original.requiredHubDigests.isEmpty)
         let runpod = RunPodServerless(
             key: provider.key, transport: provider.transport, render: route, readsHub: !hub.token.isEmpty
         )
@@ -75,8 +74,11 @@ extension StudioSession {
             throw StudioError.message("The Compute account, rental or queue changed during preparation.")
         }
 
+        // RunPod drops this job before its links expire.
+        let (input, _) = try await runpod.linked(payload, hub: hub, on: endpoint, watched: false)
+        try Task.checkCancellation()
         let submitted = try await startHubStillJob(
-            batch, in: project, runpod: runpod, endpoint: endpoint, payload: payload
+            batch, in: project, runpod: runpod, endpoint: endpoint, payload: input
         )
         try await followServerlessStills(submitted, in: project)
     }
