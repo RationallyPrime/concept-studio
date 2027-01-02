@@ -148,7 +148,7 @@ All shortcuts below are verified against `ConceptStudioApp.swift`, `ShotsUndoCom
 | **Go menu (productions)** | `⌘⌥1` / `⌘⌥2` / `⌘⌥3` / `⌘⌥4` / `⌘⌥5` | **Production** / **Cast & World** / **Scene Shots** / **Scene Edit** / **Screenplay** when available |
 | **Go menu (training)** | `⌘1`–`⌘9`, `⌘[` / `⌘]` | Training journey steps; Back / Next within the training journey |
 | **Go menu** | `⌘0` | **Shots** for the selected scene or adapter workspace |
-| **Edit menu** | `⌘Z` / `⌘⇧Z` | Context-aware **Undo** / **Redo** (text field, Blockout or Scene Edit) |
+| **Edit menu** | `⌘Z` / `⌘⇧Z` | **Undo** / **Redo**, with the change named: first what was typed in the text field in use, then the film’s latest change on any screen |
 | **Edit workspace** | `Space`, `J` / `K` / `L`, `⌘B` | Play/pause; shuttle reverse/pause/forward up to 4× (or step back 1 frame if reverse playback is unavailable); **Split** |
 | **Take review** | `Space`, `←` / `→`, `I` / `O`, `⌘↩`, `Esc` | Play/pause both reels; step 1 frame; mark In/Out; **Choose** active take; close Take review |
 | **Blockout** | `Space`, `←` / `→`, `Home` / `End`, `Delete`, `Esc` | Play/pause; step frame; jump start/end; delete selection; cancel drag or clear selection |

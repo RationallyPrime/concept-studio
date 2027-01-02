@@ -66,7 +66,7 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 - The Claude connector package takes its tool list from the app, so the screenplay tool is listed. Installing the package in Claude remains.
 - Cmd+Z brings back text replaced by **Write with captioner** or **Write LTX prompt**.
 - Voice casting fits a narrow window and hides the Cast & World list there. Checked on offscreen renders.
-- Cmd+Z on a shot page takes back the latest shot change or take choice. It no longer reaches steps taken in Blockout or Edit, which are undone there. After a cut changes elsewhere, it passes over a take choice it can no longer take back and does not stick. One saved history per film is not built.
+- Cmd+Z on a shot page takes back the latest shot change or take choice. One saved history per film replaces this in the [next release](#film-and-agents-release).
 - The Cockpit writer's reference sections use the chosen writer. This needs the next Cockpit release. No image was built.
 
 The hand checks of Cmd+Z and the narrow window are in the [release list](#before-the-release).
@@ -97,6 +97,12 @@ The [manual](app/docs/manual/Manual.md) and [privacy notice](PRIVACY.md) now des
 6. In a signed build, try by hand a real notification and its click, Help on each screen, Cmd+Z, voice casting in a narrow window and the Models menu.
 7. Watch a first-time user go from download to a first take on a clean Mac.
 8. Once the version number is decided, replace **What's new in 1.3** in the manual with this release and link to the new headings.
+
+## Film and agents release
+
+In pull requests, not released.
+
+- **Safe saving and one Undo per film.** In a pull request. Review by 2027-01-09. Shot text, Blockout scenes, cuts, World entries, script links and captions each have a version, and a save over something newer is refused with the current text. When that happens to words in the open window, it shows both and the person chooses. Each film has one Undo for the person and a connected AI app, kept in the film's folder, so it is there after quitting. The menu names the change and a message says where it was. It replaces the separate histories of Blockout, Edit and the shot page. Checked: offline tests with two writers, a lock held by another process, an interrupted save, a damaged history, a film in 1.3's format, and the shot page and Edit drawn offscreen. Remaining: in a signed build, try Cmd+Z by hand while typing and after quitting, and change one shot from a connected app while its page is open. New connector tools that write shot text, script links, descriptions and captions are separate work.
 
 ## City Lights manual and sample files
 
