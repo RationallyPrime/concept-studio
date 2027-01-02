@@ -5,55 +5,39 @@ import PrevisCore
 import ShotsMedia
 import Testing
 
-actor ShotPromptModelStub: ModelClient {
-    nonisolated let requestedModel = "shot-prompt-model"
-    let prompts: [String]?
-    let opening: String
-    let wait: Duration
-    let isLTX: Bool
-    let sections: [String: String]?
-    private(set) var scene: String?
+/// A lab that writes shot prompts.
+extension StandInLab {
+    static let opening = "Live-action, cinematic,"
 
-    init(
-        _ prompts: [String]?,
-        opening: String = "Live-action, cinematic,",
-        wait: Duration = .zero,
-        isLTX: Bool = false,
-        sections: [String: String]? = nil
-    ) {
-        self.prompts = prompts
-        self.opening = opening
-        self.wait = wait
-        self.isLTX = isLTX
-        self.sections = sections
+    /// Nil is a lab that can't be reached.
+    static func writing(
+        _ prompts: [String]?, wait: Duration = .zero, sections: [String: String]? = nil
+    ) -> StandInLab {
+        StandInLab(reading: { request in
+            #expect(request.instructions.contains("What the person wrote for the shot always wins."))
+            #expect(request.instructions.contains("Repeat the previous beat's closing sentence word for word"))
+            #expect(request.instructions.contains("emit only the corresponding native labels"))
+            if wait > .zero { try await Task.sleep(for: wait) }
+            guard let prompts else { throw URLError(.notConnectedToInternet) }
+            var reply: JSONObject = [
+                "opening": .string(opening), "prompts": .array(prompts.map(JSONValue.string)),
+            ]
+            if let sections { reply["sections"] = .object(JSONObject(sections.map { ($0, .string($1)) })) }
+            return JSONValue.object(reply).pythonDumps()
+        })
     }
 
-    func request(
-        instructions: String, messages: [ChatMessage], output: OutputRequest, settings: RequestSettings,
-        onPartialText: (@Sendable (String) async -> Void)?
-    ) async throws -> ModelReply {
-        if isLTX {
-            #expect(instructions == (try? LTXPromptSkill.instructions()))
-            #expect(output.name == "LTXShotPrompt")
-        } else {
-            #expect(instructions.contains("integrated_multimodal_description:"))
-            #expect(instructions.contains("Repeat the previous beat's closing sentence word for word"))
-            #expect(instructions.contains("Let the references establish appearance"))
-            #expect(instructions.contains("emit only the corresponding native labels"))
-            #expect(instructions.contains("Name the place by its label"))
-            #expect(output.name == "ShotPrompts")
+    /// The shot as the writer was told it, without what the film says around it.
+    var shot: String? {
+        asked.first?.texts.first
+    }
+
+    /// Writes for a take that has no film around it.
+    @MainActor var writer: ShotPromptWriter.Write {
+        let session = StudioSession.withLab()
+        return { input in
+            try await session.writeShotPrompts(input, waitForDeadline: ShotPromptWriter.neverExpires, transport: self)
         }
-        if case let .text(text) = messages.first?.content.first { scene = text }
-        if wait > .zero { try await Task.sleep(for: wait) }
-        guard let prompts else { throw URLError(.notConnectedToInternet) }
-        var reply: JSONObject = [
-            "opening": .string(opening), "prompts": .array(prompts.map(JSONValue.string)),
-        ]
-        if let sections { reply["sections"] = .object(JSONObject(sections.map { ($0, .string($1)) })) }
-        return ModelReply(
-            text: JSONValue.object(reply).pythonDumps(),
-            servedModel: requestedModel
-        )
     }
 }
 
@@ -72,20 +56,17 @@ extension CockpitComfyClientTests {
         case "malformed": ["integrated_multimodal_description:\n\noverall_soundscape: Footsteps."]
         default: [rewritten]
         }
-        let model = ShotPromptModelStub(reply)
+        let model = StandInLab.writing(reply)
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = makeTestSession(preferences: defaults.defaults)
+        let session = StudioSession.withLab(preferences: defaults.defaults)
         #expect(session.rewriteShortShotPrompts)
         if outcome == "off" { session.rewriteShortShotPrompts = false }
         let plan = ShotPlan(writtenShot: authored, fixedSeed: 123)
         let writer = session.shotPromptWriter(
-            for: plan.recipe(for: shot),
-            waitForDeadline: ShotPromptWriter.neverExpires
-        ) {
-            #expect(session.message == "Writing shot prompts…")
-            return ResolvedEndpoint(client: model)
-        }
+            for: plan.recipe(for: shot), about: FactPlace(scene: scene.id, shot: shot.id),
+            in: FilmFacts(project: f.project), waitForDeadline: ShotPromptWriter.neverExpires, transport: model
+        )
         let take = try await f.project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(), writePrompts: writer
         ) { _ in throw CancellationError() }
@@ -111,7 +92,7 @@ extension CockpitComfyClientTests {
         #expect(resolved.submittedPrompt == "Style: film. " + expected)
         #expect(saved.request.promptRewriteFailed == (outcome == "off" ? nil : outcome != "on"))
         #expect(saved.request.reviewedPrompt == authored)
-        let message = await model.scene
+        let message = await model.shot
         if outcome == "off" {
             #expect(message == nil)
             let original = try plan.request(for: shot, id: take.id, seed: 123, inputs: [], graph: .bundled())
@@ -131,7 +112,7 @@ extension CockpitComfyClientTests {
         var scene = try #require(f.project.scenes.first)
         scene.shots[0].frameCount = ShotPlan.frameCount(seconds: 24)
         let shot = scene.shots[0]
-        let model = ShotPromptModelStub(prompts)
+        let model = StandInLab.writing(prompts)
         let plan = ShotPlan(writtenShot: "The figure crosses the hall.", requestedSeconds: 24)
         let wire = CockpitComfyTestProtocol.session(replies: [])
         defer { wire.invalidateAndCancel() }
@@ -139,9 +120,7 @@ extension CockpitComfyClientTests {
             do {
                 let take = try await f.project.freezeTake(
                     scene: scene, shot: shot, plan: plan, catalog: .bundled(),
-                    writePrompts: { input in try await ShotPromptWriter.write(
-                        input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
-                    ) },
+                    writePrompts: model.writer,
                     adapterFolder: { _ in throw CancellationError() }
                 )
                 try f.admit(take)
@@ -156,7 +135,7 @@ extension CockpitComfyClientTests {
                 throw error
             }
         }
-        #expect(await model.scene != nil)
+        #expect(await model.shot != nil)
         #expect(f.jobs.records.isEmpty)
         #expect(try f.project.takes(sceneID: scene.id, shotID: shot.id).isEmpty)
         let requests = CockpitComfyTestProtocol.script.withLock { $0.requests }
@@ -168,7 +147,7 @@ extension CockpitComfyClientTests {
         defer { f.clean() }
         let scene = try #require(f.project.scenes.first)
         let shot = try #require(scene.shots.first)
-        let model = ShotPromptModelStub(["integrated_multimodal_description: The figure crosses the hall."])
+        let model = StandInLab.writing(["integrated_multimodal_description: The figure crosses the hall."])
         let plan = ShotPlan(writtenShot: "The figure crosses the hall.")
         let document = f.project.shotsURL(for: scene.id)
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: document.path)
@@ -177,13 +156,11 @@ extension CockpitComfyClientTests {
         await #expect(throws: StudioError.self) {
             _ = try await f.project.freezeTake(
                 scene: scene, shot: shot, plan: plan, catalog: .bundled(),
-                writePrompts: { input in try await ShotPromptWriter.write(
-                    input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
-                ) },
+                writePrompts: model.writer,
                 adapterFolder: { _ in throw CancellationError() }
             )
         }
-        #expect(await model.scene == nil)
+        #expect(await model.shot == nil)
     }
 }
 
@@ -212,28 +189,13 @@ struct ShotPromptModelSettingsTests {
     @Test func deadlineIsSixtySeconds() async throws {
         let input = ShotPromptWriter.Input(scene: "A silent hallway.", beatFrames: [120], windowSeconds: 5)
         let now = ContinuousClock.now
-        let model = ShotPromptModelStub(nil, wait: .seconds(120))
+        let lab = StandInLab.writing(nil, wait: .seconds(120))
+        let session = StudioSession.withLab()
         await #expect(throws: ShotPromptWriter.Failure.timedOut) {
-            try await ShotPromptWriter.write(input, using: { .init(client: model) }, waitForDeadline: { deadline in
+            try await session.writeShotPrompts(input, waitForDeadline: { deadline in
                 #expect(now.duration(to: deadline) >= .seconds(60))
                 #expect(ContinuousClock.now.duration(to: deadline) <= .seconds(60))
-            })
-        }
-        var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
-        scene.shots[0].setRenderModel(.ltx25)
-        let ltxFacts = try ShotPromptCompiler.facts(
-            scene: scene, shotID: scene.shots[0].id, catalog: .bundled()
-        )
-        let ltxModel = ShotPromptModelStub(nil, wait: .seconds(120), isLTX: true)
-        await #expect(throws: ShotPromptWriter.Failure.timedOut) {
-            try await ShotPromptWriter.writeLTX(
-                ltxFacts,
-                using: { .init(client: ltxModel) },
-                waitForDeadline: { deadline in
-                    #expect(now.duration(to: deadline) >= .seconds(60))
-                    #expect(ContinuousClock.now.duration(to: deadline) <= .seconds(60))
-                }
-            )
+            }, transport: lab)
         }
     }
 

@@ -142,7 +142,10 @@
     "assignConcepts": {"pick": "middle", "think": "low"},
     "describeReference": {"pick": "middle", "think": "low"},
     "explainControl": {"pick": "small", "think": "low"},
-    "writeShotPrompt": {"pick": "middle", "think": "medium"},
+    "writeShotPrompt": {
+      "pick": "middle", "think": "medium",
+      "facts": ["rejections", "wardrobe", "shotBefore", "shotAfter", "script"], "limit": 40000
+    },
     "checkWording": {
       "pick": "middle", "think": "low",
       "facts": ["references", "shotBefore", "shotAfter", "wardrobe", "script"], "limit": 40000

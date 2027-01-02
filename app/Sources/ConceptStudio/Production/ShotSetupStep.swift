@@ -565,13 +565,11 @@ extension ShotSetupStep {
             let facts = try project.ltxPromptFacts(
                 scene: scene, shot: shot, plan: plan, catalog: catalog, adapterTriggers: adapterTriggers
             )
-            let prompt = try await ShotPromptWriter.writeLTX(
-                facts,
-                using: { try await session.promptEndpoint(for: .writeShotPrompt, film: project, transport: transport) },
-                waitForDeadline: waitForDeadline ?? { [filmSharing = session.filmSharing] in
-                    try await filmSharing.wait(until: $0)
-                }
-            )
+            let film = FilmFacts(project: project, openScene: scene, openPlans: [shot.id: plan])
+            let around = try await session.shotPromptFacts(about: FactPlace(scene: scene.id, shot: shot.id), in: film)
+            let prompt = try await ShotPromptWriter.withDeadline(waitForDeadline ?? session.untilPromptDeadline) {
+                try await session.writeShotPrompt(facts, knowing: around, film: project, transport: transport)
+            }
             try Task.checkCancellation()
             if let currentShotID, currentShotID() != shot.id { return false }
             if let currentWrittenShot, currentWrittenShot() != prior { return false }

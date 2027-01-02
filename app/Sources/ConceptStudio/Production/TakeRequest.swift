@@ -24,6 +24,8 @@ struct TakeRequest: Codable {
     var beats: [TakeBeat] = []
     var refPackWindows: [TakeRefPackWindow]?
     var promptRewriteFailed: Bool?
+    /// What the prompt writer could not be told about the film, in sentences for a person.
+    var promptLeftOut: [String]?
     var reviewedPrompt = ""
     var labels: [String: String] = [:]
     var requestedSeconds: Double?

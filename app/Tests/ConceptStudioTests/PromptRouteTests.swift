@@ -388,10 +388,9 @@ extension PromptRouteTests {
         // ShotPromptWriter and ShotPlanFreeze propagate CancellationError cleanly.
         let writerTransport = CapturePromptTransport([], blockPOST: true)
         let writerTask = Task {
-            try await ShotPromptWriter.write(
+            try await session.writeShotPrompts(
                 ShotPromptWriter.Input(scene: "Rain.", beatFrames: [120], windowSeconds: 5),
-                using: { try await session.promptEndpoint(for: .writeShotPrompt, transport: writerTransport) },
-                waitForDeadline: ShotPromptWriter.neverExpires
+                waitForDeadline: ShotPromptWriter.neverExpires, transport: writerTransport
             )
         }
         await writerTransport.waitForRequest()
@@ -482,12 +481,11 @@ extension PromptRouteTests {
 
         // 3. ShotPromptWriter
         do {
-            _ = try await ShotPromptWriter.write(
+            _ = try await session.writeShotPrompts(
                 ShotPromptWriter.Input(scene: "Rain.", beatFrames: [120], windowSeconds: 5),
-                using: { try await session.promptEndpoint(for: .writeShotPrompt, transport: transport) },
-                waitForDeadline: ShotPromptWriter.neverExpires
+                waitForDeadline: ShotPromptWriter.neverExpires, transport: transport
             )
-            Issue.record("Expected ShotPromptWriter to throw")
+            Issue.record("Expected the prompt writer to throw")
         } catch {
             assertRedacted(error.localizedDescription)
         }
@@ -503,10 +501,8 @@ extension PromptRouteTests {
             _ = try await project.freezeTake(
                 scene: scene, shot: scene.shots[0], plan: plan, catalog: .bundled(),
                 writePrompts: { input in
-                    try await ShotPromptWriter.write(
-                        input,
-                        using: { try await session.promptEndpoint(for: .writeShotPrompt, transport: transport) },
-                        waitForDeadline: ShotPromptWriter.neverExpires
+                    try await session.writeShotPrompts(
+                        input, waitForDeadline: ShotPromptWriter.neverExpires, transport: transport
                     )
                 },
                 adapterFolder: { _ in throw CancellationError() }

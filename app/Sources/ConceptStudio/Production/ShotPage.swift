@@ -514,7 +514,10 @@ extension ShotPage {
                     frozen = try await project.freezeTake(
                         scene: scene, shot: shot, plan: draft, catalog: store.catalog,
                         runNamer: session.takeRunNamer(film: project),
-                        writePrompts: session.shotPromptWriter(for: draft.recipe(for: shot), film: project),
+                        writePrompts: session.shotPromptWriter(
+                            for: draft.recipe(for: shot), about: FactPlace(scene: scene.id, shot: shot.id),
+                            in: FilmFacts(project: project, openScene: scene)
+                        ),
                         adapterFolder: session.adapterLibrary.resolve
                     )
                 }

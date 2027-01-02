@@ -3,27 +3,58 @@ import ConceptCore
 import Foundation
 import Testing
 
-/// A lab that answers every Claude request from the words it was sent, and keeps those words.
+/// A lab that answers every Claude or Gemini request from the words it was sent, and keeps what it was sent.
 actor StandInLab: HTTPStreamingTransport {
-    private(set) var requests: [String] = []
-    private let answer: @Sendable (String) -> String
+    struct Request {
+        var instructions = ""
+        /// Every text of the conversation, in order.
+        var texts: [String] = []
+        /// What came with the texts, such as “image/png”.
+        var media: [String] = []
+
+        var words: String {
+            texts.joined(separator: "\n\n")
+        }
+    }
+
+    private(set) var asked: [Request] = []
+    private let answer: @Sendable (Request) async throws -> String
+
+    var requests: [String] {
+        asked.map(\.words)
+    }
 
     init(_ answer: @escaping @Sendable (String) -> String) {
+        self.answer = { answer($0.words) }
+    }
+
+    init(reading answer: @escaping @Sendable (Request) async throws -> String) {
         self.answer = answer
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
-        let body = try JSONSerialization.jsonObject(with: #require(request.httpBody)) as? [String: Any]
-        let turns = try #require(body?["messages"] as? [[String: Any]])
-        let words = turns.flatMap { turn in
-            (turn["content"] as? [[String: Any]])?.compactMap { $0["text"] as? String }
-                ?? [turn["content"] as? String].compactMap(\.self)
-        }.joined(separator: "\n\n")
-        requests.append(words)
-        let text = JSONValue.string(answer(words)).pythonDumps()
-        return HTTPResponse(
-            status: 200, body: Data(#"{"content":[{"type":"text","text":\#(text)}],"stop_reason":"end_turn"}"#.utf8)
-        )
+        let body = try JSONValue(parsing: #require(request.httpBody))
+        let isGemini = body.objectValue?["contents"] != nil
+        var read = Request()
+        read.instructions = body.objectValue?["system"]?.stringValue ?? ""
+        Self.read(body.objectValue?[isGemini ? "contents" : "messages"] ?? .null, into: &read)
+        asked.append(read)
+        let text = try await JSONValue.string(answer(read)).pythonDumps()
+        let reply = isGemini ? #"{"candidates":[{"content":{"parts":[{"text":\#(text)}]},"finishReason":"STOP"}]}"#
+            : #"{"content":[{"type":"text","text":\#(text)}],"stop_reason":"end_turn"}"#
+        return HTTPResponse(status: 200, body: Data(reply.utf8))
+    }
+
+    private static func read(_ value: JSONValue, into request: inout Request) {
+        if let list = value.arrayValue { list.forEach { read($0, into: &request) } }
+        guard let object = value.objectValue else { return }
+        if let text = object["text"]?.stringValue { request.texts.append(text) }
+        if let type = object["media_type"]?.stringValue ?? object["mimeType"]?.stringValue {
+            request.media.append(type)
+        }
+        for key in ["content", "parts", "source", "inlineData"] {
+            if let inner = object[key] { read(inner, into: &request) }
+        }
     }
 
     func stream(_ request: URLRequest) async throws -> HTTPStreamResponse {

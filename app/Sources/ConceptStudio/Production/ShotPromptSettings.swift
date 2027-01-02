@@ -164,27 +164,6 @@ extension StudioSession {
             waitForDeadline: waitForDeadline ?? { [filmSharing] in try await filmSharing.wait(until: $0) }
         )
     }
-
-    func shotPromptWriter(
-        for recipe: ShotRecipe,
-        film: ProductionProject? = nil,
-        waitForDeadline: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil,
-        using endpoint: (@MainActor () async throws -> ResolvedEndpoint)? = nil
-    ) -> ShotPromptWriter.Write? {
-        guard rewriteShortShotPrompts || recipe == .longTake else { return nil }
-        let film = film ?? filmInHand
-        return { input in
-            let previous = self.message
-            self.message = "Writing shot prompts…"
-            defer { self.message = previous }
-            return try await ShotPromptWriter.write(
-                input, using: endpoint ?? { try await self.promptEndpoint(for: .writeShotPrompt, film: film) },
-                waitForDeadline: waitForDeadline ?? { [filmSharing = self.filmSharing] in
-                    try await filmSharing.wait(until: $0)
-                }
-            )
-        }
-    }
 }
 
 /// The shot prompt switch and its model, on Settings' own screen and in film setup.
