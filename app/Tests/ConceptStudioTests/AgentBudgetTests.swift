@@ -121,6 +121,29 @@ import Testing
         #expect(budgets.all.first?.held == 0)
     }
 
+    /// Studio quit while each of these ran.
+    @Test func afterAQuitAJobCountsAsWhatItMayHaveCost() throws {
+        let first = open(), id = try approved(10, in: first)
+        let rented = job(1, .training), unrented = job(2, .training), spoken = job(3, .voice)
+        for one in [rented, unrented, spoken] {
+            try first.start(one, from: id, film: film) { try await Task.sleep(for: .seconds(60)); return nil }
+        }
+        var gpu = AgentRental.mayBill
+        let copy = url.deletingLastPathComponent().appendingPathComponent("reopened.json")
+        try FileManager.default.copyItem(at: url, to: copy)
+        let budgets = AgentBudgets(url: copy, rental: { $0 == rented.id ? gpu : .never }, computeRow: { _ in nil })
+        budgets.open(computeReadable: true)
+        func cost(_ one: AgentJob) -> Double? {
+            budgets.all.first?.spending.first { $0.id == one.id }?.cost
+        }
+        #expect(cost(rented) == nil)
+        #expect(cost(unrented) == 0)
+        #expect(cost(spoken) == 3)
+        gpu = .stopped(cost: 0.5)
+        budgets.settleFinished()
+        #expect(cost(rented) == 0.5)
+    }
+
     @Test func onlyAnApprovedBudgetOfThisFilmPaysAndEachJobOnce() throws {
         let budgets = open()
         let asked = try budgets.ask(film: film, named: "Film", app: nil, task: "Fix the coat", dollars: 5)

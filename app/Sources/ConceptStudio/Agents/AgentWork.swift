@@ -108,7 +108,9 @@ struct AgentStartReport: Encodable {
         heldBackUSD = prepared.job.most.dollars
         budgetLeftUSD = max(0, budget?.left ?? 0)
         next = "It is running in Studio. "
-            + (prepared.result == nil ? "" : "What it makes appears at this address. ")
+            +
+            (prepared
+                .result == nil ? "The director sees what it makes there. " : "What it makes appears at this address. ")
             + "Call request_budget with the budget ID to see whether it ended, what it cost and why it failed."
     }
 }

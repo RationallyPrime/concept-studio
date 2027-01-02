@@ -96,6 +96,31 @@ import Testing
         #expect(studio.spending?.problem != nil)
     }
 
+    // MARK: Pictures
+
+    @Test func aPictureIsOneJobUnderTheNameTheAgentGot() async throws {
+        let session = makeTestSession()
+        // The worker sends no picture back, so the batch fails after it ran.
+        let wire = try AgentRunPodWire(route: .h3Image, movie: [], executionMS: 36000)
+        session.gpu.provider = RunPodProvider(key: "rpa_agent", transport: wire)
+        session.filmAccounts.web = wire
+        session.compute.presentLicenceNotice = { _ in true }
+        _ = await session.gpu.reviewLicence(for: .h3Image)
+        let studio = try open(ProductionProject.create(at: temporaryTestDirectory()), session: session)
+        await #expect(throws: StudioError.self) {
+            try await studio.start(AgentWork(kind: .picture, prompt: "A pier at dusk.", shape: "5:1"))
+        }
+        #expect(studio.spending == nil)
+
+        try await studio.start(AgentWork(kind: .picture, prompt: "A pier at dusk.", shape: "16:9", count: 4))
+        try #require(await eventually { !session.busy })
+        #expect(await wire.runs == 1)
+        let batch = try #require(studio.spending)
+        #expect(session.compute.jobs.records.map(\.id) == [batch.id])
+        #expect(try abs(#require(batch.cost) - 0.025) < 0.000001)
+        #expect(batch.problem != nil)
+    }
+
     // MARK: RefPack
 
     @Test func aRefPackNeedsTheEndpointYesAndHoldsItsLongestBuild() async throws {

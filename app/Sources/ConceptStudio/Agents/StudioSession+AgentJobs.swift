@@ -167,7 +167,7 @@ import ShotsMedia
         let publication = pending.isEmpty ? nil : connectedPublisher.map {
             RefPackPublishing.Review(owner: $0, files: pending.flatMap(\.files))
         }
-        return PreparedAgentJob(job: job(batch.id), result: "stills/\(batch.id.uuidString)") { [self] in
+        return PreparedAgentJob(job: job(batch.id)) { [self] in
             try await submitServerlessStills(
                 batch, in: film, token: token, hubTransport: filmAccounts.web, publication: publication
             )
