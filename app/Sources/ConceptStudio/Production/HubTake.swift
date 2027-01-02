@@ -41,6 +41,9 @@ extension TakeRecord {
             ]))
         }
         if execution.retainLatent == true { payload["retain_latent"] = .bool(true) }
+        if try serverlessVariant.isNative, NativeH3Speed(graph: .init(request.graph))?.reusesMiddleBlocks == true {
+            payload["reuse"] = .bool(true)
+        }
         return payload
     }
 

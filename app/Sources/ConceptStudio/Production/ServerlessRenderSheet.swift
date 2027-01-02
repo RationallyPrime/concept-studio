@@ -112,8 +112,9 @@ struct ServerlessRenderSheet: View {
             if selected.count > 1 {
                 let encoder = ServerlessRenderRoute.h3Encoder
                 let rate = StudioMoney.perHour(encoder.maximumRate)
-                let total = Double(selected.count) *
-                    (encoder.maximumRate * encoder.timeout + variant.maximumRate * variant.timeout) / 3600
+                let total = selected.reduce(0) { sum, item in
+                    sum + (encoder.maximumRate * encoder.timeout + variant.maximumRate * item.fit.limit) / 3600
+                }
                 Text(selected.map(\.shot.name).joined(separator: " → "))
                 Text("Prepare the next shot while this one renders. Preparation up to \(rate) for "
                     + "\(Int(encoder.timeout)) seconds per shot. All shots together up to "
@@ -136,6 +137,15 @@ struct ServerlessRenderSheet: View {
     private var variant: ServerlessRenderRoute {
         if nativeShot != nil, !retainLatent { return .nativeH3 }
         return ServerlessRenderRoute(model: model, plan: draft)
+    }
+
+    /// When this render stops. A sequence states its longest shot.
+    private var timeLimit: TimeInterval {
+        switch variant {
+        case .ref2va, .fl2va: renderLimit ?? variant.timeout
+        case .nativeH3: (selected.map(\.fit) + [nativeShot].compactMap(\.self)).map(\.limit).max() ?? variant.timeout
+        default: variant.timeout
+        }
     }
 
     private var largerCardReason: String? {
@@ -189,11 +199,15 @@ struct ServerlessRenderSheet: View {
             }
             if missingKeys { Text("The shot changed. Cancel and review its frames again.") }
             if let nativeShot, variant == .nativeH3 {
-                let seconds = nativeShot.referenceSeconds
-                let estimate = StudioMoney.format(Double(seconds) * variant.maximumRate / 3600)
+                let shots = selected.isEmpty ? [nativeShot] : selected.map(\.fit)
+                let seconds = shots.reduce(0) { $0 + $1.referenceSeconds }
+                let rate = priorTakes
+                    .last { $0.execution.imageDigest != nil && (try? $0.serverlessVariant) == variant }?
+                    .cost.approvedHourlyRate ?? variant.maximumRate
                 Text("RTX 5090 · Singularity V2 INT8 · " + nativeShot.speed.title)
                     .help("Heretic text encoder · \(nativeShot.speed.sampling) · DeCo and Sol attention")
-                Text("Expect about \(seconds) seconds on a warm worker, or \(estimate) at the rate limit. "
+                Text("About \(StudioMoney.format(Double(seconds) * rate / 3600)) · \(seconds) seconds").font(.headline)
+                Text("On a worker that has the model ready, at \(StudioMoney.perHour(rate)). "
                     + "A first render can take several extra minutes.")
                     .font(.callout).foregroundStyle(.secondary)
             } else if let mode = variant.solarMode {
@@ -211,7 +225,7 @@ struct ServerlessRenderSheet: View {
             if let reason = largerCardReason { Text(reason).font(.callout).foregroundStyle(.secondary) }
             let price = ServerlessPost.Price(
                 hourlyRate: variant.maximumRate,
-                seconds: [.ref2va, .fl2va].contains(variant) ? renderLimit ?? variant.timeout : variant.timeout,
+                seconds: timeLimit,
                 account: session.gpu.runpodKeyFingerprint
             )
             Text((selected.count > 1 ? "Rendering per shot up to " : "Estimated execution charge up to ")

@@ -8,7 +8,8 @@ import resource
 import subprocess
 import sys
 import time
-from contextlib import ExitStack, contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager, nullcontext
 from importlib.metadata import version
 from pathlib import Path
 
@@ -19,14 +20,15 @@ from safetensors import safe_open
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
 from . import h3_components as components
+from . import h3_host as host
 from . import h3_workloads as workloads
 from .h3_attention import uses_sol
 from .h3_baseline import verify_movie
 from .h3_parity import Parity
 from .h3_quant import MODEL_INPUTS, NVFP4, WEIGHTS, Packed, check_mount, check_receipt
-from .h3_reuse import reuse_report
+from .h3_reuse import LIVE, STEPS
 from .h3_sampler import sample
-from .native_h3 import Singularity, save_latents, save_movie, take
+from .native_h3 import Singularity, movie_writer, save_latents, save_movie, take
 
 
 def load(role, source, device):
@@ -150,7 +152,7 @@ QWEN_PROJECTIONS = {
 
 
 class Worker:
-    """Reuse only model weights. Split workers retain Qwen or the DiT between jobs."""
+    """Reuse only model weights. A model that must leave the GPU waits in system memory."""
 
     def __init__(
         self, files, tokenizer, device, *, resident, dense, qwen=DEFAULT_QWEN, role="combined"
@@ -165,9 +167,26 @@ class Worker:
         self.dense = dense
         self.qwen = qwen
         self.models = {}
+        self.copies = {}
+        self.blocks = {}
+        self.pool = ThreadPoolExecutor(max_workers=1)
+
+    def reserve(self, role):
+        """Lock the memory for a model's copy while its file is still being read."""
+        if self.resident and (self.role != "renderer" or role == "unet_name"):
+            return
+        # Some weights are wider in use than on disk. The text encoder grows by 8%.
+        nbytes = int(self.files[role].stat().st_size * 1.1)
+        room = host.room()
+        if room is None or room - nbytes >= host.RESERVE:
+            self.blocks[role] = self.pool.submit(host.Block, nbytes)
 
     def model(self, role, clip):
-        if role not in self.models:
+        if role in self.copies and role not in self.models:
+            self.models[role] = self.copies[role].enter(self.device)
+            clip["cache_hits"].append(role)
+        elif role not in self.models:
+            self.reserve(role)
             with safe_open(self.files[role], framework="pt") as source:
                 self.models[role] = load(role, source, self.device)
             if role == "clip_name" and self.qwen != "reference":
@@ -175,6 +194,19 @@ class Worker:
         else:
             clip["cache_hits"].append(role)
         return self.models[role]
+
+    def set_aside(self, role):
+        """Free the GPU. Without room for a copy the next take reads the file again."""
+        model = self.models.pop(role)
+        if role == "unet_name":
+            from .h3_speed import apply_speed
+
+            apply_speed(model, {}, self.files)
+        if role in self.copies:
+            self.copies[role].leave()
+            return
+        if role in self.blocks:
+            self.copies[role] = host.HostCopy(model, self.blocks.pop(role).result())
 
     @torch.inference_mode()
     def run(
@@ -187,14 +219,17 @@ class Worker:
         progress=None,
         cancelled=None,
         profile_step=None,
-        reuse=None,
+        reuse=False,
     ):
-        if reuse is None:
-            clip.pop("reuse", None)
-        else:
+        clip.pop("reuse", None)
+        if type(reuse) is not bool:
+            raise ValueError("Expected a boolean reuse")
+        if reuse:
             if parity is not None:
-                raise ValueError("Parity traces cannot use residual reuse or measurement")
-            clip["reuse"] = reuse_report(reuse)
+                raise ValueError("Parity traces run every block")
+            if (clip["sampler"], clip["steps"]) != ("er_sde", 30):
+                raise ValueError("Only a full 30-step take can reuse blocks")
+            clip["reuse"] = {"live_blocks": LIVE, "steps": list(STEPS)}
         if parity is not None and self.qwen != "reference":
             raise ValueError("Parity traces require the reference Qwen path")
         directory.mkdir(mode=0o700, parents=True)
@@ -245,17 +280,17 @@ class Worker:
             clip["stages"][name] = result
 
         def release():
-            # Keep the DiT across renders but remove the decoders before the
-            # next shot. They can cost the last few GiB on a long sequence.
-            if self.role == "renderer":
-                self.models.pop("video_vae", None)
-                self.models.pop("audio_vae", None)
-                if gpu:
-                    torch.cuda.empty_cache()
-            elif not self.resident:
-                self.models.clear()
-                if gpu:
-                    torch.cuda.empty_cache()
+            # The renderer keeps the DiT on the GPU but not the decoders. They can
+            # cost the last few GiB on a long sequence.
+            if self.resident and self.role != "renderer":
+                return
+            for role in list(self.models):
+                if self.role == "renderer" and role == "unet_name":
+                    continue
+                with nullcontext() if role in self.copies else stage("keep_" + role):
+                    self.set_aside(role)
+            if gpu:
+                torch.cuda.empty_cache()
 
         def step(index):
             notify("sample", index)
@@ -336,7 +371,7 @@ class Worker:
                     feedforward_chunks=clip["source_profile"]["profile.feedforward_chunks"],
                     attention_head_chunks=clip["source_profile"]["profile.attention_head_chunks"],
                     dispatch=[],
-                    reuse=clip.get("reuse"),
+                    reuse=reuse,
                 )
                 with (
                     stage("sample"),
@@ -384,33 +419,50 @@ class Worker:
                 ):
                     raise ValueError("Non-finite H3 latents")
                 save_latents(directory / clip["latent"], state)
-            for modality, decode in (
-                ("video", components.decode_video),
-                ("audio", components.decode_audio),
-            ):
-                role = modality + "_vae"
-                with stage("load_" + role):
-                    self.model(role, clip)
-                with stage("decode_" + modality):
-                    decode(state, self.models[role])
-                    if modality == "video":
-                        calls(role)
-                release()
+            with stage("load_audio_vae"):
+                self.model("audio_vae", clip)
+            with stage("decode_audio"):
+                components.decode_audio(state, self.models["audio_vae"])
+            release()
+            with stage("load_video_vae"):
+                self.model("video_vae", clip)
             if parity:
+                with stage("decode_video"):
+                    components.decode_video(state, self.models["video_vae"])
+                    calls("video_vae")
                 parity.tensor("decoded_video", state.videos[0].movedim(1, -1))
                 parity.tensor("decoded_audio", state.audio)
                 clip["parity"] = parity.finish()
                 source = parity.directory / "source.json"
                 if source.is_file():
                     clip["parity"]["source"] = json.loads(source.read_bytes())
-            with stage("save"):
-                save_movie(directory, state, clip)
+                with stage("save"):
+                    save_movie(directory, state, clip)
+            else:
+                # The movie is encoded while the next frames decode.
+                with ExitStack() as saving:
+                    writer = saving.enter_context(
+                        movie_writer(directory, clip, state.audio[0], state.sampling_rate)
+                    )
+                    with stage("decode_video"):
+                        components.decode_video(state, self.models["video_vae"], writer.write)
+                        calls("video_vae")
+                    with stage("save"):
+                        saving.close()
+            release()
             with stage("verify"):
                 clip["streams"] = verify_movie(directory / clip["video"], clip)
+            clip["host_memory"] = dict(
+                room=host.room(),
+                copies={role: copy.block.nbytes for role, copy in self.copies.items()},
+                pinned=all(copy.pinned for copy in self.copies.values()),
+            )
             workloads.write_json(directory / "manifest.json", {"clips": {"1": clip}})
             return clip
         except BaseException:
             self.models.clear()
+            self.copies.clear()
+            self.blocks.clear()
             raise
 
 

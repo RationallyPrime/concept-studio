@@ -193,6 +193,7 @@ extension StudioSession {
         cache: NativeH3Cache, account: String, previous: UUID?
     ) async throws -> TakeRecord {
         var payload = input.payload
+        payload["reuse"] = nil // Only a render has steps.
         payload["conditioning_upload"] = try await .object(cache.writer.workerUploadTicket(repo: cache.repo))
         try checkNativeDispatch(account, cache: cache)
         var take = input.take

@@ -15,7 +15,7 @@ Submit one asynchronous `/run` request. Retain its ticket and drain `/stream` al
 - Use the existing `input.graph` and `input.assets` fields. Supply the four pinned model names, one take, Full 30-step, Sol enabled, no adapters and one or eight attention groups for ordinary production jobs. A direct description needs its two audio sections. A compiled reference prompt needs all six sections.
 - The [existing transport](../scripts/render_serverless.py) handles staged assets and SHA-256 checks. A small compiled pack can also use a `.references.safetensors` asset with `zlib` (Base64 of the compressed file), `bytes` and `sha256` of the original bytes. The compressed path allows up to 64 MiB uncompressed per file. Check the size of the full serialized request before sending. Keep packs, prompts and results private.
 - Set `input.retain_latent` to true for a matching `source.h3latent` archive. Use compiled packs for pictures in retained takes. Validate the chunk counts, byte lengths and SHA-256 of both outputs, the movie digest in the archive and both decoded streams. Record time to the playable movie separately from the rest of the transfer.
-- Omit `input.reuse` for production. For a controlled comparison, use `{"mode":"measure","threshold":1.0}` as its value. This still calculates every step and reports the relative change in both predictions for possible skips. With mode `reuse`, a qualifying step uses the last full transformer residual and recalculates both output heads. The solver still runs every step. Both picture and sound must pass the threshold. The first five steps, last step, transitions and the step following a candidate always run in full. The threshold measures changes in transformer inputs and gives no guarantee about visible or audible quality.
+- Omit `input.reuse` to calculate every block on all 30 steps. Set it to `true` only for a full ER SDE take without a speed adapter. All 30 steps still run. On twelve of them, from the thirteenth on, the first six and last six transformer blocks are calculated and the middle 38 add what they added on the last complete step. The receipt lists those steps under `reuse`. Studio sends `true` for every full 30-step take on the 5090. See [the comparison](#reusing-the-middle-blocks--1-january-2027).
 - Inspect `stats.native` for hardware, per-step dispatch, timing, allocated and reserved CUDA memory, and sampled whole-device use by stage at 100 ms intervals. A sampled peak can miss short allocations. Check that compiled packs skipped input VAE work. Qwen still processes their vision pixels.
 
 ### Comparing one worker with two
@@ -88,6 +88,36 @@ These went to the PRO before [the memory rule](H3-GPU-SELECTION.md#the-rule-stud
 
 All three movies decode in full. Nobody has judged the pictures or the voices yet.
 
+#### Reusing the middle blocks · 1 January 2027
+
+Same shots, seeds and prompts on one RTX 5090 Serverless queue at 1344 × 768, without RefPacks except where noted. Every take runs 30 ER SDE steps. Models were already in the worker’s system memory except where noted.
+
+| Take | All blocks, s | Sampling s | Twelve reused steps, s | Sampling s |
+| --- | ---: | ---: | ---: | ---: |
+| Garage, two people talking, 5 s | 139–144 | 124–127 | 88 | 81 |
+| Garage, 10 s | 325 | 311 | 257 | 244 |
+| Cello, 15 s | 619–630, first take on the worker | 551–559 | 464 | 444 |
+| Boat with six RefPack pictures, 768 × 1344, 5 s | 225–246 | 188–193 | 211, first take on the worker | 147 |
+
+The 10 and 15 second reused takes ran on cards 9% and 6% slower than their originals. The owner compared the 5 and 10 second pairs at full size with sound and found them functionally identical. They are not identical frame for frame, and neither are two complete takes from one seed.
+
+| Against the original | Full repeat | Twelve reused steps |
+| --- | ---: | ---: |
+| Garage 5 s, luma distance | 23.8 dB | 23.6 dB |
+| Cello 5 s, luma distance | 27.1 dB | 25.6 dB |
+| Garage 10 s, luma distance | 28.0 dB | 27.4 dB |
+| Garage 10 s, fine detail (original 55.1) | 52.9 | 53.1 |
+| Cello 5 s, median pitch difference | 1.8 cents | 4.5 cents |
+| Cello 15 s, luma distance | not run | 26.4 dB |
+| Boat with RefPacks, luma distance | 40.5 dB | 35.5 dB |
+| Boat with RefPacks, fine detail (original 43.0) | 43.1 | 42.1 |
+
+Rejected in the same tests: NVFP4 transformer weights (half the fine detail and quieter sound), DPM++ 2M and Euler (louder quiet passages above 2 kHz), reuse from step nine, four dense attention steps instead of seven, and fewer than six live blocks at the front.
+
+The boat and a five second garage take ran on the published worker image. One reply of the garage take was cut on purpose and its movie arrived incomplete. The worker sent the whole movie again in 12 s, with 4.8 s of execution and no new render.
+
+Three other changes do not alter the result. Models stay in locked system memory between takes, so a warm worker loads them in about 2 s instead of 27 s. The movie is encoded while the picture decodes. Sound is decoded first.
+
 #### Where conditioning travels
 
 A 4090 prepared the input and a separate 5090 rendered it. The first complete trip took 607.96 s including 357.90 s waiting for the encoder. With the same conditioning already uploaded, the same renderer returned the movie in 157.04 s including a 2.69 s queue. Its transformer load time went from 9.16 s to zero and its sampling time stayed near 139.5 s. This repeat excludes fresh encoding and transfer.
@@ -117,6 +147,8 @@ The host in Iceland ran the [image built from this source](https://github.com/Ra
 RunPod execution includes sampling and streaming the retained latent. Playable time starts before uploading the request and ends when the locally assembled MP4 passes ffprobe. The movie can arrive before the latent finishes streaming. All outputs also passed a complete video and audio decode, archive checks and SHA-256 verification. For follow-ups the same worker ID returned, including after the endpoint reported zero running workers 35 seconds after verification. A different host can incur a fresh install.
 
 The first three requests were byte-identical. The repeat mean was 183.89 s to playable. Loading the text model took 21.64, 14.69 and 12.33 s, respectively. The text stage took 3.00, 1.99 and 2.04 s and peaked at 19.18–19.48 GiB. Sampling set the whole-device peak. This differs from the previous pod table in runtime, encoder, feed-forward implementation and memory sampling. Treat it as one measured configuration.
+
+The `reuse` request in this comparison belongs to that revision. The current worker takes `"reuse": true` and [reuses the middle blocks](h3_reuse.py) instead.
 
 To reproduce the comparison on an authorised queue, save the full serialized request once and submit the same bytes for the first three runs. Send the first repeat as soon as the movie is playable. For the second repeat, wait for zero running workers. Record the worker identity privately. Then copy the input and set only `reuse` to `{"mode":"measure","threshold":1.0}`. Afterwards use `{"mode":"reuse","threshold":0.125}`. The measurement pass computed all 30 steps and compared 11 possible skips. The lower threshold selected late candidates with smaller prediction errors in both streams. The worst relative sound prediction error among those candidates was about 25%, compared with 62% at step six. Prediction error alone cannot establish audible quality.
 
