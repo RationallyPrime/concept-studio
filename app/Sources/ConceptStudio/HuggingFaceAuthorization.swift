@@ -21,25 +21,26 @@ struct HuggingFaceGrant: Sendable {
     /// The Keychain entry of a token pasted in its place.
     let manualAccount: String?
     /// A worker may hold this one, so Studio keeps it only if it can do nothing more than it asked for.
-    let leavesThisMac: Bool
+    let forWorkers: Bool
     let refusal: String
 
-    /// Publishes, and reads the person's own files. It never leaves this Mac for a render worker.
+    /// Publishes, and reads the person's own files. A render worker never gets it. A computer rented
+    /// on Secure Cloud does.
     static let person = HuggingFaceGrant(
         scopes: ["openid", "profile", "contribute-repos", "write-repos", "gated-repos"],
-        account: "huggingface.oauth", manualAccount: "huggingface", leavesThisMac: false,
+        account: "huggingface.oauth", manualAccount: "huggingface", forWorkers: false,
         refusal: "Allow repository publishing and gated-model access when signing in with Hugging Face."
     )
     /// Downloads models that ask for an account. It opens no private file and changes nothing.
     static let modelReader = HuggingFaceGrant(
         scopes: ["openid", "profile", "gated-repos"],
-        account: "huggingface.model-reader", manualAccount: nil, leavesThisMac: true,
+        account: "huggingface.model-reader", manualAccount: nil, forWorkers: true,
         refusal: "Hugging Face did not give this approval read-only access, so Studio did not keep it. "
             + "Paste a read token in Set up filmmaking instead."
     )
 
     func allows(_ granted: Set<String>) -> Bool {
-        Set(scopes).isSubset(of: granted) && (!leavesThisMac || granted.isSubset(of: scopes))
+        Set(scopes).isSubset(of: granted) && (!forWorkers || granted.isSubset(of: scopes))
     }
 }
 

@@ -89,7 +89,7 @@ final class HuggingFaceConnection {
         await run {
             self.message = "Approve ConceptStudio in your browser to connect Hugging Face."
             try await self.session.signIn()
-            self.message = self.grant.leavesThisMac ? "Approved. This access can only read."
+            self.message = self.grant.forWorkers ? "Approved. This access can only read."
                 : "Connected to Hugging Face."
         }
     }

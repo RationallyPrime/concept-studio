@@ -31,7 +31,8 @@ struct HuggingFaceAccountView: View {
                 }
             }
             Text("One sign-in for your private files, for publishing and for models you have access to. "
-                + "It stays in this Mac’s Keychain.")
+                + "Studio keeps it in this Mac’s Keychain. Render workers never get it. A computer you rent on Secure "
+                + "Cloud does, so that it can download models and publish your adapter.")
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
             if let error = connection.errorMessage {

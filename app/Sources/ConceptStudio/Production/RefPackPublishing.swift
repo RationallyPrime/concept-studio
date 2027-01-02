@@ -3,7 +3,7 @@ import Foundation
 import ShotsMedia
 
 /// Puts built RefPack files in one private dataset on the user's Hub account so a serverless
-/// worker can read them. The publishing credential stays on this Mac.
+/// worker can read them. The worker never gets the publishing credential.
 enum RefPackPublishing {
     static let repoName = "conceptstudio-refpacks"
 

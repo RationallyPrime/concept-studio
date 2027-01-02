@@ -8,7 +8,7 @@ rate, the configured RunPod account and the model files before submitting a paid
 job. A take whose model is open and that uses no RefPack, adapter or other private
 file needs no Hugging Face account, and its worker gets no token.
 
-Private files need the Hugging Face sign-in, which can write and so stays on the Mac.
+Private files need the Hugging Face sign-in, which can write, so no render worker gets it.
 Just before the request, the app asks Hugging Face for each file the worker cannot open
 itself and puts the signed storage address it is redirected to in the job. The worker's
 `RENDER_ASSET_HOST` allows that one host. Takes, receipts and the preparation cache keep

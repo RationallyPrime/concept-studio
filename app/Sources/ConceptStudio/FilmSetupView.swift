@@ -257,11 +257,10 @@ struct FilmSetupView: View {
         case .publishing:
             if forTraining {
                 Text("Secure Cloud uses this account for training downloads and publishing. "
-                    + "Community Cloud receives no token. Render workers never get this sign-in.")
+                    + "Community Cloud receives no token.")
             } else {
                 Text("Needed for takes that use your RefPacks, adapters or large clips, and to publish. Studio keeps "
-                    + "those files in your private storage and gives the worker links that expire. "
-                    + "This sign-in stays on this Mac.")
+                    + "those files in your private storage and gives the render worker links that expire.")
                 Link("Sign up for Hugging Face", destination: HuggingFaceAuthorization.signUpURL)
             }
             HuggingFaceAccountView(session: session)
