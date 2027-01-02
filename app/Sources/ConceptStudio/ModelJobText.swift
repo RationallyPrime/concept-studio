@@ -61,6 +61,11 @@ extension ModelJob {
         }
     }
 
+    /// Sends sound on its own, to a model that hears it.
+    var sendsSound: Bool {
+        self == .reviewCut
+    }
+
     /// Can be given a clip as it is, with its sound.
     var sendsClips: Bool {
         switch self {

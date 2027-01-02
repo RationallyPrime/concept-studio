@@ -206,7 +206,8 @@ struct ShotsShotInspector: View {
                 },
                 writer: { facts in
                     // Blockout in an adapter project has no film around it.
-                    guard store === session.sceneShots, let project = session.production, let scene = store.currentScene,
+                    guard store === session.sceneShots, let project = session.production,
+                          let scene = store.currentScene,
                           let shot = store.currentShot else {
                         return try await session.writeShotPrompt(facts, transport: transport)
                     }

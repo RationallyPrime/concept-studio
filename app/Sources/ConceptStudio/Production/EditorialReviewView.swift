@@ -19,6 +19,8 @@ struct EditorialReviewSheet: View {
     @State private var askingAssistant = false
     @State private var assistantFocus = ""
     @State private var showingAssistantPrompt = false
+    /// What the last review was written without.
+    @State private var assistantLeftOut: String?
     @State private var directorNotePlacementID: UUID?
     @State private var repairRequest: RepairSheetContext?
     @State private var repairOperation = TakeRepair.Operation.region
@@ -339,6 +341,10 @@ private extension EditorialReviewSheet {
                     Text(engine.session.title).font(.title2.bold()).foregroundStyle(InstantPrint.ink)
                     Text(engine.session.summary).font(.callout).foregroundStyle(InstantPrint.inkSecondary)
                 }
+                if let assistantLeftOut {
+                    Text("The assistant did not get everything. " + assistantLeftOut)
+                        .font(.caption).foregroundStyle(InstantPrint.inkSecondary)
+                }
                 if showingAssistantPrompt {
                     assistantRequestPanel(engine)
                 }
@@ -382,11 +388,14 @@ private extension EditorialReviewSheet {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Ask assistant to review the saved cut").font(.headline)
                 Text(
-                    "The shot prompt model receives opening frames, placement trims, prompts, and the list of " +
-                        "unused takes. Provider charges may apply. Reviewing never starts a render or edits the cut."
+                    "The model you chose for “\(ModelJob.reviewCut.title)” receives the first, middle and last frame "
+                        + "of each shot, the trims, the shots’ text, the linked script, why takes were rejected, the "
+                        + "unused takes and the sound of the cut. Provider charges may apply. Reviewing never starts "
+                        + "a render or edits the cut."
                 )
                 .font(.caption)
                 .foregroundStyle(InstantPrint.inkSecondary)
+                ForEach(session.mediaNotes(for: .reviewCut), id: \.self) { Text($0).font(.caption) }
                 TextField(
                     "Optional focus (e.g. check seams, pacing, or alternate expressions)",
                     text: $assistantFocus
@@ -450,16 +459,16 @@ private extension EditorialReviewSheet {
         Task { @MainActor in
             defer { askingAssistant = false }
             do {
-                let endpoint = try await session.promptEndpoint(for: .reviewCut, film: project)
-                let updated = try await EditorialReviewAssistant.reviewCut(
+                let review = try await EditorialReviewAssistant.reviewCut(
                     project: project,
                     scene: scene,
                     edit: engine.edit,
                     cut: engine.cut,
                     focusNote: assistantFocus,
-                    using: endpoint
+                    using: session
                 )
-                try await engine.replaceSession(updated)
+                try await engine.replaceSession(review.session)
+                assistantLeftOut = review.leftOut.isEmpty ? nil : review.leftOut.summary
                 showingAssistantPrompt = false
                 assistantFocus = ""
             } catch {

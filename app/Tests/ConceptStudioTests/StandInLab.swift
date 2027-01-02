@@ -9,12 +9,20 @@ actor StandInLab: HTTPStreamingTransport {
         var instructions = ""
         /// Every text of the conversation, in order.
         var texts: [String] = []
-        /// What came with the texts, such as “image/png”.
-        var media: [String] = []
+        /// What came with the texts.
+        var media: [Media] = []
+        /// The form of the answer.
+        var schema: JSONValue?
 
         var words: String {
             texts.joined(separator: "\n\n")
         }
+    }
+
+    struct Media: Equatable {
+        /// Such as “image/png”.
+        let type: String
+        let data: Data
     }
 
     private(set) var asked: [Request] = []
@@ -38,6 +46,7 @@ actor StandInLab: HTTPStreamingTransport {
         var read = Request()
         read.instructions = body.objectValue?["system"]?.stringValue ?? ""
         Self.read(body.objectValue?[isGemini ? "contents" : "messages"] ?? .null, into: &read)
+        read.schema = body.objectValue?["output_config"]?.objectValue?["format"]?.objectValue?["schema"]
         asked.append(read)
         let text = try await JSONValue.string(answer(read)).pythonDumps()
         let reply = isGemini ? #"{"candidates":[{"content":{"parts":[{"text":\#(text)}]},"finishReason":"STOP"}]}"#
@@ -50,7 +59,8 @@ actor StandInLab: HTTPStreamingTransport {
         guard let object = value.objectValue else { return }
         if let text = object["text"]?.stringValue { request.texts.append(text) }
         if let type = object["media_type"]?.stringValue ?? object["mimeType"]?.stringValue {
-            request.media.append(type)
+            let data = object["data"]?.stringValue.flatMap { Data(base64Encoded: $0) }
+            request.media.append(Media(type: type, data: data ?? Data()))
         }
         for key in ["content", "parts", "source", "inlineData"] {
             if let inner = object[key] { read(inner, into: &request) }

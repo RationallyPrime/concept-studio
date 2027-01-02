@@ -65,7 +65,6 @@ extension ProductionProject {
                 windowTiming: draft.timing, refPackWindows: draft.refPackWindows
             )
             built.promptRewriteFailed = writePrompts.map { _ in draft.written == nil }
-            if let leftOut = draft.written?.leftOut, !leftOut.isEmpty { built.promptLeftOut = leftOut }
             request = built
             func field(_ input: String) -> String {
                 let address = H3CockpitFieldAddress(node: "35", input: input)

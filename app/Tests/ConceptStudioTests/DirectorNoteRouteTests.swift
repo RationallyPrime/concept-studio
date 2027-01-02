@@ -41,7 +41,8 @@ extension DirectorNoteTests {
         #expect(try problems([cut, slow], in: form(note)).contains { $0.contains("Use trim once") })
         // The app can't make a model see the second problem, but it says that nothing was proposed for it.
         let proposal = DirectorNote.Proposal(answers: [.init(words: ["Her hand melts"], route: .region, change: "")])
-        #expect(proposal.unanswered(in: "Her hand melts. And she’s too slow to turn!") == ["And she’s too slow to turn!"])
+        #expect(proposal
+            .unanswered(in: "Her hand melts. And she’s too slow to turn!") == ["And she’s too slow to turn!"])
     }
 
     @Test func aQuoteHasToBeInTheNote() throws {

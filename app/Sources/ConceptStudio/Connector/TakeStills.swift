@@ -38,7 +38,7 @@ struct TakeStills {
         return Self(frameCount: times.count, stills: stills)
     }
 
-    private static func jpeg(_ image: CGImage) throws -> Data {
+    static func jpeg(_ image: CGImage) throws -> Data {
         let output = NSMutableData()
         let type = UTType.jpeg.identifier as CFString
         guard let destination = CGImageDestinationCreateWithData(output, type, 1, nil) else {

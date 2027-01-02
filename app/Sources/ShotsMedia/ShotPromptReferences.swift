@@ -107,7 +107,8 @@ enum WrittenReferenceSections {
     }
 }
 
-/// Deterministic RefPack schema bindings and the request to a model for 6-section H3 RefPack prompts (`allowRawPrompt = true`).
+/// Deterministic RefPack schema bindings and the request to a model for 6-section H3 RefPack prompts (`allowRawPrompt =
+/// true`).
 enum ReferencePromptTemplate {
     static func request(for facts: PromptFacts) throws -> ShotPromptRequest {
         let skill = try H3PromptSkill.instructions(hasReferences: true, isLongTake: false)

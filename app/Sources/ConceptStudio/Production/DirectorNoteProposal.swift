@@ -39,10 +39,6 @@ extension DirectorNote {
         /// It belongs to this specific proposal, even if a revised note asks for the same thing.
         let id = UUID()
 
-        private enum CodingKeys: CodingKey {
-            case words, route, change, box, firstFrame, lastFrame, matchesEarlierScene
-        }
-
         static let pause = Self(words: [], route: .pause, change: "Give the answer half a second.")
 
         private var area: CGRect? {
@@ -86,8 +82,6 @@ extension DirectorNote {
         var answers: [Answer] = []
         /// What the director asked to leave alone.
         var keep: Set<RevisionScope.Part> = []
-
-        private enum CodingKeys: CodingKey { case answers, keep }
 
         /// Sentences of the note that no answer quotes, so nobody thinks they were dealt with.
         func unanswered(in note: String) -> [String] {
@@ -134,7 +128,8 @@ extension DirectorNote {
         private func problems(_ answer: Answer) -> [String] {
             let route = answer.route
             guard routes.contains(route) else { return ["This take can’t have \(route.rawValue)."] }
-            guard route == .nothing || !answer.change.isBlank else { return ["Write the change for \(route.rawValue)."] }
+            guard route == .nothing || !answer.change.isBlank
+            else { return ["Write the change for \(route.rawValue)."] }
             switch route {
             case .trim:
                 guard case let .trim(frames) = answer.cutChange, frames.lowerBound >= 0,
@@ -176,6 +171,12 @@ extension DirectorNote {
                 ("keep", list(choice(RevisionScope.Part.allCases.map(\.rawValue)))),
             ])
         }
+    }
+}
+
+extension DirectorNote.Answer {
+    private enum CodingKeys: CodingKey {
+        case words, route, change, box, firstFrame, lastFrame, matchesEarlierScene
     }
 }
 

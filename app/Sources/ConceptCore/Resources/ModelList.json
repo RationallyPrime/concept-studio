@@ -153,7 +153,10 @@
     "directReveal": {"pick": "middle", "think": "medium"},
     "stageScene": {"pick": "middle", "think": "medium"},
     "nameTake": {"pick": "small", "think": "minimal"},
-    "reviewCut": {"pick": "middle", "think": "medium"},
+    "reviewCut": {
+      "pick": "middle", "think": "medium",
+      "facts": ["script", "rejections", "cutSound", "takeFrames"], "limit": 300000
+    },
     "directorNote": {
       "pick": "middle", "think": "low",
       "facts": [

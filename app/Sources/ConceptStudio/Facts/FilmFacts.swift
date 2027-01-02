@@ -37,6 +37,8 @@ struct FactPlace: Equatable {
         case .rejections: try rejections(place)
         case .takeFrames: try await takeFrames(place)
         case .worldPictures: try worldPictures(place)
+        // It belongs to a whole cut. See `CutFacts`.
+        case .cutSound: []
         // They belong to a training set. See `SetFacts`.
         case .captions: []
         }

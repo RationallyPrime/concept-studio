@@ -137,7 +137,7 @@ extension DirectorNoteTests {
         let undo = try #require(session.filmUndo)
         #expect(undo.undoName == "Use repair")
         // The note goes on with what the repair left undone.
-        #expect(controls.text(in: "Director’s instructions") == "the coat is grey")
+        #expect(controls.words(in: "Director’s instructions") == "the coat is grey")
         try await controls.press("Apply pause only")
         try await controls.press("Undo pause")
         try await controls.requireText("Apply pause only")
