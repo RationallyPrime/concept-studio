@@ -180,11 +180,25 @@ import Testing
             let shot = try #require(scene.shots.first)
             return try (film.plan(sceneID: scene.id, shot: shot, scene: scene), shot.canvas)
         }
+        do {
+            let (session, film) = try (studio.session, #require(studio.session.production))
+            let store = try session.editor(for: #require(film.scenes.first), in: film)
+            var (plan, shot) = try (setup().plan, #require(film.scenes.first?.shots.first))
+            try plan.setFrame(for: shot, aspect: .landscape, megapixels: 0.5, in: store) {
+                try film.savePlan($0, sceneID: studio.scene, shotID: shot.id)
+            }
+            try store.flush()
+            session.followFilm()
+        }
         let before = try setup()
-        let started = try await studio.take(["budget": budget, "gpu": "RTX PRO 6000", "megapixels": 0.5])
+        let started = try await studio.take(["budget": budget, "gpu": "RTX PRO 6000", "megapixels": 1])
         #expect(started.error == nil)
         try #require(await eventually { !studio.session.busy })
         #expect(try setup() != before)
+        // The shape stays the one that was chosen, at the size that was quoted.
+        #expect(try setup().plan.namedAspect == before.plan.namedAspect)
+        let shot = try #require(studio.session.production?.scenes.first?.shots.first)
+        #expect(try ShotFrame(shot: shot, plan: setup().plan).resolution() == ShotCanvas(width: 1344, height: 768))
         let step = try #require(studio.session.filmUndo?.next.undo)
         #expect(step.author == .agent && step.app == "Test agent")
         _ = try studio.session.production?.history.undo()
