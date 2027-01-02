@@ -195,6 +195,22 @@ struct PlainTakeTests {
         #expect(saved?.execution.failure?.contains("Nothing was sent") == true)
     }
 
+    /// Nobody takes a picture job out of the queue, and RunPod may start it 26 minutes after it was sent.
+    @Test func aLinkMustOutlastTheWaitOfAJobNobodyWatches() async throws {
+        let wire = PlainTakeWire(link: PlainTakeWire.signed(minutes: 24))
+        let hub = try await signedIn().renderHub(token: "", transport: wire)
+        let payload: JSONObject = ["assets": .array([.object(["url": .string(PlainTakeWire.pin)])])]
+        let route = ServerlessRenderRoute.h3Image
+        let queue = try RunPodServerless.Endpoint(
+            endpointID: "queue", templateID: "template", image: route.image()
+        )
+        let client = RunPodServerless(key: "rpa_test", transport: wire, render: route)
+        await #expect(throws: RenderLinks.Problem.unavailable) {
+            _ = try await client.linked(payload, hub: hub, on: queue, watched: false)
+        }
+        #expect(try await hub.links(in: payload) != nil)
+    }
+
     /// The approval opens the model. It cannot open the person's own adapter, and this worker takes no links for one.
     @Test func aGatedModelGetsTheReadingApprovalOnly() async throws {
         let wire = PlainTakeWire(gated: true, acceptedToken: "fresh-access", link: PlainTakeWire.signed(minutes: 60))

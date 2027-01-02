@@ -156,8 +156,8 @@ extension StudioSession {
                   gpu.renderEndpoint(.ref2va) == endpoint else {
                 throw StudioError.message("The pair or queue changed. Review the remaining take again.")
             }
-            // This queue drops a job long before its links expire.
-            let (input, _) = try await client.linked(payload, hub: hub, on: endpoint)
+            // RunPod drops this job before its links expire.
+            let (input, _) = try await client.linked(payload, hub: hub, on: endpoint, watched: false)
             try Task.checkCancellation()
             let code = take.blindCode
             let detail = "Fitting pair \(approval.pair) · take \(i + 1) of \(requests.count)"

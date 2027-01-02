@@ -265,7 +265,7 @@ Most films need one Hugging Face sign-in. A model that asks for an account needs
 
 Studio saves credentials in macOS Keychain. When a render needs the read approval, Studio also stores that one as a secret on your RunPod account.
 
-If the approval doesn’t work, open **Paste a read token instead** in the same row. **Create a read token** opens Hugging Face with the right permissions filled in. Create the token there and paste it in Studio. You also need this to use a private adapter with LTX-2.5, because its worker can’t use links for adapters. A token you pasted in an earlier version keeps working until you sign in or approve read access. Studio then removes it from this Mac. You can delete it on Hugging Face too.
+If the approval doesn’t work, open **Paste a read token instead** in the same row. **Create a read token** opens Hugging Face with the right permissions filled in. Create the token there and paste it in Studio. You also need this to use a private adapter with LTX-2.5, because its worker can’t use links for adapters. Studio uses a pasted token for every render until you choose **Remove pasted token** in the same row. Your sign-ins take over after that. You can then delete the token on Hugging Face too.
 
 The links to your private files last about an hour. If RunPod’s queue is so slow that they are about to expire, Studio takes the job out before it starts. Nothing is rendered, and you can render again.
 

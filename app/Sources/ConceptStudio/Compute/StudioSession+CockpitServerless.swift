@@ -93,7 +93,7 @@ extension StudioSession {
         await H3CockpitCompletion.prepareNotifications(enabled: request.notify)
         try verify()
         _ = try requireServerlessComputeReady()
-        let (input, linksExpire) = try await client.linked(payload, hub: hub, on: endpoint)
+        let (input, linksExpire) = try await client.linked(payload, hub: hub, on: endpoint, watched: true)
         try verify()
         try await startCockpit(
             run, request: request, endpoint: endpoint, payload: input, client: client, rate: rate,

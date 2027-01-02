@@ -38,8 +38,10 @@ struct RenderLinks {
 }
 
 extension RenderHub {
-    /// Nil when the worker can open every file itself.
-    func links(in payload: JSONObject, now: Date = Date()) async throws -> RenderLinks? {
+    /// Nil when the worker can open every file itself. `lasting` is how long the links must still work.
+    func links(
+        in payload: JSONObject, lasting: TimeInterval = RenderLinks.shortestUse, now: Date = Date()
+    ) async throws -> RenderLinks? {
         guard account != nil else { return nil }
         var files = Set<String>(), fixed = Set<String>()
         for (key, value) in payload.pairs {
@@ -58,7 +60,7 @@ extension RenderHub {
         guard let first = found.values.first, let host = first.url.host() else { return nil }
         let expires = found.values.reduce(first.expires) { min($0, $1.expires) }
         guard found.values.allSatisfy({ $0.url.host() == host }),
-              expires > now.addingTimeInterval(RenderLinks.shortestUse) else { throw RenderLinks.Problem.unavailable }
+              expires > now.addingTimeInterval(lasting) else { throw RenderLinks.Problem.unavailable }
         let linked = JSONValue.object(payload).replacingURLs(found.mapValues(\.url.absoluteString))
         return RenderLinks(payload: linked.objectValue ?? payload, host: host, expires: expires)
     }
@@ -134,9 +136,13 @@ private extension JSONValue {
 extension RunPodServerless {
     static let linkHost = "RENDER_ASSET_HOST"
 
-    /// The last step before a job is sent, so the links are as fresh as they can be.
-    func linked(_ payload: JSONObject, hub: RenderHub, on endpoint: Endpoint) async throws -> (JSONObject, Date?) {
-        guard let links = try await hub.links(in: payload) else { return (payload, nil) }
+    /// The last step before a job is sent, so the links are as fresh as they can be. Studio takes a `watched` job out
+    /// of the queue before its links expire. For any other, they have to outlast the time RunPod may keep it.
+    func linked(
+        _ payload: JSONObject, hub: RenderHub, on endpoint: Endpoint, watched: Bool
+    ) async throws -> (JSONObject, Date?) {
+        let lasting = watched ? RenderLinks.shortestUse : max(RenderLinks.shortestUse, lifetime)
+        guard let links = try await hub.links(in: payload, lasting: lasting) else { return (payload, nil) }
         let reply = try await call(control.appendingPathComponent("serverless/\(endpoint.endpointID)"))
         guard var saved = try JSONValue(parsing: reply.body).objectValue?["env"]?.objectValue else {
             throw StudioError.message("RunPod did not return the settings of this queue. Nothing was sent. Try again.")

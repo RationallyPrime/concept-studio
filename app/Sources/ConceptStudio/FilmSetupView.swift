@@ -228,6 +228,9 @@ struct FilmSetupView: View {
             key("runpod", "RunPod API key")
         case .readToken:
             ModelReadingApproval(session: session)
+            if !session.pastedReadToken.isEmpty {
+                PastedReadToken(session: session) { revision += 1 }
+            }
             DisclosureGroup("Paste a read token instead") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Use this if the approval doesn’t work, or to use a private adapter with LTX-2.5. "
@@ -365,6 +368,23 @@ private struct ModelReadingApproval: View {
         } else if !reader.message.isEmpty {
             Text(reader.message).foregroundStyle(.secondary)
         }
+    }
+}
+
+private struct PastedReadToken: View {
+    let session: StudioSession
+    let removed: () -> Void
+    @State private var error: String?
+
+    var body: some View {
+        Text("Studio uses the read token you pasted for every render. Remove it to use your sign-ins instead.")
+        Button("Remove pasted token") {
+            do {
+                try session.removePastedReadToken()
+                removed()
+            } catch { self.error = StudioSession.describe(error) }
+        }.disabled(session.busy || session.demoMode)
+        if let error { FailureNotice(error) }
     }
 }
 

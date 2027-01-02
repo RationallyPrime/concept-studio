@@ -239,7 +239,7 @@ extension StudioSession {
                     preparingAfter: previous
                 )
             }
-            let (input, linksExpire) = try await runpod.linked(payload, hub: hub, on: endpoint)
+            let (input, linksExpire) = try await runpod.linked(payload, hub: hub, on: endpoint, watched: true)
             try Task.checkCancellation()
             take.execution.state = .unknown
             take.execution.submittedAt = Date()

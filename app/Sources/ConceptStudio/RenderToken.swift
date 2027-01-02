@@ -45,7 +45,6 @@ extension StudioSession {
     /// Lets a worker download models that ask for an account. The browser shows what the approval covers.
     func approveModelReading() async {
         guard !demoMode, !busy, await modelReader.signIn(), !demoMode, !Task.isCancelled else { return }
-        dropPastedToken(from: modelReader)
         providerCredentialsDidChange()
     }
 
@@ -55,13 +54,10 @@ extension StudioSession {
         if !demoMode, !Task.isCancelled { providerCredentialsDidChange() }
     }
 
-    /// A sign-in takes over from a token typed into an earlier version.
-    func dropPastedToken(from connection: HuggingFaceConnection) {
-        guard !pastedReadToken.isEmpty else { return }
-        do {
-            try secrets.save("", account: gpu.renderTokenKey)
-            connection.message += " Studio removed the read token you pasted before from this Mac. "
-                + "You can delete it on Hugging Face too."
-        } catch { connection.errorMessage = Self.describe(error) }
+    /// Until then it does every render's reading, also after a sign-in, because it has been seen to work.
+    func removePastedReadToken() throws {
+        guard !demoMode, !busy else { throw CancellationError() }
+        try secrets.save("", account: gpu.renderTokenKey)
+        providerCredentialsDidChange()
     }
 }

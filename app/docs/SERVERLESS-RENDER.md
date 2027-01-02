@@ -14,14 +14,15 @@ itself and puts the signed storage address it is redirected to in the job. The w
 `RENDER_ASSET_HOST` allows that one host. Takes, receipts and the preparation cache keep
 the pinned `huggingface.co` address. Hugging Face does not document how long a link
 lasts. The app reads the expiry from the link (an hour when measured on public files on
-2 January 2027) and sends nothing if less than 20 minutes are left. RunPod drops a normal
+2 January 2027) and sends nothing if less than 20 minutes are left. A picture or fitting job needs links
+that outlast the time RunPod may keep it. RunPod drops a normal
 job before that hour is over. A render with a longer limit is cancelled while it is still
 queued, two minutes before its links expire.
 
 A gated model, such as LTX-2.5, needs a second approval with the scopes `openid`,
 `profile` and `gated-repos`. The app refuses one that grants more. It renews the approval
 before a job and stores it as the RunPod secret `conceptstudio_render_read`. A pasted read
-token takes the place of both until the person signs in. LTX-2.5 with a private adapter
+token takes the place of both until the person removes it in setup. LTX-2.5 with a private adapter
 still needs one, because that worker accepts adapters only as pinned `huggingface.co` files.
 The model licence is accepted in the app before the first H3 take.
 
