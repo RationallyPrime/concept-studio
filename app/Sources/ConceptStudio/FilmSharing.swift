@@ -96,7 +96,7 @@ struct FilmLabQuestion: Equatable {
         let now = models.isEmpty ? "" : "\n\nNow they are \(models.formatted(.list(type: .and)))."
         return "When you use a model on this film, or render a shot that a model writes for, Studio sends what that "
             + "job needs. That can be shot text, script passages, names and descriptions from Cast & World, pictures, "
-            + "clips, voice lines and still frames from takes."
+            + "clips, voice lines, and still frames and sound from takes."
             + "\n\nIt goes to the models chosen under Models in Settings. Pictures and voices go to the model or voice "
             + "you pick for them." + now
             + "\n\nStudio asks once for each film. If you don’t send it, everything that needs no lab still works. You "

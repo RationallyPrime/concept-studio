@@ -45,6 +45,8 @@ struct DirectorNote {
     let placement: SceneEdit.Placement
     /// The shot's text now. A new take starts from it, and replaces only this version of it.
     let shotText: FilmPart.Text
+    /// What the next take renders with. The take in the cut can be from before a change of model.
+    let shotModel: ShotRenderModel
     let fixedSeed: Int?
     let attempts: [TakeRecord]
 
@@ -57,7 +59,8 @@ struct DirectorNote {
             throw StudioError.message("The cut changed. Select the placement again.")
         }
         let selected = edit.placements[index]
-        guard let current = try source(selected, in: scene, edit: edit, project: project) else {
+        guard let shot = scene.shots.first(where: { $0.id == selected.shotID }),
+              let current = try source(selected, in: scene, edit: edit, project: project) else {
             throw StudioError.message("Choose a delivered take for this placement first.")
         }
         let continuity: (source: Source, image: UserContent)?
@@ -90,9 +93,8 @@ struct DirectorNote {
             sceneID: scene.id, placementID: placementID, current: current, continuity: continuity,
             previousIssue: issue, pause: pause, placement: selected,
             shotText: project.read(.shotText(scene.id, selected.shotID)),
-            fixedSeed: scene.shots.first { $0.id == selected.shotID }.flatMap {
-                try project.plan(sceneID: scene.id, shot: $0, scene: scene).fixedSeed
-            },
+            shotModel: shot.model,
+            fixedSeed: project.plan(sceneID: scene.id, shot: shot, scene: scene).fixedSeed,
             attempts: project.takes(sceneID: scene.id, shotID: selected.shotID)
         )
     }
@@ -198,7 +200,7 @@ struct DirectorNote {
         return Form(
             note: note, routes: Route.allCases.filter { $0.repair.map { refusal($0) == nil } ?? true },
             frameCount: current.media.frameCount, plays: current.frames, crop: placement.crop,
-            model: current.take.request.renderModel ?? .h3,
+            model: shotModel,
             labels: Set(ShotPromptCompiler.nativeTags(in: own) + ShotPromptCompiler.aliasTags(in: own))
         )
     }

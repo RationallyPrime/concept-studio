@@ -140,7 +140,7 @@ struct DirectorNoteSheet: View {
             }
         }
         if context.previous == nil {
-            Text(context.previousIssue ?? "No earlier chosen frame. Select a scene to match a coat.").font(.caption)
+            Text(context.previousIssue ?? "No earlier chosen frame. Select a scene to match clothes.").font(.caption)
         }
         let source = context.current
         Group {

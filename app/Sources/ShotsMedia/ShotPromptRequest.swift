@@ -1,4 +1,5 @@
 import ConceptCore
+import PrevisCore
 
 /// What to ask a model for one shot's prompt, and how to turn an answer that fits into the prompt.
 public struct ShotPromptRequest: Sendable {
