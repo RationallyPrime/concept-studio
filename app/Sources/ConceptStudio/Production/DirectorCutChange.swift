@@ -17,8 +17,8 @@ struct DirectorCutChange {
     struct Draft {
         let edit: SceneEdit
         let changes: [String]
-        /// Where in the placement the two cuts part, in shot frames.
-        let offset: Int
+        /// The cuts part where the shorter placement ends, and not where it starts.
+        var startsAlike = false
     }
 
     let kind: Kind
@@ -52,9 +52,11 @@ struct DirectorCutChange {
               kind != .pause || preview.duration - cut.duration == TakeReviewTiming.shotTime(pauseFrames) else {
             return nil
         }
+        // Measured in the cut, because a take can have a frame rate of its own.
+        let alike = draft.startsAlike ? min(frame(item.duration), frame(preview.placements[index].duration)) : 0
         return Self(
             kind: kind, sceneID: scene.id, original: edit, proposed: draft.edit,
-            atFrame: frame(item.offset) + draft.offset, changes: draft.changes, before: cut, preview: preview
+            atFrame: frame(item.offset) + alike, changes: draft.changes, before: cut, preview: preview
         )
     }
 
@@ -65,12 +67,10 @@ struct DirectorCutChange {
         var updated = edit
         try updated.trim(item.id, first: frames.lowerBound, last: frames.upperBound, frameCount: item.frameCount)
         let plays = item.inFrame ..< item.outFrameExclusive
-        // With the same start, the cuts part where the shorter one ends.
-        let same = frames.lowerBound == plays.lowerBound ? min(frames.count, plays.count) : 0
         return Draft(edit: updated, changes: [
             "\(item.name) · play frames \(frames.lowerBound)–\(frames.upperBound) "
                 + "instead of \(plays.lowerBound)–\(plays.upperBound - 1)",
-        ], offset: same)
+        ], startsAlike: frames.lowerBound == plays.lowerBound)
     }
 
     private static func crop(
@@ -79,7 +79,7 @@ struct DirectorCutChange {
         guard item.url != nil, crop.isValid, !crop.isIdentity else { return nil }
         var updated = edit
         updated.placements[index].crop = crop
-        return Draft(edit: updated, changes: ["\(item.name) · \(crop.summary)"], offset: 0)
+        return Draft(edit: updated, changes: ["\(item.name) · \(crop.summary)"])
     }
 
     private static func frame(_ time: CMTime) -> Int {
