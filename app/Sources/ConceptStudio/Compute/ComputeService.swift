@@ -48,6 +48,7 @@ final class ComputeService {
     @ObservationIgnored var lostRenderConnection: String?
     var leaveServerlessRendering = false
 
+    @ObservationIgnored var jobsChanged: @MainActor () -> Void = {}
     @ObservationIgnored private var admission: Task<Void, Never>?
     @ObservationIgnored let awake = SleepAssertion.system()
     @ObservationIgnored var presentLicenceNotice: (@MainActor (ModelRow.License) async -> Bool)?
@@ -73,7 +74,10 @@ final class ComputeService {
         problem = store.failure
         attachTraining(gpu)
         attachRender(rental)
-        jobs.changed = { [weak self] in self?.refreshAwake() }
+        jobs.changed = { [weak self] in
+            self?.refreshAwake()
+            self?.jobsChanged()
+        }
         refreshAwake()
         jobs.permitsDispatch = { [weak self] id, endpoint in self?.canDispatch(to: id, external: endpoint) == true }
     }
