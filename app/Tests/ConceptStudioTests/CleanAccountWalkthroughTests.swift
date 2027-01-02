@@ -36,7 +36,7 @@ struct FilmAccountFixture: HTTPTransport {
     }
 }
 
-private struct NeverCalledTransport: HTTPTransport {
+struct NeverCalledTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         Issue.record("Unexpected network request: \(request.url?.absoluteString ?? "nil")")
         return HTTPResponse(status: 500, body: Data())

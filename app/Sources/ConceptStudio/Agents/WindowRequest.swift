@@ -9,15 +9,17 @@ struct WindowRequest: Codable {
         case reportBudget(UUID)
         /// What the director has in front of them, so “this shot” means something.
         case reportSelection
+        /// What setup still needs. About no film.
+        case reportSetup
         /// Without a budget it only says what the job would cost.
         case startJob(AgentWork, budget: UUID?)
     }
 
     /// Raise this when a request or an answer changes shape.
-    static let currentVersion = 2
+    static let currentVersion = 3
 
     var version = Self.currentVersion
-    /// As the connector names it (`StudioConnector.id(for:)`).
+    /// As the connector names it (`StudioConnector.id(for:)`). Empty for a question about no film.
     let film: String
     /// What the AI app calls itself.
     let app: String?
@@ -69,6 +71,8 @@ extension StudioSession {
             return try AgentBudgetReport(budget, in: production?.directory, windowIsBusy: Self.windowIsBusy).json()
         case .reportSelection:
             return try ProductionInspection.json(selectionReport(for: request.film))
+        case .reportSetup:
+            return try await ProductionInspection.json(setupReport())
         case let .startJob(work, budget):
             return try await FilmChange.$app.withValue(request.app) {
                 try await startJob(work, budget: budget, in: request.film)
