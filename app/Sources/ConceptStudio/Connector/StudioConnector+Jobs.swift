@@ -33,7 +33,7 @@ struct ConnectorJobArguments: Decodable {
 
 extension StudioConnector {
     func addJobs(to server: Server) async {
-        await server.addTool(Tool(
+        await add(Tool(
             name: "start_job",
             description: "Starts one paid job in the open film, within a budget the director approved. It returns the "
                 + "job's ID at once, and the address of what it makes, while the job runs in Studio. With dry_run it "
@@ -75,10 +75,10 @@ extension StudioConnector {
                 "direction", "voice",
             ]),
             title: "Start a paid job", annotations: [.nonDestructive, .openWorld]
-        ), arguments: ConnectorJobArguments.self) { arguments, context in
+        ), to: server) { (arguments: ConnectorJobArguments, app) in
             // Studio reads prices, checks accounts and freezes what a job uses before it answers.
             try await .text(askWindow(
-                arguments.action(), film: arguments.film, app: context.clientInfo?.name, patience: 90
+                arguments.action(), film: arguments.film, app: app, patience: 90
             ))
         }
     }

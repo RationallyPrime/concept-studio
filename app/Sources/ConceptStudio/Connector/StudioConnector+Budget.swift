@@ -28,7 +28,7 @@ struct ConnectorBudgetArguments: Decodable {
 
 extension StudioConnector {
     func addBudget(to server: Server) async {
-        await server.addTool(Tool(
+        await add(Tool(
             name: "request_budget",
             description: "Asks the director to approve an amount to spend on one task in the open film, or reports a "
                 + "budget's state and jobs. Give task and amount_usd to ask. It returns a budget ID at once, and the "
@@ -47,8 +47,8 @@ extension StudioConnector {
                 "budget": ["type": "string", "description": "A budget ID from an earlier call. Keep it."],
             ], optional: ["task", "amount_usd", "budget"]),
             title: "Request budget", annotations: [.nonDestructive, .closedWorld]
-        ), arguments: ConnectorBudgetArguments.self) { arguments, context in
-            try await .text(askWindow(arguments.action(), film: arguments.film, app: context.clientInfo?.name))
+        ), to: server) { (arguments: ConnectorBudgetArguments, app) in
+            try await .text(askWindow(arguments.action(), film: arguments.film, app: app))
         }
     }
 

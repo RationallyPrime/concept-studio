@@ -159,6 +159,18 @@ import Testing
         #expect(await studio.wire.runs == 0)
     }
 
+    @Test func aMisspelledArgumentSpendsAndAsksForNothing() async throws {
+        let studio = try await open()
+        let budget = try await approve(5, in: studio)
+        #expect(try await studio.take(["budget": budget, "dryRun": true]).error?.contains("dryRun") == true)
+        #expect(try await studio.take(["budget": budget, "megapixel": 0.5]).error?.contains("megapixel") == true)
+        #expect(studio.budget?.spending.isEmpty == true)
+        #expect(await studio.wire.runs == 0)
+        let asked = try await studio.call("request_budget", ["task": "Coat", "amount_usd": 5, "amountUSD": 1])
+        #expect(asked.error?.contains("amountUSD") == true)
+        #expect(studio.session.agentBudgets.all.count == 1)
+    }
+
     @Test func aGPUAndASizeTheAgentNamesAreSavedOnTheShotAsOneStepOfUndo() async throws {
         let studio = try await open()
         let budget = try await approve(5, in: studio)

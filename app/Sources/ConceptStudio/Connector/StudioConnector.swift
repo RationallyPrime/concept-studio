@@ -80,6 +80,29 @@ import MCP
         return server
     }
 
+    /// Registers a tool that refuses an argument it doesn't have. Dropping a misspelled one would do something else
+    /// than asked, such as starting what was meant as a preview.
+    func add<Arguments: Decodable & Sendable>(
+        _ tool: Tool, to server: Server,
+        _ handler: @escaping @MainActor @Sendable (Arguments, String?) async throws -> CallTool.Result
+    ) async {
+        await server.addTool(tool) { given, context in
+            let known = tool.inputSchema.objectValue?["properties"]?.objectValue ?? [:]
+            if let unknown = given.keys.sorted().first(where: { known[$0] == nil }) {
+                throw StudioError.message("\(tool.name) has no argument called “\(unknown)”. Nothing was done.")
+            }
+            let arguments: Arguments
+            do {
+                arguments = try JSONDecoder().decode(Arguments.self, from: JSONEncoder().encode(given))
+            } catch is DecodingError {
+                throw StudioError.message(
+                    "An argument of \(tool.name) is missing or has the wrong type. Nothing was done."
+                )
+            }
+            return try await handler(arguments, context.clientInfo.map { $0.title ?? $0.name })
+        }
+    }
+
     private func addReading(to server: Server) async {
         await server.addTool(Tool(
             name: "list_films",

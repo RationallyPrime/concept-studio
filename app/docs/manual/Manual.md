@@ -1517,7 +1517,7 @@ Choose **Definitions** on a shot or training screen for terms used there. For mo
 
 **Mask**  A map of the part of the picture you want to keep or change. A moving mask follows the subject from frame to frame.
 
-**MCP**  Model Context Protocol, the connection between Studio and a compatible AI app. The app can inspect films, edit and export. It cannot start a paid render through this connection.
+**MCP**  Model Context Protocol, the connection between Studio and a compatible AI app. The app can inspect films, edit and export. It can start paid work only within an amount you approved in Studio.
 
 **Megapixel**  One million pixels. Studio uses the megapixel setting and aspect ratio together to choose a render size.
 
