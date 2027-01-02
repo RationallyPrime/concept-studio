@@ -113,7 +113,32 @@ struct ServerlessMovie {
         let timing: Timing?
     }
 
-    func indexedFiles(allowing accepts: (String) -> Bool) throws -> FileIndex? {
+    /// How to say that a delivery is not what was asked for.
+    struct Wording {
+        let missing: String
+        let invalid: String
+        let duplicate: String
+        let parts: String
+
+        static let take = Wording(
+            missing: "The worker did not list the requested take files.",
+            invalid: "The worker returned an invalid file manifest.",
+            duplicate: "The worker returned duplicate filenames.",
+            parts: "The worker returned inconsistent movie parts."
+        )
+        static let stills = Wording(
+            missing: "The worker did not return the requested H3 Image batch.",
+            invalid: "The worker returned an invalid H3 Image file manifest.",
+            duplicate: "The worker returned duplicate H3 Image filenames.",
+            parts: "The worker returned inconsistent H3 Image parts."
+        )
+    }
+
+    /// The files of a delivery and where their parts are on disk; nil until every listed part has arrived.
+    /// `count` is how many files the manifest has to list, when the job fixes it.
+    func indexedFiles(
+        count: Int? = nil, wording: Wording = .take, allowing accepts: (String) -> Bool
+    ) throws -> FileIndex? {
         let pages = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .filter { $0.hasSuffix(".json") }.sorted()
         var parts: [String: Parts] = [:]
@@ -127,18 +152,23 @@ struct ServerlessMovie {
                 guard let object = item.objectValue else { continue }
                 timing = timing ?? object["stats"]?.objectValue.flatMap(Timing.init)
                 if let manifest = object["files"] {
-                    guard files == nil, let listed = manifest.arrayValue
-                    else { throw StudioError.message("The worker did not list the requested take files.") }
+                    guard files == nil, let listed = manifest.arrayValue, listed.count == count ?? listed.count
+                    else { throw StudioError.message(wording.missing) }
                     metadata = object
-                    files = try listed.map { entry in
+                    let parsed = try listed.map { entry in
                         guard let row = entry.objectValue, let path = row["path"]?.stringValue,
                               !path.contains("/"), !path.contains("\\"), accepts(path),
                               let size = row["size"]?.intValue, size > 0,
-                              let digest = row["sha256"]?.stringValue, row["encoding"] == nil else {
-                            throw StudioError.message("The worker returned an invalid file manifest.")
+                              let digest = row["sha256"]?.stringValue, digest.wholeMatch(of: /[0-9a-fA-F]{64}/) != nil,
+                              row["encoding"] == nil else {
+                            throw StudioError.message(wording.invalid)
                         }
                         return RunFile(path: path, size: size, sha256: digest.lowercased())
                     }
+                    guard Set(parsed.map(\.path)).count == parsed.count else {
+                        throw StudioError.message(wording.duplicate)
+                    }
+                    files = parsed
                 }
                 // Worker progress and timing records have no file fields.
                 guard object["chunk"] != nil || object["path"] != nil || object["chunks"] != nil ||
@@ -148,13 +178,13 @@ struct ServerlessMovie {
                       let total = object["chunks"]?.intValue, total > 0, counts[path] ?? total == total,
                       let chunk = object["chunk"]?.intValue, (0 ..< total).contains(chunk),
                       object["encoding"] == nil, parts[path]?[chunk] == nil else {
-                    throw StudioError.message("The worker returned inconsistent movie parts.")
+                    throw StudioError.message(wording.parts)
                 }
                 counts[path] = total
                 parts[path, default: [:]][chunk] = (page, offset)
             }
         }
-        guard let files, let metadata, parts.count == files.count, Set(files.map(\.path)).count == files.count,
+        guard let files, let metadata, parts.count == files.count,
               files.allSatisfy({ counts[$0.path] != nil && counts[$0.path] == parts[$0.path]?.count }) else {
             return nil
         }
@@ -285,58 +315,8 @@ struct ServerlessMovie {
         if found { try finish() }
     }
 
-    private func stillIndex(
-        prefix: String, count: Int
-    ) throws -> (files: [RunFile], parts: [String: Parts], timing: Timing?)? {
-        let pages = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-            .filter { $0.hasSuffix(".json") }.sorted()
-        var parts: [String: Parts] = [:]
-        var counts: [String: Int] = [:]
-        var files: [RunFile]?
-        var timing: Timing?
-        for page in pages {
-            try Task.checkCancellation()
-            for (offset, item) in try read(page).enumerated() {
-                guard let object = item.objectValue else { continue }
-                timing = timing ?? object["stats"]?.objectValue.flatMap(Timing.init)
-                if let manifest = object["files"] {
-                    guard files == nil, let listed = manifest.arrayValue, listed.count == count else {
-                        throw StudioError.message("The worker did not return the requested H3 Image batch.")
-                    }
-                    let parsed = try listed.map { entry -> RunFile in
-                        guard let row = entry.objectValue, let path = row["path"]?.stringValue,
-                              !path.contains("/"), !path.contains("\\"),
-                              path.hasPrefix(prefix + "_"), path.hasSuffix(".png"),
-                              let size = row["size"]?.intValue, size > 0,
-                              let digest = row["sha256"]?.stringValue, digest.wholeMatch(of: /[0-9a-fA-F]{64}/) != nil,
-                              row["encoding"] == nil else {
-                            throw StudioError.message("The worker returned an invalid H3 Image file manifest.")
-                        }
-                        return RunFile(path: path, size: size, sha256: digest.lowercased())
-                    }
-                    guard Set(parsed.map(\.path)).count == count else {
-                        throw StudioError.message("The worker returned duplicate H3 Image filenames.")
-                    }
-                    files = parsed
-                }
-                guard object["chunk"] != nil || object["path"] != nil || object["chunks"] != nil
-                    || object["data"] != nil else { continue }
-                guard files == nil, let path = object["path"]?.stringValue,
-                      path.hasPrefix(prefix + "_"), path.hasSuffix(".png"),
-                      let total = object["chunks"]?.intValue, total > 0, counts[path] ?? total == total,
-                      let chunk = object["chunk"]?.intValue, (0 ..< total).contains(chunk),
-                      object["encoding"] == nil, parts[path]?[chunk] == nil else {
-                    throw StudioError.message("The worker returned inconsistent H3 Image parts.")
-                }
-                counts[path] = total
-                parts[path, default: [:]][chunk] = (page, offset)
-            }
-        }
-        guard let files, parts.count == files.count,
-              files.allSatisfy({ counts[$0.path] != nil && counts[$0.path] == parts[$0.path]?.count }) else {
-            return nil
-        }
-        return (files, parts, timing)
+    private func stillIndex(prefix: String, count: Int) throws -> FileIndex? {
+        try indexedFiles(count: count, wording: .stills) { $0.hasPrefix(prefix + "_") && $0.hasSuffix(".png") }
     }
 
     func collectStills(
