@@ -1,0 +1,38 @@
+# Code that stays alike on purpose, for `.github/scripts/code-checks.sh copies`.
+# One entry has to name both functions of a pair. Names are patterns. Give a reason a reviewer can check.
+
+[[keep]]
+symbols = ["*.init(from:)"]
+reason = "Hand-written decoders list the fields of one file or answer each. Merging them would tie formats together."
+
+[[keep]]
+symbols = ["*.planeLanding()", "*.planeCrashDive()"]
+reason = "Two hand-timed movements. The numbers are the content."
+
+[[keep]]
+symbols = ["_load_common", "main"]
+reason = "Pod scripts start one by one, without sibling imports, so each needs its own entry point and loader."
+
+[[keep]]
+symbols = ["*Authorization.browserURL"]
+reason = "Each sign-in page has its own set of query fields, decided by that provider."
+
+[[keep]]
+symbols = ["RunPodProvider.volumes()", "PodAgentClient.gpus()", "PodAgentClient.services()"]
+reason = "Two lines each: one names the field its own answer wraps the list in."
+
+[[keep]]
+symbols = ["ComputeRecords.disks", "ComputeRecords.discovered"]
+reason = "Swift cannot pass an enum case as a pattern, so each kind of lease spells out its own."
+
+[[keep]]
+symbols = ["LtxRunConfig._ai_toolkit_only", "MusubiRunConfig._musubi_only"]
+reason = "Each trainer refuses what it cannot do, in its own words. The two lists change separately."
+
+[[keep]]
+symbols = ["HubFolderSource.samples(only:)", "LocalFolderSource.samples(only:)"]
+reason = "Two sources behind one protocol. They share the filter and differ in what a file is."
+
+[[keep]]
+symbols = ["HubImportedAdapter.validateLTX25Weights(_:)", "HubImportedAdapter.validateH3Weights(_:for:)"]
+reason = "The adapter checks for the two model families are kept apart on purpose, as both comments say."

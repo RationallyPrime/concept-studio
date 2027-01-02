@@ -26,5 +26,9 @@ ruff = "0.17.8"
 "pipx:ty" = "1.5.0"
 swiftlint = "0.65.1"
 swiftformat = "0.64.7"
+# Code nobody uses, for .github/scripts/code-checks.sh: vulture reads Python, Periphery reads Swift.
+# The copy finder beside them is pinned in that script, because it installs from a folder of a Git repository.
+"pipx:vulture" = "2.17"
+periphery = "3.8.0"
 # Runs scripts/blockout/ (the Shots content extractor); never needed at app runtime.
 bun = "1.3.14"

@@ -4,13 +4,15 @@
 # Each pattern list names the area's own tree plus every file outside it that its tests read.
 set -euo pipefail
 
-shared='^(mise\.toml|\.github/workflows/ci\.yml|\.github/scripts/changed-areas\.sh)$'
+shared='^(mise\.toml|\.github/workflows/ci\.yml|\.github/scripts/(changed-areas|code-checks)\.sh)$'
 # Swift tests run pod/scripts/render_serverless.py (RunPodServerlessTests, TakeRepairTests).
 swift='^(app/|scripts/|tests/fixtures/|pod/scripts/|pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/'
 # The app bundles the root TERMS.md, PRIVACY.md, LICENSE and THIRD-PARTY-LICENSES.md (BundleBetaDocuments).
 swift+='|pod/agent/src/podagent/compute_policy\.py$|\.github/scripts/(swift-test-watchdog\.sh|stable-mtimes\.py)$|TERMS\.md$|PRIVACY\.md$|LICENSE$|THIRD-PARTY-LICENSES\.md$)'
 # pod/scripts has no pyproject of its own: its ruff settings come from the root one.
-pod='^(pod/|tests/fixtures/|app/Sources/ConceptStudio/Resources/|pyproject\.toml$)'
+# The last two belong to code-checks.sh, whose source-only job runs when either area does.
+pod='^(pod/|tests/fixtures/|app/Sources/ConceptStudio/Resources/|pyproject\.toml$'
+pod+='|\.github/afford-dry\.toml$|\.github/scripts/names-python-cannot-see\.py$)'
 
 if [ -z "${1:-}" ]; then
   printf 'swift=true\npod=true\n'

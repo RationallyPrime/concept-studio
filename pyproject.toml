@@ -15,3 +15,27 @@ exclude = ["*.md"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["E501", "RUF001", "RUF012"]
+
+# Code nobody uses: `.github/scripts/code-checks.sh python`. That script lists the files and
+# first collects the names Python uses without vulture seeing it. Here are names and decorators
+# a framework calls. A name belongs here only if no code of ours spells it.
+[tool.vulture]
+ignore_decorators = [
+  # FastAPI routes and error answers (pod/agent)
+  "@app.*", "@*.exception_handler",
+  # pydantic checks
+  "@field_validator", "@model_validator",
+  # ComfyUI server routes (ClipLoops)
+  "@*.get", "@*.post", "@*.delete",
+]
+ignore_names = [
+  # pydantic reads a model's settings from this attribute
+  "model_config",
+  # ComfyUI reads these from every node class or node package
+  "RETURN_TYPES", "RETURN_NAMES", "CATEGORY", "DESCRIPTION", "WEB_DIRECTORY",
+  "IS_CHANGED", "VALIDATE_INPUTS", "check_lazy_status", "define_schema", "fingerprint_inputs",
+  # http.server and urllib call or read these on the watchdog's subclasses
+  "do_*", "log_message", "allow_reuse_address", "redirect_request", "newurl",
+  # Called from the node package that h3_baseline.py writes to disk as text
+  "comparison_nodes",
+]
