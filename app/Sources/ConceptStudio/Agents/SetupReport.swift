@@ -1,25 +1,26 @@
 import ConceptCore
 import Foundation
 
+/// One thing setup needs.
+struct SetupStep: Codable, Equatable {
+    enum State: String, Codable {
+        case done, missing, problem
+        /// Studio can't tell.
+        case unknown
+    }
+
+    let step: String
+    let state: State
+    /// What to do about it. Nil once it is done.
+    var todo: String?
+}
+
 /// What still stands between a person and a first take, as the open window knows it, for an AI app that is helping
 /// with setup. It carries no key, address or path.
 struct SetupReport: Codable, Equatable {
-    struct Step: Codable, Equatable {
-        enum State: String, Codable {
-            case done, missing, problem
-            /// Studio can't tell.
-            case unknown
-        }
-
-        let step: String
-        let state: State
-        /// What to do about it. Nil once it is done.
-        var todo: String?
-    }
-
     var version = StudioVersion.marketing
-    var forAFirstTake: [Step] = []
-    var onlyForSomeWork: [Step] = []
+    var forAFirstTake: [SetupStep] = []
+    var onlyForSomeWork: [SetupStep] = []
     var rule = "The person does what todo says, in ConceptStudio or their browser. Never ask them for a key, a "
         + "password or a code."
 
@@ -67,7 +68,7 @@ extension StudioSession {
         return report
     }
 
-    private func licenceStep(_ route: ServerlessRenderRoute) -> SetupReport.Step {
+    private func licenceStep(_ route: ServerlessRenderRoute) -> SetupStep {
         let waiting = gpu.unacceptedLicence(for: route) != nil
         return .init(
             step: "Accept the video model’s licence", state: waiting ? .missing : .done,
@@ -75,7 +76,7 @@ extension StudioSession {
         )
     }
 
-    private static func step(_ item: FilmSetup.Requirement, _ setup: FilmSetup) -> SetupReport.Step {
+    private static func step(_ item: FilmSetup.Requirement, _ setup: FilmSetup) -> SetupStep {
         switch setup.states[item] ?? .missing {
         case .met: .init(step: item.title, state: .done)
         case .missing: .init(step: item.title, state: .missing, todo: item.todo)
