@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -28,8 +29,12 @@ struct TakeStills {
               let times = TakeReviewTiming(media: media)?.timeline.times, !times.isEmpty else {
             throw StudioError.message("This take has no delivered movie to look at.")
         }
-        let wanted = try choose(frames, of: times.count)
         let url = try project.reviewMovieURL(output, sceneID: sceneID, shotID: shotID, takeID: takeID)
+        return try await read(url, times: times, frames)
+    }
+
+    static func read(_ url: URL, times: [CMTime], _ frames: [Int]?) async throws -> Self {
+        let wanted = try choose(frames, of: times.count)
         var stills: [Still] = []
         for frame in wanted {
             let image = try await MediaEditor.frame(url: url, at: times[frame], pixels: pixels).image

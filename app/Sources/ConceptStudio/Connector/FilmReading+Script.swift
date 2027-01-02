@@ -55,9 +55,11 @@ extension FilmReading {
     }
 
     func wholeScript() throws -> String {
-        var room = ReplyRoom()
-        let script = try script(requireScreenplay(), into: &room)
-        return try AgentReply.json(WholeScript(script: script, leftOut: room.leftOut))
+        let screenplay = try requireScreenplay()
+        return try ReplyRoom.reply { room in
+            let script = try script(screenplay, into: &room)
+            return WholeScript(script: script, leftOut: room.leftOut)
+        }
     }
 
     /// Every passage that fits. The rest are named by the scene heading they are under.

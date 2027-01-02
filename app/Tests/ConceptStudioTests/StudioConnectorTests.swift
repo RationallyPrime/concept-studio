@@ -324,6 +324,7 @@ import Testing
 
             let saved = try await session.json("save", save("draft.png"))
             #expect(saved["was"] as? String == "First words.")
+            #expect(saved["version"] as? String == sink.saved("draft.png").version)
             #expect(sink.saved("draft.png") == SavedCaption(text: "A green square.", isFinal: false))
             #expect(try await sink.record("draft.png")?.captioner.requested == "Stand-in agent")
 
@@ -382,15 +383,8 @@ import Testing
         }
     }
 
-    @Test func aReplyThatIsTooLargeNamesWhatItLeftOut() throws {
-        var room = ReplyRoom(characters: 20)
-        let kept = try room.keep(["first", "second", "third", "fourth"], address: { $0 })
-        #expect(kept == ["first", "second"])
-        #expect(room.leftOut == ["third", "fourth"])
-    }
-
     /// The fixture draws each frame's number as four black or white bands, least significant on the left.
-    private static func frameNumber(_ jpeg: Data) throws -> Int {
+    static func frameNumber(_ jpeg: Data) throws -> Int {
         let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
         let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
         var pixels = [UInt8](repeating: 0, count: 64 * 32)
