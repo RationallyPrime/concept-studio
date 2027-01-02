@@ -150,7 +150,7 @@ final class StudioSession {
 
     let screenplay = ScreenplayDesk()
     var showRenderQuote = false
-    var castSelection: UUID?
+    var shown = ShownSelection()
     var stillDraft = StillDraft()
     var productionAccess: URL?
     let adapterLibrary: AdapterLibrary

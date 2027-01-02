@@ -75,11 +75,13 @@ enum FilmFile: Hashable {
         try sorted(JSONValue(parsing: data))
     }
 
+    /// Swift's encoder writes keys in a different order each time. Sorted, equal contents always read the same, so
+    /// they have the same version.
     private static func sorted(_ value: JSONValue) -> JSONValue {
         switch value {
         case let .array(items): .array(items.map(sorted))
         case let .object(object):
-            .object(JSONObject(object.pairs.map { key, value in
+            .object(JSONObject(object.pairs.sorted { $0.key < $1.key }.map { key, value in
                 let names = sets.contains(key) ? value.arrayValue?.compactMap(\.stringValue) : nil
                 return (key, names.map { .array($0.sorted().map(JSONValue.string)) } ?? sorted(value))
             }))

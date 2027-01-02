@@ -37,7 +37,7 @@ import Testing
         let closed = try await client.callTool(name: "request_budget", arguments: ask)
         #expect(closed.isError == true)
         #expect(closed.content.first?.textValue?.contains("isn’t open") == true)
-        #expect(try await client.callTool(name: "inspect_film", arguments: ["film": film]).isError != true)
+        #expect(try await client.callTool(name: "read", arguments: ["film": film]).isError != true)
 
         session.openToAIApps(at: path)
         #expect(try await client.callTool(name: "request_budget", arguments: ask).isError == true)
@@ -69,6 +69,23 @@ import Testing
         let ended = try await budget(client.callTool(name: "request_budget", arguments: report))
         #expect(ended["spentUSD"] as? Double == 0.4)
         #expect(ended["leftUSD"] as? Double == 4.6)
+    }
+
+    @Test func readingTheOpenFilmSaysWhatTheDirectorHasSelected() async throws {
+        let session = makeTestSession()
+        var (project, film) = try film("City Lights", in: session)
+        let scene = try project.createScene(named: "Arrival")
+        let shot = try #require(scene.shots.first)
+        let client = try await connect(session.recents)
+        session.openToAIApps(at: path)
+        session.enterProduction(project)
+        session.openScene(scene.id, shotID: shot.id)
+        session.showShotStep(.cast)
+
+        let answer = try await budget(client.callTool(name: "read", arguments: ["film": film]))
+        let selected = try #require(answer["selected"] as? [String: Any])
+        #expect(selected["shot"] as? String == "scenes/\(scene.id)/shots/\(shot.id)")
+        #expect(selected["step"] as? String == ShotStep.cast.title)
     }
 
     @Test func twoConnectorsAtOnceEachGetTheirOwnAnswer() async throws {

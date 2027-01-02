@@ -21,7 +21,7 @@ struct TakeStills {
     ) async throws -> Self {
         guard let scene = project.scenes.first(where: { $0.id == sceneID }),
               scene.shots.contains(where: { $0.id == shotID }) else {
-            throw StudioError.message("Use a scene ID and a shot ID from inspect_scene.")
+            throw StudioError.message("Use a scene ID and a shot ID from read.")
         }
         let take = try project.take(sceneID: sceneID, shotID: shotID, id: takeID)
         guard let output = take.playableOutput, let media = output.media,
@@ -38,11 +38,11 @@ struct TakeStills {
         return Self(frameCount: times.count, stills: stills)
     }
 
-    private static func jpeg(_ image: CGImage) throws -> Data {
+    static func jpeg(_ image: CGImage) throws -> Data {
         let output = NSMutableData()
         let type = UTType.jpeg.identifier as CFString
         guard let destination = CGImageDestinationCreateWithData(output, type, 1, nil) else {
-            throw StudioError.message("A frame of this take could not be prepared.")
+            throw StudioError.message("This picture could not be prepared.")
         }
         CGImageDestinationAddImage(
             destination,
@@ -50,7 +50,7 @@ struct TakeStills {
             [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary
         )
         guard CGImageDestinationFinalize(destination) else {
-            throw StudioError.message("A frame of this take could not be prepared.")
+            throw StudioError.message("This picture could not be prepared.")
         }
         return output as Data
     }
@@ -62,7 +62,7 @@ struct TakeStills {
         }
         guard frames.count <= limit else { throw StudioError.message("Ask for at most \(limit) frames at a time.") }
         guard frames.allSatisfy({ (0 ..< count).contains($0) }) else {
-            throw StudioError.message("This take has frames 0 to \(count - 1).")
+            throw StudioError.message("There are frames 0 to \(count - 1).")
         }
         return frames
     }
