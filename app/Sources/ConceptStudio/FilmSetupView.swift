@@ -23,6 +23,29 @@ struct FilmSetupButton: View {
     }
 }
 
+/// What a paid job still needs before it can be sent, with the way to fix it.
+struct RenderAccounts: View {
+    let session: StudioSession
+    let operation: FilmSetup.Operation
+    let route: ServerlessRenderRoute
+    var transport: (any HTTPTransport)?
+
+    var body: some View {
+        let remaining = session.filmSetup(for: route).outstanding(for: operation)
+        let transport = transport ?? session.filmAccounts.web
+        VStack(alignment: .leading, spacing: 8) {
+            if !remaining.isEmpty {
+                ForEach(remaining, id: \.self) { Label($0.title, systemImage: "circle.dotted") }
+                FilmSetupButton(session: session, operation: operation, route: route, transport: transport)
+            }
+        }
+        .task(id: session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
+            await session.loadFilmConnections(operation)
+            await session.filmAccounts.refresh(session, route: route, transport: transport)
+        }
+    }
+}
+
 struct FilmSetupView: View {
     @Bindable var session: StudioSession
     let operation: FilmSetup.Operation
@@ -204,13 +227,18 @@ struct FilmSetupView: View {
             }
             key("runpod", "RunPod API key")
         case .readToken:
-            Text("Create a read-only Hugging Face token for the worker. It’s saved in Keychain and sent to your "
-                + "RunPod account as a secret when you render. Publishing uses a different sign-in.")
-            HStack {
-                Link("Sign up for Hugging Face", destination: HuggingFaceAuthorization.signUpURL)
-                Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
+            ModelReadingApproval(session: session)
+            if !session.pastedReadToken.isEmpty {
+                PastedReadToken(session: session) { revision += 1 }
             }
-            key(session.gpu.renderTokenKey, "Hugging Face read token")
+            DisclosureGroup("Paste a read token instead") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Use this if the approval doesn’t work, or to use a private adapter with LTX-2.5. "
+                        + "The link opens Hugging Face with the right permissions filled in.")
+                    Link("Create a read token", destination: H3VideoVariant.readTokenURL)
+                    key(session.gpu.renderTokenKey, "Hugging Face read token")
+                }.padding(.top, 8)
+            }
         case .modelAccess:
             if forTraining {
                 Text("Use the training account to request access. Choose Secure Cloud for gated weights.")
@@ -222,16 +250,18 @@ struct FilmSetupView: View {
                     : "Studio checks this for you. Press Check again if you were offline.")
             } else {
                 Text("Hugging Face asks for an account before it shares this model. "
-                    + "Use the same Hugging Face account that created the read token. "
-                    + "Request access to the \(route.title) weights and return here to recheck.")
+                    + "Open the page for \(route.title), accept the terms there with the same account, "
+                    + "then come back here.")
                 Link("Render model access", destination: route.modelPageURL)
             }
         case .publishing:
             if forTraining {
                 Text("Secure Cloud uses this account for training downloads and publishing. "
-                    + "Community Cloud receives no token. The render worker’s read token stays separate.")
+                    + "Community Cloud receives no token.")
             } else {
-                Text("Only needed to publish local assets, including RefPacks for a serverless take.")
+                Text("Needed for takes that use your RefPacks, adapters or large clips, and to publish. Studio keeps "
+                    + "those files in your private storage and gives the render worker links that expire.")
+                Link("Sign up for Hugging Face", destination: HuggingFaceAuthorization.signUpURL)
             }
             HuggingFaceAccountView(session: session)
         case .prompt:
@@ -263,8 +293,7 @@ struct FilmSetupView: View {
         AIPlansView(preferences: session.preferences) { plansAnswered = $0 }
         if voice == nil {
             Picker("Image provider", selection: $imageProvider) {
-                Text("OpenAI").tag("openai")
-                Text("Gemini").tag("google")
+                ForEach(PictureModel.labs, id: \.provider) { Text($0.lab).tag($0.provider.rawValue) }
             }.pickerStyle(.segmented)
         }
         if !offersPaidKey(setup, .picture) {
@@ -287,6 +316,9 @@ struct FilmSetupView: View {
         if let url = ProviderChoices.keyURL(for: account) {
             Link("Create a key", destination: url)
         }
+        if let note = ProviderChoices.planNote(for: account) {
+            Text(note).font(.callout).foregroundStyle(.secondary)
+        }
         FilmKeyField(session: session, account: account, label: label, transport: transport) {
             revision += 1
             // Keep RunPod open, because the next step is adding money there.
@@ -304,10 +336,56 @@ extension FilmSetup.Requirement {
         case .runPod: "RunPod · Render and build RefPacks"
         case .readToken: "Hugging Face · Give the worker read access"
         case .modelAccess: "Access to the render model"
-        case .publishing: "Hugging Face · Publish local assets"
+        case .publishing: "Hugging Face · Sign in for your own files"
         case .prompt: "Write prompts with AI"
         case .picture: "Make and edit pictures"
         }
+    }
+}
+
+/// The second approval. It opens models that ask for an account, and nothing else.
+private struct ModelReadingApproval: View {
+    let session: StudioSession
+
+    var body: some View {
+        let reader = session.modelReader
+        Text("This model’s owner asks who downloads it. Approve a second Hugging Face sign-in that can only read. "
+            + "The worker gets it through your RunPod account. It can’t open your private files or change anything.")
+        HStack {
+            Button(reader.isConnected ? "Approve again" : "Approve read access") {
+                Task { await session.approveModelReading() }
+            }.disabled(reader.isBusy || session.busy || session.demoMode)
+            if reader.isBusy {
+                ProgressView().controlSize(.small)
+                Button("Cancel") { reader.cancel() }
+            } else if reader.isConnected {
+                Button("Remove from this Mac") { Task { await session.removeModelReading() } }
+                    .disabled(session.busy || session.demoMode)
+            }
+            Link("Sign up for Hugging Face", destination: HuggingFaceAuthorization.signUpURL)
+        }
+        if let error = reader.errorMessage {
+            FailureNotice(error)
+        } else if !reader.message.isEmpty {
+            Text(reader.message).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct PastedReadToken: View {
+    let session: StudioSession
+    let removed: () -> Void
+    @State private var error: String?
+
+    var body: some View {
+        Text("Studio uses the read token you pasted for every render. Remove it to use your sign-ins instead.")
+        Button("Remove pasted token") {
+            do {
+                try session.removePastedReadToken()
+                removed()
+            } catch { self.error = StudioSession.describe(error) }
+        }.disabled(session.busy || session.demoMode)
+        if let error { FailureNotice(error) }
     }
 }
 

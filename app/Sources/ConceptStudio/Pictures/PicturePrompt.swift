@@ -38,16 +38,16 @@ enum PicturePrompt {
     }
 
     static func guide(for recipe: PictureRecipe, marked: Bool) throws -> String {
-        let name = recipe.model == .banana ? "NanoBanana" : "Sunburst"
-        guard let file = Bundle.module.url(forResource: name, withExtension: "md") else {
+        let traits = recipe.model.traits
+        guard let file = Bundle.module.url(forResource: traits.guide, withExtension: "md") else {
             throw StudioError.message("The picture prompting guide is missing.")
         }
         let rules = try String(contentsOf: file, encoding: .utf8)
         let marks = marked
             ? " The red marks on Picture 1 show where to edit. They are not part of the picture."
             : ""
-        return "Write for \(recipe.model.title). The frame is \(recipe.shape.rawValue). Number the pictures as their "
-            + "labels do.\(marks) Use this guide.\n\n\(rules)"
+        return "Write for \(traits.title). The frame is \(recipe.shape.rawValue). \(traits.pictureNames)\(marks) "
+            + "Use this guide.\n\n\(rules)"
     }
 
     static func h3ImageGuide(width: Int, height: Int, editing: Bool) throws -> String {

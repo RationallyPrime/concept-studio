@@ -228,12 +228,12 @@ extension StudioSession {
     ) async throws -> [String: RenderHubFile] {
         let files = try take.privateTakeFiles(in: directory, pins: pins)
         guard !files.isEmpty else { return [:] }
-        guard !hub.token.isEmpty else {
+        guard try await huggingFace.loadPublishingProfile() != nil else {
             let names = files.map { file in take.inputs.first { $0.digest == file.sha256 }?.slot ?? file.path }
             throw StudioError.message(
-                "\(names.joined(separator: ", ")) is too large to go straight to the worker, so it travels through "
-                    + "your private Hugging Face storage. Nothing was sent. Add your Hugging Face read token in "
-                    + "Set up filmmaking, or use a smaller file."
+                "\(names.joined(separator: ", ")) can’t go straight to the worker, so it travels through "
+                    + "your private Hugging Face storage. Nothing was sent. Sign in to Hugging Face in "
+                    + "Set up filmmaking first."
             )
         }
         return try await stagePrivately(files, hub: hub, account: account) { file in
@@ -255,7 +255,7 @@ extension StudioSession {
             return "\(label(file)) (\(size))"
         }.joined(separator: "\n")
         let notice = "\(list)\n\nThese files stay in your private Hugging Face dataset \(repo.id). "
-            + "They may contain recognisable people or voices. The worker gets read access. "
+            + "They may contain recognisable people or voices. The worker may read them for this render. "
             + "Cancel to leave these files on this Mac without starting a render."
         guard await ask(.stageRenderFiles(notice)) == .confirm,
               huggingFace.username == owner else { throw CancellationError() }

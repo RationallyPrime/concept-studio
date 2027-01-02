@@ -14,7 +14,7 @@ struct StillAdapterReview: View {
                 Text(Self.title(adapter, in: project)).font(.callout)
                 Text(Self.place(adapter)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
-            Text("The worker reads adapters from Hugging Face with your read token.")
+            Text("The worker downloads adapters from Hugging Face.")
                 .font(.caption).foregroundStyle(.secondary)
             if adapters.contains(where: { $0.publishedRepo == nil && ($0.hubSources ?? []).isEmpty }) {
                 Text("One that is only on this Mac goes to your private Hugging Face storage. Studio asks first.")

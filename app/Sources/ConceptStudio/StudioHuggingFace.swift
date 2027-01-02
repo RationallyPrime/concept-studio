@@ -10,6 +10,7 @@ extension StudioSession {
     func loadHuggingFace() async {
         guard !demoMode else { return }
         await huggingFace.load()
+        await modelReader.load()
         if !demoMode, !Task.isCancelled { preparePublishing() }
     }
 
@@ -24,6 +25,7 @@ extension StudioSession {
     func disconnectHuggingFace() async {
         guard !demoMode, !busy else { return }
         await huggingFace.signOut()
+        await modelReader.signOut()
         if !demoMode, !Task.isCancelled { providerCredentialsDidChange() }
     }
 

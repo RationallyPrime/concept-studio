@@ -41,7 +41,6 @@ struct ServerlessPostSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var review: (take: TakeRecord, approval: ServerlessPost.Approval)?
-    @State private var readToken = ""
     @State private var failure: String?
     @State private var submittedID: UUID?
 
@@ -97,14 +96,16 @@ struct ServerlessPostSheet: View {
                     )
                 }
                 Text("The replacement movie returns to this project and leaves the original intact.")
-                RenderTokenField(
-                    session: session, route: Self.route(of: take), privateInputs: readsHub(approval), token: $readToken,
-                    transport: transport
-                ) {
+                if !submitted {
+                    RenderAccounts(
+                        session: session,
+                        operation: .take(publish: false, long: false, privateInputs: readsHub(approval)),
+                        route: Self.route(of: take), transport: transport
+                    )
                     if let ic = take.ltxICAdapter, let url = URL(string: "https://huggingface.co/" + ic.repo) {
-                        Link("Adapter access", destination: url)
+                        Link("Adapter access", destination: url).font(.caption)
                     }
-                }.disabled(submitted)
+                }
                 if let second = secondPass?.finish {
                     Text("Then smooth the delivered upscale to \(second.targetRate) fps. "
                         + "Studio starts that job only after it verifies the first movie.")
@@ -143,16 +144,15 @@ struct ServerlessPostSheet: View {
                 } else if let (take, approval) = visible, !submitted {
                     Button("Send and run") { start(take, approval) }
                         .buttonStyle(.borderedProminent)
-                        .disabled(session.busy || session.needsRenderToken(
-                            for: Self.route(of: take), privateInputs: readsHub(approval), typed: readToken
-                        ) != false)
+                        .disabled(session.busy || session.checkedRenderToken(
+                            for: Self.route(of: take), privateInputs: readsHub(approval)
+                        ) == nil)
                 }
             }
         }
         .padding(22).frame(width: 510)
         .onAppear { if session.gpu.provider == nil { session.configureGPU() } }
         .task(id: account) { await prepare(account: account) }
-        .onDisappear { readToken = "" }
     }
 
     private static func route(of take: TakeRecord) -> ServerlessRenderRoute {
@@ -186,10 +186,8 @@ struct ServerlessPostSheet: View {
         secondPass = nil
         transferOwner = nil
         failure = nil
-        readToken = ""
         guard !account.isEmpty, let provider = session.gpu.provider as? RunPodProvider else { return }
         do {
-            readToken = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
             let take = try await freeze()
             guard current() else { return }
             let plan = try await ServerlessPost(take: take, project: project) {
@@ -220,11 +218,12 @@ struct ServerlessPostSheet: View {
     }
 
     private func start(_ take: TakeRecord, _ approval: ServerlessPost.Approval) {
-        guard !submitted, review?.take.id == take.id, approval.price.account == session.gpu.runpodKeyFingerprint
-        else { return }
+        guard !submitted, review?.take.id == take.id, approval.price.account == session.gpu.runpodKeyFingerprint,
+              let token = session.checkedRenderToken(
+                  for: Self.route(of: take), privateInputs: readsHub(approval)
+              ) else { return }
         let secondPass = secondPass
         let transferOwner = transferOwner
-        let token = readToken.trimmingCharacters(in: .whitespacesAndNewlines)
         let started = session.perform("Preparing the serverless operation…", usesPod: false) {
             defer {
                 session.compute.jobs.nativeStops.remove(take.id)

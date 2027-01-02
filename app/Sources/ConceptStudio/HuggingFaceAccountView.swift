@@ -30,8 +30,9 @@ struct HuggingFaceAccountView: View {
                     .help("Removes saved Hugging Face credentials from this Mac. Manage remote access on Hugging Face.")
                 }
             }
-            Text("Publish datasets and LoRAs to your account, and download gated models you have access to. "
-                + "Your connection stays in this Mac’s Keychain.")
+            Text("One sign-in for your private files, for publishing and for models you have access to. "
+                + "Studio keeps it in this Mac’s Keychain. Render workers never get it. A computer you rent on Secure "
+                + "Cloud does, so that it can download models and publish your adapter.")
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
             if let error = connection.errorMessage {

@@ -55,6 +55,16 @@ import Testing
         }
     }
 
+    /// xAI answers a line with the sound itself.
+    private actor GrokLab: HTTPTransport {
+        private(set) var requests = 0
+
+        func send(_ request: URLRequest) async throws -> HTTPResponse {
+            requests += 1
+            return HTTPResponse(status: 200, body: VoiceCastingTests.makeWAV(amplitude: 0.25))
+        }
+    }
+
     @Test func aVoiceLineWaitsForTheFilmsAnswerThenPaysForItsLengthAndForAnythingUnclear() async throws {
         var project = try ProductionProject.create(at: temporaryTestDirectory())
         var scout = project.newAsset(name: "Scout", role: .character)
@@ -94,6 +104,36 @@ import Testing
         try #require(await eventually { !session.busy })
         #expect(studio.spending?.cost == studio.spending?.most)
         #expect(studio.spending?.problem != nil)
+    }
+
+    @Test func aGrokLineKeepsTheCharactersDirectionAndRefusesOneFromTheApp() async throws {
+        var project = try ProductionProject.create(at: temporaryTestDirectory())
+        var scout = project.newAsset(name: "Scout", role: .character)
+        scout.voiceCasting = CharacterVoiceCasting(lines: ["Who goes there?"], direction: "Whispered.")
+        try project.storeAsset(scout)
+        try project.setChosenVoice(VoiceChoice(provider: .grok, voiceID: "eve", chosenAt: Date()), for: scout.id)
+        let session = makeTestSession(secrets: MemorySecretStore(["xai": "k"]))
+        let lab = GrokLab()
+        session.filmAccounts.web = lab
+        session.filmSharing[project.id] = true
+        let studio = try open(project, session: session)
+        let at = "world/\(scout.id.uuidString)"
+
+        let refusal = await #expect(throws: StudioError.self) {
+            try await studio.start(AgentWork(kind: .voice, at: at, direction: "Shouted."))
+        }
+        #expect(refusal?.localizedDescription.contains("no written direction") == true)
+        #expect(studio.spending == nil)
+        #expect(await lab.requests == 0)
+
+        try await studio.start(AgentWork(kind: .voice, at: at))
+        try #require(await eventually { !session.busy })
+        #expect(studio.spending?.problem == nil)
+        #expect(studio.spending?.cost == studio.spending?.most)
+        let casting = session.production?.assets.first { $0.id == scout.id }?.voiceCasting
+        // The recording says nothing was directed, and the character keeps the direction for other voices.
+        #expect(casting?.recordings.map(\.direction) == [""])
+        #expect(casting?.direction == "Whispered.")
     }
 
     // MARK: Pictures

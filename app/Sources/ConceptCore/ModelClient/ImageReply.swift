@@ -7,15 +7,23 @@ extension ImageModelClient {
         let model: String?
         let usage: [String: Int]
         func cost(for recipe: PictureRecipe) -> Double? {
-            if recipe.model == .banana {
+            switch recipe.model {
+            case .banana:
                 let inputs = Double(usage["total_input_tokens"] ?? 0)
                 let thinking = Double(usage["total_thought_tokens"] ?? 0)
                 return recipe.outputUSD + (inputs * 1.5 + thinking * 7.5) / 1_000_000
+            // xAI says what it charged. A US dollar is ten billion ticks.
+            case .imagine: return usage["cost_in_usd_ticks"].map { Double($0) / 10_000_000_000 }
+            // One price for each picture returned, whatever the reply counts.
+            case .muse: return recipe.outputUSD
+            case .sunburst, .flare:
+                guard let output = usage["output_tokens_details.image_tokens"] ?? usage["output_tokens"] else {
+                    return nil
+                }
+                let text = Double(usage["input_tokens_details.text_tokens"] ?? 0)
+                let image = Double(usage["input_tokens_details.image_tokens"] ?? 0)
+                return (text * 5 + image * 8 + Double(output) * 30) / 1_000_000
             }
-            guard let output = usage["output_tokens_details.image_tokens"] ?? usage["output_tokens"] else { return nil }
-            let text = Double(usage["input_tokens_details.text_tokens"] ?? 0)
-            let image = Double(usage["input_tokens_details.image_tokens"] ?? 0)
-            return (text * 5 + image * 8 + Double(output) * 30) / 1_000_000
         }
     }
 
@@ -92,6 +100,12 @@ extension ImageModelClient {
             }
         }
         let id = headers["x-request-id"] ?? headers["x-goog-request-id"] ?? object["id"] as? String
-        return Reply(png: bytes, id: id, model: object["model"] as? String, usage: usage)
+        return try Reply(png: asPNG(bytes), id: id, model: object["model"] as? String, usage: usage)
+    }
+
+    /// Every picture Studio keeps is a PNG. xAI answers with a JPEG unless its quality setting produces a PNG.
+    private static func asPNG(_ data: Data) throws -> Data {
+        guard !data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { return data }
+        return try Images.providerImage(data, suffix: ".png", maxBytes: .max, maxSide: 8192).data
     }
 }

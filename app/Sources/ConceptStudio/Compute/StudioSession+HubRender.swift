@@ -87,8 +87,7 @@ extension StudioSession {
         let account: String
         let route: ServerlessRenderRoute
         let publication: RefPackPublishing.Review?
-        /// Empty when this take needs no Hugging Face account.
-        let token: String
+        let hub: RenderHub
     }
 
     /// Checks RunPod readiness, the model licence, what the worker may read on Hugging Face, and local
@@ -105,8 +104,6 @@ extension StudioSession {
         _ = try route.image()
         _ = try requireServerlessComputeReady()
         let account = gpu.runpodKeyFingerprint
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !privateInputs else { throw StudioError.message(RenderHub.needsToken) }
         try await gpu.requireLicence(for: route)
         if FilmSetup.needsPublisher(localPacks: hasPendingRefPacks, repositories: repositories),
            try await huggingFace.loadPublishingProfile() == nil {
@@ -118,10 +115,10 @@ extension StudioSession {
         guard !demoMode else { throw CancellationError() }
         try requireServerlessAccount(account)
         message = "Checking the model files…"
-        let hub = try await RenderHub(token: trimmed, transport: hubTransport)
+        let hub = try await renderHub(token: token, transport: hubTransport)
             .access(to: route, privateInputs: privateInputs)
         try requireServerlessAccount(account)
-        return HubRenderAccess(account: account, route: route, publication: publication, token: hub.token)
+        return HubRenderAccess(account: account, route: route, publication: publication, hub: hub)
     }
 
     func requireServerlessAccount(_ account: String) throws {
@@ -153,11 +150,7 @@ extension StudioSession {
         let jobs = compute.jobs
         let provider = try requireServerlessComputeReady()
         let privateInputs = original.readsPrivateHubFiles || post?.plan.readsHub == true
-        var hub = RenderHub(
-            token: verifiedAccess?.token ?? token.trimmingCharacters(in: .whitespacesAndNewlines),
-            transport: hubTransport
-        )
-        guard !hub.token.isEmpty || !privateInputs else { throw StudioError.message(RenderHub.needsToken) }
+        var hub = verifiedAccess?.hub ?? renderHub(token: token, transport: hubTransport)
         var take = original
         let account = gpu.runpodKeyFingerprint
         try await gpu.requireLicence(for: route)
@@ -174,7 +167,7 @@ extension StudioSession {
         let payload = try await serverlessPayload(
             for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
             post: post,
-            access: verifiedAccess ?? .init(account: account, route: route, publication: nil, token: hub.token),
+            access: verifiedAccess ?? .init(account: account, route: route, publication: nil, hub: hub),
             rate: rate
         )
         _ = try runpod.submission(payload)
@@ -210,14 +203,15 @@ extension StudioSession {
             sceneID: sceneID,
             runpod: runpod,
             endpoint: endpoint,
-            payload: payload
+            payload: payload, hub: hub
         )
         try await followHubRender(submitted, project: project, sceneID: sceneID)
     }
 
     func startHubJob(
         _ prepared: TakeRecord, project: ProductionProject, sceneID: String, runpod: RunPodServerless,
-        endpoint: RunPodServerless.Endpoint, payload: JSONObject, preparingAfter previous: UUID? = nil
+        endpoint: RunPodServerless.Endpoint, payload: JSONObject, hub: RenderHub,
+        preparingAfter previous: UUID? = nil
     ) async throws -> TakeRecord {
         var take = prepared
         var runpod = runpod
@@ -245,13 +239,20 @@ extension StudioSession {
                     preparingAfter: previous
                 )
             }
+            // Only movies are taken out of the queue in time. See `collectServerlessMovie`.
+            let (input, linksExpire) = try await runpod.linked(
+                payload, hub: hub, on: endpoint, watched: runpod.render != .h3Encoder
+            )
+            try Task.checkCancellation()
             take.execution.state = .unknown
             take.execution.submittedAt = Date()
             try project.saveTake(take, sceneID: sceneID)
             let transportWait = (runpod.transport as? URLSessionTransport)?.timeout ?? 600
-            try jobs.beginServerlessSubmission(take.id, lifetime: transportWait + runpod.lifetime)
+            try jobs.beginServerlessSubmission(
+                take.id, lifetime: transportWait + runpod.lifetime, linksExpire: linksExpire
+            )
             // Once POST begins, receive and persist its ID even if the user closes the sheet.
-            let job = try await Task { try await runpod.submit(payload, to: endpoint) }.value
+            let job = try await Task { try await runpod.submit(input, to: endpoint) }.value
             take.execution.promptID = job
             take.execution.state = .submitted
             try project.saveTake(take, sceneID: sceneID)
@@ -268,9 +269,10 @@ extension StudioSession {
                     try jobs.cancelWaiting(take.id)
                 } else if let row = jobs.records.first(where: { $0.id == take.id }),
                           row.state == .preparing, row.remoteID == nil {
-                    let detail = take.execution.encoderJob != nil
+                    let interrupted = take.execution.encoderJob != nil
                         ? "Preparation ended before rendering. Review the shot again."
                         : "Interrupted before submitting the take."
+                    let detail = error is CancellationError ? interrupted : Self.describe(error)
                     if take.cost.gpuCost == nil, let encoderCost = take.cost.encoderCost {
                         take.cost.gpuCost = encoderCost
                     }

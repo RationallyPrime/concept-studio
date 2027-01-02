@@ -14,7 +14,9 @@ extension RunPodServerless {
         let isShort = Self.seconds(saved[limit]) < Self.seconds(render.environment[limit])
         guard addsToken || dropsToken || isShort else { return [:] }
         if !addsToken { guard await (try? hasNoWork(endpointID)) == true else { return [:] } }
-        return ["env": .object(render.environment(readsHub: readsHub))]
+        var env = render.environment(readsHub: readsHub)
+        if let host = saved[Self.linkHost] { env[Self.linkHost] = host }
+        return ["env": .object(env)]
     }
 
     private static func seconds(_ value: JSONValue?) -> Int {
