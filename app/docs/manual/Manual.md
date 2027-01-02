@@ -74,6 +74,9 @@ Use a Mac with Apple silicon running macOS 15 or later. Open the disk image and 
 
 ### What’s new since 1.3
 
+- RunPod connects with [a code sent to your email](#set-up-a-serverless-take).
+- One list shows [the language model for every job](#choose-a-model-for-each-job) and the account that pays.
+- Every main screen has [Help](#help-while-you-work), and a failure says [what happened and what to do](#read-a-failure-message).
 - [Find anything in your film](#find-anything-in-your-film) from one search box.
 - [Let an AI app set Studio up](#let-an-ai-app-set-studio-up), work on your film and, [within an amount you approve](#let-an-ai-app-spend-money), render it.
 - The buttons that ask a model now [see more of your film](#what-the-model-is-given).
@@ -1555,7 +1558,7 @@ Choose **Definitions** on a shot or training screen for terms used there. For mo
 
 **Mask**  A map of the part of the picture you want to keep or change. A moving mask follows the subject from frame to frame.
 
-**MCP**  Model Context Protocol, the connection between Studio and a compatible AI app. The app can inspect films, edit and export. It can start paid work only within an amount you approved in Studio.
+**MCP**  Model Context Protocol, the connection between Studio and a compatible AI app. The app can read, search, edit and export films. It can start paid work only within an amount you approved in Studio.
 
 **Megapixel**  One million pixels. Studio uses the megapixel setting and aspect ratio together to choose a render size.
 
