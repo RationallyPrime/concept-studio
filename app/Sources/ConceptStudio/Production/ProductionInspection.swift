@@ -126,19 +126,7 @@ enum ProductionInspection {
         let cut = try await project.resolveCut(scene: scene, edit: edit)
         let shots = try scene.shots.map { shot in
             let records = try project.readableTakes(sceneID: scene.id, shotID: shot.id)
-            let takes = try records.takes.map { take in
-                let verdict = try project.verdict(sceneID: scene.id, take: take)
-                return Attempt(
-                    id: take.id, state: take.execution.state, estimatedCost: take.cost.gpuCost,
-                    currency: take.cost.currency, basis: take.cost.basis,
-                    serverlessDelayMS: take.cost.serverlessDelayMS,
-                    serverlessExecutionMS: take.cost.serverlessExecutionMS,
-                    approvedHourlyRate: take.cost.approvedHourlyRate, appliedJobCap: take.cost.appliedJobCap,
-                    authorizedCeiling: take.cost.authorizedCeiling,
-                    verdict: verdict?.decision.rawValue, verdictReason: verdict?.reason,
-                    changedSince: project.changedAppearances(since: take)
-                )
-            }
+            let takes = try records.takes.map { try attempt($0, scene: scene.id, in: project) }
             return ShotSummary(
                 id: shot.id, name: shot.name, chosenTakeID: edit.chosenTakeByShot[shot.id],
                 takes: takes, unreadableTakes: records.unreadable
@@ -148,6 +136,20 @@ enum ProductionInspection {
             id: scene.id, name: scene.name, revision: edit.revision(), frameRate: FrameGrid.fps,
             durationFrames: editFrame(cut.duration), loudness: (edit.loudness ?? .noChange).rawValue,
             shots: shots, placements: placements(edit: edit, cut: cut)
+        )
+    }
+
+    static func attempt(_ take: TakeRecord, scene: SceneID, in project: ProductionProject) throws -> Attempt {
+        let verdict = try project.verdict(sceneID: scene, take: take)
+        return Attempt(
+            id: take.id, state: take.execution.state, estimatedCost: take.cost.gpuCost,
+            currency: take.cost.currency, basis: take.cost.basis,
+            serverlessDelayMS: take.cost.serverlessDelayMS,
+            serverlessExecutionMS: take.cost.serverlessExecutionMS,
+            approvedHourlyRate: take.cost.approvedHourlyRate, appliedJobCap: take.cost.appliedJobCap,
+            authorizedCeiling: take.cost.authorizedCeiling,
+            verdict: verdict?.decision.rawValue, verdictReason: verdict?.reason,
+            changedSince: project.changedAppearances(since: take)
         )
     }
 
@@ -162,37 +164,6 @@ enum ProductionInspection {
                 issue: resolved.issue, finish: resolved.finishStatus
             )
         }
-    }
-
-    struct SceneSummary: Encodable {
-        let id: String
-        let name: String
-        let revision: String
-        let shots: Int
-        let shotsWithAChosenTake: Int
-        let placements: Int
-    }
-
-    /// A film's scenes without their takes, short enough to read before choosing one to inspect.
-    struct Overview: Encodable {
-        let name: String
-        let scenes: [SceneSummary]
-        let unreadableScenes: [String: String]
-    }
-
-    static func overview(_ project: ProductionProject) throws -> Overview {
-        try Overview(
-            name: project.name,
-            scenes: project.scenes.map { scene in
-                let edit = try project.edit(for: scene.id)
-                return try SceneSummary(
-                    id: scene.id, name: scene.name, revision: edit.revision(), shots: scene.shots.count,
-                    shotsWithAChosenTake: scene.shots.count { edit.chosenTakeByShot[$0.id] != nil },
-                    placements: edit.placements.count
-                )
-            },
-            unreadableScenes: Dictionary(uniqueKeysWithValues: project.brokenScenes.map { ($0.id, $0.reason) })
-        )
     }
 
     static func json(_ value: some Encodable) throws -> String {

@@ -346,7 +346,7 @@ struct StudioProject {
     /// `CaptionConflict` when a `version` is given and the saved caption is no longer that one.
     static func writeCaption(
         id: String, text: String, final: Bool, imagesDirectory: URL, skill: String, profile: String,
-        basedOn version: String? = nil
+        basedOn version: String? = nil, by app: String? = nil
     ) async throws {
         let sink = try SidecarSink(directory: imagesDirectory)
         var record = try await sink.record(id) ?? ResponseRecord(
@@ -355,6 +355,8 @@ struct StudioProject {
         )
         record.status = .written
         record.source = final ? "human" : "model"
+        // A connected app wrote these words, so the record says so and not which model wrote the old ones.
+        if let app { record.captioner = ModelNames(requested: app) }
         record.caption = Caption(caption: text)
         guard try await sink.write(id, caption: text, record: record, over: version) else {
             throw CaptionConflict(id: id, current: sink.saved(id))

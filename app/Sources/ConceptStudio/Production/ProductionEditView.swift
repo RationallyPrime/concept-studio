@@ -136,6 +136,7 @@ private struct SceneEditView: View {
         }
         .onDisappear { player.pause() }
         .onChange(of: selection) { _, id in
+            session.shown.placement = id
             session.screenplay.shotInEdit = edit?.placements.first { $0.placementID == id }?.shotID
         }
         .sheet(isPresented: $showingNote, onDismiss: refresh) {
