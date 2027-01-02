@@ -8,6 +8,17 @@ struct ShownSelection {
     var take: UUID?
     /// The selected part of the cut in Edit.
     var placement: UUID?
+
+    // What a search result asks a page to show. The page takes it once.
+    var takeToShow: TakeToShow?
+    var castToShow: UUID?
+    var captionToShow: String?
+}
+
+struct TakeToShow: Equatable {
+    let scene: String
+    let shot: String
+    let take: UUID
 }
 
 /// What the director has in front of them, by address.

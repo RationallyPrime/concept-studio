@@ -91,10 +91,7 @@ struct ScreenplayView: View {
                 }
             }
         }
-        .background {
-            Button("Find") { searching = true }.keyboardShortcut("f", modifiers: .command)
-                .opacity(0).accessibilityHidden(true)
-        }
+        .focusedSceneValue(\.findOnPage, MenuAction(title: "Find in Script") { searching = true })
         .padding(.horizontal, 24).padding(.vertical, 10)
     }
 
