@@ -11,7 +11,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
         let scene = try project.createScene(named: "Hall")
-        let film = FilmFacts(project: project), place = FilmPlace(scene: scene.id, shot: scene.shots[0].id)
+        let film = FilmFacts(project: project), place = FactPlace(scene: scene.id, shot: scene.shots[0].id)
         for kind in ModelFact.Kind.allCases {
             #expect(try await film.read(kind, about: place) == [], "\(kind)")
         }
@@ -24,13 +24,13 @@ import Testing
         let line = try #require(script.passages.firstIndex { $0.text.contains("That was you.") })
         try film.link(line, to: [film.shot])
         let facts = FilmFacts(project: film.project)
-        let place = FilmPlace(scene: film.take.sceneID, shot: film.take.shotID, frames: [0, 2])
+        let place = FactPlace(scene: film.take.sceneID, shot: film.take.shotID, frames: [0, 2])
         let passage = try #require(try facts.script(place).first)
         #expect(passage.name == "Script · INT. LIGHTHOUSE KITCHEN - NIGHT")
         #expect(passage.text == "BRYNJA: That was you.")
         #expect(passage.source.hasPrefix("Which Knock"))
         // The other scene has the same name and no links.
-        #expect(try facts.script(FilmPlace(scene: film.twin.id, shot: film.twin.shots[0].id)) == [])
+        #expect(try facts.script(FactPlace(scene: film.twin.id, shot: film.twin.shots[0].id)) == [])
 
         // No take is named, so these are the chosen one's.
         let frames = try await facts.takeFrames(place)
@@ -56,7 +56,7 @@ import Testing
         try project.addVerdict(.rejected, reason: "The sleeve is dry.", sceneID: scene.id, take: wet)
         try project.addVerdict(.rejected, reason: "Too dark.", sceneID: scene.id, take: kept)
         try project.addVerdict(.undecided, reason: "", sceneID: scene.id, take: kept)
-        let facts = try FilmFacts(project: project).rejections(FilmPlace(scene: scene.id, shot: shot))
+        let facts = try FilmFacts(project: project).rejections(FactPlace(scene: scene.id, shot: shot))
         #expect(facts.map(\.name) == ["Take “Wet sleeve”"])
         #expect(facts.map(\.text) == ["The sleeve is dry."])
     }
@@ -80,11 +80,11 @@ import Testing
         var plan = ShotPlan(writtenShot: "She waits.")
         plan.routes = [ShotRoute(slug: mara.slug), ShotRoute(slug: coat.slug, wornBy: mara.slug)]
         let film = FilmFacts(project: project, openScene: open, openPlans: ["next": plan])
-        let first = FilmPlace(scene: scene.id, shot: scene.shots[0].id)
+        let first = FactPlace(scene: scene.id, shot: scene.shots[0].id)
         let after = try #require(film.neighbour(.shotAfter, of: first).first)
         #expect(after.name == "On the quay")
         #expect(after.text == "She waits.\nMara wears Coat (A long red wool coat.).")
-        let references = try film.references(FilmPlace(scene: scene.id, shot: "next"))
+        let references = try film.references(FactPlace(scene: scene.id, shot: "next"))
         // Mara has no description to compare with.
         #expect(references.map(\.name) == ["Coat"])
         #expect(references.first?.source.contains("worn by Mara") == true)

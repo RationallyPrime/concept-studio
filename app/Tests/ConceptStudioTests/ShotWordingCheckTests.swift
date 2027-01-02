@@ -32,7 +32,7 @@ import Testing
     ) async throws -> ShotWordingCheck? {
         let shot = scene.shots[index]
         return try await ShotWordingCheck(
-            FilmFacts(project: project), place: FilmPlace(scene: scene.id, shot: shot.id), name: shot.name,
+            FilmFacts(project: project), place: FactPlace(scene: scene.id, shot: shot.id), name: shot.name,
             words: project.plan(sceneID: scene.id, shot: shot, scene: scene).shotText(for: shot), session: session
         )
     }
@@ -99,7 +99,7 @@ import Testing
         session.customBaseURL = ""
         let view = ShotWordingCheckView(
             session: session, film: FilmFacts(project: project),
-            place: FilmPlace(scene: scene.id, shot: scene.shots[1].id), name: "Shot 2", words: Self.evening[1]
+            place: FactPlace(scene: scene.id, shot: scene.shots[1].id), name: "Shot 2", words: Self.evening[1]
         )
         let controls = ShotControls(content: view)
         defer { controls.close() }

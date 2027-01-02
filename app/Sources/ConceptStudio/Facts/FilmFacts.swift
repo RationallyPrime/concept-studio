@@ -4,7 +4,7 @@ import PrevisCore
 import ShotsMedia
 
 /// What in a film a fact is about.
-struct FilmPlace: Equatable {
+struct FactPlace: Equatable {
     var scene: SceneID?
     var shot: ShotID?
     /// Nil for the shot's chosen take.
@@ -27,7 +27,7 @@ struct FilmPlace: Equatable {
     /// Shot settings an open window hasn't saved yet.
     var openPlans: [ShotID: ShotPlan] = [:]
 
-    func read(_ kind: ModelFact.Kind, about place: FilmPlace) async throws -> [ModelFact] {
+    func read(_ kind: ModelFact.Kind, about place: FactPlace) async throws -> [ModelFact] {
         switch kind {
         case .references: try references(place)
         case .wardrobe: try wardrobe(place)
@@ -45,7 +45,7 @@ struct FilmPlace: Equatable {
     // MARK: Words
 
     /// The passages linked to the shot, one fact for each scene heading they come under.
-    func script(_ place: FilmPlace) throws -> [ModelFact] {
+    func script(_ place: FactPlace) throws -> [ModelFact] {
         guard let (scene, shot) = find(place), let screenplay = try project.screenplay() else { return [] }
         let script = screenplay.script
         let passages = screenplay.passages(for: scene.id, shot: shot.id)
@@ -69,7 +69,7 @@ struct FilmPlace: Equatable {
     }
 
     /// The shot right before or after this one in the scene: its words, and who wears what in it.
-    func neighbour(_ side: ModelFact.Kind, of place: FilmPlace) throws -> [ModelFact] {
+    func neighbour(_ side: ModelFact.Kind, of place: FactPlace) throws -> [ModelFact] {
         guard let (scene, shot) = find(place), let index = scene.shots.firstIndex(where: { $0.id == shot.id }) else {
             return []
         }
@@ -86,7 +86,7 @@ struct FilmPlace: Equatable {
     }
 
     /// Who and what the shot uses, with the description that goes with each.
-    func references(_ place: FilmPlace) throws -> [ModelFact] {
+    func references(_ place: FactPlace) throws -> [ModelFact] {
         guard let (scene, shot) = find(place) else { return [] }
         let plan = try plan(shot, in: scene)
         // A shot can name a RefPack that isn't built yet. Cast & World still describes what it shows.
@@ -106,7 +106,7 @@ struct FilmPlace: Equatable {
     }
 
     /// Who wears what in the scene, or in what its shots use when nobody has chosen the scene's cast.
-    func wardrobe(_ place: FilmPlace) throws -> [ModelFact] {
+    func wardrobe(_ place: FactPlace) throws -> [ModelFact] {
         guard let scene = scene(place) else { return [] }
         let lines = worn(project.castToReuse(from: scene))
         guard !lines.isEmpty else { return [] }
@@ -116,7 +116,7 @@ struct FilmPlace: Equatable {
     }
 
     /// Why takes of the shot were turned down, the newest first. A verdict that was taken back doesn't count.
-    func rejections(_ place: FilmPlace) throws -> [ModelFact] {
+    func rejections(_ place: FactPlace) throws -> [ModelFact] {
         guard let (scene, shot) = find(place) else { return [] }
         return try project.readableTakes(sceneID: scene.id, shotID: shot.id).takes
             .filter { place.take == nil || $0.id == place.take }
@@ -135,7 +135,7 @@ struct FilmPlace: Equatable {
 
     // MARK: Pictures
 
-    func takeFrames(_ place: FilmPlace) async throws -> [ModelFact] {
+    func takeFrames(_ place: FactPlace) async throws -> [ModelFact] {
         guard let (scene, shot) = find(place) else { return [] }
         let chosen = try project.edit(for: scene.id).chosenTakeByShot[shot.id].flatMap(UUID.init(uuidString:))
         guard let id = place.take ?? chosen else { return [] }
@@ -154,7 +154,7 @@ struct FilmPlace: Equatable {
     }
 
     /// The first picture of everything the shot uses, or every picture of one appearance.
-    func worldPictures(_ place: FilmPlace) throws -> [ModelFact] {
+    func worldPictures(_ place: FactPlace) throws -> [ModelFact] {
         if let id = place.asset {
             guard let asset = project.assets.first(where: { $0.id == id }) else { return [] }
             return try asset.pictures.map { try picture($0, of: asset) }
@@ -175,12 +175,12 @@ struct FilmPlace: Equatable {
 
     // MARK: Finding things
 
-    private func scene(_ place: FilmPlace) -> PrevisScene? {
+    private func scene(_ place: FactPlace) -> PrevisScene? {
         guard let id = place.scene else { return nil }
         return openScene?.id == id ? openScene : project.scenes.first { $0.id == id }
     }
 
-    private func find(_ place: FilmPlace) -> (scene: PrevisScene, shot: Shot)? {
+    private func find(_ place: FactPlace) -> (scene: PrevisScene, shot: Shot)? {
         guard let scene = scene(place), let shot = scene.shots.first(where: { $0.id == place.shot }) else { return nil }
         return (scene, shot)
     }

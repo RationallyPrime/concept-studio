@@ -50,7 +50,7 @@ struct ShotCastStep: View {
                 ShotWordingCheckView(
                     session: session,
                     film: FilmFacts(project: project, openScene: scene, openPlans: [shot.id: plan]),
-                    place: FilmPlace(scene: scene.id, shot: shot.id), name: shot.name, words: plan.shotText(for: shot)
+                    place: FactPlace(scene: scene.id, shot: shot.id), name: shot.name, words: plan.shotText(for: shot)
                 ).id(WordingInput(shot: shot.id, words: plan.shotText(for: shot), routes: plan.routes))
             }
             Divider()

@@ -22,7 +22,7 @@ struct ShotWordingCheck {
 
     /// Nil when the shot has no words, or the film has nothing to compare them with.
     @MainActor init?(
-        _ film: FilmFacts, place: FilmPlace, name: String, words: String, session: StudioSession
+        _ film: FilmFacts, place: FactPlace, name: String, words: String, session: StudioSession
     ) async throws {
         guard !words.isBlank else { return nil }
         let facts = try await session.gatherFacts(for: .checkWording) { try await film.read($0, about: place) }
@@ -73,7 +73,7 @@ struct ShotWordingCheck {
 struct ShotWordingCheckView: View {
     let session: StudioSession
     let film: FilmFacts
-    let place: FilmPlace
+    let place: FactPlace
     let name: String
     let words: String
     var transport: any HTTPStreamingTransport = URLSessionTransport()
