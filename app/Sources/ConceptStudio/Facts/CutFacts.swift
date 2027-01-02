@@ -44,8 +44,12 @@ import ShotsMedia
                 let content: UserContent
                 do {
                     let time = placement.time(showing: frame)
-                    let image = try await MediaEditor.frame(url: url, at: time, pixels: 512).image
-                    content = try .image(data: TakeStills.jpeg(image), mediaType: "image/jpeg")
+                    // A crop leaves less of the picture, so it starts from a larger one.
+                    let zoom = placement.crop.map { $0.isValid ? $0.zoomFactor : 1 } ?? 1
+                    let image = try await MediaEditor.frame(url: url, at: time, pixels: Int(512 * zoom)).image
+                    content = try .image(
+                        data: TakeStills.jpeg(placement.framed(image, in: cut)), mediaType: "image/jpeg"
+                    )
                 } catch {
                     // One damaged movie doesn't take the other pictures with it.
                     try Task.checkCancellation()

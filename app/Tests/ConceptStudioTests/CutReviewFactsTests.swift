@@ -1,7 +1,9 @@
+import AVFoundation
 import ConceptCore
 @testable import ConceptStudio
 import CoreMedia
 import Foundation
+import ImageIO
 import PrevisCore
 import ShotsMedia
 import Testing
@@ -72,6 +74,52 @@ struct CutReviewFactsTests {
         }
     }
 
+    @Test func aCroppedPlacementIsShownAsTheCutPlaysIt() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (f, second) = try await film(at: root)
+        var placements = f.cut.placements
+        placements[1].crop = SceneCrop(x: 0, y: 0, width: 0.4, height: 0.4)
+        let cut = SceneCut(
+            name: f.cut.name, size: f.cut.size, frameDuration: f.cut.frameDuration, placements: placements
+        )
+        let facts = CutFacts(
+            film: FilmFacts(project: f.project, openScene: f.scene), scene: f.scene.id, cut: cut,
+            shots: [f.scene.shots[0].id, second]
+        )
+        let sent = try #require(try await facts.read(.takeFrames).first { $0.name == "Placement 1, first frame" })
+        guard case let .image(data, _) = sent.content else { throw StudioError.message("No picture was sent.") }
+        let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+        let picture = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+
+        let item = try await SceneMovie.playerItem(cut)
+        let player = AVAssetImageGenerator(asset: item.asset)
+        player.videoComposition = item.videoComposition
+        player.requestedTimeToleranceBefore = .zero
+        player.requestedTimeToleranceAfter = .zero
+        let played = try await player.image(at: cut.placements[1].offset).image
+        let url = try #require(placements[1].url)
+        let whole = try await MediaEditor.frame(url: url, at: placements[1].range.start, pixels: 512).image
+
+        // The movie is 64 pixels wide, so the crop is a few pixels and lands a part of one off.
+        #expect(try difference(picture, played) * 5 < difference(whole, played))
+    }
+
+    /// How far apart two pictures are on average, in steps of 255, at the same small size.
+    private func difference(_ one: CGImage, _ other: CGImage) throws -> Double {
+        func gray(_ image: CGImage) throws -> [UInt8] {
+            let side = 32
+            let context = try #require(CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return try Array(UnsafeRawBufferPointer(start: #require(context.data), count: side * side))
+        }
+        let pairs = try zip(gray(one), gray(other)).map { abs(Double($0) - Double($1)) }
+        return pairs.reduce(0, +) / Double(pairs.count)
+    }
+
     @Test func theSoundIsTheMixTheCutPlays() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -87,9 +135,9 @@ struct CutReviewFactsTests {
         let quiet = SceneCut(
             name: f.cut.name, size: f.cut.size, frameDuration: f.cut.frameDuration, placements: placements
         )
-        // Only the second placement is turned down.
-        // Two decodes of one sound can differ by a rounding step.
-        #expect(try await abs(peak(quiet, \.firstHalf) - peak(f.cut, \.firstHalf)) <= 4)
+        // Only the second placement is turned down. Reading at another rate can lose 0.7 ms, which moves a peak.
+        let before = try await peak(f.cut, \.firstHalf), after = try await peak(quiet, \.firstHalf)
+        #expect(before > 100 && abs(Double(after) / Double(before) - 1) < 0.05)
         let loud = try await peak(f.cut, \.secondHalf), low = try await peak(quiet, \.secondHalf)
         #expect(loud > 100 && abs(Double(low) / Double(loud) - 0.1) < 0.02)
     }
