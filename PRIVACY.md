@@ -65,9 +65,10 @@ under its own terms, in your account.
     at reduced size, or a few frames of a clip.
   - *Help* sends the question you type under “How do I…” and parts of the user manual.
   - *Ask what this means*, on an error Studio doesn't recognise, sends the error text. Studio
-    first takes out keys and tokens, file paths and names, web and email addresses, and the words
-    of your open film and training set that it recognises. It can't recognise everything, so you
-    can read the exact text before you send it.
+    first takes out keys and tokens, file paths, the names of picture, clip and sound files,
+    email addresses, and the words of your open film and training set that it recognises. A web
+    address is cut down to its host. It can't recognise everything, so you can read the exact
+    text before you send it.
   - *Reference mapping* sends the picture, your reference pictures and your concepts.
 - **An AI app you connect to Studio** (for example Claude or ChatGPT, from **Accounts & settings
   → Connect an AI app**) receives what it asks for from the films you have opened: names of films,
