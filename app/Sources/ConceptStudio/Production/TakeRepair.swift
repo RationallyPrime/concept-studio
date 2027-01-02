@@ -38,6 +38,8 @@ struct TakeRepair: Codable {
     let movingMask: RepairMask.Approval?
     /// The pause the same director’s note asked for. It waits until this repair is delivered and chosen.
     var next: String?
+    /// What else that note asked for, in its own words. It is asked about again on the repaired take.
+    var later: String?
     var recordingDuration: TimeInterval?
 
     init(
@@ -129,8 +131,8 @@ extension ProductionProject {
         movingMask: RepairMask.Approval? = nil, retainedMask: TakeInput? = nil
     ) async throws -> TakeRecord {
         let parent = try take(sceneID: sceneID, shotID: shotID, id: parentID)
-        guard parent.request.renderModel != .ltx25 || operation == .performance else {
-            throw StudioError.message("This repair needs an H3 take. Perform line works on LTX-2.5 takes too.")
+        if let issue = TakeRepair.modelIssue(operation, parent.request.renderModel) {
+            throw StudioError.message(issue)
         }
         guard let output = parent.completedMovie else {
             throw StudioError.message("Choose a delivered take to repair.")
@@ -233,6 +235,7 @@ extension ProductionProject {
         }
         // The retained recording can already end in silence. Keep how long the voice itself lasts.
         child.repair?.recordingDuration = repair.recordingDuration
+        child.repair?.later = repair.later
         return child
     }
 }

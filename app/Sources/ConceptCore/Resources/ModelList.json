@@ -154,7 +154,13 @@
     "stageScene": {"pick": "middle", "think": "medium"},
     "nameTake": {"pick": "small", "think": "minimal"},
     "reviewCut": {"pick": "middle", "think": "medium"},
-    "directorNote": {"pick": "middle", "think": "low"},
+    "directorNote": {
+      "pick": "middle", "think": "low",
+      "facts": [
+        "takeFrames", "references", "wardrobe", "rejections", "script", "shotBefore", "shotAfter"
+      ],
+      "limit": 40000
+    },
     "improvePicturePrompt": {"pick": "middle", "think": "low"}
   }
 }

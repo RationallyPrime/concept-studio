@@ -16,6 +16,8 @@ struct TakeRepairSheet: View {
     var checkSource: () throws -> Void = {}
     /// A pause from the same note, kept with the repair until it is delivered.
     var next: String?
+    /// The rest of that note, kept with the repair too.
+    var later: String?
     @Environment(\.dismiss) private var dismiss
     @State var change = ""
     @State var region: RepairRegion?
@@ -180,12 +182,14 @@ struct TakeRepairSheet: View {
     private func freezeChild() async throws -> TakeRecord {
         try checkSource()
         if let retry { return try await project.retryRepair(retry, sceneID: sceneID) }
-        return try await project.freezeRepair(
+        var child = try await project.freezeRepair(
             parentID: parent.id, sceneID: sceneID, shotID: parent.shotID,
             operation: operation, frames: frames, change: change,
             region: operation.needsBox && moving == nil ? region : nil,
             recording: operation.needsRecording ? recording : nil,
             next: next, approvedVoiceDigest: approvedVoiceDigest, movingMask: moving
         )
+        child.repair?.later = later
+        return child
     }
 }

@@ -120,7 +120,7 @@ extension CockpitComfyClientTests {
         let windows = beats.map { StandInLab.opening + " " + $0 }
         #expect(boxes?.compactMap { $0.objectValue?["text"]?.stringValue } == windows)
         #expect(try f.read(take).submittedPrompt == windows.joined(separator: "\n\n"))
-        let message = try #require(await model.scene)
+        let message = try #require(await model.shot)
         let timing = try plan.promptTiming(for: shot)
         #expect(message.hasPrefix("Window count: \(count)\n"))
         let handOver = "Hand-over: the first \(timing.handOverSeconds) seconds of every beat after the first"

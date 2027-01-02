@@ -120,8 +120,7 @@ struct EditorialReviewSheet: View {
                 scene: scene,
                 edit: engine.edit,
                 cut: engine.cut,
-                placementID: placementID,
-                endpoint: { try await session.promptEndpoint(for: .directorNote, film: project) }
+                placementID: placementID
             )
         }
     }
