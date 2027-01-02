@@ -1,4 +1,3 @@
-import ConceptCore
 import PrevisCore
 import SwiftUI
 
@@ -25,8 +24,8 @@ struct ProductionHome: View {
                         }
                         if project.scenes.isEmpty {
                             StudioSection(title: "Start this production") {
-                                link("Set up Cast & World") { session.selectCast() }
-                                link("Start a scene") { session.showingNewScene = true }
+                                TextLink("Set up Cast & World") { session.selectCast() }
+                                TextLink("Start a scene") { session.showingNewScene = true }
                             }
                             // Scenes that cannot be read are still listed, with their reasons.
                             if !project.brokenScenes.isEmpty { scenes(project) }
@@ -115,7 +114,7 @@ struct ProductionHome: View {
                         Text(item.title).font(.system(size: 14, weight: .semibold))
                         Text(item.reason).font(.system(size: 13)).foregroundStyle(StudioStyle.supportingText)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    link(item.link) { perform(item.action, in: project) }
+                    TextLink(item.link) { perform(item.action, in: project) }
                     Menu {
                         if let keep = item.keep {
                             Button(keep) { item.hide(in: session.preferences); refreshID += 1 }
@@ -131,7 +130,7 @@ struct ProductionHome: View {
                 }
             }
             if summary.waiting.count > 3 {
-                link(expanded ? "Show fewer" : "Show all \(summary.waiting.count) decisions") { expanded.toggle() }
+                TextLink(expanded ? "Show fewer" : "Show all \(summary.waiting.count) decisions") { expanded.toggle() }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -148,12 +147,12 @@ struct ProductionHome: View {
                 Text("· \(project.scenes.count) in \(project.name)").foregroundStyle(StudioStyle.supportingText)
                 Spacer()
                 if summary.scenes.values.contains(where: { !$0.movies.isEmpty }) {
-                    link("Play film") { playingFilm = true }.padding(.trailing, 12)
+                    TextLink("Play film") { playingFilm = true }.padding(.trailing, 12)
                 }
                 if !session.screenplay.isPresent, project.isWritable {
-                    link("Add screenplay…") { session.chooseScreenplay() }.padding(.trailing, 12)
+                    TextLink("Add screenplay…") { session.chooseScreenplay() }.padding(.trailing, 12)
                 }
-                link("New scene…") { session.showingNewScene = true }
+                TextLink("New scene…") { session.showingNewScene = true }
             }
             .sheet(isPresented: $playingFilm) { FilmSheet(session: session, project: project) }
             ForEach(Array(project.scenes.enumerated()), id: \.element.id) { index, scene in
@@ -185,7 +184,7 @@ struct ProductionHome: View {
                         }
                     }
                     let storyboard = row?.facts.storyboard ?? true
-                    link(storyboard ? "Plan shots" : "Open") { session.openScene(scene.id, edit: !storyboard) }
+                    TextLink(storyboard ? "Plan shots" : "Open") { session.openScene(scene.id, edit: !storyboard) }
                     if project.scenes.count > 1 { SceneOrderMenu(session: session, project: project, index: index) }
                 }.padding(.vertical, 3)
             }
@@ -199,11 +198,6 @@ struct ProductionHome: View {
                 }.padding(.vertical, 3).accessibilityElement(children: .combine)
             }
         }
-    }
-
-    private func link(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).underline().font(.system(size: 13, weight: .semibold)) }
-            .buttonStyle(.plain).foregroundStyle(StudioStyle.accent)
     }
 
     private func primary(_ project: ProductionProject) -> ShotPrimaryAction.Action {

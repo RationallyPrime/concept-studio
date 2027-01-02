@@ -68,17 +68,10 @@ public struct OpenAICompatibleClient: ModelClient {
         let shown = try await MediaInput.showing(messages, clipsAs: acceptsVideo ? nil : clipStills)
         let body = try requestBody(instructions: instructions, messages: shown, output: output, settings: settings)
         try MediaInput.checkVideoRequest(body, messages: messages)
-        let envelope: JSONValue
-        do {
-            envelope = try await ProviderHTTP.post(
-                body,
-                to: baseURL.appendingPathComponent("chat/completions"),
-                headers: headers,
-                transport: transport
-            )
-        } catch let error as ModelError {
-            throw ProviderHTTP.explainThinkingRejection(error, model: requestedModel, settings: settings)
-        }
+        let envelope = try await ProviderHTTP.post(
+            body, to: baseURL.appendingPathComponent("chat/completions"), headers: headers, transport: transport,
+            model: requestedModel, settings: settings
+        )
         return try Self.parse(envelope, mode: output.mode)
     }
 

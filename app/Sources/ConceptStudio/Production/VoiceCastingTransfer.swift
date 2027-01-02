@@ -220,45 +220,8 @@ enum VoiceCastingTransfer {
         }
         return AppliedVoiceImport(
             recordings: savedRecords,
-            chosenVoice: prepared.chosenVoice,
-            approvedRecordingID: resolvedApprovedID
+            chosenVoice: prepared.chosenVoice
         )
-    }
-
-    // MARK: - Convenience wrappers
-
-    @discardableResult
-    static func importLocalAudio(
-        audioURL: URL,
-        metadataURL: URL? = nil,
-        defaults: ImportDefaults = ImportDefaults(),
-        into project: inout ProductionProject,
-        assetID: UUID
-    ) async throws -> VoiceAuditionRecord {
-        try project.requireWritable()
-        let prepared = try await prepareLocalAudio(audioURL: audioURL, metadataURL: metadataURL, defaults: defaults)
-        try Task.checkCancellation()
-        let applied = try apply(prepared, to: &project, assetID: assetID)
-        guard let first = applied.recordings.first else {
-            throw StudioError.message("No voice recording was imported.")
-        }
-        return first
-    }
-
-    @discardableResult
-    static func importJSON(
-        jsonURL: URL,
-        defaults: ImportDefaults = ImportDefaults(),
-        into project: inout ProductionProject,
-        assetID: UUID
-    ) async throws -> [VoiceAuditionRecord] {
-        try project.requireWritable()
-        guard let asset = project.assets.first(where: { $0.id == assetID }) else {
-            throw StudioError.message("Choose a character in Cast & World.")
-        }
-        let prepared = try await prepareJSON(jsonURL: jsonURL, roleName: asset.name, defaults: defaults)
-        try Task.checkCancellation()
-        return try apply(prepared, to: &project, assetID: assetID).recordings
     }
 }
 

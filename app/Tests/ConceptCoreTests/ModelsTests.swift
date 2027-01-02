@@ -62,7 +62,7 @@ struct JobTests {
         #expect(nora.explicitBoundaryDecisions.keys == [
             "facial_geometry", "eye_color", "hair_color_and_styling", "physique", "age",
         ])
-        #expect(job.concept(for: "IVAN9")?.traitsToLearn == Concept.defaultTraitsToLearn)
+        #expect(job.concept(for: "IVAN9")?.traitsToLearn == ["distinctive facial identity"])
     }
 
     @Test("dump/load round trip keeps a null sample and declaration order")

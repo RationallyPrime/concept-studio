@@ -76,37 +76,3 @@ struct H3ImageGraphTests {
         #expect(throws: StudioError.self) { try request(name: "refpack: " + scene) }
     }
 }
-
-extension CockpitComfyClientTests {
-    @Test func stillPreflightChecksInstalledModelsAndNodesBeforeStaging() async throws {
-        let graph = try H3ImageGraph.make(
-            prompt: "<Character 1> smiles.", width: 768, height: 448, seeds: [7],
-            source: .references("new.references.safetensors"), prefix: "still"
-        )
-        let inventory = """
-        {
-          "CLIPLoader":{"input":{"required":{"clip_name":[["\(H3ImageGraph.encoder)"]]}}},
-          "VAELoader":{"input":{"required":{"vae_name":[["\(H3ImageGraph.decoder)"]]}}},
-          "UNETLoader":{"input":{"required":{"unet_name":[["\(H3ImageGraph.checkpoint)"]]}}},
-          "H3ForgeRefPackImageConditioning":{"input":{"required":{"references":[[]]}}},
-          "ConditioningZeroOut":{"input":{}}, "KSampler":{"input":{}},
-          "VAEDecode":{"input":{}}, "SaveImage":{"input":{}}
-        }
-        """
-        let session = CockpitComfyTestProtocol.session(replies: [
-            .init(inventory), .init("[]"),
-            .init(inventory.replacingOccurrences(of: H3ImageGraph.decoder, with: "video.safetensors")), .init("[]"),
-            .init(inventory.replacingOccurrences(of: "H3ForgeRefPackImageConditioning", with: "Other")), .init("[]"),
-        ])
-        defer { session.invalidateAndCancel() }
-        let client = try CockpitComfyClient(baseURL: #require(URL(string: "https://gpu.invalid")), session: session)
-        try await H3ImageGraph.check(graph, on: client)
-        await #expect { try await H3ImageGraph.check(graph, on: client) } throws: { error in
-            error.localizedDescription.contains(H3ImageGraph.decoder)
-        }
-        await #expect { try await H3ImageGraph.check(graph, on: client) } throws: { error in
-            error.localizedDescription.contains("H3ForgeRefPackImageConditioning")
-        }
-        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.allSatisfy { $0.httpMethod == "GET" } })
-    }
-}

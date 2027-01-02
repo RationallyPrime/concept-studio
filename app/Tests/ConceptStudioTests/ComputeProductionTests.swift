@@ -147,9 +147,9 @@ struct ComputeProductionTests {
     private func verifyStoredOperationQuote(_ compute: ComputeService, in origin: URL) throws {
         // A date representable relative to 2001 can lose one bit in a take’s Unix-epoch JSON.
         let start = try #require(compute.gpu.saved?.started).timeIntervalSinceReferenceDate.nextUp
-        compute.gpu.saved?.started = Date(timeIntervalSinceReferenceDate: start)
-        compute.gpu.persist()
-        let quote = try #require(ProductionOperationQuote(rental: compute.rental))
+        let quote = ProductionOperationQuote(
+            podID: "pod", lease: nil, combinedStart: start, hourlyRate: 2, budget: 5
+        )
         var project = try ProductionProject.create(at: origin.appendingPathComponent("scene"))
         let scene = try project.createScene(named: "Desk")
         var take = try TakeRecord(
@@ -159,7 +159,7 @@ struct ComputeProductionTests {
         take.cost.operationQuote = quote
         _ = try project.publishNewTake(take, sceneID: scene.id)
         let restored = try project.attempt(take, sceneID: scene.id)
-        #expect(restored.cost.operationQuote == ProductionOperationQuote(rental: compute.rental))
+        #expect(restored.cost.operationQuote == quote)
     }
 }
 

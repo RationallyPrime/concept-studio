@@ -73,7 +73,6 @@ func slowCaptioner(_ delay: Duration) -> FakeModelClient {
 
 /// A source whose stream fails after yielding `before` samples.
 struct FailingSource: ImageSource {
-    let name = "failing"
     let before: [Sample]
     let error: any Error
 
@@ -84,14 +83,6 @@ struct FailingSource: ImageSource {
             }
             continuation.finish(throwing: error)
         }
-    }
-
-    func count() async throws -> Int {
-        before.count
-    }
-
-    func sampleIDs() async throws -> [String] {
-        before.map(\.sampleID)
     }
 }
 

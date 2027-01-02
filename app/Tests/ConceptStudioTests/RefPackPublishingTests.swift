@@ -1,7 +1,7 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
-import ShotsMedia
+@testable import ShotsMedia
 import Testing
 
 /// A Hub that remembers what it holds, for both the publishing client and the worker's read token.
@@ -342,5 +342,12 @@ struct RefPackPublishingTests {
             return []
         }
         #expect(Set(pins.keys) == take.requiredHubDigests && hub.uploads == 3 && hub.commitCount == 1)
+    }
+}
+
+extension ReferenceAssetRecord {
+    /// Where one artifact of this build lives on the Hub.
+    func publishedOrigin(_ kind: ShotsMedia.ReferenceAssetArtifact.Kind) -> HubArtifactOrigin? {
+        receipt.hubSources?.last { $0.sha256 == artifact(for: kind)?.sha256 }
     }
 }

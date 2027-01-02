@@ -88,18 +88,6 @@ public extension Endpoints {
         ConfigurationError("endpoint spec must look like provider:model, got '\(spec)'")
     }
 
-    static func resolve(
-        _ spec: String,
-        thinking: ThinkingLevel = .none,
-        keys: any KeyStore,
-        transport: any HTTPTransport = URLSessionTransport(),
-        clipStills: ClipStills? = nil
-    ) throws -> ResolvedEndpoint {
-        try resolve(
-            parseSpec(spec), thinking: thinking, keys: keys, transport: transport, clipStills: clipStills
-        )
-    }
-
     /// Direct providers and the three gateways. The model list says how to ask a model to think and what it takes in;
     /// the host and the key always follow `spec.kind`. Configuration mistakes are `ConfigurationError`; a provider that
     /// needs a key the store does not have is `ModelError.missingKey`. A model that takes no video is sent

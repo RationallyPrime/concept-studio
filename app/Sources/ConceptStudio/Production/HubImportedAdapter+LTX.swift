@@ -1,6 +1,5 @@
 import ConceptCore
 import Foundation
-import PrevisCore
 import ShotsMedia
 
 extension HubImportedAdapter {

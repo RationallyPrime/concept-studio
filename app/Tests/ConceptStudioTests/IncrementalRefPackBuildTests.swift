@@ -3,7 +3,7 @@ import ConceptCore
 import CoreGraphics
 import CryptoKit
 import Foundation
-import ShotsMedia
+@testable import ShotsMedia
 import Testing
 
 @MainActor struct IncrementalRefPackBuildTests {
@@ -253,6 +253,8 @@ import Testing
     }
 
     private func visualPack(_ outcome: ReferenceAssetBuildOutcome) throws -> SafetensorsFile {
-        try SafetensorsFile.read(from: outcome.outputDirectory.appendingPathComponent("refpack/violet.safetensors"))
+        try SafetensorsFile.read(from: Data(
+            contentsOf: outcome.outputDirectory.appending(path: "refpack/violet.safetensors")
+        ))
     }
 }

@@ -117,7 +117,6 @@ extension StudioAssistant {
             )]
         }
         let stage = StructuredStage<MappingSheetDraft>(
-            name: "mapping contact sheet",
             endpoint: endpoint,
             schemaName: "MappingSheetDraft",
             schema: MappingSheetDraft.schema

@@ -1,7 +1,6 @@
 import ConceptCore
 import Foundation
 import PrevisCore
-import ShotsMedia
 
 /// A film's words, read through the same readers the screens and the connector use.
 extension SearchCorpus {

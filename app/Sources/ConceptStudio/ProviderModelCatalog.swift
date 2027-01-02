@@ -196,16 +196,10 @@ enum ProviderModelCatalog {
         provider: String,
         transport: any HTTPTransport
     ) async throws -> [ProviderModelChoice] {
-        var request = URLRequest(url: url)
-        if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-        let data = try await responseData(request, provider: provider, transport: transport)
-        guard let response = try? JSONDecoder().decode(
-            ProviderCatalogModelEnvelope<ProviderCatalogOpenAIModel>.self,
-            from: data
-        ) else {
-            throw ProviderModelCatalogError.unreadableModels(provider)
-        }
-        return response.data.map {
+        let models = try await listedModels(
+            ProviderCatalogOpenAIModel.self, at: url, key: key, provider: provider, transport: transport
+        )
+        return models.map {
             ProviderModelChoice(id: $0.id, displayName: $0.name ?? $0.id, inputModalities: $0.inputModalities)
         }
     }
@@ -280,16 +274,11 @@ enum ProviderModelCatalog {
         key: String,
         transport: any HTTPTransport
     ) async throws -> [ProviderModelChoice] {
-        var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/models")!)
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let data = try await responseData(request, provider: "OpenRouter", transport: transport)
-        guard let response = try? JSONDecoder().decode(
-            ProviderCatalogModelEnvelope<ProviderCatalogOpenRouterModel>.self,
-            from: data
-        ) else {
-            throw ProviderModelCatalogError.unreadableModels("OpenRouter")
-        }
-        return response.data.map {
+        let models = try await listedModels(
+            ProviderCatalogOpenRouterModel.self, at: URL(string: "https://openrouter.ai/api/v1/models")!,
+            key: key, provider: "OpenRouter", transport: transport
+        )
+        return models.map {
             ProviderModelChoice(
                 id: $0.id,
                 displayName: $0.name ?? $0.id,
@@ -299,17 +288,11 @@ enum ProviderModelCatalog {
     }
 
     private static func vercelModels(key: String, transport: any HTTPTransport) async throws -> [ProviderModelChoice] {
-        let url = URL(string: "https://ai-gateway.vercel.sh/v1/models")!
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let data = try await responseData(request, provider: "Vercel AI Gateway", transport: transport)
-        guard let response = try? JSONDecoder().decode(
-            ProviderCatalogModelEnvelope<ProviderCatalogVercelModel>.self,
-            from: data
-        ) else {
-            throw ProviderModelCatalogError.unreadableModels("Vercel AI Gateway")
-        }
-        return response.data.map { model in
+        let models = try await listedModels(
+            ProviderCatalogVercelModel.self, at: URL(string: "https://ai-gateway.vercel.sh/v1/models")!,
+            key: key, provider: "Vercel AI Gateway", transport: transport
+        )
+        return models.map { model in
             ProviderModelChoice(
                 id: model.id,
                 displayName: model.name ?? model.id,
@@ -319,14 +302,28 @@ enum ProviderModelCatalog {
         }
     }
 
-    private static func responseData(
+    /// The models in the `data` list that OpenAI's format uses, which several providers copy.
+    private static func listedModels<Model: Decodable>(
+        _: Model.Type, at url: URL, key: String, provider: String, transport: any HTTPTransport
+    ) async throws -> [Model] {
+        var request = URLRequest(url: url)
+        if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        let data = try await responseData(request, provider: provider, transport: transport)
+        guard let response = try? JSONDecoder().decode(ProviderCatalogModelEnvelope<Model>.self, from: data) else {
+            throw ProviderModelCatalogError.unreadableModels(provider)
+        }
+        return response.data
+    }
+
+    /// The answer to a request that carries a key. A redirect is refused: it could take the key to another host.
+    static func responseData(
         _ request: URLRequest,
         provider: String,
         transport: any HTTPTransport
     ) async throws -> Data {
         let response: HTTPResponse
         do {
-            response = try await transport.send(request)
+            response = try await transport.refusingRedirects().send(request)
         } catch is CancellationError {
             throw CancellationError()
         } catch {

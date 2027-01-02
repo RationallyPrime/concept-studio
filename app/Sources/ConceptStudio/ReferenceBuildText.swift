@@ -1,4 +1,3 @@
-import ConceptCore
 import SwiftUI
 
 /// The text a new RefPack is built with. Only the button here replaces words that are already in the field.

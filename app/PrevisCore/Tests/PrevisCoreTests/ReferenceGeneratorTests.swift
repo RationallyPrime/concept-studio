@@ -118,7 +118,7 @@ struct ReferenceGeneratorTests {
         CameraMoveContext(
             subjectAt: { SubjectSample(x: 0, y: 0, z: -2 * $0, heading: 0) },
             subjectHeight: 1.75,
-            camera: CameraStart(position: Vec3(0, 1.6, 6), pan: 0, tilt: 0, focalLength: 35),
+            camera: CameraStart(position: Vec3(0, 1.6, 6), focalLength: 35),
             duration: duration
         )
     }

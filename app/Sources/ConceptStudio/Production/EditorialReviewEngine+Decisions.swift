@@ -79,11 +79,6 @@ extension EditorialReviewEngine {
         try project.saveEditorialReview(session, for: scene.id)
     }
 
-    func saveSession() throws {
-        session.updatedAt = Date()
-        try project.saveEditorialReview(session, for: scene.id)
-    }
-
     func replaceSession(_ updated: EditorialReviewSession) async throws {
         try project.saveEditorialReview(updated, for: scene.id)
         session = updated

@@ -4,22 +4,7 @@ import Foundation
 import ShotsMedia
 import Testing
 
-struct ReferenceAssetSlugAndBudgetTests {
-    @Test func conceptSlugsAvoidReservedFoldersAndRefuseCollisions() throws {
-        let hero = try Concept(trigger: "Hero", targetConcept: .facialIdentity)
-        let lowerHero = try Concept(trigger: "hero", targetConcept: .facialIdentity)
-        let villain = try Concept(trigger: "VILLAIN", targetConcept: .facialIdentity)
-        #expect(try ReferenceAssetSlug.forConcept("VILLAIN", among: [hero, villain]) == "villain")
-        #expect(throws: StudioError.self) {
-            try ReferenceAssetSlug.forConcept("Hero", among: [hero, lowerHero, villain])
-        }
-        #expect(ReferenceAssetSlug.forConcept("AUDIO") == "audio-ref")
-        #expect(ReferenceAssetSlug.forConcept("Bundles") == "bundles-ref")
-        #expect(ReferenceAssetSlug.forConcept("audio.references.references") == "audio-ref")
-        let longStem = String(repeating: "a", count: 53)
-        #expect(ReferenceAssetSlug.forConcept(longStem + ".references-extra") == longStem)
-    }
-
+struct ReferenceAssetBudgetTests {
     @Test func audioBudgetReflectsWholeClipForRefPack() {
         #expect(ReferenceTokenCalculator.estimateAudioTokens(durationSeconds: 65) == 5200)
     }

@@ -1,4 +1,3 @@
-import ConceptCore
 import Foundation
 import ShotsMedia
 
@@ -9,16 +8,6 @@ extension ReferenceAssetRole {
     static let conceptPickerCases: [RefPackRole] = [
         .character, .subject, .outfit, .location, .item, .motion, .style, .audio, .reference,
     ]
-
-    static func defaultRole(for target: TargetConcept) -> RefPackRole {
-        switch target {
-        case .facialIdentity, .fullIdentity: .character
-        case .characterDesign, .custom: .subject
-        case .object: .item
-        case .style: .style
-        case .motion: .motion
-        }
-    }
 
     var title: String {
         switch self {
@@ -133,14 +122,6 @@ typealias ReferenceAssetPaths = ShotsMedia.ReferenceAssetPaths
 extension ReferenceAssetPaths {
     static let supportedAudioExtensions: Set<String> = ["wav", "flac", "mp3", "m4a", "ogg"]
 
-    static func audioFolder(in project: URL) -> URL {
-        rootFolder(in: project).appendingPathComponent(audioFolderName, isDirectory: true)
-    }
-
-    static func bundlesFolder(in project: URL) -> URL {
-        rootFolder(in: project).appendingPathComponent(bundlesFolderName, isDirectory: true)
-    }
-
     static func buildFolder(slug: String, buildID: String, in project: URL) -> URL {
         rootFolder(in: project).appendingPathComponent(slug, isDirectory: true)
             .appendingPathComponent(buildID, isDirectory: true)
@@ -148,14 +129,6 @@ extension ReferenceAssetPaths {
 
     static func relativeBuildDirectory(slug: String, buildID: String) -> String {
         "\(ProjectAppState.folderName)/\(rootFolderName)/\(slug)/\(buildID)"
-    }
-
-    static func bundleFileURL(sceneSlug: String, in project: URL) -> URL {
-        bundlesFolder(in: project).appendingPathComponent(sceneSlug + referencesSuffix)
-    }
-
-    static func bundleMapURL(sceneSlug: String, in project: URL) -> URL {
-        bundlesFolder(in: project).appendingPathComponent(sceneSlug + ".reference-map.json")
     }
 }
 
@@ -169,35 +142,12 @@ struct ConceptReferenceConfig: Equatable, Sendable {
     var referenceMegapixels = defaultReferenceMegapixels
     var videoFramePolicy: RefPackVideoFramePolicy = .padFinalFrame
 
-    static func defaultConfig(for concept: Concept, mediaNames: [String] = []) -> ConceptReferenceConfig {
-        let role = RefPackRole.defaultRole(for: concept.targetConcept)
-        return ConceptReferenceConfig(
-            role: role,
-            referenceDescription: concept.traitsToLearn.joined(separator: "; "),
-            selectedMediaNames: Array(compatibleMediaNames(mediaNames, for: role).prefix(6))
-        )
-    }
-
-    static func compatibleMediaNames(_ mediaNames: [String], for role: RefPackRole) -> [String] {
-        switch role.requiredMediaKind {
-        case .audio: []
-        case .image: mediaNames.filter { !Sources.isVideo(Sources.suffix(of: $0)) }
-        case .video: mediaNames.filter { Sources.isVideo(Sources.suffix(of: $0)) }
-        case nil: mediaNames
-        }
-    }
-
     static func validateDescription(_ text: String) throws {
         // Python len counts Unicode code points, including combining marks.
         let limit = H3ReferenceBudget.shared.maxDescriptionCharacters
         guard !text.contains("\0"), text.unicodeScalars.count <= limit else {
             throw StudioError.message("Use a RefPack description of up to \(limit) characters without nulls.")
         }
-    }
-
-    func voiceClipURL(in projectDirectory: URL) -> URL? {
-        guard let voiceClipRelativePath, !voiceClipRelativePath.isEmpty else { return nil }
-        return ReferenceAssetPaths.confinedURL(relativePath: voiceClipRelativePath, in: projectDirectory)
     }
 }
 
@@ -226,38 +176,4 @@ struct BuiltReferenceAsset: Codable, Equatable, Identifiable, Sendable {
     let relativeDirectory: String
     let receipt: ReferenceAssetReceipt
     let createdAt: Date
-
-    func directoryURL(in projectDirectory: URL) -> URL? {
-        ReferenceAssetPaths.confinedURL(relativePath: relativeDirectory, in: projectDirectory)
-    }
-
-    func artifactURL(kind: ReferenceAssetArtifact.Kind, in projectDirectory: URL) -> URL? {
-        guard let directory = directoryURL(in: projectDirectory),
-              let artifact = receipt.artifacts.first(where: { $0.kind == kind }) else { return nil }
-        return ReferenceAssetPaths.confinedURL(relativePath: artifact.path, in: directory)
-    }
-
-    func previewURL(in projectDirectory: URL) -> URL? {
-        guard let directory = directoryURL(in: projectDirectory) else { return nil }
-        return ReferenceAssetPaths.confinedURL(relativePath: receipt.previewPath ?? "preview.png", in: directory)
-    }
-
-    func hasAvailableRefPack(in projectDirectory: URL) -> Bool {
-        artifactURL(kind: ReferenceAssetArtifact.Kind.refpackVisual, in: projectDirectory) != nil
-            || artifactURL(kind: ReferenceAssetArtifact.Kind.refpackAudio, in: projectDirectory) != nil
-    }
-}
-
-extension ProjectAppState {
-    func referenceConfig(for concept: Concept, mediaNames: [String] = []) -> ConceptReferenceConfig {
-        referenceConfigs[concept.trigger]
-            ?? ConceptReferenceConfig.defaultConfig(for: concept, mediaNames: mediaNames)
-    }
-
-    func latestBuiltReferenceAsset(forTrigger trigger: String) -> BuiltReferenceAsset? {
-        builtReferenceAssets
-            .filter { $0.trigger == trigger }
-            .sorted { $0.createdAt > $1.createdAt }
-            .first
-    }
 }

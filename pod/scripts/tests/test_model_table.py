@@ -30,7 +30,6 @@ def test_model_is_unique_and_pairing_lookups_follow_the_requested_trainer():
     assert toolkit["recipe_status"] == "unverified"
     assert table.exact_row("krea/Krea-2-Raw", table=document) == musubi
     assert table.exact_row("krea/Krea-2-Raw", "ltx", document) is None
-    assert table.effective_row("aitoolkit", "krea/Krea-2-Raw", document) == toolkit
     assert table.trainer_default_row("musubi", document) == musubi
     assert not table.trainer_resumes("musubi", document)
     assert table.trainer_resumes("aitoolkit", document)

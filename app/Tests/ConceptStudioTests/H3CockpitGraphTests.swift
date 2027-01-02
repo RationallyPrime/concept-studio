@@ -145,13 +145,13 @@ struct H3CockpitGraphTests {
         let destination = directory.appending(path: "support/cockpit.json")
         let original = JSONValue.object(graphFixture()).pythonDumpsData(indent: 2)
         try original.write(to: source)
-        let graph = try H3CockpitGraph.install(from: source, to: destination)
+        let graph = try H3CockpitGraph.install(from: [source], to: destination)
         #expect(try Data(contentsOf: destination) == original)
         #expect(try H3CockpitGraph.load(from: destination).defaults == graph.defaults)
 
         try Data(#"{"nodes":[],"links":[]}"#.utf8).write(to: source)
         #expect(throws: StudioError.self) {
-            try H3CockpitGraph.install(from: source, to: destination)
+            try H3CockpitGraph.install(from: [source], to: destination)
         }
         #expect(try Data(contentsOf: destination) == original)
     }

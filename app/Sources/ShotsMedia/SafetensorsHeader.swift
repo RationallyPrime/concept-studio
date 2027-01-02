@@ -12,7 +12,6 @@ public enum SafetensorsHeader {
     ]
 
     public struct Parsed: Sendable {
-        public var headerByteCount: UInt64
         public var tensorNames: [String]
         public var tensorShapes: [String: [Int]]
         public var metadata: [String: String]
@@ -101,7 +100,7 @@ public enum SafetensorsHeader {
             throw ReadError.overlappingTensors
         }
         return Parsed(
-            headerByteCount: headerLength, tensorNames: tensorNames, tensorShapes: tensorShapes, metadata: metadata
+            tensorNames: tensorNames, tensorShapes: tensorShapes, metadata: metadata
         )
     }
 

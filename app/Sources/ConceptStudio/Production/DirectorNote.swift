@@ -48,7 +48,6 @@ struct DirectorNote {
     /// What the next take renders with. The take in the cut can be from before a change of model.
     let shotModel: ShotRenderModel
     let fixedSeed: Int?
-    let attempts: [TakeRecord]
 
     static func load(
         project: ProductionProject, scene: PrevisScene, edit: SceneEdit, cut: SceneCut,
@@ -94,8 +93,7 @@ struct DirectorNote {
             previousIssue: issue, pause: pause, placement: selected,
             shotText: project.read(.shotText(scene.id, selected.shotID)),
             shotModel: shot.model,
-            fixedSeed: project.plan(sceneID: scene.id, shot: shot, scene: scene).fixedSeed,
-            attempts: project.takes(sceneID: scene.id, shotID: selected.shotID)
+            fixedSeed: project.plan(sceneID: scene.id, shot: shot, scene: scene).fixedSeed
         )
     }
 

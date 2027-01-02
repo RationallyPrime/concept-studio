@@ -72,27 +72,6 @@ struct LTXPixelPromotion: Codable, Equatable {
 /// Native ComfyUI LTX-2.5 single-stage Pixel Spatial Upscaler 2× workflow builder.
 /// Reuses `LTXClip.template()` for the shared LTX backbone and wires only the IC-LoRA guide nodes.
 enum LTXPixelUpscale {
-    /// The ordinary LTX files, as the shared template names them, and the Pixel adapter.
-    static let transformerFile = LTXIngredientsRecipe.Backbone.int8.transformerFile
-    static let encoderFile = LTXIngredientsRecipe.Backbone.int8.encoderFile
-
-    static func missing(in info: JSONObject) -> [String] {
-        ProductionGraphCapabilities.missing(
-            nodes: [
-                "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "LTXVCropGuides", "CFGGuider", "LoadVideo",
-                "GetVideoComponents",
-            ],
-            files: [
-                .init(kind: "UNETLoader", input: "unet_name", name: transformerFile),
-                .init(kind: "CLIPLoader", input: "clip_name", name: encoderFile),
-                .init(kind: "VAELoader", input: "vae_name", name: LTXIngredientsRecipe.videoVAEFile),
-                .init(kind: "VAELoader", input: "vae_name", name: LTXIngredientsRecipe.audioVAEFile),
-                .init(kind: "LTXICLoRALoaderModelOnly", input: "lora_name", name: LTXPixelPromotion.adapterFile),
-            ],
-            in: info
-        )
-    }
-
     static func validateSourceCanvas(_ sourceSize: ShotCanvas) throws -> ShotCanvas {
         guard sourceSize.width > 0, sourceSize.height > 0,
               sourceSize.width.isMultiple(of: 32), sourceSize.height.isMultiple(of: 32) else {

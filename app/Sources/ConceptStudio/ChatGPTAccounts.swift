@@ -106,10 +106,6 @@ final class ChatGPTAccounts {
         return accounts.first { $0.id == saved } ?? accounts.first
     }
 
-    func accountForRunNaming() async throws -> ChatGPTAccount? {
-        try await preferredAccount(in: session.accounts())
-    }
-
     func listModels(accountID: String) async throws -> [ChatGPTAvailableModel] {
         try await session.models(accountID: accountID)
     }

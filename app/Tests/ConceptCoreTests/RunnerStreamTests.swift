@@ -20,7 +20,6 @@ private struct SpySource: ImageSource {
         let seen = Mutex<[Set<String>?]>([])
     }
 
-    let name = "spy"
     let base: LocalFolderSource
     let honoursHint: Bool
     let hints = Hints()
@@ -32,14 +31,6 @@ private struct SpySource: ImageSource {
     func samples(only ids: Set<String>?) -> AsyncThrowingStream<Sample, any Error> {
         hints.seen.withLock { $0.append(ids) }
         return honoursHint ? base.samples(only: ids) : base.samples()
-    }
-
-    func count() async throws -> Int {
-        try await base.count()
-    }
-
-    func sampleIDs() async throws -> [String] {
-        try await base.sampleIDs()
     }
 
     var hintsSeen: [Set<String>?] {
@@ -57,7 +48,6 @@ private struct CountingSink: CaptionSink {
         }
     }
 
-    let name = "counting"
     let base: SidecarSink
     private let finalizes = Counter()
 

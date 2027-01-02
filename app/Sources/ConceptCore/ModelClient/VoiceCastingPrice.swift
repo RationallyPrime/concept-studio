@@ -2,15 +2,13 @@ import Foundation
 
 /// What a lab charges for one spoken line, from its public price and model pages, in US dollars.
 ///
-/// Check the pages again when a model here changes, and write down the day.
+/// Checked 2027-01-02. Check the pages again when a model here changes, and write down the day.
 public enum VoiceCastingPrice: Equatable, Sendable {
     /// For a million tokens of text in and of sound out. Sound costs more than the words some models write beside it,
     /// so `sound` is the price of anything the model gives back.
     case tokens(words: Double, sound: Double, longestAnswer: Int, soundTokensPerSecond: Double)
     /// For a million characters of the words. The sound costs nothing more.
     case characters(Double)
-
-    public static let checked = "2027-01-02"
 
     /// A token is at least one byte of text. Every request also carries Studio's own short instructions.
     private static let instructionBytes = 400

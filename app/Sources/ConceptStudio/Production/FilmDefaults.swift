@@ -1,7 +1,6 @@
 import ConceptCore
 import Foundation
 import PrevisCore
-import ShotsMedia
 import SwiftUI
 
 /// What a new scene starts with. In a new film, the shape and style become the film's own.

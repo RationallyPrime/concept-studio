@@ -20,7 +20,6 @@ from podagent.events import (
     ScalarPoint,
     decode_tensor_scalar,
     iter_records,
-    read_events_minimal,
     summarize_run,
 )
 
@@ -197,14 +196,14 @@ def test_iter_records_ignores_truncated_tail(tmp_path: Path) -> None:
 # --- minimal reader ----------------------------------------------------------------------------
 
 
-def test_minimal_reader_simple_value(tmp_path: Path) -> None:
+def test_minimal_reader_simple_value(tmp_path: Path, minimal_only: None) -> None:
     path = write_event_file(
         tmp_path / "events.out.tfevents.1.h.1.0",
         *loss_curve(1, 5, 0.25),
         event(T0 + 1, 1, simple("learning_rate", 1e-4)),
         event(T0 + 5, 5, simple("learning_rate", 1e-4)),
     )
-    latest = read_events_minimal(path)
+    latest = summarize_run("run", path.parent).scalars
     assert set(latest) == {"loss", "learning_rate"}
     loss = latest["loss"]
     assert isinstance(loss, ScalarPoint)
@@ -216,7 +215,9 @@ def test_minimal_reader_simple_value(tmp_path: Path) -> None:
     assert lr.value == pytest.approx(1e-4) and lr.wall_time == pytest.approx(T0 + 5)
 
 
-def test_minimal_reader_restart_within_a_file_drops_orphaned_points(tmp_path: Path) -> None:
+def test_minimal_reader_restart_within_a_file_drops_orphaned_points(
+    tmp_path: Path, minimal_only: None
+) -> None:
     # A trainer resumed from step 3 after reaching step 6, in the same file: the live point is
     # the last one written (step 4), and steps 3..6 of the dead attempt leave the count.
     path = write_event_file(
@@ -224,22 +225,22 @@ def test_minimal_reader_restart_within_a_file_drops_orphaned_points(tmp_path: Pa
         *loss_curve(1, 6, 0.6),
         *loss_curve(3, 4, 0.4, t0=T0 + 100),
     )
-    loss = read_events_minimal(path)["loss"]
+    loss = summarize_run("run", path.parent).scalars["loss"]
     assert loss.step == 4 and loss.value == pytest.approx(0.4) and loss.count == 4
     assert loss.wall_time == pytest.approx(T0 + 104)
 
 
-def test_minimal_reader_same_step_later_record_wins(tmp_path: Path) -> None:
+def test_minimal_reader_same_step_later_record_wins(tmp_path: Path, minimal_only: None) -> None:
     path = write_event_file(
         tmp_path / "events.out.tfevents.1.h.1.0",
         event(T0, 7, simple("loss", 1.0)),
         event(T0 + 1, 7, simple("loss", 2.0)),
     )
-    loss = read_events_minimal(path)["loss"]
+    loss = summarize_run("run", path.parent).scalars["loss"]
     assert loss.step == 7 and loss.value == 2.0 and loss.wall_time == T0 + 1 and loss.count == 2
 
 
-def test_minimal_reader_tensor_encodings(tmp_path: Path) -> None:
+def test_minimal_reader_tensor_encodings(tmp_path: Path, minimal_only: None) -> None:
     path = write_event_file(
         tmp_path / "events.out.tfevents.1.h.1.0",
         event(
@@ -259,7 +260,7 @@ def test_minimal_reader_tensor_encodings(tmp_path: Path) -> None:
             ),
         ),
     )
-    latest = read_events_minimal(path)
+    latest = summarize_run("run", path.parent).scalars
     assert {tag: p.value for tag, p in latest.items()} == {
         "packed": 0.125,
         "unpacked": 0.25,
@@ -284,7 +285,7 @@ def test_decode_tensor_scalar_rejects_non_scalars() -> None:
     assert decode_tensor_scalar(tensor_proto(double_val=[1.0, 2.0], packed=False)) is None
 
 
-def test_minimal_reader_skips_what_is_not_a_scalar(tmp_path: Path) -> None:
+def test_minimal_reader_skips_what_is_not_a_scalar(tmp_path: Path, minimal_only: None) -> None:
     image = f_bytes(1, b"samples/0") + f_bytes(
         4, f_varint(1, 64) + f_varint(2, 64) + f_bytes(4, b"PNG")
     )
@@ -303,20 +304,20 @@ def test_minimal_reader_skips_what_is_not_a_scalar(tmp_path: Path) -> None:
         f_bytes(3, b"brain.Event:2"),  # a second file_version record: no scalars
         unknown_event_field,
     )
-    latest = read_events_minimal(path)
+    latest = summarize_run("run", path.parent).scalars
     assert set(latest) == {"tagged", "loss"}
     assert latest["tagged"].step == 1 and latest["tagged"].value == 2.0
     assert latest["loss"].step == 9 and latest["loss"].value == 0.5
 
 
-def test_minimal_reader_does_not_verify_crcs(tmp_path: Path) -> None:
+def test_minimal_reader_does_not_verify_crcs(tmp_path: Path, minimal_only: None) -> None:
     path = write_event_file(
         tmp_path / "events.out.tfevents.1.h.1.0", event(T0, 2, simple("loss", 0.5)), bad_crc=True
     )
-    assert read_events_minimal(path)["loss"].step == 2
+    assert summarize_run("run", path.parent).scalars["loss"].step == 2
 
 
-def test_minimal_reader_stops_at_a_corrupt_record(tmp_path: Path) -> None:
+def test_minimal_reader_stops_at_a_corrupt_record(tmp_path: Path, minimal_only: None) -> None:
     group = key(1, 3) + b"\xff\xff"  # wire type 3 (start group): not something an Event holds
     path = write_event_file(
         tmp_path / "events.out.tfevents.1.h.1.0",
@@ -324,32 +325,34 @@ def test_minimal_reader_stops_at_a_corrupt_record(tmp_path: Path) -> None:
         group,
         event(T0, 2, simple("loss", 0.25)),
     )
-    loss = read_events_minimal(path)["loss"]
+    loss = summarize_run("run", path.parent).scalars["loss"]
     assert loss.step == 1 and loss.count == 1
     # a length-delimited field that overruns its message is corrupt as well
     overrun = key(5, 2) + varint(200) + b"short"
-    path = write_event_file(tmp_path / "events.out.tfevents.2.h.1.0", overrun)
-    assert read_events_minimal(path) == {}
+    path = write_event_file(tmp_path / "overrun" / "events.out.tfevents.1.h.1.0", overrun)
+    assert summarize_run("run", path.parent).scalars == {}
 
 
-def test_minimal_reader_large_and_default_fields(tmp_path: Path) -> None:
+def test_minimal_reader_large_and_default_fields(tmp_path: Path, minimal_only: None) -> None:
     big_step = (1 << 40) + 3
     path = write_event_file(
         tmp_path / "events.out.tfevents.1.h.1.0",
         event(T0, big_step, simple("loss", 0.5)),
         f_bytes(5, f_bytes(1, simple("bare", 1.5))),  # no wall_time, no step: proto3 defaults
     )
-    latest = read_events_minimal(path)
+    latest = summarize_run("run", path.parent).scalars
     assert latest["loss"].step == big_step
     assert latest["bare"] == ScalarPoint(step=0, value=1.5, wall_time=0.0, count=1)
 
 
-def test_minimal_reader_truncated_tail_keeps_earlier_points(tmp_path: Path) -> None:
+def test_minimal_reader_truncated_tail_keeps_earlier_points(
+    tmp_path: Path, minimal_only: None
+) -> None:
     partial = record(event(T0 + 3, 3, simple("loss", 0.1)))[:-7]
     path = write_event_file(
         tmp_path / "events.out.tfevents.1.h.1.0", *loss_curve(1, 2, 0.2), trailing=partial
     )
-    loss = read_events_minimal(path)["loss"]
+    loss = summarize_run("run", path.parent).scalars["loss"]
     assert loss.step == 2 and loss.value == pytest.approx(0.2) and loss.count == 2
 
 

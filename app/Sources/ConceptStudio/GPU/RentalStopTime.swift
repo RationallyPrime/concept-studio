@@ -1,4 +1,3 @@
-import ConceptCore
 import Foundation
 
 /// How long a rented GPU still has to run. Every rental carries a stop time that RunPod keeps by itself, so it

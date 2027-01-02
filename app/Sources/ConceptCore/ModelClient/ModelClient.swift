@@ -278,10 +278,10 @@ public struct RequestSettings: Sendable, Equatable {
     private mutating func applyStructured(key: String, value: JSONValue) throws {
         switch key {
         case "stop_sequences": stopSequences = try Self.strings(value, key: key)
-        case "logit_bias": logitBias = try Self.integerMap(value, key: key)
+        case "logit_bias": logitBias = try Self.map(value, key: key, of: "integers", \.intValue)
         case "parallel_tool_calls": parallelToolCalls = try Self.boolean(value, key: key)
         case "extra_headers":
-            let headers = try Self.stringMap(value, key: key)
+            let headers = try Self.map(value, key: key, of: "strings", \.stringValue)
             for header in headers.keys {
                 let name = header.lowercased().replacingOccurrences(of: "-", with: "")
                     .replacingOccurrences(of: "_", with: "")
@@ -365,30 +365,15 @@ public struct RequestSettings: Sendable, Equatable {
         }
     }
 
-    private static func stringMap(_ value: JSONValue, key: String) throws -> [String: String] {
-        guard let object = value.objectValue else {
-            throw ConfigurationError("setting '\(key)' must be a mapping of strings")
-        }
-        var map: [String: String] = [:]
+    private static func map<Value>(
+        _ value: JSONValue, key: String, of kind: String, _ read: (JSONValue) -> Value?
+    ) throws -> [String: Value] {
+        let problem = ConfigurationError("setting '\(key)' must be a mapping of \(kind)")
+        guard let object = value.objectValue else { throw problem }
+        var map: [String: Value] = [:]
         for (name, item) in object.pairs {
-            guard let text = item.stringValue else {
-                throw ConfigurationError("setting '\(key)' must be a mapping of strings")
-            }
-            map[name] = text
-        }
-        return map
-    }
-
-    private static func integerMap(_ value: JSONValue, key: String) throws -> [String: Int] {
-        guard let object = value.objectValue else {
-            throw ConfigurationError("setting '\(key)' must be a mapping of integers")
-        }
-        var map: [String: Int] = [:]
-        for (name, item) in object.pairs {
-            guard let number = item.intValue else {
-                throw ConfigurationError("setting '\(key)' must be a mapping of integers")
-            }
-            map[name] = number
+            guard let found = read(item) else { throw problem }
+            map[name] = found
         }
         return map
     }
@@ -487,16 +472,6 @@ public extension ModelClient {
             settings: settings,
             onPartialText: nil
         )
-    }
-
-    /// Single-turn convenience: wraps `user` in one user message.
-    func request(
-        instructions: String,
-        user: [UserContent],
-        output: OutputRequest,
-        settings: RequestSettings
-    ) async throws -> ModelReply {
-        try await request(instructions: instructions, messages: [.user(user)], output: output, settings: settings)
     }
 }
 

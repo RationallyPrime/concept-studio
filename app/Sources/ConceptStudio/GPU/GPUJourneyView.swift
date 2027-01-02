@@ -37,10 +37,6 @@ struct GPUJourneyView: View {
         self.showsSpendControls = showsSpendControls
     }
 
-    var datasetRepo: String {
-        session.repoID
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             status

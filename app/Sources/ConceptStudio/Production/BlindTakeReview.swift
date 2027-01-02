@@ -25,13 +25,6 @@ struct BlindTakeReview: Codable, Equatable, Identifiable, Sendable {
         case onlyA = "Only A"
         case onlyB = "Only B"
         case neither = "Neither"
-
-        func isUsable(_ slot: Slot) -> Bool {
-            switch (self, slot) {
-            case (.both, _), (.onlyA, .a), (.onlyB, .b): true
-            default: false
-            }
-        }
     }
 
     enum Preference: String, Codable, CaseIterable, Equatable, Sendable {
@@ -239,13 +232,6 @@ struct BlindTakeReview: Codable, Equatable, Identifiable, Sendable {
 
     func reelID(for slot: Slot) -> UUID {
         slot == .a ? slotAReelID : slotBReelID
-    }
-
-    func slot(for reelID: UUID?) -> Slot? {
-        guard let reelID else { return nil }
-        if reelID == slotAReelID { return .a }
-        if reelID == slotBReelID { return .b }
-        return nil
     }
 
     func presentation() -> BlindPresentation {

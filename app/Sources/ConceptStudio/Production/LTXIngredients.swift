@@ -105,23 +105,6 @@ enum LTXIngredients {
         var backbone: LTXIngredientsRecipe.Backbone?
     }
 
-    /// Everything Ingredients needs that this server does not list. Empty means ready.
-    static func missing(in info: JSONObject, for backbone: LTXIngredientsRecipe.Backbone) -> [String] {
-        ProductionGraphCapabilities.missing(
-            nodes: [
-                "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "RepeatImageBatch", "LTXVCropGuides", "CFGGuider",
-            ],
-            files: [
-                .init(kind: "UNETLoader", input: "unet_name", name: backbone.transformerFile),
-                .init(kind: "CLIPLoader", input: "clip_name", name: backbone.encoderFile),
-                .init(kind: "VAELoader", input: "vae_name", name: LTXIngredientsRecipe.videoVAEFile),
-                .init(kind: "VAELoader", input: "vae_name", name: LTXIngredientsRecipe.audioVAEFile),
-                .init(kind: "LTXICLoRALoaderModelOnly", input: "lora_name", name: LTXIngredientsRecipe.adapterFile),
-            ],
-            in: info
-        )
-    }
-
     /// Structured panel map passed to the prompt writer or inspection view (not prose).
     struct PanelFact: Equatable, Sendable {
         let order: Int

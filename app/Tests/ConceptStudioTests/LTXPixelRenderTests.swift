@@ -23,11 +23,6 @@ extension CockpitComfyClientTests {
         let studio: StudioSession
     }
 
-    private static let ordinary = [
-        LTXPixelUpscale.transformerFile, LTXPixelUpscale.encoderFile,
-        LTXIngredientsRecipe.videoVAEFile, LTXIngredientsRecipe.audioVAEFile,
-    ]
-
     private func rented() async throws -> Rented {
         let f = try await OperationFixture()
         var project = f.project
@@ -52,7 +47,6 @@ extension CockpitComfyClientTests {
 
     private func delivery(_ name: String) throws -> [CockpitComfyTestProtocol.Reply] {
         try [
-            .init(#"{"prompt_id":"job1"}"#),
             .init("""
             {"job1":{"status":{"completed":true},"outputs":{"71":{"images":[
             {"filename":"take.mp4","subfolder":"ConceptStudio","type":"output"}]}}}}
@@ -62,15 +56,17 @@ extension CockpitComfyClientTests {
     }
 
     private func render(_ id: UUID, _ r: Rented, _ wire: URLSession) async throws -> TakeRecord {
-        let rental = r.studio.compute.rental
         let jobs = r.studio.compute.jobs
         let job = try #require(jobs.records.first { $0.id == id })
+        let endpoint = try #require(URL(string: "https://exact123-8188.proxy.runpod.net"))
         try jobs.dispatch(id, podID: "exact123", ceiling: #require(job.budget), spend: 0)
-        try await TakeRenderer(
-            project: r.project, sceneID: r.scene.id, endpoint: #require(rental.readyURL), jobs: jobs, session: wire
-        ).submit(
-            r.project.take(sceneID: r.scene.id, shotID: r.shot.id, id: id), rental: rental, approve: {}
+        let take = try jobs.recordSubmission(
+            of: r.project.take(sceneID: r.scene.id, shotID: r.shot.id, id: id), as: "job1", at: endpoint,
+            in: r.project, sceneID: r.scene.id
         )
+        try await TakeRenderer(
+            project: r.project, sceneID: r.scene.id, endpoint: endpoint, jobs: jobs, session: wire
+        ).resume(take)
         return try ProductionProject.open(at: r.root).take(sceneID: r.scene.id, shotID: r.shot.id, id: id)
     }
 
@@ -89,13 +85,11 @@ extension CockpitComfyClientTests {
             adapterFolder: { _ in r.root }
         )
         #expect(take.isLTXSingleStageDraft && take.operationTitle == nil)
-        // Nothing beyond an ordinary LTX pod is needed.
-        let info = try Self.installed(for: take.request.graph, files: Self.ordinary)
-        #expect(info["LTXICLoRALoaderModelOnly"] == nil)
+        #expect(!take.request.graph.pairs.contains {
+            $0.value.objectValue?["class_type"]?.stringValue == "LTXICLoRALoaderModelOnly"
+        })
         try r.studio.compute.jobs.enqueueTakes([take], sceneID: r.scene.id, in: r.project, budget: 5)
-        let wire = try CockpitComfyTestProtocol.session(
-            replies: [.init(JSONValue.object(info).pythonDumps())] + delivery("clip-121")
-        )
+        let wire = try CockpitComfyTestProtocol.session(replies: delivery("clip-121"))
         defer { wire.invalidateAndCancel() }
         let draft = try await render(take.id, r, wire)
         #expect(draft.completedMovie?.media?.width == 512 && draft.isPromotableLTXDraft)
@@ -109,15 +103,6 @@ extension CockpitComfyClientTests {
         try await r.project.commitChoice(
             r.project.prepareChoice(sceneID: r.scene.id, shotID: r.shot.id, takeID: draft.id)
         )
-        let graph = try LTXPixelUpscale.graph(
-            id: UUID(), sourceFilename: "a.mp4", prompt: "A", seed: 1, frames: 121,
-            sourceSize: ShotCanvas(width: 512, height: 960), reusesOriginalAudio: true
-        )
-
-        // An ordinary LTX pod can draft but not enlarge.
-        var lacking = try Self.installed(for: graph, files: Self.ordinary)
-        lacking["LTXAddVideoICLoRAGuide"] = nil
-        #expect(LTXPixelUpscale.missing(in: lacking).contains("LTXAddVideoICLoRAGuide"))
         let sheet = ShotControls(content: LTXPixelSheet(
             session: r.studio, project: r.project, sceneID: r.scene.id, draft: draft
         ))
@@ -125,22 +110,14 @@ extension CockpitComfyClientTests {
         try await sheet.requireText("512 × 960 → 1024 × 1920")
         #expect(sheet.find("Review Pixel 2× on RunPod…", control: true) != nil)
         #expect(sheet.find("Enlarge 1 take", control: true) == nil)
-        let nodes = try JSONValue.object(
-            Self.installed(for: graph, files: Self.ordinary + [LTXPixelPromotion.adapterFile])
-        ).pythonDumps()
-        let wire = try CockpitComfyTestProtocol.session(
-            replies: [.init(nodes), .init(nodes)] + delivery("clip-121-2x")
-        )
+        let wire = try CockpitComfyTestProtocol.session(replies: delivery("clip-121-2x"))
         defer { wire.invalidateAndCancel() }
-        let quote = try #require(ProductionOperationQuote(rental: r.studio.compute.rental))
+        let quote = ProductionOperationQuote(podID: "exact123", lease: UUID(), hourlyRate: 2, budget: 5)
         let queued = try await r.project.freezeLTXPixelPromotion(
             sceneID: r.scene.id, shotID: draft.shotID, takeID: draft.id, quote: quote
         )
-        try await r.studio.queueProductionOperation(
-            queued, sceneID: r.scene.id, in: r.project, quote: quote, transport: wire
-        )
         let jobs = r.studio.compute.jobs
-        try #require(await eventually(within: 10) { jobs.records.count == 2 })
+        try jobs.enqueueTakes([queued], sceneID: r.scene.id, in: r.project, budget: quote.budget)
         let job = try #require(jobs.records.first { $0.id != draft.id })
 
         let large = try await render(job.id, r, wire)
@@ -148,9 +125,7 @@ extension CockpitComfyClientTests {
         #expect(large.pixelPromotion?.sourceDigest == draft.completedMovie?.digest && large.parentTakeID == draft.id)
         #expect(large.cost.operationQuote == quote && !large.canReuseSettings && large.retryAdvice != nil)
         // The pod reads the draft's exact bytes, and the scene still uses the draft.
-        let digest = try #require(draft.completedMovie?.digest)
-        #expect(H3CockpitGraph.Draft(large.request.graph).input("source", "file")
-            == .string("conceptstudio/" + digest + ".mp4"))
+        #expect(large.inputs.map(\.digest) == [draft.completedMovie?.digest])
         #expect(try r.project.edit(for: r.scene.id).chosenTakeByShot[r.shot.id] == draft.id.uuidString)
     }
 

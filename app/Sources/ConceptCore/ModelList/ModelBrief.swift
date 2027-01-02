@@ -4,7 +4,6 @@ import Foundation
 /// `ModelList.json` holds the facts and the limit beside the job's model, and `JobInstructions` holds the words.
 /// The form of the answer is Swift, next to the type it is read into, so the two can't drift apart.
 public struct ModelBrief: Sendable {
-    public let job: ModelJob
     /// A button can add what only it knows, such as the rules of the render model it writes for.
     public var instructions: String
     /// The most important first.
@@ -62,7 +61,7 @@ public struct ModelBrief: Sendable {
         from endpoint: ResolvedEndpoint
     ) async throws -> StageRun<Reply> {
         let stage = StructuredStage<Reply>(
-            name: job.rawValue, endpoint: endpoint, schemaName: form.name, schema: form.schema
+            endpoint: endpoint, schemaName: form.name, schema: form.schema
         )
         return try await stage.run(
             instructions: instructions, messages: [.user(subject + facts.sent.flatMap(\.message))],

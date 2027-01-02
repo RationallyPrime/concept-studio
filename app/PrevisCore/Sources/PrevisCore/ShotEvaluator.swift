@@ -251,7 +251,7 @@ public struct ShotEvaluator: Sendable {
         if setup.rig == .carMount, let id = setup.mountID,
            let mount = entities.firstIndex(where: { $0.entity.id == id }) {
             let m = poses[mount]
-            position = Offset(x: position.x, y: position.y, z: position.z, rotY: 0)
+            position = Offset(x: position.x, y: position.y, z: position.z)
                 .apply(toParent: m.position, heading: m.heading)
             pan += m.heading
         }

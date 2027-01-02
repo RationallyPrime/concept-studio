@@ -19,9 +19,6 @@ struct NativeTrainingRecipe {
     let guidanceLoss: Bool
     let guidanceTarget: JSONValue
     let resolutions: [Int]
-    var resolution: Int {
-        resolutions.max() ?? 512
-    }
 
     /// The row's `native_recipe` hook; a row without one cannot start from an imported recipe.
     static func requiredHook(of row: ModelRow) throws -> ModelHooks.NativeRecipe {
@@ -208,7 +205,6 @@ struct NativeTrainingRecipe {
 struct TrainingInitialization {
     let checkpoint: URL
     let recipe: URL
-    let originalRecipe: URL
     let loraSHA256: String
     let recipeSHA256: String
 

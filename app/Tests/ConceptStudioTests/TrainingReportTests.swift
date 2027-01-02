@@ -165,21 +165,6 @@ struct TrainingReportTests {
         #expect(await client.settings == settings)
     }
 
-    @Test func missingFaceMetricsRemainMissingAndCoverageCountsOnlyMeasuredSamples() {
-        let missing = ReportSample(
-            comparisonID: "render", promptID: "identity", seed: 42, basePath: "base.png", loraPath: "lora.png",
-            identity: ReportMetric(base: nil, lora: nil, note: "No face detected.")
-        )
-        var report = TrainingReport(runID: "run", groupID: "group", samples: [missing])
-        #expect(report.mean(\.identity).value == nil)
-        #expect(report.mean(\.identity).count == 0)
-        var measured = missing
-        measured.identity = ReportMetric(base: 0.1, lora: 0.55, note: nil)
-        report.samples.append(measured)
-        #expect(report.mean(\.identity).value == 0.55)
-        #expect(report.mean(\.identity).count == 1)
-    }
-
     @Test func reportUsesTheTrainingRunBudgetAfterTrainingAndHonoursAnExplicitIncrease() throws {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }

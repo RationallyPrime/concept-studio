@@ -81,9 +81,6 @@ struct SourcesTests {
         ])
         let source = try LocalFolderSource(directory: directory)
 
-        #expect(source.name == "folder")
-        #expect(try await source.sampleIDs() == ["a.jpg", "b.png", "c.webp"])
-        #expect(try await source.count() == 3)
         #expect(source.files.map(\.lastPathComponent) == ["a.jpg", "b.png", "c.webp"])
 
         let samples = try await collect(source)
@@ -110,15 +107,14 @@ struct SourcesTests {
         )
         let source = try LocalFolderSource(directory: directory)
         // Uppercase, then underscore, then lowercase, then non-ASCII: UTF-8 byte order, as Python sorts.
-        #expect(try await source.sampleIDs() == ["D.PNG", "_z.webp", "a.jpg", "b.png", "é.jpeg"])
         let samples = try await collect(source)
+        #expect(samples.map(\.sampleID) == ["D.PNG", "_z.webp", "a.jpg", "b.png", "é.jpeg"])
         #expect(samples.map(\.suffix) == [".PNG", ".webp", ".jpg", ".png", ".jpeg"])
     }
 
     @Test("an empty folder is a valid, empty source")
     func emptyFolder() async throws {
         let source = try LocalFolderSource(directory: folder([:]))
-        #expect(try await source.count() == 0)
         #expect(try await collect(source).isEmpty)
     }
 
@@ -202,7 +198,6 @@ struct SourcesTests {
             client: HubClient(token: nil, transport: transport),
             repo: RepoID("ns/name"),
             revision: "main",
-            captionColumn: "caption",
             files: files,
             rows: []
         )
@@ -263,7 +258,6 @@ struct SourcesTests {
         let sink = try SidecarSink(directory: out)
         var isDirectory: ObjCBool = false
         #expect(FileManager.default.fileExists(atPath: out.path, isDirectory: &isDirectory) && isDirectory.boolValue)
-        #expect(sink.name == "sidecar")
         #expect(try await sink.finalize() == ["directory": .string(sink.directory.path)])
         #expect(sink.directory.path == out.standardizedFileURL.path)
         // Creating it again is fine (mkdir exist_ok).

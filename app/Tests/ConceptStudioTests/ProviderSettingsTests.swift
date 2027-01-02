@@ -20,6 +20,17 @@ private actor ProviderSettingsWire: HTTPTransport {
     }
 }
 
+/// Follows a redirect to another host unless it is told not to, as URLSession does.
+private struct RedirectedWire: HTTPTransport {
+    func refusingRedirects(timeout _: TimeInterval?) -> any HTTPTransport {
+        ProviderSettingsWire(HTTPResponse(status: 302))
+    }
+
+    func send(_: URLRequest) async throws -> HTTPResponse {
+        HTTPResponse(status: 200, body: Data(#"{"data":[{"id":"from-elsewhere"}]}"#.utf8))
+    }
+}
+
 @Suite("provider model catalogs and account checks")
 struct ProviderSettingsTests {
     @Test func openRouterCatalogUsesItsReadOnlyModelRouteAndDeclaredCapabilities() async throws {
@@ -76,7 +87,7 @@ struct ProviderSettingsTests {
             ProviderModelCatalog.forCaptioning(models, includesVideo: true, on: account).map(\.id)
         }
         #expect(offered(on: .openrouter) == ["anthropic/claude-sonnet-5.6"])
-        #expect(offered(on: .xai) == models.map(\.id))
+        #expect(offered(on: ModelAccount(rawValue: "xai")) == models.map(\.id))
     }
 
     @Test func anthropicFiltersOnlyTheCapabilityThatItsMetadataReports() async throws {
@@ -306,6 +317,12 @@ struct ProviderSettingsTests {
         }
         #expect(failure.contains("Hugging Face"))
         #expect(!failure.contains("fixture-token"))
+    }
+
+    @Test func aModelListNeverFollowsARedirectWithTheKey() async {
+        await #expect(throws: ProviderModelCatalogError.self) {
+            try await ProviderModelCatalog.list(for: "openrouter", apiKey: "fixture-key", transport: RedirectedWire())
+        }
     }
 
     @Test func catalogCancellationRemainsCancellation() async throws {

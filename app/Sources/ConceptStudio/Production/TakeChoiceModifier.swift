@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct TakeChoiceModifier: ViewModifier {
-    let session: StudioSession
     let project: ProductionProject
     let sceneID: String
     let shotID: String

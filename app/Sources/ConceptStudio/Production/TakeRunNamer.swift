@@ -51,7 +51,7 @@ struct TakeRunNamer: Sendable {
         let resolved = try await endpoint()
         try Task.checkCancellation()
         let stage = StructuredStage<RunName>(
-            name: "Run Name", endpoint: resolved, schemaName: "RunName", schema: RunName.schema, retries: 0
+            endpoint: resolved, schemaName: "RunName", schema: RunName.schema, retries: 0
         )
         let reply = try await stage.run(
             instructions: "Write a short, human run name of two to five words based on these shot fields.",

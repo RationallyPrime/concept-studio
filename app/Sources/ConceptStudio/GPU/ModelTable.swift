@@ -242,10 +242,6 @@ struct ModelTable: Sendable {
         trainers.first { $0.name == trainer }?.minimumCUDA ?? "13.0"
     }
 
-    var minimumCUDAByTrainer: [String: String] {
-        Dictionary(uniqueKeysWithValues: trainers.map { ($0.name, $0.minimumCUDA) })
-    }
-
     /// Prefer the most specific matching prefix. Equal prefixes retain the table's default ordering.
     func row(forProfile profile: String) -> ModelRow {
         var selected = defaultRow

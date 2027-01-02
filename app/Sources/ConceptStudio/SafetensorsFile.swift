@@ -39,10 +39,6 @@ struct SafetensorsFile: Equatable, Sendable {
     var metadata: [String: String] = [:]
     var tensors: [String: SafetensorsTensor] = [:]
 
-    static func read(from url: URL) throws -> SafetensorsFile {
-        try read(from: Data(contentsOf: url, options: .mappedIfSafe))
-    }
-
     static func read(from data: Data) throws -> SafetensorsFile {
         guard data.count >= 8 else {
             throw StudioError.message("File is too short to be a valid safetensors container.")
@@ -106,10 +102,6 @@ struct SafetensorsFile: Equatable, Sendable {
         output.append(headerBytes)
         output.append(payload)
         return output
-    }
-
-    func write(to url: URL) throws {
-        try AtomicFile.write(serialized(), to: url)
     }
 
     private static func parseMetadata(from header: JSONObject) throws -> [String: String] {

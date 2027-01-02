@@ -199,20 +199,6 @@ final class ViewportLiveSession {
             return "Selected camera mark \(markID)"
         }
     }
-
-    var mappedEntityContainerNames: [String] {
-        var names: [String] = []
-        func collect(from entity: Entity) {
-            if entity.name.hasPrefix("previs:") {
-                names.append(entity.name)
-            }
-            for child in entity.children {
-                collect(from: child)
-            }
-        }
-        collect(from: mapper.root)
-        return names.sorted()
-    }
 }
 
 /// Free editor camera viewport for 3D shot blocking (CONTRACTS section 7).

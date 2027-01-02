@@ -211,7 +211,7 @@ enum RefPackVideoTrimmer {
             )
         }
 
-        let targetURL = destinationURL ?? defaultTrimmedURL(for: sourceURL)
+        let targetURL = destinationURL ?? RefPackTrims.newURL(for: sourceURL, in: "refpack-trimmed-video", as: "mp4")
         try FileManager.default.createDirectory(
             at: targetURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -246,14 +246,6 @@ enum RefPackVideoTrimmer {
             width: exportedInfo.width,
             height: exportedInfo.height
         )
-    }
-
-    private static func defaultTrimmedURL(for sourceURL: URL) -> URL {
-        let stem = sourceURL.deletingPathExtension().lastPathComponent
-        let cleanStem = stem.hasSuffix("-trimmed") ? stem : "\(stem)-trimmed"
-        return FileManager.default.temporaryDirectory
-            .appendingPathComponent("refpack-trimmed-video", isDirectory: true)
-            .appendingPathComponent("\(cleanStem)-\(UUID().uuidString.prefix(8)).mp4")
     }
 }
 

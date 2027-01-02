@@ -22,7 +22,7 @@ src = Path(sys.argv[1]).resolve()
 dest = Path(sys.argv[2])
 html = BeautifulSoup((src / "index.html").read_text(), "html.parser")
 title = html.title.get_text()
-studio, version = title.split()[:2]
+version = title.split()[1]
 for tag in html.select("style, header, footer, hr, colgroup"):
     tag.decompose()
 

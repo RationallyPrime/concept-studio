@@ -199,9 +199,7 @@ struct WorldLibrary: Sendable {
 
     /// A folder on the library's own disk, so filing it is a move.
     func staging() throws -> URL {
-        let folder = root.appendingPathComponent(".new-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
+        try AtomicFile.newFolder(in: root, prefix: ".new-")
     }
 
     private func index(_ world: UUID) throws -> Index {

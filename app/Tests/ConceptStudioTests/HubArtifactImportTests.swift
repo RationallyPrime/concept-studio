@@ -262,7 +262,7 @@ struct HubArtifactImportTests {
         }
         let source = try writeTestRefPackBuild(in: original, slug: "room", name: "Room", role: .location)
         let url = try #require(source.artifactURL(for: .refpackVisual))
-        var pack = try SafetensorsFile.read(from: url)
+        var pack = try SafetensorsFile.read(from: Data(contentsOf: url))
         let meta = try #require(pack.metadata[ReferenceAssetSafetensors.refPackMetaKey])
         var manifest = try #require(JSONValue(parsing: meta).objectValue)
         manifest["description"] = .string("Suggested walls.")

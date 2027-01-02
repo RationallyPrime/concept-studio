@@ -4,11 +4,11 @@ import Foundation
 import PrevisCore
 import Testing
 
-/// Run names and app-written long-take beats at submit.
+/// Run names and app-written long-take beats in the saved take.
 @MainActor
 extension CockpitComfyClientTests {
     @Test(arguments: ["typed", "generated", "failed", "timeout", "unavailable"])
-    func renderSubmitsWithBestEffortRunName(outcome: String) async throws {
+    func renderKeepsABestEffortRunName(outcome: String) async throws {
         let f = try ExecutionFixture()
         defer { f.clean() }
         let scene = try #require(f.project.scenes.first)
@@ -36,18 +36,10 @@ extension CockpitComfyClientTests {
             scene: scene, shot: shot, plan: plan, catalog: .bundled(), runNamer: namer
         ) { _ in throw CancellationError() }
         try f.admit(take)
-        let wire = CockpitComfyTestProtocol.session(replies: [
-            .init(#"{"prompt_id":"p"}"#), f.history([], failure: true),
-        ])
-        defer { wire.invalidateAndCancel() }
-        try await f.renderer(wire).submit(take, rental: nil, approve: {})
         let saved = try f.read(take)
         let expected = outcome == "typed" ? plan.runName : outcome == "generated" ? "Hallway Crossing" : ""
         #expect(saved.runName == expected)
-        #expect(saved.execution.promptID == "p")
-        let submitted = try #require(CockpitComfyTestProtocol.script.withLock { $0.requests.first?.httpBody })
-        let nodes = try #require(JSONValue(parsing: submitted).objectValue?["prompt"]?.objectValue)
-        #expect(H3CockpitGraph.Draft(nodes).input("15", "run_name") == .string(take.id.uuidString))
+        #expect(H3CockpitGraph.Draft(saved.request.graph).input("15", "run_name") == .string(take.id.uuidString))
         let requests = await transport.requests
         if outcome == "typed" || outcome == "unavailable" {
             #expect(requests.isEmpty)
@@ -70,7 +62,7 @@ extension CockpitComfyClientTests {
     }
 
     @Test(arguments: [24, 40])
-    func longTakeSubmitsWriterBeatsAndLeavesThePlanIntact(seconds: Int) async throws {
+    func longTakeKeepsWriterBeatsAndLeavesThePlanIntact(seconds: Int) async throws {
         let f = try ExecutionFixture()
         defer { f.clean() }
         var scene = try #require(f.project.scenes.first)
@@ -96,14 +88,8 @@ extension CockpitComfyClientTests {
         let take = try await f.project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(), writePrompts: writer
         ) { _ in throw CancellationError() }
-        try f.admit(take)
-        let wire = CockpitComfyTestProtocol.session(replies: [
-            .init(#"{"prompt_id":"p"}"#), f.history([], failure: true),
-        ])
-        defer { wire.invalidateAndCancel() }
-        try await f.renderer(wire).submit(take, rental: nil, approve: {})
-        let post = try #require(CockpitComfyTestProtocol.script.withLock { $0.requests.first?.httpBody })
-        let nodes = try #require(JSONValue(parsing: post).objectValue?["prompt"]?.objectValue)
+        _ = try f.submitted(take)
+        let nodes = try f.read(take).request.graph
         let draft = H3CockpitGraph.Draft(nodes)
         #expect(draft.input("27", "shot_count") == .int(count))
         #expect(take.request.branches.contains(.manualPrompts))

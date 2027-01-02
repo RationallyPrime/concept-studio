@@ -80,19 +80,17 @@ struct GatewayTests {
     }
 
     /// The gateway's Google routes are Vertex with bearer auth; direct `google` is the Developer
-    /// API with only `x-goog-api-key`. The `api` flag changes model capabilities, not the URL, so
-    /// the wire test above cannot see it.
+    /// API with only `x-goog-api-key`.
     @Test(arguments: [
-        ("gateway/google", GeminiClient.API.vertex, true),
-        ("gateway/google-cloud", GeminiClient.API.vertex, true),
-        ("google", GeminiClient.API.developer, false),
+        ("gateway/google", true),
+        ("gateway/google-cloud", true),
+        ("google", false),
     ])
-    func googleRoutesChooseTheGeminiAPI(kind: String, api: GeminiClient.API, bearer: Bool) throws {
+    func googleGatewayRoutesSendTheKeyAsBearer(kind: String, bearer: Bool) throws {
         let resolved = try Endpoints.resolve(
             "\(kind):gemini-helium", keys: GatewayWire.keys, transport: GatewayWire.transport()
         )
         let client = try #require(resolved.client as? GeminiClient)
-        #expect(client.api == api)
         #expect(client.bearerAuth == bearer)
     }
 

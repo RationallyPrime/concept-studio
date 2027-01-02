@@ -41,9 +41,6 @@ struct VisionCache: Codable, Equatable {
     }
 
     func save(to projectDirectory: URL) throws {
-        try FileManager.default.createDirectory(
-            at: ProjectAppState.folder(in: projectDirectory), withIntermediateDirectories: true
-        )
         try AtomicFile.write(JSONEncoder().encode(self), to: Self.url(in: projectDirectory))
     }
 }
@@ -70,10 +67,6 @@ actor VisionInspector {
             hash.update(data: data)
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    func analyze(_ urls: [URL]) async throws -> [String: ImageAnalysis] {
-        try await analyze(urls, cacheIn: nil)
     }
 
     /// Analyse `urls` in order, reusing and updating the cache stored in `cacheDirectory` (a project
@@ -108,7 +101,7 @@ actor VisionInspector {
             cache.entries[hash] = entry
             let observation = entry.featurePrint.flatMap(Self.unarchive)
             let analysis = try Self.compare(
-                entry.analysis, name: name, hash: hash, observation: observation, hashes: hashes, prints: prints
+                entry.analysis, hash: hash, observation: observation, hashes: hashes, prints: prints
             )
             if hashes[hash] == nil, let observation { prints.append((name, observation)) }
             hashes[hash] = hashes[hash] ?? name
@@ -189,7 +182,6 @@ actor VisionInspector {
     /// Add the warnings that compare this photo with the ones before it.
     private static func compare(
         _ base: ImageAnalysis,
-        name: String,
         hash: String,
         observation: VNFeaturePrintObservation?,
         hashes: [String: String],

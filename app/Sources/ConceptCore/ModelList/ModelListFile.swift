@@ -102,7 +102,7 @@ extension ModelList {
             }
             let facts = names.compactMap(ModelFact.Kind.init)
             guard facts.count == names.count else { throw Unusable(reason: "facts of \(entry.key)") }
-            briefs[job] = ModelBrief(job: job, instructions: text, facts: facts, limit: limit)
+            briefs[job] = ModelBrief(instructions: text, facts: facts, limit: limit)
         }
         try check()
     }

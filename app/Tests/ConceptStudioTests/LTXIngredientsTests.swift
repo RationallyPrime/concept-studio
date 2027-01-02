@@ -131,18 +131,7 @@ extension LTXClipTests {
             try LTXIngredients.validateReachableGraph(substitutedGraph.nodes, backbone: .bf16)
         }
 
-        // 4. Absent IC node on pod fails preflight before upload.
-        let validTake = try setup.project.freezeLTXIngredientsTake(
-            scene: setup.scene, shot: setup.shot, plan: setup.plan, prompt: prompt, seed: 42
-        )
-        let missingICInfo: JSONObject = [
-            "LTXICLoRALoaderModelOnly": .object(["input": .object(["required": .object([:])])]),
-            "RepeatImageBatch": .object(["input": .object(["required": .object([:])])]),
-            // Intentionally omitting LTXAddVideoICLoRAGuide and LTXVCropGuides.
-        ]
-        #expect(throws: StudioError.self) { try ProductionGraphCapabilities.validate(validTake, info: missingICInfo) }
-
-        // 5. Stale approval (source image modified on disk) fails before upload.
+        // 4. Stale approval (source image modified on disk) fails before upload.
         let panelSource = try #require(setup.approved.panels.first?.sourcePath)
         let sourceURL = root.appendingPathComponent(panelSource)
         try makeSolidPNG(red: 20, green: 200, blue: 40, width: 64, height: 64).write(to: sourceURL)
@@ -152,7 +141,7 @@ extension LTXClipTests {
             )
         }
 
-        // 6. Missing approved sheet on a fresh shot fails cleanly.
+        // 5. Missing approved sheet on a fresh shot fails cleanly.
         let emptyRoot = temporaryTestDirectory("f08-no-sheet")
         defer { try? FileManager.default.removeItem(at: emptyRoot) }
         var emptyProject = try ProductionProject.create(at: emptyRoot)

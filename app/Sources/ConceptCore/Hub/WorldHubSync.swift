@@ -4,17 +4,11 @@
 
 import Foundation
 
-/// Controls which remote files absent from the local folder may be deleted during upload.
-public enum WorldHubDeletionScope: Sendable, Equatable {
-    /// Never auto-delete remote files absent locally (use `explicitDeletes` for targeted removals).
-    case none
-    /// Auto-delete missing files only under ConceptStudio's managed World directories
-    /// (`entries/`, `Cast & World/`, `.conceptstudio/reference-assets/`), preserving author-written
-    /// files such as `Lore/Lanternfall.md` unless explicitly listed in `explicitDeletes`.
-    case managedWorldPathsOnly
-}
-
 /// Options for pushing a local World folder to a Hugging Face dataset repository.
+///
+/// An upload deletes remote files that are gone locally only under ConceptStudio's managed World directories
+/// (`entries/`, `Cast & World/`, `.conceptstudio/reference-assets/`). Author-written files such as
+/// `Lore/Lanternfall.md` stay unless `explicitDeletes` lists them.
 public struct WorldHubUploadOptions: Sendable, Equatable {
     public var revision: String
     public var expectedParentCommit: String?
@@ -25,9 +19,6 @@ public struct WorldHubUploadOptions: Sendable, Equatable {
     public var createRepositoryIfMissing: Bool
     /// Training / build source pictures stored beside a RefPack stay local unless opted in.
     public var includeRefPackSources: Bool
-    /// Which missing remote files may be removed automatically. Defaults to managed World paths only,
-    /// preserving unrelated author-written files (such as `Lore/Lanternfall.md`).
-    public var deletionScope: WorldHubDeletionScope
     /// Repo-relative paths the user explicitly chose to delete even outside managed World directories.
     public var explicitDeletes: [String]
     public var message: String
@@ -40,7 +31,6 @@ public struct WorldHubUploadOptions: Sendable, Equatable {
         isPrivate: Bool = true,
         createRepositoryIfMissing: Bool = true,
         includeRefPackSources: Bool = false,
-        deletionScope: WorldHubDeletionScope = .managedWorldPathsOnly,
         explicitDeletes: [String] = [],
         message: String = "Update World",
         description: String = ""
@@ -51,7 +41,6 @@ public struct WorldHubUploadOptions: Sendable, Equatable {
         self.isPrivate = isPrivate
         self.createRepositoryIfMissing = createRepositoryIfMissing
         self.includeRefPackSources = includeRefPackSources
-        self.deletionScope = deletionScope
         self.explicitDeletes = explicitDeletes
         self.message = message
         self.description = description
@@ -161,7 +150,6 @@ public enum WorldHubSync {
             local: scan.included,
             remote: remoteFiles,
             includeRefPackSources: options.includeRefPackSources,
-            deletionScope: options.deletionScope,
             explicitDeletes: explicitDeletes
         )
         guard !diff.operations.isEmpty else {
@@ -233,7 +221,6 @@ public enum WorldHubSync {
 
     private struct UploadDiff {
         let operations: [CommitOperation]
-        let added: [String]
         let deleted: [String]
         let unchanged: [String]
     }
@@ -312,7 +299,7 @@ public enum WorldHubSync {
                 options: []
             )
         } catch {
-            throw HubError.transport("could not read '\(directory.path)': \(HubClient.describe(error))")
+            throw HubError.transport("could not read '\(directory.path)': \(ProviderHTTP.describe(error))")
         }
         for child in children {
             let name = child.lastPathComponent
@@ -427,13 +414,11 @@ public enum WorldHubSync {
         local: [LocalFile],
         remote: [HubFile],
         includeRefPackSources: Bool,
-        deletionScope: WorldHubDeletionScope,
         explicitDeletes: Set<String>
     ) throws -> UploadDiff {
         let remoteByPath = Dictionary(remote.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         let localPaths = Set(local.map(\.relativePath))
         var operations: [CommitOperation] = []
-        var added: [String] = []
         var unchanged: [String] = []
 
         for file in local {
@@ -443,7 +428,6 @@ public enum WorldHubSync {
                 continue
             }
             operations.append(.addFile(path: file.relativePath, url: file.url))
-            added.append(file.relativePath)
         }
 
         var deleted: [String] = []
@@ -456,8 +440,8 @@ public enum WorldHubSync {
             let excluded = isExcludedByPolicy(
                 relativePath: entry.path, includeRefPackSources: includeRefPackSources
             )
-            let allowedByScope = deletionScope == .managedWorldPathsOnly && !excluded && isManagedWorldPath(entry.path)
-            if allowedByScope || explicit {
+            let managed = !excluded && isManagedWorldPath(entry.path)
+            if managed || explicit {
                 operations.append(.delete(path: entry.path))
                 deleted.append(entry.path)
             }
@@ -468,6 +452,6 @@ public enum WorldHubSync {
             .union(localPaths)
             .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
         try validateNoCaseCollisions(paths: resultingPaths, context: "Resulting World commit")
-        return UploadDiff(operations: operations, added: added, deleted: deleted, unchanged: unchanged)
+        return UploadDiff(operations: operations, deleted: deleted, unchanged: unchanged)
     }
 }

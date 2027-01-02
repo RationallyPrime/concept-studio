@@ -34,13 +34,6 @@ struct ImportFile {
 }
 
 extension StudioProject {
-    mutating func importFiles(_ files: [URL], fromFolder: Bool = true) async throws {
-        for file in try await Self.filesForImport(at: files, fromFolder: fromFolder) {
-            let image = try await copyImport(file)
-            try commitImport(image, origin: file.origin)
-        }
-    }
-
     mutating func keepTrainingPicture(_ result: GeneratedPicture) throws -> String {
         let target = try availableTarget(for: result.filename)
         try result.png.write(to: target, options: .withoutOverwriting)

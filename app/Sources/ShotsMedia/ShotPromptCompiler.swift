@@ -430,25 +430,19 @@ public enum ShotPromptCompiler {
 
     /// Unique `<Subject n>`, `<Picture n>`, `<Video n>` and `<Audio n>` tags in order of appearance.
     public static func nativeTags(in text: String) -> [String] {
-        var seen: Set<String> = []
-        var result: [String] = []
-        for match in text.matches(of: /<(Subject|Picture|Video|Audio) (\d+)>/) {
-            let tag = String(match.output.0)
-            if seen.insert(tag).inserted { result.append(tag) }
-        }
-        return result
+        tags(/<(Subject|Picture|Video|Audio) (\d+)>/, in: text)
     }
 
     /// Unique RefPack role alias tags (`<Character n>`, `<Item n>`, `<Outfit n>`, `<Location n>`, `<Motion n>`,
     /// `<Style n>`, `<Picture N>`) that `ComfyUI-MiniMax-H3-RefPacks` does NOT expand under `Allow Raw Prompt`.
     public static func aliasTags(in text: String) -> [String] {
+        tags(/<(?:(Character|Item|Outfit|Location|Motion|Style) (\d+)|Picture N)>/, in: text)
+    }
+
+    /// Each different match once, in order of appearance.
+    private static func tags(_ pattern: some RegexComponent, in text: String) -> [String] {
         var seen: Set<String> = []
-        var result: [String] = []
-        for match in text.matches(of: /<(?:(Character|Item|Outfit|Location|Motion|Style) (\d+)|Picture N)>/) {
-            let tag = String(match.output.0)
-            if seen.insert(tag).inserted { result.append(tag) }
-        }
-        return result
+        return text.matches(of: pattern).map { String(text[$0.range]) }.filter { seen.insert($0).inserted }
     }
 
     /// Reference labels a model wrote that the shot doesn't have. What a model reads about other shots can hold

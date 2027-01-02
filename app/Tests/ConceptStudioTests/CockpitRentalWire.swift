@@ -4,7 +4,6 @@ import Foundation
 import Testing
 
 actor CockpitRentalWire: HTTPTransport {
-    private var stagedPacks = Set<String>()
     static let proGPU = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
     static let emptyPage = #"{"pods":[],"pagination":{"hasNextPage":false}}"#
     private(set) var requests: [URLRequest] = []
@@ -33,12 +32,6 @@ actor CockpitRentalWire: HTTPTransport {
     private var holdStatus = false
     private var statusStarted: CheckedContinuation<Void, Never>?
     private var statusRelease: CheckedContinuation<Void, Never>?
-
-    private var takeInputChunk: (@Sendable () async -> Void)?
-
-    func onTakeInputChunk(_ handler: @escaping @Sendable () async -> Void) {
-        takeInputChunk = handler
-    }
 
     func loseCreateResponse() {
         lostCreateResponse = true
@@ -105,9 +98,6 @@ actor CockpitRentalWire: HTTPTransport {
         requests.append(request)
         let path = request.url?.path
         switch (request.httpMethod, path) {
-        case ("PUT", "/take-input"):
-            await takeInputChunk?()
-            return try stagedModel(request)
         case ("GET", "/v2/templates/\(CockpitPodInventory.templateID)"):
             return json("""
             {"name":"H3 Lab (boot-v2)","disk":500,"ports":["8188/http"],
@@ -157,23 +147,6 @@ actor CockpitRentalWire: HTTPTransport {
             Issue.record("Unexpected \(request.httpMethod ?? "") \(path ?? "")")
             return HTTPResponse(status: 500)
         }
-    }
-
-    private func stagedModel(_ request: URLRequest) throws -> HTTPResponse {
-        let digest = try #require(request.value(forHTTPHeaderField: "X-Input-Digest"))
-        let offset = try #require(request.value(forHTTPHeaderField: "X-Input-Offset").flatMap(Int.init))
-        let total = try #require(request.value(forHTTPHeaderField: "X-Input-Bytes").flatMap(Int.init))
-        let end = try offset + #require(request.httpBody).count
-        if request.value(forHTTPHeaderField: "X-Input-Role") == "refpack" {
-            if end == total { stagedPacks.insert(digest) }
-            if stagedPacks.contains(digest) {
-                let name = "conceptstudio/" + digest + ".references.safetensors"
-                return json(#"{"received":\#(total),"digest":"\#(digest)","name":"\#(name)"}"#)
-            }
-        }
-        if end < total { return json(#"{"received":\#(end)}"#) }
-        let ext = request.value(forHTTPHeaderField: "X-Input-Format") ?? "safetensors"
-        return json(#"{"received":\#(end),"digest":"\#(digest)","name":"conceptstudio/\#(digest).\#(ext)"}"#)
     }
 
     /// A new stop time leaves the pod running; anything else prepares a stopped one, as RunPod does.

@@ -10,7 +10,6 @@ enum ReferenceTokenCalculator {
     private static let settings = H3ReferenceBudget.shared
     private static let video = ModelTable.shared.nativeRecipeRow(.minimaxH3)!.video!
     static let videoFPS = Double(video.fixedFPS!)
-    static let minimumVideoFrames = video.first
 
     private static func alignedEdge(_ edge: Double) -> Int {
         let multiple = settings.spatialMultiple
@@ -53,11 +52,6 @@ enum ReferenceTokenCalculator {
         return frames - remainder
     }
 
-    private static func latentFrames(_ frames: Int) -> Int {
-        guard frames >= video.first else { return 1 }
-        return settings.latentFramesFirst + ((frames - video.first) / video.step) * settings.latentFramesStep
-    }
-
     static func estimateStill(
         width: Int,
         height: Int,
@@ -66,21 +60,6 @@ enum ReferenceTokenCalculator {
         estimate(
             width: width, height: height, referenceMegapixels: referenceMegapixels,
             packFrames: 1, shortEdgeCap: settings.refpackShortEdgeCap
-        )
-    }
-
-    static func estimateVideo(
-        width: Int,
-        height: Int,
-        frameCount: Int,
-        fps: Double = videoFPS,
-        referenceMegapixels: Double = ConceptReferenceConfig.defaultReferenceMegapixels,
-        policy: RefPackVideoFramePolicy = .padFinalFrame
-    ) -> ReferenceVisualEstimate {
-        let aligned = alignRefPackVideoFrames(frameCount: frameCount, fps: fps, policy: policy)
-        return estimate(
-            width: width, height: height, referenceMegapixels: referenceMegapixels,
-            packFrames: latentFrames(aligned), shortEdgeCap: nil
         )
     }
 

@@ -165,10 +165,6 @@ struct H3CockpitGraph: Sendable {
         return graph
     }
 
-    static func install(from source: URL, to destination: URL = fileURL) throws -> Self {
-        try install(from: [source], to: destination)
-    }
-
     /// Reads the settings of an H3 Cockpit API export. The app keeps its own wiring and stage switches, so nodes the
     /// export bypassed keep the built-in values and links in the export are ignored.
     init(data: Data) throws {
@@ -326,7 +322,7 @@ struct H3CockpitGraph: Sendable {
         for (id, node) in optional.pairs {
             prompt.nodes[id] = node
         }
-        let outputs = configureWiring(in: &prompt, stage: stage, branches: branches, overrides: overrides)
+        let outputs = configureWiring(in: &prompt, stage: stage, branches: branches)
         let reachable = try prompt.reachable(from: outputs)
         let relevant = overrides.filter { reachable[$0.key.node] != nil }
         try apply(relevant, to: &prompt)
@@ -346,7 +342,7 @@ struct H3CockpitGraph: Sendable {
     }
 
     private func configureWiring(
-        in prompt: inout Draft, stage: Stage, branches: Set<Branch>, overrides: Overrides
+        in prompt: inout Draft, stage: Stage, branches: Set<Branch>
     ) -> [String] {
         if stage == .gptImageOnly { return [stage.outputNodeID, "112"] }
         configureMedia(in: &prompt, stage: stage, branches: branches)

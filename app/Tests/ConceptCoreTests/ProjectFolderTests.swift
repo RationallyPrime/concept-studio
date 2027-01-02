@@ -28,8 +28,9 @@ struct ProjectFolderTests {
         #expect(FileManager.default.currentDirectoryPath != root.path)
         let job = try Job.load(contentsOf: root.appendingPathComponent("job.yaml"))
         #expect(job.directory?.standardizedFileURL.path == root.standardizedFileURL.path)
-        #expect(job.resolvedURL(for: "./skill/my-skill").path == root.appendingPathComponent("skill/my-skill").path)
-        #expect(job.resolvedURL(for: "/abs/skill").path == "/abs/skill")
+        #expect(Skills.resolve("./skill/my-skill", relativeTo: job.directory, isDirectory: false).path
+            == root.appendingPathComponent("skill/my-skill").path)
+        #expect(Skills.resolve("/abs/skill", relativeTo: job.directory, isDirectory: false).path == "/abs/skill")
 
         let runner = try Runner(job: job, captioner: Fixtures.endpoint(Fixtures.captionerOK()))
         #expect(runner.skill.name == "my-skill")

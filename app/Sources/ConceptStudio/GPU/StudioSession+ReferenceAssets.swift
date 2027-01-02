@@ -4,75 +4,6 @@ import ShotsMedia
 
 @MainActor
 extension StudioSession {
-    func saveReferenceConfig(_ config: ConceptReferenceConfig, for trigger: String) {
-        updateProjectState { state in
-            state.referenceConfigs[trigger] = config
-        }
-    }
-
-    func importVoiceReferenceClip(from sourceURL: URL, slug: String) throws -> String {
-        guard let project else { throw StudioError.message("Open a project before choosing an audio clip.") }
-        let ext = sourceURL.pathExtension.lowercased()
-        guard ReferenceAssetPaths.supportedAudioExtensions.contains(ext) else {
-            throw StudioError.message("Choose a WAV, FLAC, MP3, M4A or OGG audio clip.")
-        }
-        let accessed = sourceURL.startAccessingSecurityScopedResource()
-        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: sourceURL)
-        let folder = ReferenceAssetPaths.audioFolder(in: project.directory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let stem = ReferenceAssetSlug.sanitize(sourceURL.deletingPathExtension().lastPathComponent)
-        let fileName = "\(slug)-\(stem).\(ext)"
-        try AtomicFile.write(data, to: folder.appendingPathComponent(fileName))
-        return "\(ProjectAppState.folderName)/\(ReferenceAssetPaths.rootFolderName)/"
-            + "\(ReferenceAssetPaths.audioFolderName)/\(fileName)"
-    }
-
-    nonisolated static func makeReferenceAssetBuildRequest(
-        for concept: Concept,
-        config: ConceptReferenceConfig,
-        in project: StudioProject,
-        built: [BuiltReferenceAsset] = [],
-        records: [ReferenceAssetRecord]? = nil
-    ) throws -> ReferenceAssetBuildRequest {
-        let slug = try ReferenceAssetSlug.forConcept(concept.trigger, among: project.job.concepts)
-        let existing = records ?? ProjectReferenceLibrary.records(in: project.directory)
-        guard !existing.contains(where: { asset in
-            asset.slug.caseInsensitiveCompare(slug) == .orderedSame
-                && asset.receipt.trigger != concept.trigger
-                && ProjectReferenceLibrary.owner(of: asset, in: project.directory, built: built)?.trigger
-                != concept.trigger
-        }) else { throw StudioError.message("A project reference already uses the slug ‘\(slug)’.") }
-        let visualInputs: [ReferenceAssetBuildInput]
-        if config.role == .audio {
-            visualInputs = []
-        } else {
-            let compatible = ConceptReferenceConfig.compatibleMediaNames(config.selectedMediaNames, for: config.role)
-            let selected = compatible.compactMap { name in project.images.first { $0.id == name } }
-            visualInputs = selected.map { image in
-                let kind: RefPackMediaKind = Sources.isVideo(Sources.suffix(of: image.id)) ? .video : .image
-                return ReferenceAssetBuildInput(sampleID: image.id, fileURL: image.url, kind: kind)
-            }
-        }
-        let audioInput: ReferenceAssetBuildInput?
-        if let relative = config.voiceClipRelativePath, !relative.isEmpty {
-            guard let confinedURL = config.voiceClipURL(in: project.directory) else {
-                throw StudioError.message(
-                    "The configured audio reference clip is missing or outside this project. Choose it again."
-                )
-            }
-            audioInput = ReferenceAssetBuildInput(
-                sampleID: confinedURL.lastPathComponent, fileURL: confinedURL, kind: .audio
-            )
-        } else {
-            audioInput = nil
-        }
-        return ReferenceAssetBuildRequest(
-            slug: slug, name: concept.trigger, trigger: concept.trigger,
-            config: config, visualInputs: visualInputs, audioInput: audioInput
-        )
-    }
-
     @discardableResult
     func writeRefPackDescription(
         name: String,
@@ -111,53 +42,6 @@ extension StudioSession {
             return nil
         }
         return task
-    }
-
-    @discardableResult
-    func draftReferenceDescription(
-        concept: Concept,
-        role: RefPackRole,
-        sampleURLs: [URL],
-        audioURL: URL? = nil,
-        userNotes: String = "",
-        apply: @escaping @MainActor (String) -> Void,
-        onFailure: @escaping @MainActor (String) -> Void,
-        onCancelled: @escaping @MainActor () -> Void = {}
-    ) -> Task<Void, Never>? {
-        writeRefPackDescription(
-            name: concept.trigger, role: role, userNotes: userNotes, sampleURLs: sampleURLs,
-            audioURL: audioURL, traitsHint: concept.traitsToLearn, apply: apply,
-            onFailure: onFailure, onCancelled: onCancelled
-        )
-    }
-
-    @discardableResult
-    func buildReferenceAsset(
-        for concept: Concept,
-        config: ConceptReferenceConfig,
-        approvedCuts: ApprovedCharacterCuts? = nil,
-        onProgress: @escaping @MainActor (String) -> Void,
-        onSuccess: @escaping @MainActor (BuiltReferenceAsset) -> Void,
-        onFailure: @escaping @MainActor (String) -> Void,
-        onCancelled: @escaping @MainActor () -> Void = {}
-    ) -> Task<Void, Never>? {
-        guard let project else {
-            onFailure("Open a project before building a reference asset.")
-            return nil
-        }
-        let request: ReferenceAssetBuildRequest
-        do {
-            request = try Self.makeReferenceAssetBuildRequest(
-                for: concept, config: config, in: project, built: projectState.builtReferenceAssets
-            )
-        } catch {
-            onFailure(Self.describe(error))
-            return nil
-        }
-        return buildReferenceAsset(
-            request, approvedCuts: approvedCuts, onProgress: onProgress, onSuccess: onSuccess,
-            onFailure: onFailure, onCancelled: onCancelled
-        )
     }
 
     @discardableResult

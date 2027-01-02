@@ -212,28 +212,15 @@ def download_weights(
 
 def build_dataset_entries(dataset_dir: Path, caption_ext: str) -> tuple[list[dict[str, str]], int]:
     """``(entries, skipped)``: one entry per image with a non-empty caption sidecar."""
-    rules = runpy.run_path(str(Path(__file__).with_name("training_transforms.py")))
-    try:
-        rules["reject_unsupported_masks"](dataset_dir, "musubi-tuner")
-    except ValueError as error:
-        raise ConfigError(str(error)) from error
-    entries: list[dict[str, str]] = []
-    skipped = 0
-    for image in sorted(p for p in dataset_dir.rglob("*") if p.is_file()):
-        if image.suffix.lower() not in IMAGE_SUFFIXES:
-            continue
-        sidecar = image.with_suffix("." + caption_ext)
-        caption = sidecar.read_text(encoding="utf-8").strip() if sidecar.is_file() else ""
-        if not caption:
-            skipped += 1
-            continue
-        entries.append({"image_path": str(image), "caption": caption})
+    captioned, skipped = common.captioned_files(
+        dataset_dir, caption_ext, IMAGE_SUFFIXES, "musubi-tuner"
+    )
     # musubi-tuner names each cached latent after its image's file name.
-    stems = [Path(e["image_path"]).stem for e in entries]
+    stems = [image.stem for image, _ in captioned]
     clashes = sorted({s for s in stems if stems.count(s) > 1})
     if clashes:
         raise ConfigError("images in different folders share a name: " + ", ".join(clashes[:5]))
-    return entries, skipped
+    return [{"image_path": str(image), "caption": text} for image, text in captioned], skipped
 
 
 def toml_value(value: Any) -> str:

@@ -29,11 +29,9 @@ struct MappingWorkflowTests {
         let different = images[1].id
         let unmatched = images[2].id
         // Vision emits only confident matches. Its omitted sample must still receive a visible conclusion.
-        session.receiveMappingSuggestions([
-            agreed: ["PERSON8": "face 2, counted from left to right"],
-            different: ["OTHER8": "face 1, counted from left to right"],
-            "uncompared.mp4": ["PERSON8": "the person in the clip"],
-        ], sampleIDs: images.map(\.id))
+        session.mappingProposals = Dictionary(uniqueKeysWithValues: images.map { ($0.id, [:]) })
+        session.mappingProposals[agreed] = ["PERSON8": "face 2, counted from left to right"]
+        session.mappingProposals[different] = ["OTHER8": "face 1, counted from left to right"]
         let triggers: Set = ["PERSON8", "OTHER8"]
         func result(_ id: String) -> MappingSuggestionConclusion? {
             MappingSuggestionConclusion.compare(
@@ -133,9 +131,7 @@ struct MappingWorkflowTests {
         defer { defaults.remove() }
         let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
-        session.receiveMappingSuggestions(
-            [image.id: ["NORA7": "the suggested person"]], sampleIDs: [image.id]
-        )
+        session.mappingProposals = [image.id: ["NORA7": "the suggested person"]]
 
         session.confirmMapping(id: image.id, mapping: ["NORA7": "the person I selected"])
         #expect(session.mappingProposals[image.id] == nil)
@@ -334,13 +330,6 @@ struct MappingWorkflowTests {
 @Suite("mapping friction fixes")
 @MainActor
 struct MappingFrictionTests {
-    @Test func forwardNavigationNeverWrapsAndSkipsUncertain() {
-        #expect(StudioSession
-            .nextUnconfirmed(after: "b", order: ["a", "b", "c", "d"], confirmed: [], notSure: ["c"]) == "d")
-        #expect(StudioSession
-            .nextUnconfirmed(after: "d", order: ["a", "b", "c", "d"], confirmed: [], notSure: []) == nil)
-    }
-
     @Test func batchConfirmationSkipsUncertainAndUndoRestoresAll() async throws {
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }

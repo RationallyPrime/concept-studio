@@ -154,7 +154,7 @@ struct CockpitPodWatchdogTests {
     private func template(boot: String, env: [String: String]? = nil) -> CockpitPodInventory.Template {
         CockpitPodInventory.Template(
             name: "H3 Lab", ports: ["8188/http"], disk: 500, mounts: nil,
-            entrypoint: ["/bin/bash", "-lc"], cmd: [boot], env: env
+            entrypoint: ["/bin/bash", "-lc"], cmd: [boot], env: env, image: nil
         )
     }
 }

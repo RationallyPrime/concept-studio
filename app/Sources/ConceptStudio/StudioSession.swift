@@ -375,10 +375,6 @@ final class StudioSession {
         RecentProjects(preferences: preferences)
     }
 
-    var selectedImage: ProjectImage? {
-        project?.images.first { $0.id == selectedImageID }
-    }
-
     // MARK: Caption drafts
 
     func captionDraft(for image: ProjectImage) -> CaptionDraft {
@@ -528,6 +524,4 @@ final class StudioSession {
     @ObservationIgnored weak var gpuKeysLoadedFor: GPUWorkspace?
     var reviewSelection: Set<String> = []
     var monitorTab = MonitorTab.progress
-
-    // MARK: - End lane ui stored state
 }

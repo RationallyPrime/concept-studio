@@ -22,21 +22,21 @@ enum ShotsCommandApplication {
                 cameraMarkID: cameraMarkID
             ))
         case let .renameScene(id, name):
-            try document.scenes[sceneIndex(id, in: document)].name = name
+            try document.scenes[document.sceneIndex(id)].name = name
         case let .moveShot(id, offset):
             try moveShot(id, by: offset, in: &document)
         case let .deleteShot(id):
-            let index = try shotIndex(id, in: document)
+            let index = try document.shotIndex(id)
             document.scenes[index.scene].shots.remove(at: index.shot)
         case let .deleteScene(id):
-            try document.scenes.remove(at: sceneIndex(id, in: document))
+            try document.scenes.remove(at: document.sceneIndex(id))
         case let .importScenes(scenes):
             try requireNew(allIDs(in: ShotsDocument(version: document.version, scenes: scenes)), in: document)
             document.scenes.append(contentsOf: scenes)
         case let .restoreShot(sceneID, shot, blocking, after):
             try restoreShot(shot, blocking: blocking, after: after, in: sceneID, document: &document)
         case let .setLighting(id, lighting):
-            try document.scenes[sceneIndex(id, in: document)].lighting = lighting
+            try document.scenes[document.sceneIndex(id)].lighting = lighting
         default: return false
         }
         return true
@@ -49,28 +49,28 @@ enum ShotsCommandApplication {
         case let .addEntity(sceneID, entity):
             try requireNew([entity.id], in: document)
             guard catalog.asset(entity.assetID) != nil else { throw ShotsError.unknownContent(entity.assetID) }
-            let scene = try sceneIndex(sceneID, in: document)
+            let scene = try document.sceneIndex(sceneID)
             document.scenes[scene].entities.append(ShotsPlateCommands.completed(entity, in: document.scenes[scene]))
             document.scenes[scene].pinActorsWhenTakesDiffer()
         case let .deleteEntities(ids):
             deleteEntities(Set(ids), from: &document)
         case let .setPlacement(id, placement):
-            let index = try entityIndex(id, in: document)
+            let index = try document.entityIndex(id)
             document.scenes[index.scene].entities[index.entity].placement = placement
         case let .setFormation(id, formation):
-            let index = try entityIndex(id, in: document)
+            let index = try document.entityIndex(id)
             guard document.scenes[index.scene].entities[index.entity].formation != nil else {
                 throw ShotsEditingError.missing("formation")
             }
             document.scenes[index.scene].entities[index.entity].formation = formation
         case let .renameEntity(id, name):
-            let index = try entityIndex(id, in: document)
+            let index = try document.entityIndex(id)
             document.scenes[index.scene].entities[index.entity].name = name
         case let .setLabel(id, label):
-            let index = try entityIndex(id, in: document)
+            let index = try document.entityIndex(id)
             document.scenes[index.scene].entities[index.entity].label = label
         case let .setEntityReferenceAsset(id, slug):
-            let index = try entityIndex(id, in: document)
+            let index = try document.entityIndex(id)
             let trimmed = slug?.trimmingCharacters(in: .whitespacesAndNewlines)
             document.scenes[index.scene].entities[index.entity].referenceAssetSlug =
                 trimmed?.isEmpty == false ? trimmed : nil
@@ -83,7 +83,7 @@ enum ShotsCommandApplication {
         switch command {
         case let .addShot(sceneID, id, name, cameraMarkID):
             try requireNew([id, cameraMarkID], in: document)
-            let index = try sceneIndex(sceneID, in: document)
+            let index = try document.sceneIndex(sceneID)
             guard let takeID = document.scenes[index].blocking.first?.id
             else { throw ShotsEditingError.missing("take") }
             document.scenes[index].shots.append(.make(id: id, name: name, takeID: takeID, cameraMarkID: cameraMarkID))
@@ -124,7 +124,7 @@ enum ShotsCommandApplication {
     private static func restoreShot(
         _ shot: Shot, blocking: BlockingTake, after: ShotID, in sceneID: SceneID, document: inout ShotsDocument
     ) throws {
-        let index = try sceneIndex(sceneID, in: document)
+        let index = try document.sceneIndex(sceneID)
         let ids = [shot.id, blocking.id] + blocking.tracks.flatMap { $0.marks.map(\.id) }
         try requireNew(ids + shot.camera.marks.map(\.id) + shot.dialogue.map(\.id), in: document)
         document.scenes[index].blocking.append(blocking)
@@ -134,7 +134,7 @@ enum ShotsCommandApplication {
     }
 
     private static func duplicateShot(_ id: ShotID, as newID: ShotID, in document: inout ShotsDocument) throws {
-        let index = try shotIndex(id, in: document)
+        let index = try document.shotIndex(id)
         var copy = document.scenes[index.scene].shots[index.shot]
         copy.id = newID
         copy.camera.marks = copy.camera.marks.enumerated().map { index, source in
@@ -152,7 +152,7 @@ enum ShotsCommandApplication {
     private static func applyAudio(_ command: ShotsCommand, to document: inout ShotsDocument) throws -> Bool {
         switch command {
         case let .setDialogue(id, lines):
-            let index = try shotIndex(id, in: document)
+            let index = try document.shotIndex(id)
             let old = document.scenes[index.scene].shots[index.shot].dialogue
             let prior = Set(old.map(\.id))
             try requireNew(lines.map(\.id).filter { !prior.contains($0) }, in: document)
@@ -166,7 +166,7 @@ enum ShotsCommandApplication {
     }
 
     private static func moveShot(_ id: ShotID, by offset: Int, in document: inout ShotsDocument) throws {
-        let index = try shotIndex(id, in: document)
+        let index = try document.shotIndex(id)
         let (destination, overflow) = index.shot.addingReportingOverflow(offset)
         guard !overflow, document.scenes[index.scene].shots.indices.contains(destination) else {
             throw ShotsEditingError.missing("place in the scene order")
@@ -188,7 +188,7 @@ enum ShotsCommandApplication {
                 $0.marks[index] = mark
             }
         case let .deleteMarks(shotID, markIDs):
-            let index = try shotIndex(shotID, in: document)
+            let index = try document.shotIndex(shotID)
             let takeID = document.scenes[index.scene].shots[index.shot].blockingTakeID
             try editShot(shotID, in: &document) { shot in
                 shot.camera.marks.removeAll { markIDs.contains($0.id) }
@@ -221,7 +221,7 @@ enum ShotsCommandApplication {
     private static func editShot(
         _ id: ShotID, in document: inout ShotsDocument, edit: (inout Shot) throws -> Void
     ) throws {
-        let index = try shotIndex(id, in: document)
+        let index = try document.shotIndex(id)
         try edit(&document.scenes[index.scene].shots[index.shot])
     }
 
@@ -229,7 +229,7 @@ enum ShotsCommandApplication {
         _ shotID: ShotID, _ entityID: EntityID, in document: inout ShotsDocument,
         edit: (inout Track) throws -> Void
     ) throws {
-        let index = try shotIndex(shotID, in: document)
+        let index = try document.shotIndex(shotID)
         let takeID = document.scenes[index.scene].shots[index.shot].blockingTakeID
         guard document.scenes[index.scene].entities.contains(where: { $0.id == entityID }),
               let takeIndex = document.scenes[index.scene].blocking.firstIndex(where: { $0.id == takeID })
@@ -242,28 +242,6 @@ enum ShotsCommandApplication {
         try edit(&take.tracks[trackIndex])
         take.tracks[trackIndex].marks.sort { $0.time < $1.time }
         document.scenes[index.scene].blocking[takeIndex] = take
-    }
-
-    private static func sceneIndex(_ id: SceneID, in document: ShotsDocument) throws -> Int {
-        guard let index = document.scenes.firstIndex(where: { $0.id == id }) else {
-            throw ShotsEditingError.missing("scene")
-        }
-        return index
-    }
-
-    private static func shotIndex(_ id: ShotID, in document: ShotsDocument) throws -> (scene: Int, shot: Int) {
-        for scene in document.scenes.indices {
-            if let shot = document.scenes[scene].shots.firstIndex(where: { $0.id == id }) { return (scene, shot) }
-        }
-        throw ShotsEditingError.missing("shot")
-    }
-
-    private static func entityIndex(_ id: EntityID, in document: ShotsDocument) throws -> (scene: Int, entity: Int) {
-        for scene in document.scenes.indices {
-            if let entity = document.scenes[scene].entities
-                .firstIndex(where: { $0.id == id }) { return (scene, entity) }
-        }
-        throw ShotsEditingError.missing("entity")
     }
 
     private static func applyCamera(_ command: ShotsCommand, to document: inout ShotsDocument) throws -> Bool {

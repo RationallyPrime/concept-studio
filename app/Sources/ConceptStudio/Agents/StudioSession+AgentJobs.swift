@@ -26,7 +26,7 @@ import ShotsMedia
         case .picture: try await pictureJob(work, film: film, quoteOnly: budget == nil)
         case .refpack: try await refPackJob(work, film: film, quoteOnly: budget == nil)
         case .voice: try await voiceJob(work, film: film, quoteOnly: budget == nil)
-        case .training: try await trainingJob(work, film: film, quoteOnly: budget == nil)
+        case .training: try await trainingJob(work, quoteOnly: budget == nil)
         }
         guard let budget else {
             return try ProductionInspection.json(AgentQuoteReport(
@@ -72,7 +72,7 @@ import ShotsMedia
         let wanted = try AgentTake(work, address: address, film: film, store: store)
         if let reason = try blockedReason(wanted, film: film, store: store) { throw StudioError.message(reason) }
         _ = try? await huggingFace.loadPublishingProfile()
-        let offer = try offer(wanted, film: film, store: store)
+        let offer = try offer(wanted, film: film)
         let id = UUID()
         let title = "Take of \(wanted.shot.name) in \(wanted.scene.name)"
         let job = AgentJob(id: id, kind: .render, title: title, most: MostItCanCost(serverless: offer.prices))
@@ -107,7 +107,7 @@ import ShotsMedia
         if wanted.changesSettings { followFilm() }
         guard let film = production, film.id == wanted.film else { throw CancellationError() }
         let current = try AgentTake(.init(kind: .take), address: wanted.address, film: film, store: store)
-        var offer = try offer(current, film: film, store: store)
+        var offer = try offer(current, film: film)
         guard offer.prices == prices else {
             throw StudioError.message("The shot changed while this take was being prepared. Nothing was sent.")
         }
@@ -128,7 +128,7 @@ import ShotsMedia
             + "Face dataset first: \(names.joined(separator: ", "))."
     }
 
-    private func offer(_ take: AgentTake, film: ProductionProject, store: ShotsStore) throws -> RenderOffer {
+    private func offer(_ take: AgentTake, film: ProductionProject) throws -> RenderOffer {
         try renderOffer(
             take.shot, plan: take.plan, scene: take.scene, project: film, edit: film.edit(for: take.scene.id),
             priorTakes: [], repositories: preferences.string(forKey: RenderOffer.repositoriesKey) ?? ""

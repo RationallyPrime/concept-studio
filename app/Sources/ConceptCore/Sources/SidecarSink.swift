@@ -34,6 +34,13 @@ public enum AtomicFile {
         try write(Data(text.utf8), to: url)
     }
 
+    /// A new folder in `parent`, on the same disk, so what is built in it can be moved into place.
+    public static func newFolder(in parent: URL, prefix: String) throws -> URL {
+        let folder = parent.appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
     private static func posixError(_ what: String) -> NSError {
         let code = errno
         let reason = String(cString: strerror(code))
@@ -64,7 +71,6 @@ public struct SavedCaption: Sendable, Equatable {
 }
 
 public struct SidecarSink: CaptionSink {
-    public let name = "sidecar"
     public let directory: URL
 
     /// Creates the directory (and its parents) when missing.

@@ -100,7 +100,7 @@ struct ShotsSceneActionsTests {
     @Test func importingTheRealBlockoutSampleAddsScenesNotesAndOneUndoStep() throws {
         let store = try makeStore(ShotsSamples.twoPersonWalk())
         let before = store.document
-        let data = ShotsSamples.blockoutProjectJSON()
+        let data = try ShotsSamples.blockoutProjectJSON()
         let expected = try BlockoutImport.document(fromProjectJSON: data, catalog: store.catalog)
         let notes = try store.importBlockoutProject(data)
         #expect(notes == expected.notes)

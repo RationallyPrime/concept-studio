@@ -62,22 +62,6 @@ enum ReferenceFaceAudit {
     static let frontMaxNoseOffset = 0.14
     static let threeQuarterMaxNoseOffset = 0.34
 
-    static func soloMatchSampleIDs(
-        from batch: FaceRecognitionBatch,
-        trigger: String
-    ) -> Set<String> {
-        soloMatchSampleIDs(from: batch.samples, trigger: trigger)
-    }
-
-    static func soloMatchSampleIDs(
-        from results: [String: FaceRecognitionResult],
-        trigger: String
-    ) -> Set<String> {
-        Set(results.compactMap { id, result in
-            result.singleMatch(for: trigger) ? id : nil
-        })
-    }
-
     /// Classifies front vs. 3/4 vs. profile from the 5-point `FaceAlignment` landmarks
     /// (`[leftEye, rightEye, nose, mouthLeft, mouthRight]`) using roll-invariant eye/nose projection.
     static func classifyAngle(fivePoints: [CGPoint], yawRadians: Double? = nil) -> FaceAngleBucket {
@@ -120,10 +104,6 @@ enum ReferenceFaceAudit {
         return FaceAngleSpread(front: front, threeQuarter: threeQuarter, profile: profile, unknown: unknown)
     }
 
-    static func detectAngle(for imageURL: URL) -> FaceAngleBucket {
-        inspect(for: imageURL).angle
-    }
-
     static func inspect(for imageURL: URL) -> FaceInspection {
         guard !Sources.isVideo(Sources.suffix(of: imageURL.lastPathComponent)),
               let cgImage = try? SFaceRecognizer.image(imageURL) else {
@@ -145,7 +125,7 @@ enum ReferenceFaceAudit {
         _ = try? handler.perform([landmarks])
         let size = CGSize(width: cgImage.width, height: cgImage.height)
         if let marked = landmarks.results?.first?.landmarks,
-           let points = extractFivePoints(marked, size: size) {
+           let points = FaceAlignment.fivePoints(marked, size: size) {
             let angle = classifyAngle(fivePoints: points, yawRadians: face.yaw?.doubleValue)
             return FaceInspection(faceCount: 1, angle: angle)
         }
@@ -169,32 +149,6 @@ enum ReferenceFaceAudit {
         let hasHuman = humans.results?.contains(where: { $0.confidence >= 0.5 }) ?? false
         return hasFace || hasHuman
     }
-
-    private static func extractFivePoints(_ landmarks: VNFaceLandmarks2D, size: CGSize) -> [CGPoint]? {
-        func points(_ region: VNFaceLandmarkRegion2D?) -> [CGPoint] {
-            region?.pointsInImage(imageSize: size).map { CGPoint(x: $0.x, y: size.height - $0.y) } ?? []
-        }
-        let left = points(landmarks.leftEye)
-        let right = points(landmarks.rightEye)
-        let nose = points(landmarks.nose)
-        let lips = points(landmarks.outerLips)
-        guard !left.isEmpty, !right.isEmpty, !nose.isEmpty, lips.count >= 2 else { return nil }
-        var first = FaceAlignment.mean(left)
-        var second = FaceAlignment.mean(right)
-        let mouth = FaceAlignment.mean(lips)
-        let eye = FaceAlignment.mean([first, second])
-        let dx = mouth.x - eye.x
-        let dy = mouth.y - eye.y
-        let length = hypot(dx, dy)
-        guard length > 0.001 else { return nil }
-        func projection(_ point: CGPoint) -> Double {
-            (point.x * dy - point.y * dx) / length
-        }
-        if projection(first) > projection(second) { swap(&first, &second) }
-        guard let mouthLeft = lips.min(by: { projection($0) < projection($1) }),
-              let mouthRight = lips.max(by: { projection($0) < projection($1) }) else { return nil }
-        return [first, second, FaceAlignment.mean(nose), mouthLeft, mouthRight]
-    }
 }
 
 // MARK: - Audio Leading-Silence Check
@@ -217,18 +171,6 @@ struct AudioReferenceAudit: Equatable, Sendable {
         let seconds = String(format: "%.2f", leadingSilenceSeconds)
         return "Clip starts with \(seconds) s of silence. MiniMax H3 reads audio references from t = 0.0 s — "
             + "trim leading silence so voice identity locks cleanly."
-    }
-
-    static func leadingSilenceSeconds(
-        samples: [Float],
-        sampleRate: Double,
-        threshold: Float = defaultAmplitudeThreshold
-    ) -> Double {
-        guard sampleRate > 0, !samples.isEmpty else { return 0 }
-        for (index, sample) in samples.enumerated() where abs(sample) >= threshold {
-            return Double(index) / sampleRate
-        }
-        return Double(samples.count) / sampleRate
     }
 
     static func inspect(
@@ -330,7 +272,6 @@ extension StudioAssistant {
             return "\(role.displayName) reference showing \(name)."
         }
         let stage = StructuredStage<ReferenceDescriptionDraft>(
-            name: "RefPack description",
             endpoint: endpoint,
             schemaName: "ReferenceDescriptionDraft",
             schema: ReferenceDescriptionDraft.schema
@@ -449,22 +390,5 @@ extension StudioAssistant {
         case .reference:
             "Describe only the invariant visual subject clearly shown in the reference media."
         }
-    }
-
-    func draftReferenceDescription(
-        concept: Concept,
-        role: RefPackRole,
-        sampleURLs: [URL],
-        audioURL: URL? = nil,
-        userNotes: String = ""
-    ) async throws -> String {
-        try await writeRefPackDescription(
-            name: concept.trigger,
-            role: role,
-            userNotes: userNotes,
-            sampleURLs: sampleURLs,
-            audioURL: audioURL,
-            traitsHint: concept.traitsToLearn
-        )
     }
 }

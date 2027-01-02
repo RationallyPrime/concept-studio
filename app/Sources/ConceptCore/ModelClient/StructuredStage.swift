@@ -10,14 +10,12 @@ public struct StageRun<Output: Sendable>: Sendable {
     public let servedModel: String?
     /// Provider requests made in this run (1 or 2).
     public let requests: Int
-    public let usage: TokenUsage
 
-    public init(output: Output, messages: [ChatMessage], servedModel: String?, requests: Int, usage: TokenUsage) {
+    public init(output: Output, messages: [ChatMessage], servedModel: String?, requests: Int) {
         self.output = output
         self.messages = messages
         self.servedModel = servedModel
         self.requests = requests
-        self.usage = usage
     }
 }
 
@@ -89,18 +87,11 @@ public enum RetryPrompt {
 }
 
 public struct StructuredStage<Output: Decodable & Sendable>: Sendable {
-    /// Appended to every retry turn (pydantic-ai RetryPromptPart.model_response).
-    public static var retrySuffix: String {
-        RetryPrompt.suffix
-    }
-
-    public let name: String
     public let endpoint: ResolvedEndpoint
     public let output: OutputRequest
     public let retries: Int
 
-    public init(name: String, endpoint: ResolvedEndpoint, schemaName: String, schema: JSONValue, retries: Int = 1) {
-        self.name = name
+    public init(endpoint: ResolvedEndpoint, schemaName: String, schema: JSONValue, retries: Int = 1) {
         self.endpoint = endpoint
         output = OutputRequest(name: schemaName, schema: schema, mode: endpoint.outputMode)
         self.retries = retries
@@ -121,7 +112,6 @@ public struct StructuredStage<Output: Decodable & Sendable>: Sendable {
     ) async throws -> StageRun<Output> {
         var conversation = messages
         var requests = 0
-        var usage = TokenUsage.unknown
         var servedModel: String?
         let retries = max(retries, 0)
 
@@ -135,7 +125,6 @@ public struct StructuredStage<Output: Decodable & Sendable>: Sendable {
                 onPartialText: onPartialText
             )
             requests += reply.requestCount
-            usage = usage.adding(reply.usage)
             servedModel = reply.servedModel ?? servedModel
             let text = ReplyText.unfenced(reply.text)
             conversation.append(.assistant(text))
@@ -149,8 +138,7 @@ public struct StructuredStage<Output: Decodable & Sendable>: Sendable {
                         output: decoded,
                         messages: conversation,
                         servedModel: servedModel,
-                        requests: requests,
-                        usage: usage
+                        requests: requests
                     )
                 }
                 if attempt == retries {

@@ -28,7 +28,6 @@ struct ScreenplayCoverage {
     }
 
     struct Row {
-        let target: ScreenplayLinks.Target
         let state: State
         var scene: Scene?
         var shot: Shot?
@@ -74,18 +73,18 @@ struct ScreenplayCoverage {
         guard read.contains(target.sceneID) else { return nil }
         guard let scene = scenes[target.sceneID] else {
             let reason = problems[target.sceneID] ?? "This scene is no longer in the film."
-            return Row(target: target, state: .missing, problem: reason)
+            return Row(state: .missing, problem: reason)
         }
-        guard let id = target.shotID else { return Row(target: target, state: .sceneOnly, scene: scene) }
+        guard let id = target.shotID else { return Row(state: .sceneOnly, scene: scene) }
         guard let shot = scene.scene.shots.first(where: { $0.id == id }) else {
             return Row(
-                target: target, state: .missing, scene: scene, problem: "This shot is no longer in the scene."
+                state: .missing, scene: scene, problem: "This shot is no longer in the scene."
             )
         }
         let placements = ProductionInspection.placements(edit: scene.edit, cut: scene.cut).filter { $0.shotID == id }
         let plays = scene.placements(of: [id]).contains { $0.url != nil }
         return Row(
-            target: target, state: plays ? .inCut : placements.isEmpty ? .notInCut : .noMovie, scene: scene,
+            state: plays ? .inCut : placements.isEmpty ? .notInCut : .noMovie, scene: scene,
             shot: shot, takeID: scene.edit.chosenTakeByShot[id], placements: placements
         )
     }

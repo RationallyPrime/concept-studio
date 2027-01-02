@@ -9,7 +9,6 @@ Prompt, Sampling, Output.
 """
 
 # Names are the files the pod kit puts in ComfyUI's models folders. Change them on the node if a pod differs.
-H3_FL2VA = "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
 H3_TEXT_ENCODER = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
 H3_VIDEO_VAE = "minimax_h3_video_vae_fp16.safetensors"
 H3_AUDIO_VAE = "minimax_h3_audio_vae_fp32.safetensors"
@@ -261,7 +260,7 @@ def repair_inpaint():
     }
 
 
-def remake_base(n, unet, sigmas, source_note):
+def remake_base(n, unet, sigmas):
     node(
         n,
         "1",
@@ -299,7 +298,7 @@ def remake_base(n, unet, sigmas, source_note):
 def remake(kind):
     swap = kind == "swap"
     n = {}
-    remake_base(n, REMAKE_SWAP if swap else REMAKE_EDIT, SWAP_SIGMAS if swap else EDIT_SIGMAS, kind)
+    remake_base(n, REMAKE_SWAP if swap else REMAKE_EDIT, SWAP_SIGMAS if swap else EDIT_SIGMAS)
     node(
         n, "7", "LoadVideo", "Source clip (24 fps)", {"file": f"remake_{kind}_source.mp4"}, "Inputs"
     )
@@ -415,7 +414,7 @@ def remake(kind):
 
 def remake_continue():
     n = {}
-    remake_base(n, REMAKE_SWAP, SWAP_SIGMAS, "swap")
+    remake_base(n, REMAKE_SWAP, SWAP_SIGMAS)
     node(
         n,
         "7",

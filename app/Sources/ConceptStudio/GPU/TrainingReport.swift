@@ -109,12 +109,6 @@ struct TrainingReport: Codable, Equatable, Identifiable {
     var completedPromptIDs: [String] = []
     var failure: String?
     var completedAt: Date?
-
-    /// Missing faces or failed judges stay missing. Coverage travels beside every mean.
-    func mean(_ metric: (ReportSample) -> ReportMetric?) -> (value: Double?, count: Int) {
-        let values = samples.compactMap { metric($0)?.lora }
-        return (values.isEmpty ? nil : values.reduce(0, +) / Double(values.count), values.count)
-    }
 }
 
 enum ReportPrompts {

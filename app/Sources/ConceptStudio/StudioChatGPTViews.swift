@@ -1,5 +1,4 @@
 import AppKit
-import ConceptCore
 import SwiftUI
 
 struct ChatGPTSettingsSection: View {

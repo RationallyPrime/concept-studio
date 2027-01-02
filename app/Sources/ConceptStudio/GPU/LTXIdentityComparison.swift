@@ -405,26 +405,6 @@ extension LTXIdentityComparison {
         return verdict
     }
 
-    func validatedHumanVerdict(in projectFolder: URL) -> HumanVerdict? {
-        validatedHumanVerdict(given: evidenceStatus(in: projectFolder))
-    }
-
-    func effectiveDecision(in projectFolder: URL) -> OverallDecision? {
-        validatedHumanVerdict(in: projectFolder)?.decision
-    }
-
-    /// Stores advisory automated metrics without setting, changing, or unlocking the human verdict.
-    mutating func recordAutomatedScore(_ score: AutomatedScore) throws {
-        guard clips.contains(where: { $0.presentationCode == score.presentationCode }) else {
-            throw StudioError.message("Automated score references unknown code “\(score.presentationCode)”.")
-        }
-        guard score.score.isFinite else {
-            throw StudioError.message("Automated similarity score must be finite.")
-        }
-        automatedScores.removeAll { $0.id == score.id }
-        automatedScores.append(score)
-    }
-
     /// Repeatable blind reveal: refused until a human verdict is recorded and evidence is complete
     /// (preventing premature reveal on incomplete sets). Persists `revealedAt` to lock the blind verdict.
     mutating func reveal(in projectFolder: URL) throws -> [RevealedClip] {

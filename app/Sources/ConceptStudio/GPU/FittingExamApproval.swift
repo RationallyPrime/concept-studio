@@ -102,14 +102,17 @@ extension FittingExam {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// The seeds in a typed list: whole numbers from 0, with commas between them. Anything else is left out.
+    static func seeds(in text: String) -> [Int] {
+        text.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            .filter { $0 >= 0 }
+    }
+
     static func stateFileURL(examID: UUID, in projectFolder: URL) throws -> URL {
-        let relative = "results/\(folderName)/\(examID.uuidString)/exam-state.json"
-        guard let url = ReferenceAssetPaths.confinedURL(
-            relativePath: relative, in: projectFolder, requireExisting: false
-        ) else {
-            throw StudioError.message("Invalid fitting exam path.")
-        }
-        return url
+        try ReferenceAssetPaths.resultsURL(
+            "\(folderName)/\(examID.uuidString)/exam-state.json", in: projectFolder,
+            problem: "Invalid fitting exam path."
+        )
     }
 
     /// Returns both takes of `pairNumber` strictly in blind presentation order (`[pair.left, pair.right]`),

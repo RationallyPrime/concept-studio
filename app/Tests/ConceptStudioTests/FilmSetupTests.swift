@@ -177,7 +177,7 @@ struct FilmSetupTests {
         try await view.press("Render model access")
         #expect(opened == [
             RunPodProvider.signUpURL, RunPodProvider.apiKeysURL,
-            HuggingFaceAuthorization.signUpURL, H3VideoVariant.modelPageURL,
+            HuggingFaceAuthorization.signUpURL, ServerlessRenderRoute.fl2va.modelPageURL,
         ])
     }
 }

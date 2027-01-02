@@ -9,17 +9,17 @@ final class WorkWatcher {
     private var captioning: Set<String> = []
     private var budgetRequests: Set<UUID>?
     private var warned: Set<String> = []
-    private var timer: Task<Void, Never>?
 
     init(session: StudioSession, notifications: StudioNotifications) {
         self.session = session
         self.notifications = notifications
         observe()
-        timer = Task { [weak self] in
+        Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(45))
-                self?.read()
-                self?.warnBeforeStops()
+                guard let self else { return }
+                read()
+                warnBeforeStops()
             }
         }
     }

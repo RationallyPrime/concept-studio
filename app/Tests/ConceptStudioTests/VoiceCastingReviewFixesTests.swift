@@ -74,13 +74,13 @@ struct VoiceCastingReviewFixesTests {
 
         // Pause and resume mid-playback must NOT reschedule.
         player.togglePlayPause(url: url, recordingID: recID, audioFormat: format)
-        #expect(!player.isPlaying && player.isPaused && !player.hasFinished)
+        #expect(!player.isPlaying && !player.hasFinished)
         player.togglePlayPause(url: url, recordingID: recID, audioFormat: format)
         #expect(player.isPlaying && backend.scheduleCount == 1)
 
         // Natural completion marks hasFinished and notifies Auto-play callback.
         backend.completion?()
-        #expect(!player.isPlaying && player.hasFinished && !player.isPaused)
+        #expect(!player.isPlaying && player.hasFinished)
         #expect(finishedIDs == [recID])
 
         // Pressing Play again after completion must reschedule from frame 0.
@@ -158,6 +158,7 @@ struct VoiceCastingReviewFixesTests {
         try dest.storeAsset(destRole)
         let importedRecords = try await VoiceCastingTransfer.importJSON(
             jsonURL: fullBundleURL,
+            roleName: destRole.name,
             into: &dest,
             assetID: destRole.id
         )
@@ -202,6 +203,7 @@ struct VoiceCastingReviewFixesTests {
         try choiceDest.storeAsset(choiceDestRole)
         let choiceRecords = try await VoiceCastingTransfer.importJSON(
             jsonURL: choiceBundleURL,
+            roleName: choiceDestRole.name,
             into: &choiceDest,
             assetID: choiceDestRole.id
         )
@@ -240,6 +242,7 @@ struct VoiceCastingReviewFixesTests {
         try dest.storeAsset(destRole)
         let records = try await VoiceCastingTransfer.importJSON(
             jsonURL: bundleURL,
+            roleName: destRole.name,
             into: &dest,
             assetID: destRole.id
         )

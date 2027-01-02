@@ -71,7 +71,7 @@ struct ProjectPublisherTests {
         let hub = HubClient(token: nil, transport: PublishedDatasetTransport(files: files))
         let source = try await HubFolderSource.open(client: hub, repo: RepoID("demo/project"))
         #expect(try await source.sampleIDs() == localSource.files.map(\.lastPathComponent))
-        #expect(try await source.count() == DemoProject.preparedCaptions.count)
+        #expect(source.files.count == DemoProject.preparedCaptions.count)
         let yaml = try #require(files["concept-captioner/job.yaml"])
         let job = try Job.load(yaml: #require(String(data: yaml, encoding: .utf8)))
         for id in try await source.sampleIDs() {

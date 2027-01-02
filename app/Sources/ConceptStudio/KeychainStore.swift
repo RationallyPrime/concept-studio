@@ -23,10 +23,6 @@ struct SessionKeyStore: KeyStore {
     func read(_ account: String) throws -> String? {
         try secrets.read(account)
     }
-
-    func save(_ value: String, account: String) throws {
-        try secrets.save(value, account: account)
-    }
 }
 
 struct KeychainStore: KeyStore, SecretStore {

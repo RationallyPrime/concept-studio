@@ -249,7 +249,6 @@ extension H3VideoVariant {
         "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-h3-2323a0be27d8"
             + "@sha256:2323a0be27d8c96218a644c271d70c1cdf07054926c3d6276d5012782fec3261"
     static let repo = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
-    static let modelPageURL = URL(string: "https://huggingface.co/" + repo)!
     /// Hugging Face's own form with the two read permissions filled in. Nothing on it can write.
     static let readTokenURL = URL(string: "https://huggingface.co/settings/tokens/new?tokenType=fineGrained"
         + "&displayName=ConceptStudio%20worker&canReadGatedRepos=true&ownUserPermissions=repo.content.read")!

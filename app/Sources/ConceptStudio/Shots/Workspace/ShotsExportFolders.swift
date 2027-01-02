@@ -18,8 +18,6 @@ struct ShotsExportFolders {
     /// A folder to write into, open until `close()`.
     struct OpenFolder {
         let url: URL
-        /// Whether the user chose this folder for the scene; false for the project's own `Shots` folder.
-        let chosen: Bool
         fileprivate let scoped: Bool
 
         func close() {
@@ -58,7 +56,7 @@ struct ShotsExportFolders {
     /// return to the project's folder: the user would look for the package in the wrong place.
     func open(forScene scene: SceneID, inProject project: URL) throws -> OpenFolder {
         guard let entry = entry(scene, project) else {
-            return OpenFolder(url: Self.projectFolder(in: project), chosen: false, scoped: false)
+            return OpenFolder(url: Self.projectFolder(in: project), scoped: false)
         }
         var stale = false
         guard let url = try? URL(
@@ -73,7 +71,7 @@ struct ShotsExportFolders {
         }
         // A folder that was moved or renamed is followed, and shown under its new path.
         if stale || url.path != entry.path { try? choose(url, forScene: scene, inProject: project) }
-        return OpenFolder(url: url, chosen: true, scoped: scoped)
+        return OpenFolder(url: url, scoped: scoped)
     }
 
     static func projectFolder(in project: URL) -> URL {

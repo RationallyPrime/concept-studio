@@ -164,63 +164,6 @@ struct TakeRepairTests {
         #expect(try values(dot, row: 8)[3] == 255)
     }
 
-    @Test(arguments: ["H3ForgeRenoiseWindow", "H3ForgeRenoiseStitch"])
-    func refusesMissingMaskedNodeBeforeSubmission(missing: String) async throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        var project = try ProductionProject.create(at: root)
-        let scene = try project.createScene(named: "Missing nodes")
-        let shot = try #require(scene.shots.first?.id)
-        let parent = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot, frames: 9)
-        let region = RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 8, y: 2, width: 12, height: 4)
-        let take = try await project.freezeRepair(
-            parentID: parent.id, sceneID: scene.id, shotID: shot, operation: .region,
-            frames: 1 ..< 4, change: "Fix", region: region
-        )
-        var inventory = JSONObject()
-        for (_, node) in take.request.graph.pairs {
-            let kind = try #require(node.objectValue?["class_type"]?.stringValue)
-            let keys = try #require(node.objectValue?["inputs"]?.objectValue?.keys)
-            let fields = JSONObject(keys.map { ($0, .array([.string("*")])) })
-            inventory[kind] = .object(["input": .object(["required": .object(fields)])])
-        }
-        try ProductionGraphCapabilities.validate(take, info: inventory)
-        inventory[missing] = nil
-        #expect { try ProductionGraphCapabilities.validate(take, info: inventory) } throws: { error in
-            error.localizedDescription.contains("required node " + missing)
-        }
-    }
-
-    @Test func repairEstimateNeedsUncachedComparableWorkOnTheCurrentLease() async throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        var project = try ProductionProject.create(at: root)
-        let scene = try project.createScene(named: "Arrival")
-        let shot = try #require(scene.shots.first?.id)
-        let parent = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot, frames: 9)
-        var repair = try await project.freezeRepair(
-            parentID: parent.id, sceneID: scene.id, shotID: shot, operation: .span, frames: 1 ..< 4, change: "Turn"
-        )
-        let quote = ProductionOperationQuote(podID: "render", lease: UUID(), hourlyRate: 3.6, budget: 5)
-        repair.cost.operationQuote = quote
-        repair.execution.state = .done
-        repair.execution.podID = quote.podID
-        repair.execution.remoteStartedAt = Date(timeIntervalSince1970: 100)
-        repair.execution.remoteFinishedAt = Date(timeIntervalSince1970: 110)
-        repair.execution.outputWasCached = false
-        func estimate(_ op: TakeRepair.Operation = .span, frames: Range<Int> = 2 ..< 5) -> ShotRenderEstimate? {
-            TakeRepair.estimate(attempts: [repair], parent: parent, operation: op, frames: frames, quote: quote)
-        }
-        #expect(estimate()?.seconds == 10 ... 10)
-        #expect(estimate(.region) == nil)
-        #expect(estimate(frames: 2 ..< 6) == nil)
-        repair.execution.outputWasCached = true
-        #expect(estimate() == nil)
-        repair.execution.outputWasCached = false
-        repair.cost.operationQuote = nil
-        #expect(estimate() == nil)
-    }
-
     @Test func dialogueFreezesExactWAVAndMixBoundariesBeforeQueueing() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -362,7 +305,7 @@ extension CockpitComfyClientTests {
         session.advancedUser = true
         let sheet = ShotControls(content: TakeRepairSheet(
             session: session, project: project, sceneID: scene.id, parent: parent,
-            frames: 2 ..< 5, retry: nil, operation: .constant(.region), attempts: [],
+            frames: 2 ..< 5, retry: nil, operation: .constant(.region),
             queued: { _ in }, region: box
         ))
         defer { sheet.close() }

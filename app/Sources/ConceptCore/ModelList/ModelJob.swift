@@ -55,9 +55,7 @@ public struct ModelAccount: RawRepresentable, Hashable, Codable, Sendable {
     public static let anthropic = ModelAccount(rawValue: "anthropic")
     public static let chatgpt = ModelAccount(rawValue: "chatgpt")
     public static let google = ModelAccount(rawValue: "google")
-    public static let meta = ModelAccount(rawValue: "meta")
     public static let openai = ModelAccount(rawValue: "openai")
-    public static let xai = ModelAccount(rawValue: "xai")
     public static let openrouter = ModelAccount(rawValue: "openrouter")
     public static let vercel = ModelAccount(rawValue: "vercel")
     /// A server the user runs or rents. It has the model they started it with and no picks.

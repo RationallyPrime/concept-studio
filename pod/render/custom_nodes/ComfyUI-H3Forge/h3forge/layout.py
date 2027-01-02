@@ -225,14 +225,3 @@ def audio_window_length(full_layout, video_window: int) -> int:
     a0 = torch.floor(starts - origin).to(torch.int64).clamp(min=0)
     a1 = torch.ceil(stops - origin).to(torch.int64).clamp(max=audio_t)
     return max(1, min(audio_t, int((a1 - a0).max().item())))
-
-
-def modality_vectors(layout, device):
-    """Per-token time/space coordinates and target-modality tags for sparse routing."""
-    seg = target_segments(layout)
-    pos = layout.position_ids.to(device=device, dtype=torch.float32)
-    idx = torch.arange(layout.seq_len, device=device)
-    is_global = idx < seg.audio_start
-    is_audio = (idx >= seg.audio_start) & (idx < seg.audio_stop)
-    is_video = (idx >= seg.video_start) & (idx < seg.video_stop)
-    return pos, is_global, is_audio, is_video

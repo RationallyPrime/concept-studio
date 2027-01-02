@@ -73,7 +73,7 @@ public struct ContentCatalog: Sendable {
         try load("motions.v1.json", as: MotionsFile.self).motions
     }
 
-    private static func load<T: Decodable>(_ name: String, as type: T.Type = T.self) throws -> T {
+    private static func load<T: Decodable>(_ name: String, as _: T.Type = T.self) throws -> T {
         let data = try resource(name)
         do {
             return try JSONDecoder().decode(T.self, from: data)
@@ -120,26 +120,11 @@ public struct ContentCatalog: Sendable {
 
 public struct StarterSet: Codable, Sendable, Equatable {
     public var assets: [String], motions: [String], cameraMoves: [String], actionPaths: [String]
-
-    public init(assets: [String], motions: [String], cameraMoves: [String], actionPaths: [String]) {
-        self.assets = assets
-        self.motions = motions
-        self.cameraMoves = cameraMoves
-        self.actionPaths = actionPaths
-    }
 }
 
 public struct CatalogItem: Codable, Sendable, Equatable, Identifiable {
     public var id: String, name: String, category: String, description: String
     public var track: Bool? // camera moves: aim-locks the subject
-
-    public init(id: String, name: String, category: String, description: String, track: Bool? = nil) {
-        self.id = id
-        self.name = name
-        self.category = category
-        self.description = description
-        self.track = track
-    }
 }
 
 public struct MotionPreset: Codable, Sendable, Equatable, Identifiable {

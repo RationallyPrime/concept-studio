@@ -23,24 +23,6 @@ public struct ReferenceAssetReceiptSource: Equatable, Sendable {
     public var sampleRate: Int?
     public var tokensRefpack = 0
 
-    public init(
-        filename: String, originalName: String? = nil, kind: ReferenceMediaKind, sha256: String = "",
-        refpackWidth: Int? = nil, refpackHeight: Int? = nil, refpackFrames: Int? = nil,
-        refpackLatentShape: [Int]? = nil, durationSeconds: Double? = nil, sampleRate: Int? = nil, tokensRefpack: Int = 0
-    ) {
-        self.filename = filename
-        self.originalName = originalName
-        self.kind = kind
-        self.sha256 = sha256
-        self.refpackWidth = refpackWidth
-        self.refpackHeight = refpackHeight
-        self.refpackFrames = refpackFrames
-        self.refpackLatentShape = refpackLatentShape
-        self.durationSeconds = durationSeconds
-        self.sampleRate = sampleRate
-        self.tokensRefpack = tokensRefpack
-    }
-
     enum CodingKeys: String, CodingKey {
         case filename, kind, sha256
         case originalName = "original_name"
@@ -139,8 +121,6 @@ public struct ReferenceAssetArtifact: Codable, Sendable, Equatable {
 /// Canonical `receipt.json` v1 written by `podagent`'s `build-reference-asset` service.
 public struct ReferenceAssetReceipt: Codable, Sendable, Equatable {
     public static let supportedSchemaVersion = 1
-    public typealias Artifact = ReferenceAssetArtifact
-    public typealias ArtifactKind = ReferenceAssetArtifact.Kind
 
     public var schemaVersion: Int
     public var slug: String

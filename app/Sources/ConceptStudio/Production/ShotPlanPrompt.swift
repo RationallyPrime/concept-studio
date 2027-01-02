@@ -115,7 +115,6 @@ extension ProductionProject {
 /// The shot plan owns the relationship. Resolve its words against the very same numbered
 /// RefPack groups as the auto-bundled `.references.safetensors` set.
 struct ShotWardrobe {
-    let outfitSlug: String
     let sentence: String
     let unassignedSentence: String?
 }
@@ -134,7 +133,7 @@ extension ProductionProject {
             let words = asset.description.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !words.isEmpty, !prompt.text.contains(words) else { return nil }
             return ShotWardrobe(
-                outfitSlug: route.slug, sentence: "\(asset.name): \(words)", unassignedSentence: nil
+                sentence: "\(asset.name): \(words)", unassignedSentence: nil
             )
         }
         return described + plan.routes.compactMap { route -> ShotWardrobe? in
@@ -145,13 +144,11 @@ extension ProductionProject {
             let who = tag.flatMap { definitions.isEmpty || definitions.contains($0) ? $0 : nil } ?? character.name
             if route.method == .refpack, let tags = group(for: outfit)?.tags, !tags.isEmpty {
                 return ShotWardrobe(
-                    outfitSlug: route.slug,
                     sentence: ShotPromptCompiler.outfitReference(tags: tags, wearer: who),
                     unassignedSentence: ShotPromptCompiler.outfitReference(tags: tags)
                 )
             }
             return ShotWardrobe(
-                outfitSlug: route.slug,
                 sentence: "\(who) wears \(outfit.name).",
                 unassignedSentence: nil
             )

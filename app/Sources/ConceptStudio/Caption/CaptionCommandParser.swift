@@ -1,4 +1,3 @@
-import ConceptCore
 import Foundation
 
 enum CaptionCommandAction: Equatable {
@@ -125,44 +124,21 @@ enum CaptionCommandParser {
         guard let jobPath = args.first, !jobPath.hasPrefix("-") else {
             throw StudioError.message("validate requires a job.yaml path.\n\n\(usage)")
         }
-        var options = CaptionCommandAction.ValidateOptions(jobPath: jobPath)
-        var index = 1
-        while index < args.count {
-            let flag = args[index]
-            switch flag {
-            case "--skill":
-                options.skillPath = try nextValue(in: args, after: &index, flag: flag)
-            case "--profile":
-                options.profile = try nextValue(in: args, after: &index, flag: flag)
-            default:
-                throw StudioError.message("Unknown option '\(flag)' for validate.")
-            }
-            index += 1
-        }
-        return options
+        let flags = try flags(args.dropFirst(), of: "validate", taking: ["--skill", "--profile"])
+        return .init(jobPath: jobPath, skillPath: flags["--skill"], profile: flags["--profile"])
     }
 
     private static func parseShowPrompt(_ args: [String]) throws -> CaptionCommandAction.ShowPromptOptions {
         guard args.count >= 2, !args[0].hasPrefix("-"), !args[1].hasPrefix("-") else {
             throw StudioError.message("show-prompt requires JOB and SAMPLE_ID.\n\n\(usage)")
         }
-        var options = CaptionCommandAction.ShowPromptOptions(jobPath: args[0], sampleID: args[1])
-        var index = 2
-        while index < args.count {
-            let flag = args[index]
-            switch flag {
-            case "--critic":
-                options.critic = true
-            case "--skill":
-                options.skillPath = try nextValue(in: args, after: &index, flag: flag)
-            case "--profile":
-                options.profile = try nextValue(in: args, after: &index, flag: flag)
-            default:
-                throw StudioError.message("Unknown option '\(flag)' for show-prompt.")
-            }
-            index += 1
-        }
-        return options
+        let flags = try flags(
+            args.dropFirst(2), of: "show-prompt", taking: ["--skill", "--profile"], switches: ["--critic"]
+        )
+        return .init(
+            jobPath: args[0], sampleID: args[1], critic: flags["--critic"] != nil,
+            skillPath: flags["--skill"], profile: flags["--profile"]
+        )
     }
 
     private static func parseRun(_ args: [String]) throws -> CaptionCommandAction.RunOptions {
@@ -286,30 +262,16 @@ enum CaptionCommandParser {
     }
 
     private static func parseHFPull(_ args: [String]) throws -> CaptionCommandAction.HFPullOptions {
-        var repoID: String?
-        var destination: String?
-        var revision = "main"
-        var captionColumn = "caption"
-        var overwrite = false
-        var index = 0
-        while index < args.count {
-            let flag = args[index]
-            switch flag {
-            case "--repo": repoID = try nextValue(in: args, after: &index, flag: flag)
-            case "--to": destination = try nextValue(in: args, after: &index, flag: flag)
-            case "--revision": revision = try nextValue(in: args, after: &index, flag: flag)
-            case "--caption-column": captionColumn = try nextValue(in: args, after: &index, flag: flag)
-            case "--overwrite": overwrite = true
-            default: throw StudioError.message("Unknown option '\(flag)' for hf pull.")
-            }
-            index += 1
-        }
-        guard let repoID, let destination else {
+        let flags = try flags(
+            args[...], of: "hf pull", taking: ["--repo", "--to", "--revision", "--caption-column"],
+            switches: ["--overwrite"]
+        )
+        guard let repoID = flags["--repo"], let destination = flags["--to"] else {
             throw StudioError.message("hf pull requires --repo OWNER/NAME and --to DIR.")
         }
         return .init(
-            repoID: repoID, destinationPath: destination,
-            revision: revision, captionColumn: captionColumn, overwrite: overwrite
+            repoID: repoID, destinationPath: destination, revision: flags["--revision"] ?? "main",
+            captionColumn: flags["--caption-column"] ?? "caption", overwrite: flags["--overwrite"] != nil
         )
     }
 
@@ -317,73 +279,58 @@ enum CaptionCommandParser {
         guard let jobPath = args.first, !jobPath.hasPrefix("-") else {
             throw StudioError.message("hf push-job requires JOB and --repo OWNER/NAME.")
         }
-        var repoID: String?
-        var revision = "main"
-        var message = "Update concept-captioner/job.yaml"
-        var index = 1
-        while index < args.count {
-            let flag = args[index]
-            switch flag {
-            case "--repo": repoID = try nextValue(in: args, after: &index, flag: flag)
-            case "--revision": revision = try nextValue(in: args, after: &index, flag: flag)
-            case "--message": message = try nextValue(in: args, after: &index, flag: flag)
-            default: throw StudioError.message("Unknown option '\(flag)' for hf push-job.")
-            }
-            index += 1
+        let flags = try flags(args.dropFirst(), of: "hf push-job", taking: ["--repo", "--revision", "--message"])
+        guard let repoID = flags["--repo"] else {
+            throw StudioError.message("hf push-job requires --repo OWNER/NAME.")
         }
-        guard let repoID else { throw StudioError.message("hf push-job requires --repo OWNER/NAME.") }
-        return .init(jobPath: jobPath, repoID: repoID, revision: revision, commitMessage: message)
+        return .init(
+            jobPath: jobPath, repoID: repoID, revision: flags["--revision"] ?? "main",
+            commitMessage: flags["--message"] ?? "Update concept-captioner/job.yaml"
+        )
     }
 
     private static func parseHFFetchJob(_ args: [String]) throws -> CaptionCommandAction.HFFetchJobOptions {
-        var repoID: String?
-        var destination: String?
-        var revision = "main"
-        var index = 0
-        while index < args.count {
-            let flag = args[index]
-            switch flag {
-            case "--repo": repoID = try nextValue(in: args, after: &index, flag: flag)
-            case "--to": destination = try nextValue(in: args, after: &index, flag: flag)
-            case "--revision": revision = try nextValue(in: args, after: &index, flag: flag)
-            default: throw StudioError.message("Unknown option '\(flag)' for hf fetch-job.")
-            }
-            index += 1
-        }
-        guard let repoID, let destination else {
+        let flags = try flags(args[...], of: "hf fetch-job", taking: ["--repo", "--to", "--revision"])
+        guard let repoID = flags["--repo"], let destination = flags["--to"] else {
             throw StudioError.message("hf fetch-job requires --repo OWNER/NAME and --to JOB.")
         }
-        return .init(repoID: repoID, destinationPath: destination, revision: revision)
+        return .init(repoID: repoID, destinationPath: destination, revision: flags["--revision"] ?? "main")
     }
 
     private static func parseHFWriteBack(_ args: [String]) throws -> CaptionCommandAction.HFWriteBackOptions {
-        var imagesPath: String?
-        var repoID: String?
-        var revision = "main"
-        var captionColumn = "caption"
-        var message = "Add captions (concept-captioner)"
-        var noPush = false
-        var index = 0
-        while index < args.count {
-            let flag = args[index]
-            switch flag {
-            case "--images": imagesPath = try nextValue(in: args, after: &index, flag: flag)
-            case "--repo": repoID = try nextValue(in: args, after: &index, flag: flag)
-            case "--revision": revision = try nextValue(in: args, after: &index, flag: flag)
-            case "--caption-column": captionColumn = try nextValue(in: args, after: &index, flag: flag)
-            case "--message": message = try nextValue(in: args, after: &index, flag: flag)
-            case "--no-push": noPush = true
-            default: throw StudioError.message("Unknown option '\(flag)' for hf write-back.")
-            }
-            index += 1
-        }
-        guard let imagesPath, let repoID else {
+        let flags = try flags(
+            args[...], of: "hf write-back",
+            taking: ["--images", "--repo", "--revision", "--caption-column", "--message"], switches: ["--no-push"]
+        )
+        guard let imagesPath = flags["--images"], let repoID = flags["--repo"] else {
             throw StudioError.message("hf write-back requires --images DIR and --repo OWNER/NAME.")
         }
         return .init(
-            imagesPath: imagesPath, repoID: repoID, revision: revision,
-            captionColumn: captionColumn, commitMessage: message, noPush: noPush
+            imagesPath: imagesPath, repoID: repoID, revision: flags["--revision"] ?? "main",
+            captionColumn: flags["--caption-column"] ?? "caption",
+            commitMessage: flags["--message"] ?? "Add captions (concept-captioner)", noPush: flags["--no-push"] != nil
         )
+    }
+
+    /// The flags `command` was given, by name. A switch is there, with no text, when it was given.
+    private static func flags(
+        _ args: ArraySlice<String>, of command: String, taking values: Set<String>, switches: Set<String> = []
+    ) throws -> [String: String] {
+        let args = Array(args)
+        var found: [String: String] = [:]
+        var index = 0
+        while index < args.count {
+            let flag = args[index]
+            if values.contains(flag) {
+                found[flag] = try nextValue(in: args, after: &index, flag: flag)
+            } else if switches.contains(flag) {
+                found[flag] = ""
+            } else {
+                throw StudioError.message("Unknown option '\(flag)' for \(command).")
+            }
+            index += 1
+        }
+        return found
     }
 
     private static func nextValue(in args: [String], after index: inout Int, flag: String) throws -> String {

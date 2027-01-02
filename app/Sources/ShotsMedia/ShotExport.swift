@@ -1,3 +1,4 @@
+import ConceptCore
 import Foundation
 import PrevisCore
 
@@ -79,9 +80,7 @@ public struct FolderDestination: PackageDestination {
     }
 
     public func stagingDirectory() throws -> URL {
-        let staging = parent.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        return staging
+        try AtomicFile.newFolder(in: parent, prefix: ".staging-")
     }
 
     public func deliver(staged: URL, manifest: PackageManifest) async throws -> URL {

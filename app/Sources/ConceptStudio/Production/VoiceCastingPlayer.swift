@@ -28,10 +28,6 @@ enum VoiceLoudnessMatcher {
         gainDB(integratedLUFS: format.integratedLUFS, peakDBFS: format.peakDBFS, targetLUFS: targetLUFS)
     }
 
-    static func linearGain(forGainDB db: Double) -> Float {
-        Float(pow(10.0, db / 20.0))
-    }
-
     static func formattedGain(_ db: Double) -> String {
         if abs(db) < 0.05 { return "0.0 dB" }
         return String(format: "%+.1f dB", db)
@@ -155,10 +151,6 @@ final class VoiceCastingPlayer {
 
     init(backend: (any VoicePlaybackBackend)? = nil) {
         self.backend = backend ?? AVAudioEngineVoicePlaybackBackend()
-    }
-
-    var isPaused: Bool {
-        !isPlaying && !hasFinished && activeRecordingID != nil && totalFrames > 0
     }
 
     func play(url: URL, recordingID: UUID, audioFormat: VoiceAudioMetadata) {

@@ -17,9 +17,8 @@ public struct GeminiClient: ModelClient {
     public let apiKey: String
     public let requestedModel: String
     public let transport: any HTTPTransport
-    /// Also send the key as bearer `Authorization` (Pydantic AI Gateway). Independent of `api`.
+    /// Also send the key as bearer `Authorization` (Pydantic AI Gateway).
     public let bearerAuth: Bool
-    public let api: API
     let thinking: ThinkingShape
 
     /// Google model resources use `models/<id>`; this client adds the resource prefix itself.
@@ -41,7 +40,6 @@ public struct GeminiClient: ModelClient {
         self.baseURL = baseURL
         self.transport = transport
         self.bearerAuth = bearerAuth
-        self.api = api
         let account = api == .vertex ? ModelAccount(rawValue: "gateway/google") : .google
         thinking = (traits ?? ModelList.bundled.traits(for: requestedModel, on: account)).thinking
             ?? ThinkingShape(ask: .never)

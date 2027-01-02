@@ -15,7 +15,7 @@ extension PreviewRenderTests {
         let session = makeTestSession(secrets: MemorySecretStore(["anthropic": "fixture-key"]))
         session.mainAccount = .anthropic
         session.modelTier = .small
-        session.chooseAccount(.xai, for: .writeShotPrompt)
+        session.chooseAccount(ModelAccount(rawValue: "xai"), for: .writeShotPrompt)
         session.chooseAccount(.google, for: .describeReference)
         session.chooseAccount(.chatgpt, for: .reviewCut)
         var captures: [[String: String]] = []

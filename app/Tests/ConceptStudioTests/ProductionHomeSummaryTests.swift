@@ -267,10 +267,9 @@ struct ProductionHomeSummaryTests {
         let now = Date(timeIntervalSince1970: 100)
         recents.rememberScene("first", in: folder, at: now)
         recents.rememberScene("other", in: folder, at: now.addingTimeInterval(2))
-        recents.forgetScene("first", in: folder.path)
         let updated = try #require(recents.entries.first)
         #expect(updated.bookmark == original.bookmark)
-        #expect(updated.sceneVisits == ["other": now.addingTimeInterval(2)])
+        #expect(updated.sceneVisits == ["first": now, "other": now.addingTimeInterval(2)])
         #expect(updated.lastOpened == now.addingTimeInterval(2))
     }
 }

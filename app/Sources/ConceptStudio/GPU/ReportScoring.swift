@@ -14,12 +14,11 @@ struct PromptAdherence: Decodable, Sendable {
 }
 
 struct ReportJudge {
-    static let method = "GPU captioner prompt-adherence rubric v1; temperature 0, seed 42"
     let stage: StructuredStage<PromptAdherence>
 
     init(endpoint: ResolvedEndpoint) {
         stage = StructuredStage(
-            name: "report prompt adherence", endpoint: endpoint,
+            endpoint: endpoint,
             schemaName: "PromptAdherence", schema: PromptAdherence.schema
         )
     }

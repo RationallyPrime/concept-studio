@@ -153,20 +153,6 @@ enum ReferenceAssetSafetensors {
         return result
     }
 
-    @discardableResult
-    static func assembleSceneBundle(
-        entries: [SceneBundleEntryInput], outputURL: URL, bundleName: String? = nil, writeMapURL: URL? = nil
-    ) throws -> SceneReferenceMap {
-        let resolvedName = bundleName ?? defaultBundleName(for: outputURL)
-        let assembled = try freezeBundle(entries: entries, bundleName: resolvedName, outputURL: outputURL)
-        if let writeMapURL {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try AtomicFile.write(encoder.encode(assembled.map), to: writeMapURL)
-        }
-        return assembled.map
-    }
-
     static func freezeBundle(
         entries: [SceneBundleEntryInput], bundleName: String, outputURL: URL
     ) throws -> (map: SceneReferenceMap, layout: SceneBundleLayout) {
@@ -278,14 +264,6 @@ private extension ReferenceAssetSafetensors {
         }
 
         let number: ReferenceGroupNumbering.Group
-    }
-
-    static func defaultBundleName(for outputURL: URL) -> String {
-        let filename = outputURL.lastPathComponent
-        if filename.hasSuffix(ReferenceAssetPaths.referencesSuffix) {
-            return String(filename.dropLast(ReferenceAssetPaths.referencesSuffix.count))
-        }
-        return filename.hasSuffix(".safetensors") ? String(filename.dropLast(".safetensors".count)) : filename
     }
 
     static func buildBundle(

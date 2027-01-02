@@ -6,9 +6,7 @@ import PrevisCore
 struct EditorCamera: Sendable, Equatable {
     static let minDistance: Double = 0.5
     static let maxDistance: Double = 200.0
-    static let distanceRange: ClosedRange<Double> = minDistance ... maxDistance
     static let maxPitch: Double = (.pi / 2) - 0.01
-    static let pitchRange: ClosedRange<Double> = -maxPitch ... maxPitch
 
     var target: Vec3
     private var clampedDistance: Double
@@ -57,15 +55,6 @@ struct EditorCamera: Sendable, Equatable {
         sensor: .super35
     )
 
-    static let topView = EditorCamera(
-        target: Vec3(0, 0, -0.8),
-        distance: 10.0,
-        yaw: 0,
-        pitch: -maxPitch,
-        focalLength: 24,
-        sensor: .super35
-    )
-
     /// Camera orientation in world space (`R = Ry(yaw) * Rx(pitch)`).
     var orientation: Quat {
         originCameraFrame.orientation
@@ -106,12 +95,6 @@ struct EditorCamera: Sendable, Equatable {
         }
     }
 
-    func orbiting(deltaYaw: Double, deltaPitch: Double) -> EditorCamera {
-        var copy = self
-        copy.orbit(deltaYaw: deltaYaw, deltaPitch: deltaPitch)
-        return copy
-    }
-
     /// Pans `target` (and therefore `position`) in the camera's image plane.
     mutating func pan(deltaRight: Double, deltaUp: Double) {
         let stepRight = deltaRight.isFinite ? deltaRight : 0
@@ -125,34 +108,16 @@ struct EditorCamera: Sendable, Equatable {
         )
     }
 
-    func panning(deltaRight: Double, deltaUp: Double) -> EditorCamera {
-        var copy = self
-        copy.pan(deltaRight: deltaRight, deltaUp: deltaUp)
-        return copy
-    }
-
     /// Dollies along the view axis by an additive distance delta in metres, clamped to `0.5...200` m.
     mutating func dolly(delta: Double) {
         guard delta.isFinite else { return }
         clampedDistance = Self.clampDistance(clampedDistance + delta)
     }
 
-    func dollying(delta: Double) -> EditorCamera {
-        var copy = self
-        copy.dolly(delta: delta)
-        return copy
-    }
-
     /// Dollies along the view axis by a multiplicative scale factor, clamped to `0.5...200` m.
     mutating func dolly(scale: Double) {
         guard scale.isFinite, scale > 0 else { return }
         clampedDistance = Self.clampDistance(clampedDistance * scale)
-    }
-
-    func dollying(scale: Double) -> EditorCamera {
-        var copy = self
-        copy.dolly(scale: scale)
-        return copy
     }
 
     /// Produces a `CameraFrame` for the viewport's pixel size.

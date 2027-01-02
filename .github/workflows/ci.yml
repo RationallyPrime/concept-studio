@@ -60,7 +60,8 @@ jobs:
       # Tests are built here, outside the watchdog: compiling everything takes about seven minutes on this runner,
       # and the watchdog's five minutes are for a hung test run, not a slow compile.
       # Nothing here reads debug info, and leaving it out takes a quarter off a full build.
-      - run: swift build --build-tests -Xswiftc -gnone
+      - id: compile
+        run: swift build --build-tests -Xswiftc -gnone
       # Saved before the tests, which write into the build folder. A pull request saves only when it found no build.
       - uses: actions/cache/save@v6
         if: github.event_name == 'push' || steps.build.outputs.cache-matched-key == ''
@@ -84,6 +85,32 @@ jobs:
       # The build above fetched Sparkle's tools; the release script signs a fixture with a throwaway key,
       # and the symbolication check verifies OTLP crash stacks resolve against a real dSYM.
       - run: python3 -m unittest discover -s ../scripts/tests -p 'test_*.py' -v
+      # Reads the index the build above left behind. Runs after a failed test too, so one run shows both.
+      - uses: jdx/mise-action@v5
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: periphery
+      - name: Swift code nobody uses
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        run: ../.github/scripts/code-checks.sh swift
+
+  # Reads source only, so it needs no build. The same checks run locally: .github/scripts/code-checks.sh.
+  code-checks:
+    name: unused Python and copied code
+    needs: changes
+    if: needs.changes.outputs.swift == 'true' || needs.changes.outputs.pod == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: uv pipx:vulture
+      - run: .github/scripts/code-checks.sh python
+      - if: ${{ !cancelled() }}
+        run: .github/scripts/code-checks.sh copies
 
   # Needs nothing from the app's build, so it runs beside it and a style failure reports within a minute.
   swift-style:

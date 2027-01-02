@@ -44,7 +44,7 @@ extension StandInLab {
 @MainActor
 extension CockpitComfyClientTests {
     @Test(arguments: ["on", "off", "failure", "malformed"])
-    func shortShotSubmitsWrittenOrAuthoredPrompt(outcome: String) async throws {
+    func shortShotKeepsWrittenOrAuthoredPrompt(outcome: String) async throws {
         let f = try ExecutionFixture()
         defer { f.clean() }
         let scene = try #require(f.project.scenes.first)
@@ -71,21 +71,14 @@ extension CockpitComfyClientTests {
             scene: scene, shot: shot, plan: plan, catalog: .bundled(), writePrompts: writer
         ) { _ in throw CancellationError() }
         #expect(take.submittedPrompt == nil)
-        try f.admit(take)
-        let wire = CockpitComfyTestProtocol.session(replies: [
-            .init(#"{"prompt_id":"p"}"#),
-            f.history([], failure: true),
-        ])
-        defer { wire.invalidateAndCancel() }
-        try await f.renderer(wire).submit(take, rental: nil, approve: {})
-        let post = try #require(CockpitComfyTestProtocol.script.withLock { $0.requests.first?.httpBody })
-        let nodes = try #require(JSONValue(parsing: post).objectValue?["prompt"]?.objectValue)
+        _ = try f.submitted(take)
+        let saved = try f.read(take)
+        let nodes = saved.request.graph
         let raw = try #require(H3CockpitGraph.Draft(nodes).input("35", "shots_json")?.stringValue)
         let expected = outcome == "on" ? rewritten : authored
         #expect(try JSONValue(parsing: raw).arrayValue?.first?.objectValue?["text"]?.stringValue == expected)
         #expect(nodes["127"] == nil)
         #expect(take.request.branches.contains(.manualPrompts))
-        let saved = try f.read(take)
         #expect(saved.submittedPrompt == expected)
         var resolved = saved
         resolved.execution.resolvedClip = ["prompt": .string("Style: film. " + expected)]
@@ -96,9 +89,7 @@ extension CockpitComfyClientTests {
         if outcome == "off" {
             #expect(message == nil)
             let original = try plan.request(for: shot, id: take.id, seed: 123, inputs: [], graph: .bundled())
-            // The renderer reopens the receipt before POST, including Codable's graph key ordering.
-            let graph = try JSONDecoder().decode(JSONObject.self, from: JSONEncoder().encode(original.graph))
-            #expect(post == CockpitComfyClient.body(graph: graph, clientID: take.id))
+            #expect(try nodes == JSONDecoder().decode(JSONObject.self, from: JSONEncoder().encode(original.graph)))
         } else {
             #expect(message?.hasPrefix("Window count: 1\n- Window 1:") == true)
             #expect(message?.hasSuffix(authored) == true)
@@ -114,8 +105,6 @@ extension CockpitComfyClientTests {
         let shot = scene.shots[0]
         let model = StandInLab.writing(prompts)
         let plan = ShotPlan(writtenShot: "The figure crosses the hall.", requestedSeconds: 24)
-        let wire = CockpitComfyTestProtocol.session(replies: [])
-        defer { wire.invalidateAndCancel() }
         await #expect(throws: StudioError.self) {
             do {
                 let take = try await f.project.freezeTake(
@@ -124,7 +113,6 @@ extension CockpitComfyClientTests {
                     adapterFolder: { _ in throw CancellationError() }
                 )
                 try f.admit(take)
-                try await f.renderer(wire).submit(take, rental: nil, approve: {})
             } catch {
                 #expect(error.localizedDescription.contains(ShotPromptWriter.longTakeFailure))
                 if prompts == nil {
@@ -138,8 +126,6 @@ extension CockpitComfyClientTests {
         #expect(await model.shot != nil)
         #expect(f.jobs.records.isEmpty)
         #expect(try f.project.takes(sceneID: scene.id, shotID: shot.id).isEmpty)
-        let requests = CockpitComfyTestProtocol.script.withLock { $0.requests }
-        #expect(requests.isEmpty)
     }
 
     @Test func readOnlySceneDoesNotSendItsPrompt() async throws {

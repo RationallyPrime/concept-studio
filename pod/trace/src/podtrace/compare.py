@@ -621,11 +621,6 @@ class Difference:
         self.size = size
         self.inherited = False
 
-    @property
-    def top_dev(self) -> float | None:
-        devs = [c.rel_dev for c in self.changes if c.rel_dev is not None]
-        return max(devs) if devs else None
-
     def to_dict(self, a: Run, b: Run) -> dict[str, Any]:
         run, idx = (b, self.b_idx) if self.kind == "only_b" else (a, self.a_idx)
         return {

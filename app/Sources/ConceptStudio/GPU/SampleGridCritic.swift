@@ -62,12 +62,11 @@ struct SampleGridCritic {
 
     /// Rows sent in one reading, spread evenly from before training to the newest.
     static let rowLimit = 8
-    static let method = "Assistant reading of the sample grid v1; temperature 0"
     let stage: StructuredStage<SampleGridVerdict>
 
     init(endpoint: ResolvedEndpoint) {
         stage = StructuredStage(
-            name: "sample grid reading", endpoint: endpoint,
+            endpoint: endpoint,
             schemaName: "SampleGridVerdict", schema: SampleGridVerdict.schema
         )
     }

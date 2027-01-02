@@ -4,7 +4,7 @@ import Foundation
 /// A training run on an AI app's budget: rents the GPU, waits for it, and presses Start training. The budget is
 /// settled when RunPod confirms that the GPU has stopped, not when training ends.
 @MainActor extension StudioSession {
-    func trainingJob(_ work: AgentWork, film: ProductionProject, quoteOnly: Bool) async throws -> PreparedAgentJob {
+    func trainingJob(_ work: AgentWork, quoteOnly: Bool) async throws -> PreparedAgentJob {
         guard let set = project, !gpu.demoMode else {
             throw StudioError.message(
                 "No training set is open. Ask the director to open the one to train on in ConceptStudio, beside "

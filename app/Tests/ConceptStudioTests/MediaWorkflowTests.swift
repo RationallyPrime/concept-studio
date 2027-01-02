@@ -469,30 +469,6 @@ struct MediaWorkflowTests {
         #expect(session.project?.isIncluded(image.id) == true)
         #expect(session.captionDraft(for: image) == draft)
     }
-
-    @Test @MainActor func repeatedCropRecipeRemainsRelativeToOriginalAndUndoStepsBack() async throws {
-        let session = makeTestSession()
-        session.demoMode = true
-        session.project = try await makeDemoProject()
-        let project = try #require(session.project)
-        defer { session.stopImageAnalysis(); try? FileManager.default.removeItem(at: project.directory) }
-        let image = try #require(project.images.first)
-        let bytes = try Data(contentsOf: image.url)
-        session.approveCrop(id: image.id, rectangle: CGRect(x: 0, y: 0, width: 0.5, height: 0.5))
-        await session.task?.value
-        #expect(session.errorMessage == nil)
-        // An approved crop is written as PNG, so a JPEG original continues under the cropped target's name.
-        let cropped = try #require(session.selectedImageID)
-        session.approveCrop(id: cropped, rectangle: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
-        await session.task?.value
-        #expect(session.errorMessage == nil)
-        #expect(session.project?.mediaState.selections[cropped]?.crop ==
-            CGRect(x: 0.125, y: 0.125, width: 0.25, height: 0.25))
-        session.undoMediaCuration()
-        #expect(session.project?.mediaState.selections[cropped]?.crop == CGRect(x: 0, y: 0, width: 0.5, height: 0.5))
-        session.undoMediaCuration()
-        #expect(try Data(contentsOf: image.url) == bytes)
-    }
 }
 
 @Suite("video segment control values")

@@ -32,6 +32,6 @@ public struct MountFrame: Sendable {
 
     /// The mount's frame → world space.
     func world(_ local: Vec3) -> Vec3 {
-        Offset(x: local.x, y: local.y, z: local.z, rotY: 0).apply(toParent: position, heading: heading)
+        Offset(x: local.x, y: local.y, z: local.z).apply(toParent: position, heading: heading)
     }
 }

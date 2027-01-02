@@ -154,6 +154,7 @@ extension ComputeService {
         return !job.awaitsAutomaticCollection || job.finishedAt.map { now.timeIntervalSince($0) > 1200 } == true
     }
 
+    // periphery:ignore - tests check the Mac stays awake with it
     var keepsMacAwake: Bool {
         awake.isHeld
     }

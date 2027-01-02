@@ -58,7 +58,6 @@ extension StudioAssistant {
     func explainCockpit(_ context: CockpitHelpContext, question: String) async throws -> String {
         if demo { return [context.help, context.tip].compactMap(\.self).joined(separator: "\n\n") }
         let stage = StructuredStage<CockpitHelpReply>(
-            name: "Cockpit help",
             endpoint: endpoint,
             schemaName: "CockpitHelp",
             schema: CockpitHelpReply.schema,

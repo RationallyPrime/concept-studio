@@ -99,7 +99,7 @@ struct DirectorNoteSheet: View {
             if let context {
                 TakeRepairSheet(
                     session: session, project: project, sceneID: scene.id, parent: context.current.take,
-                    frames: marked, retry: nil, operation: $operation, attempts: context.attempts,
+                    frames: marked, retry: nil, operation: $operation,
                     queued: { _ in queued.insert(answer.id) },
                     checkSource: { try context.requireCurrent(marked, in: project) },
                     next: waiting.first { $0.route == .pause }?.change, later: later(after: answer),

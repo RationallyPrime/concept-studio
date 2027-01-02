@@ -156,53 +156,6 @@ struct LTXClipTests {
     }
 }
 
-@MainActor
-extension CockpitComfyClientTests {
-    @Test func ltxClipPostsItsFrozenAVGraphByteForByteAfterCheckingTheInstalledNodes() async throws {
-        let f = try ExecutionFixture()
-        defer { f.clean() }
-        var scene = try #require(f.project.scenes.first)
-        scene.shots[0].setRenderModel(.ltx25)
-        let take = try await f.project.freezeTake(
-            scene: scene, shot: scene.shots[0], plan: ShotPlan(writtenShot: "A cube falls with a thud."),
-            catalog: .bundled()
-        ) { _ in throw CancellationError() }
-        var info: JSONObject = [:]
-        for (_, entry) in take.request.graph.pairs {
-            let node = try #require(entry.objectValue)
-            let kind = try #require(node["class_type"]?.stringValue)
-            let input = try #require(node["inputs"]?.objectValue)
-            var fields: JSONObject = [:]
-            for name in input.keys where !name.contains(".") {
-                fields[name] = .array([.string("STRING")])
-            }
-            if kind == "SaveVideo" {
-                fields["format"] = try JSONValue(parsing: """
-                ["COMFY_DYNAMICCOMBO_V3",{"options":[{"key":"mp4","inputs":{"required":{"codec":[["auto"]]}}}]}]
-                """)
-            }
-            info[kind] = .object(["input": .object(["required": .object(fields)])])
-        }
-        var missing = info
-        missing["LTXVAudioVAEDecode"] = nil
-        #expect(throws: StudioError.self) { try ProductionGraphCapabilities.validate(take, info: missing) }
-        try f.admit(take)
-        let wire = CockpitComfyTestProtocol.session(replies: [
-            .init(JSONValue.object(info).pythonDumps()),
-            .init(#"{"error":{"message":"synthetic rejection"}}"#, status: 400),
-        ])
-        defer { wire.invalidateAndCancel() }
-        await #expect(throws: (any Error).self) { try await f.renderer(wire).submit(take, rental: nil, approve: {}) }
-        let captured = CockpitComfyTestProtocol.script.withLock { $0.requests }
-        #expect(captured.map { $0.url?.lastPathComponent } == ["object_info", "prompt"])
-        let post = try #require(captured.last?.httpBody)
-        let saved = try f.read(take)
-        let path = try #require(saved.request.submittedPath)
-        #expect(try post == Data(contentsOf: f.folder.appending(path: path)))
-        #expect(try JSONValue(parsing: post).objectValue?["prompt"] == .object(saved.request.graph))
-    }
-}
-
 extension LTXClipTests {
     @Test func mixedSceneChoosesAndExportsTwoDifferentFrameGrids() async throws {
         let root = temporaryTestDirectory()

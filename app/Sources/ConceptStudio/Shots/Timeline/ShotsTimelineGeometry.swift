@@ -27,13 +27,17 @@ struct ShotsTimelineGeometry {
     }
 
     func movedTime(from time: Double, hold: Double, delta: Double) -> Double {
-        let proposed = translatedFrame(from: time, delta: delta)
-        return FrameGrid.time(ofFrame: min(proposed, framesFitting(in: duration - hold)))
+        moved(time, by: delta, leaving: hold)
     }
 
     func stretchedHold(from hold: Double, time: Double, delta: Double) -> Double {
-        let proposed = translatedFrame(from: hold, delta: delta)
-        return FrameGrid.time(ofFrame: min(proposed, framesFitting(in: duration - time)))
+        moved(hold, by: delta, leaving: time)
+    }
+
+    /// `seconds` after a drag of `delta`, on a frame and with `other` seconds of the shot still free.
+    private func moved(_ seconds: Double, by delta: Double, leaving other: Double) -> Double {
+        let proposed = translatedFrame(from: seconds, delta: delta)
+        return FrameGrid.time(ofFrame: min(proposed, framesFitting(in: duration - other)))
     }
 
     private func translatedFrame(from seconds: Double, delta: Double) -> Int {

@@ -6,47 +6,6 @@ struct CockpitRentalApproval {
     let idleMinutes: Int
     var keepsRunningWhenIdle = false
     var profile: CockpitRentalProfile = .h3Only
-
-    var includeLTX: Bool {
-        get { profile.includesLTX }
-        set {
-            if newValue {
-                if profile == .h3Only { profile = .h3AndLTX }
-            } else {
-                profile = .h3Only
-            }
-        }
-    }
-
-    init(
-        offer: GPUOffer,
-        spendingLimit: Double,
-        idleMinutes: Int,
-        keepsRunningWhenIdle: Bool = false,
-        profile: CockpitRentalProfile = .h3Only
-    ) {
-        self.offer = offer
-        self.spendingLimit = spendingLimit
-        self.idleMinutes = idleMinutes
-        self.keepsRunningWhenIdle = keepsRunningWhenIdle
-        self.profile = profile
-    }
-
-    init(
-        offer: GPUOffer,
-        spendingLimit: Double,
-        idleMinutes: Int,
-        keepsRunningWhenIdle: Bool = false,
-        includeLTX: Bool
-    ) {
-        self.init(
-            offer: offer,
-            spendingLimit: spendingLimit,
-            idleMinutes: idleMinutes,
-            keepsRunningWhenIdle: keepsRunningWhenIdle,
-            profile: includeLTX ? .h3AndLTX : .h3Only
-        )
-    }
 }
 
 extension CockpitPodRental {
@@ -200,44 +159,6 @@ extension CockpitPodRental {
             do { try save(pending) } catch { reportProblem(error.localizedDescription, background: false) }
         }
         run.server = address
-    }
-
-    func connectWhenReady(_ run: H3CockpitRun, retryAfter: Duration = .seconds(5)) async {
-        guard receipt?.resolvedProfile.includesH3 != false,
-              let endpoint = readyURL?.absoluteString, let initialName = receipt?.name else { return }
-        while !Task.isCancelled, readyURL?.absoluteString == endpoint, receipt?.name == initialName, !stopRequested,
-              receipt?.connectOnReady == true || ((run.server.isEmpty || run.server == endpoint)
-                  && run.connectedServer != endpoint) {
-            await connect(run)
-            if run.connectedServer == endpoint, receipt?.connectOnReady == false { return }
-            do {
-                try await Task.sleep(for: retryAfter)
-            } catch { return }
-        }
-    }
-
-    func connect(_ run: H3CockpitRun) async {
-        guard receipt?.resolvedProfile.includesH3 != false,
-              !stopRequested, let address = readyURL?.absoluteString, let name = receipt?.name,
-              !run.working, !run.loadingServer,
-              run.pendingServer == nil || run.pendingServer == address else { return }
-        run.server = address
-        let alreadyConnected = run.connectedServer == address
-        if !alreadyConnected { await run.connect() }
-        guard readyURL?.absoluteString == address, run.connectedServer == address,
-              var receipt, receipt.name == name else { return }
-        if !alreadyConnected, !run.hasPending, let profile = CockpitPodInventory.profile(for: receipt.gpuID),
-           let field = run.field("50.profile"), run.value(for: field)?.stringValue != profile {
-            run.setValue(.string(profile), for: field)
-        }
-        if receipt.connectOnReady {
-            receipt.connectOnReady = false
-            do {
-                try save(receipt)
-            } catch {
-                reportProblem(error.localizedDescription, background: false)
-            }
-        }
     }
 }
 

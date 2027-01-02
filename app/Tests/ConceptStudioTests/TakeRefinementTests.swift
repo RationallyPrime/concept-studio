@@ -401,35 +401,3 @@ struct TakeRefinementTests {
         }
     }
 }
-
-extension CockpitComfyClientTests {
-    @Test func h3ImageEditChecksThePodCatalogForBatchAndSourceNodes() async throws {
-        let graph = try H3ImageGraph.make(
-            prompt: "Light the pier.", width: 768, height: 448, seeds: [1, 2, 3, 4],
-            source: .edit("pier.png"), prefix: "pier"
-        )
-        let inventory = """
-        {
-          "CLIPLoader":{"input":{"required":{"clip_name":[["\(H3ImageGraph.encoder)"]]}}},
-          "VAELoader":{"input":{"required":{"vae_name":[["\(H3ImageGraph.decoder)"]]}}},
-          "UNETLoader":{"input":{"required":{"unet_name":[["\(H3ImageGraph.checkpoint)"]]}}},
-          "MiniMaxH3ImageConditioning":{"input":{}}, "LoadImage":{"input":{}}, "BatchImagesNode":{"input":{}},
-          "ConditioningZeroOut":{"input":{}}, "KSampler":{"input":{}},
-          "VAEDecode":{"input":{}}, "SaveImage":{"input":{}}
-        }
-        """
-        let session = CockpitComfyTestProtocol.session(replies: [
-            .init(inventory), .init("[]"),
-            .init(inventory.replacingOccurrences(of: "BatchImagesNode", with: "Other")), .init("[]"),
-            .init(inventory.replacingOccurrences(of: "LoadImage", with: "Other")), .init("[]"),
-        ])
-        defer { session.invalidateAndCancel() }
-        let client = try CockpitComfyClient(baseURL: #require(URL(string: "https://gpu.invalid")), session: session)
-        try await H3ImageGraph.check(graph, on: client)
-        for missing in ["BatchImagesNode", "LoadImage"] {
-            await #expect { try await H3ImageGraph.check(graph, on: client) } throws: { error in
-                error.localizedDescription.contains(missing)
-            }
-        }
-    }
-}

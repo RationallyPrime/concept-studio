@@ -32,13 +32,12 @@ struct ShotsExportFolderTests {
         let chosen = try later.open(forScene: "scene_a", inProject: project)
         defer { chosen.close() }
         #expect(same(chosen.url.path, production))
-        #expect(chosen.chosen)
         #expect(same(later.chosenPath(forScene: "scene_a", inProject: project), production))
 
         let sibling = try later.open(forScene: "scene_b", inProject: project)
         #expect(sibling.url == project.appendingPathComponent("Shots", isDirectory: true))
-        #expect(!sibling.chosen)
-        #expect(try !later.open(forScene: "scene_a", inProject: other).chosen)
+        #expect(try later.open(forScene: "scene_a", inProject: other).url
+            == other.appendingPathComponent("Shots", isDirectory: true))
 
         later.clear(forScene: "scene_a", inProject: project)
         #expect(try later.open(forScene: "scene_a", inProject: project).url == sibling.url)

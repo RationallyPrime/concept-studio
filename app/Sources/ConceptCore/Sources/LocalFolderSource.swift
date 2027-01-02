@@ -3,7 +3,6 @@
 import Foundation
 
 public struct LocalFolderSource: ImageSource {
-    public let name = "folder"
     public let directory: URL
     /// Image and video targets, sorted by file name (byte order).
     public let files: [URL]
@@ -42,10 +41,6 @@ public struct LocalFolderSource: ImageSource {
 
     public func sampleIDs() async throws -> [String] {
         files.map(\.lastPathComponent)
-    }
-
-    public func count() async throws -> Int {
-        files.count
     }
 
     /// Reads each file when the consumer asks for it (a pull stream, like the Python async

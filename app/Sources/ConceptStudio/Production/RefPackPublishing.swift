@@ -119,15 +119,6 @@ enum RefPackPublishing {
     }
 }
 
-extension ReferenceAssetRecord {
-    /// Where one artifact of this build lives on the Hub. A stills-only renderer asks for the
-    /// visual file alone, so companion audio never travels with it.
-    func publishedOrigin(_ kind: ShotsMedia.ReferenceAssetArtifact.Kind) -> HubArtifactOrigin? {
-        guard let digest = artifact(for: kind)?.sha256.lowercased(), !digest.isEmpty else { return nil }
-        return receipt.hubSources?.last { $0.sha256 == digest }
-    }
-}
-
 @MainActor
 extension RenderHub {
     /// Pin every frozen file on the Hub. Only RefPack files that no readable repo holds are published.

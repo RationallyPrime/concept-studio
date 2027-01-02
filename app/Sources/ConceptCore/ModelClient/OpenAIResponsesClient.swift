@@ -49,14 +49,10 @@ public struct OpenAIResponsesClient: ModelClient {
             output: output, settings: settings, thinking: thinking
         )
         try MediaInput.checkVideoRequest(body, messages: messages)
-        let envelope: JSONValue
-        do {
-            envelope = try await ProviderHTTP.post(
-                body, to: baseURL.appendingPathComponent("responses"), headers: headers, transport: transport
-            )
-        } catch let error as ModelError {
-            throw ProviderHTTP.explainThinkingRejection(error, model: requestedModel, settings: settings)
-        }
+        let envelope = try await ProviderHTTP.post(
+            body, to: baseURL.appendingPathComponent("responses"), headers: headers, transport: transport,
+            model: requestedModel, settings: settings
+        )
         return try Self.parse(envelope, mode: output.mode)
     }
 

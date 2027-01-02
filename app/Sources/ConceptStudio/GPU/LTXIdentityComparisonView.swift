@@ -1,5 +1,4 @@
 import AppKit
-import ConceptCore
 import PrevisCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -39,10 +38,7 @@ struct LTXIdentityComparisonSheet: View {
         .filter { ShotRenderModel.ltx25.isValid($0) && $0 <= ShotRenderModel.ltx25.maxFrames }
 
     private var parsedSeeds: [Int] {
-        seedText
-            .split(separator: ",")
-            .compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            .filter { $0 >= 0 }
+        FittingExam.seeds(in: seedText)
     }
 
     private var plannedControlCount: Int {
