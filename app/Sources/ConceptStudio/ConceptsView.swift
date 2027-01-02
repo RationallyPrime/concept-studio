@@ -434,7 +434,9 @@ struct ConceptEditor: View {
                 ProgressView().controlSize(.small)
             }
         }
-        Text(session.demoMode ? "Prepared demo draft; no model called." : session.providerNotice(for: .draftBoundary))
+        Text(session.demoMode ? "Prepared demo draft; no model called."
+            : "Looks at up to \(StudioSession.boundaryPictureLimit) of your training pictures with your description. "
+            + session.providerNotice(for: .draftBoundary))
             .font(.callout).foregroundStyle(StudioStyle.supportingText)
         if draftReady {
             StudioNotice(

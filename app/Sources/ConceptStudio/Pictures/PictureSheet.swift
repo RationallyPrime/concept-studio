@@ -279,12 +279,15 @@ struct PictureSheet: View {
             }
             TextEditor(text: $recipe.prompt).accessibilityLabel("Picture direction").font(.body).frame(height: 108)
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(.quaternary))
-            HStack {
-                Button("Improve prompt…") { improve() }.disabled(empty)
-                    .help("Send just the text to your shot prompt model. Review the rewrite before making a picture.")
-                if let old = priorPrompt { Button("Undo rewrite") { recipe.prompt = old; priorPrompt = nil }}
+            ImprovePromptControls(session: session, direction: $recipe.prompt, previous: $priorPrompt) {
+                let files = sources, marks = markup
+                let pictures = try await Task.detached(priority: .userInitiated) {
+                    try PicturePrompt.references(files, markup: marks)
+                }.value
+                return try PicturePrompt.Request(
+                    pictures: pictures, guide: PicturePrompt.guide(for: recipe, marked: marks != nil)
+                )
             }
-            Text("Improve sends only your words to the shot prompt model.").font(.caption).foregroundStyle(.secondary)
             FilmSetupButton(session: session, operation: .prompt, label: "Set up prompt writing…")
                 .disabled(running)
             Text("Send the prompt and \(sources.count) picture(s) to \(provider) from this Mac. No rental.")
@@ -392,19 +395,6 @@ struct PictureSheet: View {
                 self.error = Task.isCancelled ? "Cancelled. A submitted request may still be billed." :
                     StudioSession.describe(error)
             }
-        }
-    }
-
-    private func improve() {
-        run("Improving the prompt…") {
-            let value = try await PicturePrompt.improve(
-                recipe,
-                count: sources.count, marked: markup != nil,
-                endpoint: session.promptEndpoint(for: .improvePicturePrompt)
-            )
-            try Task.checkCancellation()
-            priorPrompt = recipe.prompt
-            recipe.prompt = value
         }
     }
 

@@ -6,6 +6,9 @@ import Testing
 /// A lab that answers every Claude request from the words it was sent, and keeps those words.
 actor StandInLab: HTTPStreamingTransport {
     private(set) var requests: [String] = []
+    /// What each request told the model to do, and the pictures that went with it.
+    private(set) var instructions: [String] = []
+    private(set) var pictures: [[Data]] = []
     private let answer: @Sendable (String) -> String
 
     init(_ answer: @escaping @Sendable (String) -> String) {
@@ -20,6 +23,12 @@ actor StandInLab: HTTPStreamingTransport {
                 ?? [turn["content"] as? String].compactMap(\.self)
         }.joined(separator: "\n\n")
         requests.append(words)
+        let system = body?["system"]
+        instructions.append(system as? String
+            ?? (system as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined(separator: "\n") ?? "")
+        pictures.append(turns.flatMap { $0["content"] as? [[String: Any]] ?? [] }.compactMap { block in
+            ((block["source"] as? [String: Any])?["data"] as? String).flatMap { Data(base64Encoded: $0) }
+        })
         let text = JSONValue.string(answer(words)).pythonDumps()
         return HTTPResponse(
             status: 200, body: Data(#"{"content":[{"type":"text","text":\#(text)}],"stop_reason":"end_turn"}"#.utf8)

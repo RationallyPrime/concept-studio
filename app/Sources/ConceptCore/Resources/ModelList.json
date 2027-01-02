@@ -137,11 +137,13 @@
     "caption": {"pick": "middle"},
     "captionReview": {"pick": "middle"},
     "compareCheckpoints": {"pick": "middle"},
-    "datasetAdvice": {"pick": "middle", "think": "medium"},
-    "draftBoundary": {"pick": "middle", "think": "low"},
+    "datasetAdvice": {"pick": "middle", "think": "medium", "facts": [], "limit": 40000},
+    "draftBoundary": {"pick": "middle", "think": "low", "facts": [], "limit": 40000},
     "assignConcepts": {"pick": "middle", "think": "low"},
     "describeReference": {"pick": "middle", "think": "low"},
     "explainControl": {"pick": "small", "think": "low"},
+    "answerHelp": {"pick": "small", "think": "low", "facts": ["manual"], "limit": 40000},
+    "explainFailure": {"pick": "small", "think": "low", "facts": [], "limit": 40000},
     "writeShotPrompt": {"pick": "middle", "think": "medium"},
     "checkWording": {
       "pick": "middle", "think": "low",
@@ -152,6 +154,6 @@
     "nameTake": {"pick": "small", "think": "minimal"},
     "reviewCut": {"pick": "middle", "think": "medium"},
     "directorNote": {"pick": "middle", "think": "low"},
-    "improvePicturePrompt": {"pick": "middle", "think": "low"}
+    "improvePicturePrompt": {"pick": "middle", "think": "low", "facts": [], "limit": 40000}
   }
 }

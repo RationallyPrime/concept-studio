@@ -62,10 +62,8 @@ struct ImagesView: View {
                     Text(session.demoMode ? "Prepared demo advice; no model called."
                         : session.providerNotice(for: .datasetAdvice))
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                    if !session.datasetAdvice.isEmpty {
-                        Text(session.datasetAdvice).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: 740, alignment: .leading)
+                    if let advice = session.datasetAdvice {
+                        DatasetAdviceView(session: session, advice: advice) { editingMedia = $0 }
                     }
                 }
             }

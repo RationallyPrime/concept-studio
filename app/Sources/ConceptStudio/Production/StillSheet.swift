@@ -23,6 +23,7 @@ struct StillSheet: View {
     }
 
     @State private var error: String?
+    @State private var priorPrompt: String?
     @State private var sceneID = ""
     @State private var shotID = ""
     @State private var reuseCast = false
@@ -157,6 +158,10 @@ struct StillSheet: View {
         Text(editing ? "What should change?" : "Describe the photograph").font(.headline)
         ShotWritingEditor(title: "Picture direction", text: $session.stillDraft.prompt, readOnly: false)
             .field(height: 84)
+        ImprovePromptControls(
+            session: session, direction: $session.stillDraft.prompt, previous: $priorPrompt, film: project,
+            request: improveRequest
+        )
         Picker("Pictures", selection: $session.stillDraft.count) {
             Text("One").tag(1)
             Text("Four variations").tag(4)
@@ -380,6 +385,29 @@ struct StillSheet: View {
 }
 
 private extension StillSheet {
+    /// The picture being edited, or one picture of everything chosen from Cast & World.
+    func improveRequest() throws -> PicturePrompt.Request {
+        var pictures: [PicturePrompt.Reference] = []
+        if let original = draft.original {
+            let data = try Data(contentsOf: original.file(in: project))
+            try pictures.append(PicturePrompt.reference(data, label: "Picture 1, the picture being edited"))
+        } else {
+            for route in draft.routes {
+                guard let asset = project.assets.first(where: { $0.slug == route.slug }),
+                      let picture = asset.pictures.first else { continue }
+                let wearer = project.assets.first { $0.slug == route.wornBy }.map { ", worn by \($0.name)" } ?? ""
+                let data = try Data(contentsOf: picture.source(in: project.directory))
+                try pictures.append(PicturePrompt.reference(
+                    data, label: "\(asset.title), \(asset.role.displayName)\(wearer)"
+                ))
+            }
+        }
+        return try PicturePrompt.Request(
+            pictures: pictures,
+            guide: PicturePrompt.h3ImageGuide(width: draft.width, height: draft.height, editing: editing)
+        )
+    }
+
     func readAssignments() {
         shotHasAssignments = false
         shotHasVisualRefPacks = false
