@@ -19,6 +19,8 @@ public struct ModelFact: Sendable, Equatable {
         case worldPictures
         /// The captions in a training set.
         case captions
+        /// Parts of the manual that ships in the app.
+        case manual
 
         /// For a person, when the fact itself could not be read.
         public var title: String {
@@ -32,6 +34,7 @@ public struct ModelFact: Sendable, Equatable {
             case .takeFrames: "Frames from the take"
             case .worldPictures: "Cast & World pictures"
             case .captions: "Captions"
+            case .manual: "User manual"
             }
         }
     }

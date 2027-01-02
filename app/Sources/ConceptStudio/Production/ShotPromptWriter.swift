@@ -156,11 +156,16 @@ enum ShotPromptWriter {
     ]
 
     static func redact(_ text: String) -> String {
+        String(withoutSecrets(text).prefix(DevTrace.textLimit))
+    }
+
+    /// Keys and tokens taken out, and nothing else shortened.
+    static func withoutSecrets(_ text: String) -> String {
         var clean = text
         for pattern in extraSecretPatterns {
             clean = clean.replacingOccurrences(of: pattern, with: "[redacted]", options: .regularExpression)
         }
-        return DevTrace.scrub(clean)
+        return DevTrace.withoutSecrets(clean)
     }
 
     static func describe(_ error: any Error) -> String {

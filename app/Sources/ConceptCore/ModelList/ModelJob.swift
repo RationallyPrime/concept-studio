@@ -17,6 +17,9 @@ public enum ModelJob: String, CaseIterable, Codable, Sendable {
     /// Explain one Cockpit control.
     case explainControl
 
+    /// Help: answer “how do I…” from the manual, and say what a failure Studio doesn't know means.
+    case answerHelp, explainFailure
+
     // Film
     /// Shot prompts for H3 and LTX, from a shot page, Blockout or Cockpit.
     case writeShotPrompt

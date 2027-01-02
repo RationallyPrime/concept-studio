@@ -221,7 +221,7 @@ final class StudioSession {
     @ObservationIgnored var analysisTask: Task<Void, Never>?
     @ObservationIgnored var analysisGeneration = 0
     @ObservationIgnored var activePublishID: UUID?
-    var datasetAdvice = ""
+    var datasetAdvice: DatasetAdvice?
     var mappingProposals: [String: Job.Mapping] {
         get { projectState.mappingSuggestions.mapValues { Job.Mapping($0.sorted { $0.key < $1.key }.map { (
             $0.key,

@@ -6,6 +6,7 @@ extension ModelJob {
         case training = "Training"
         case film = "World and film"
         case media = "Pictures and voices"
+        case help = "Help"
     }
 
     var group: Group {
@@ -15,6 +16,7 @@ extension ModelJob {
         case .describeReference, .writeShotPrompt, .checkWording, .directReveal, .stageScene, .nameTake, .reviewCut,
              .directorNote, .explainControl, .cockpitWriter: .film
         case .improvePicturePrompt, .makePicture, .speakLines: .media
+        case .answerHelp, .explainFailure: .help
         }
     }
 
@@ -36,6 +38,8 @@ extension ModelJob {
         case .reviewCut: "Review your cut"
         case .directorNote: "Turn your note into a fix"
         case .explainControl: "Explain a Cockpit control"
+        case .answerHelp: "Answer “how do I…” from the manual"
+        case .explainFailure: "Explain a failure"
         case .cockpitWriter: "Write prompts on your ComfyUI server"
         case .improvePicturePrompt: "Improve a picture direction"
         case .makePicture: "Make and edit pictures"
@@ -55,8 +59,8 @@ extension ModelJob {
     /// Sends pictures, so only a model that reads them can do it.
     var sendsPictures: Bool {
         switch self {
-        case .caption, .captionReview, .datasetAdvice, .assignConcepts, .compareCheckpoints, .describeReference,
-             .reviewCut, .directorNote: true
+        case .caption, .captionReview, .datasetAdvice, .draftBoundary, .assignConcepts, .compareCheckpoints,
+             .describeReference, .reviewCut, .directorNote, .improvePicturePrompt: true
         default: false
         }
     }

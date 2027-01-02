@@ -237,7 +237,7 @@ struct CaptioningView: View {
                                     }
                                     Toggle("Re-caption existing model captions", isOn: $overwrite)
                                     Text(
-                                        "Final captions are always protected. "
+                                        "Final captions and ones you edited by hand are kept. "
                                             + "Turn this on to replace earlier model captions."
                                     )
                                     .font(.caption).foregroundStyle(StudioStyle.supportingText)

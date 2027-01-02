@@ -96,6 +96,8 @@ public protocol CaptionSink: Sendable {
     func exists(_ sampleID: String) async throws -> Bool
     /// The stored response record for this sample, if any.
     func record(_ sampleID: String) async throws -> ResponseRecord?
+    /// The caption as it is stored now. Nil when the sink can't read one back.
+    func caption(_ sampleID: String) async throws -> String?
     /// Store the caption (when there is one) and the record.
     func write(_ sampleID: String, caption: String?, record: ResponseRecord) async throws
     /// Names the caption stored now, so that a later write can tell whether it is still there. Nil when the sink
@@ -109,6 +111,10 @@ public protocol CaptionSink: Sendable {
 }
 
 public extension CaptionSink {
+    func caption(_: String) async throws -> String? {
+        nil
+    }
+
     func version(_: String) async throws -> String? {
         nil
     }

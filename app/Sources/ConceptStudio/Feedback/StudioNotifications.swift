@@ -80,6 +80,7 @@ final class StudioNotifications {
             showWindow()
             target(of: id).map(session.open)
         }
+        StudioNavigator.shared.session = session
         StudioNavigator.shared.showCompute = { [weak session] in
             session?.workspace = .compute
             showWindow()

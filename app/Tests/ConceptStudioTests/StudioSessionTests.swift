@@ -143,7 +143,7 @@ struct StudioSessionTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         session.datasetCritique()
         await session.task?.value
-        #expect(!session.datasetAdvice.isEmpty)
+        #expect(session.datasetAdvice?.summary.isEmpty == false)
         let pendingMappings = session.unmappedCount
         session.proposeMappings()
         await session.task?.value

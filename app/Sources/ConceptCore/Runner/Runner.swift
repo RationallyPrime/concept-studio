@@ -16,6 +16,8 @@ public struct Runner: Sendable {
     public let profileText: String
     public let concurrency: Int
     public var overwrite: Bool
+    /// What the person asked for when re-captioning, such as “stop mentioning the earring”. Empty for none.
+    public var note = ""
 
     private let captionerStage: StructuredStage<Caption>
     private let criticStage: StructuredStage<Critique>?
@@ -217,12 +219,14 @@ public struct Runner: Sendable {
         let image: UserContent
         let isVideo: Bool
         let instructions: String
+        /// The words that go with the target.
+        let turn: String
         let onPartialText: (@Sendable (String) async -> Void)?
         let validate: @Sendable (Caption) -> [String]
     }
 
     private func context(
-        for sample: Sample, version: String?, mapping: Job.Mapping,
+        for sample: Sample, version: String?, current: String?, mapping: Job.Mapping,
         onPartialCaption: (@Sendable (String, String) async -> Void)?
     ) throws -> SampleContext {
         let media = try MediaInput.content(data: sample.data, suffix: sample.suffix)
@@ -238,13 +242,14 @@ public struct Runner: Sendable {
             mapping: mapping,
             image: media,
             isVideo: Sources.isVideo(sample.suffix),
-            instructions: Prompt.captionerInstructions(
+            instructions: Prompt.adding(note, to: Prompt.captionerInstructions(
                 skill: skill,
                 profileText: profileText,
                 job: job,
                 mapping: mapping,
                 isVideo: Sources.isVideo(sample.suffix)
-            ),
+            )),
+            turn: Prompt.userTurn(note: note, current: current),
             onPartialText: progress,
             validate: { caption in
                 caption.usable ? Triggers.triggerProblems(caption: caption.caption, deps: deps) : []
@@ -271,8 +276,12 @@ public struct Runner: Sendable {
         }
 
         var record = baseRecord(for: sampleID)
-        let context = try context(for: sample, version: version, mapping: mapping, onPartialCaption: onPartialCaption)
-        let opening: [ChatMessage] = [.user([.text(Prompt.userTurn), context.image])]
+        // A note is about the words that are there now, so the model has to see them.
+        let current = note.isEmpty ? nil : try await sink.caption(sampleID)
+        let context = try context(
+            for: sample, version: version, current: current, mapping: mapping, onPartialCaption: onPartialCaption
+        )
+        let opening: [ChatMessage] = [.user([.text(context.turn), context.image])]
         var run: StageRun<Caption>
         switch try await captionRound(context, messages: opening, attempt: 1, record: &record, sink: sink) {
         case let .rejected(outcome):
@@ -364,13 +373,14 @@ public struct Runner: Sendable {
         record: inout ResponseRecord,
         sink: some CaptionSink
     ) async throws -> Review {
-        let instructions = try Prompt.criticInstructions(
+        // The reviewer has to know the note too, or it may ask for what the person asked to leave out.
+        let instructions = try Prompt.adding(note, to: Prompt.criticInstructions(
             skill: skill,
             profileText: profileText,
             job: job,
             mapping: context.mapping,
             isVideo: context.isVideo
-        )
+        ))
         var verdict = try await critique(
             run.output.caption,
             context: context,
