@@ -173,23 +173,21 @@ import Testing
             studio.production = session.film.project
             studio.followOutsideEdit(Notification(name: OutsideEdit.saved, object: UUID().uuidString))
             #expect(studio.outsideEdits == 0)
-            studio.followOutsideEdit(Notification(
-                name: OutsideEdit.saved, object: session.film.project.id.uuidString
-            ))
-            #expect(studio.outsideEdits == 1)
 
             let scene = session.film.sceneID
             let shown = try session.film.project.edit(for: scene)
-            let history = studio.editHistory(for: scene)
-            #expect(!history.follow(shown))
-            #expect(history.follow(nil), "A change during a load must start it again.")
             _ = try await session.json("trim_placement", [
                 "film": .string(StudioConnector.id(for: session.folder.path)), "scene": .string(scene),
                 "placement": .string(session.film.first.uuidString), "in_frame": 0, "out_frame_exclusive": 2,
                 "revision": .string(shown.revision()),
             ])
-            #expect(history.follow(shown))
-            history.undo()
+            studio.followOutsideEdit(Notification(
+                name: OutsideEdit.saved, object: session.film.project.id.uuidString
+            ))
+            #expect(studio.outsideEdits == 1)
+            let undo = try #require(studio.filmUndo)
+            #expect(undo.undoName == "Trim" && undo.next.undo?.author == .agent)
+            undo.undo()
             #expect(try session.film.project.edit(for: scene) == shown)
         }
     }

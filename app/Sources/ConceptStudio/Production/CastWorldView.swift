@@ -278,6 +278,6 @@ struct CastAssetEditor: View {
             session.production = project
             onSave(changed)
             dismiss()
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 }

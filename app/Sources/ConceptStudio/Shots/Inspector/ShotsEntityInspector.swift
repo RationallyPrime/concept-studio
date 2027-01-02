@@ -60,7 +60,7 @@ struct ShotsEntityInspector: View {
                 placementFields
             }
             Button(isInFormation ? "Leave formation here" : "Add mark here") {
-                do { try store.addInspectorMark(for: entity.id) } catch { store.onError?(error.localizedDescription) }
+                do { try store.addInspectorMark(for: entity.id) } catch { store.onError?(error) }
             }
             .help(isInFormation
                 ? "Start this member's own track at the playhead."

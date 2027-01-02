@@ -208,72 +208,45 @@ struct ShotFrameChoice: Codable, Equatable {
 }
 
 extension ShotPlan {
-    private static let frameHistoryLimit = 40
-
-    /// Undo and redo restore only the Shots document. When they put back a canvas Setup wrote or replaced, take
-    /// the aspect and megapixels that went with it, so Setup and Render match the restored canvas. Returns whether
-    /// the plan changed.
-    mutating func followHistory(to shot: Shot) -> Bool {
-        guard let written = frameHistory?.last(where: { $0.canvas == shot.canvas }) else { return false }
-        var updated = self
-        updated.applyFrame(written)
-        guard updated != self else { return false }
-        self = updated
-        return true
-    }
-
     mutating func applyFrame(_ choice: ShotFrameChoice) {
         namedAspect = choice.aspect.flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
         controls[Self.megapixels.fieldID] = .double(choice.megapixels)
     }
 
-    private mutating func remember(_ choice: ShotFrameChoice) {
-        var history = (frameHistory ?? []).filter { $0.canvas != choice.canvas }
-        history.append(choice)
-        frameHistory = Array(history.suffix(Self.frameHistoryLimit))
-    }
-
+    /// The canvas lives in the scene and the rest of the frame in the plan. `persist` saves the plan in the same step.
     @MainActor
     mutating func setFrame(
         for shot: Shot, aspect: ShotAspect? = nil, megapixels: Double? = nil, in store: ShotsStore,
-        persist: (ShotPlan) throws -> Void = { _ in }
+        persist: @escaping (ShotPlan) throws -> Void = { _ in }
     ) throws {
         let frame = ShotFrame(shot: shot, plan: self)
         let mp = megapixels ?? frame.megapixels
         let choice = (aspect ?? frame.aspect).flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
         let canvas = try frame.editedCanvas(aspect: choice, megapixels: mp)
         try write(
-            ShotFrameChoice(canvas: canvas, aspect: choice, megapixels: mp),
-            replacing: frame.choice, shot: shot, in: store, persist: persist
+            ShotFrameChoice(canvas: canvas, aspect: choice, megapixels: mp), shot: shot, in: store, persist: persist
         )
     }
 
     /// An exact size, for a worker that only renders certain ones.
     @MainActor
-    mutating func setFrame(for shot: Shot, exactly canvas: ShotCanvas, in store: ShotsStore) throws {
+    mutating func setFrame(
+        for shot: Shot, exactly canvas: ShotCanvas, in store: ShotsStore, persist: @escaping (ShotPlan) throws -> Void
+    ) throws {
         let megapixels = Double(canvas.width * canvas.height) / 1_000_000
         try write(
-            ShotFrameChoice(canvas: canvas, aspect: nil, megapixels: megapixels),
-            replacing: ShotFrame(shot: shot, plan: self).choice, shot: shot, in: store
+            ShotFrameChoice(canvas: canvas, aspect: nil, megapixels: megapixels), shot: shot, in: store, persist: persist
         )
     }
 
     @MainActor
     private mutating func write(
-        _ edited: ShotFrameChoice, replacing previous: ShotFrameChoice, shot: Shot, in store: ShotsStore,
-        persist: (ShotPlan) throws -> Void = { _ in }
+        _ edited: ShotFrameChoice, shot: Shot, in store: ShotsStore,
+        persist: @escaping (ShotPlan) throws -> Void
     ) throws {
         var updated = self
         updated.applyFrame(edited)
-        updated.remember(previous)
-        updated.remember(edited)
-        var persisted = false
-        try store.perform(.setCanvas(shot.id, edited.canvas)) {
-            try persist(updated)
-            persisted = true
-        }
-        // An equal canvas skips the store's commit, but the plan can still have a new MP or aspect.
-        if !persisted { try persist(updated) }
+        try store.perform(.setCanvas(shot.id, edited.canvas), alongside: { try persist(updated) })
         self = updated
     }
 

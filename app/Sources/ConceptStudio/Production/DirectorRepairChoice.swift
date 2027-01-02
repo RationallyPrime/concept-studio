@@ -12,8 +12,7 @@ struct DirectorRepairChoice {
     let cut: SceneCut
 
     @MainActor func undo(in project: ProductionProject) throws {
-        try project.requireWritableScene(sceneID)
-        try project.saveEdit(original, replacing: edit, for: sceneID)
+        try project.takeBack(edit, to: original, for: sceneID, as: "Put take back")
     }
 }
 
@@ -50,13 +49,13 @@ extension DirectorNote {
         guard choice.proposed.placements == original.placements else {
             throw StudioError.message("This repair would change the cut’s trims. Choose it in Take review.")
         }
-        try project.commitChoice(choice)
+        try project.commitChoice(choice, as: "Use repair")
         let edit = try project.edit(for: sceneID)
         do {
             let repaired = try await project.resolveCut(scene: scene, edit: edit).withCanvas(cut.size)
             return DirectorRepairChoice(sceneID: sceneID, original: original, edit: edit, cut: repaired)
         } catch {
-            try project.saveEdit(original, replacing: edit, for: sceneID)
+            try project.takeBack(edit, to: original, for: sceneID, as: "Put take back")
             throw error
         }
     }

@@ -46,7 +46,7 @@ extension StudioSession {
                 .setShotReferenceAssets(shotID, production?.sceneCast(sceneID).map(\.slug) ?? []),
             ])
             openScene(sceneID, shotID: shotID)
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 }
 

@@ -19,7 +19,7 @@ struct ShotsFramingTests {
     func closeUpOnTheSelectedPersonFramesTheirHead(subject: EntityID, frame index: Int) throws {
         let store = try makeStore()
         var errors: [String] = []
-        store.onError = { errors.append($0) }
+        store.onError = { errors.append($0.localizedDescription) }
         #expect(store.currentShot?.camera.trackIDs.isEmpty == true)
         store.selection = .entities([subject])
         store.playhead = index
@@ -147,7 +147,7 @@ struct ShotsFramingTests {
         document.scenes[0].shots[0].camera.trackIDs = [man]
         let store = try ShotsStore(catalog: ContentCatalog.bundled(), document: document, saveURL: nil)
         var errors: [String] = []
-        store.onError = { errors.append($0) }
+        store.onError = { errors.append($0.localizedDescription) }
         store.selection = .entities([chair, woman])
         #expect(store.cameraMoveSubject == woman)
         store.applyCameraMove("side-track-left")

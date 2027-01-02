@@ -227,11 +227,9 @@ struct SceneSplitTests {
         let session = makeTestSession(preferences: preferences.defaults)
         session.production = f.project
         session.openScene(f.scene.id, edit: true)
-        let history = session.editHistory(for: f.scene.id)
-        func step(_ name: String, _ mutate: (inout SceneEdit) throws -> Void) async throws -> SceneCut {
-            let before = try f.project.edit(for: f.scene.id)
+        let undo = try #require(session.filmUndo)
+        func step(_ mutate: (inout SceneEdit) throws -> Void) async throws -> SceneCut {
             try f.change(mutate)
-            try history.record(name, from: before, to: f.project.edit(for: f.scene.id))
             let reopened = try ProductionProject.open(at: root)
             return try await reopened.resolveCut(scene: f.scene, edit: reopened.edit(for: f.scene.id))
         }
@@ -240,20 +238,20 @@ struct SceneSplitTests {
 
         let target = try #require(whole.split(at: TakeReviewTiming.shotTime(1)))
         #expect(target.frame == 2)
-        var cut = try await step("split") { _ = try $0.split(target.item, at: target.frame) }
+        var cut = try await step { _ = try $0.split(target.item, at: target.frame) }
         let split = try f.project.edit(for: f.scene.id)
         #expect(cut.duration == whole.duration && cut.placements[2].offset == whole.placements[1].offset)
         #expect(cut.positions(between: cut.placements[0], and: cut.placements[1]) == [2, 4, 6])
         #expect(throws: StudioError.self) {
             try f.change { try $0.moveCut(between: cut.placements[0], and: cut.placements[1], to: 3, in: cut) }
         }
-        cut = try await step("cut") { [cut] in
+        cut = try await step { [cut] in
             try $0.moveCut(between: cut.placements[0], and: cut.placements[1], to: 4, in: cut)
         }
         #expect(cut.duration == whole.duration && cut.placements[2].offset == whole.placements[1].offset)
-        history.undo()
+        undo.undo()
         #expect(try f.project.edit(for: f.scene.id) == split)
-        history.undo()
+        undo.undo()
         #expect(try f.project.edit(for: f.scene.id) == start)
     }
 

@@ -216,7 +216,7 @@ private extension StudioConnector {
     func run(_ arguments: [String], flags: [String: Bool?] = [:]) async throws -> String {
         let chosen = flags.filter { $0.value == true }.keys.sorted()
         do {
-            return try await ProductionCommand.run(arguments + chosen)
+            return try await ProductionCommand.run(arguments + chosen, by: .agent)
         } catch let StudioError.message(text) {
             throw StudioError.message(text.replacing(/--([a-z]+(?:-[a-z]+)*)/) {
                 $0.output.1 == "all" ? "whole_script" : $0.output.1.replacing("-", with: "_")

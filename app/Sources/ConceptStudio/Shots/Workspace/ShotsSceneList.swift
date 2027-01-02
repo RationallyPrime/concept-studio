@@ -163,12 +163,12 @@ struct ShotsSceneList: View {
         } catch CocoaError.userCancelled {
             // Cancelling the file picker is not an import failure.
         } catch {
-            store.onError?(error.localizedDescription)
+            store.onError?(error)
         }
     }
 
     private func attempt(_ action: () throws -> some Any) {
-        do { _ = try action() } catch { store.onError?(error.localizedDescription) }
+        do { _ = try action() } catch { store.onError?(error) }
     }
 
     private enum RenameTarget {

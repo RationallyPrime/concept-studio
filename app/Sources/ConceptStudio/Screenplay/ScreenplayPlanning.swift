@@ -73,7 +73,7 @@ extension StudioSession {
             }
             production = project
             editScreenplay { $0.link(index, to: $0.targets(at: index) + [.init(sceneID: scene.id)]) }
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 
     /// The scene that comes right after the nearest linked heading above, or belongs to the nearest one below. Nil
@@ -117,13 +117,14 @@ extension StudioSession {
                 ]
             }
             // One step, so one Undo takes the whole shot away again.
-            try store.perform(setup + commands(for: draft, shot: shot, in: scene, model: store.defaultRenderModel))
-            guard flushShots() else { return }
-            let target = ScreenplayLinks.Target(sceneID: sceneID, shotID: shot)
-            editScreenplay { $0.change(selection, adding: [target], removing: []) }
+            try store.together(named: "Add shot from script", shot: shot) {
+                try store.perform(setup + commands(for: draft, shot: shot, in: scene, model: store.defaultRenderModel))
+                let target = ScreenplayLinks.Target(sceneID: sceneID, shotID: shot)
+                editScreenplay { $0.change(selection, adding: [target], removing: []) }
+            }
             openScene(sceneID, shotID: shot)
             editingBlockout = blocking
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 
     private func commands(

@@ -249,6 +249,7 @@ enum CaptionCommand {
                 try CaptionHubTransfer.rejectCollidingStems(in: hub.files.map(\.path), flattenDirectories: true)
             }
             let sink = try SidecarSink(directory: URL(fileURLWithPath: outPath, isDirectory: true))
+            defer { OutsideEdit.announceCaptions(in: sink.directory) }
             switch origin {
             case let .folder(folder):
                 return try await runner.run(source: folder, sink: sink, only: only)

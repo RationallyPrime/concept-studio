@@ -145,7 +145,7 @@ struct ShotPage: View {
             shotID: shot.id,
             requested: $choosing,
             onChoose: { _ in refreshTakes() },
-            onError: { session.errorMessage = StudioSession.describe($0) }
+            onError: { session.show($0) }
         ))
         .onAppear {
             do {
@@ -168,21 +168,17 @@ struct ShotPage: View {
         }
         .onDisappear { live.stop() }
         .onChange(of: jobs + finishJobs, initial: true) { _, _ in refreshTakes() }
-        .onChange(of: [session.outsideEdits, session.editHistory(for: scene.id).steps]) { refreshTakes() }
-        .onChange(of: session.outsideEdits) { session.shotPageHistory?.dropStaleSteps() }
+        .onChange(of: session.outsideEdits) { refreshTakes() }
         .onChange(of: shot.model) { _, _ in renderError = nil }
-        .onChange(of: store.historyRestores) { _, _ in followHistory() }
+        .onChange(of: [session.outsideEdits, store.historyRestores]) { readPlan() }
     }
 
-    private func followHistory() {
-        guard draft != nil, !store.isReadOnly,
-              let current = store.document.scenes.first(where: { $0.id == scene.id }),
-              let restored = current.shots.first(where: { $0.id == shot.id }) else { return }
-        do {
-            var updated = try project.plan(sceneID: current.id, shot: restored, scene: current)
-            if updated.followHistory(to: restored) { try persist(updated) }
-            draft = updated
-        } catch { session.errorMessage = StudioSession.describe(error) }
+    private func readPlan() {
+        guard draft != nil, let current = store.document.scenes.first(where: { $0.id == scene.id }),
+              let shot = current.shots.first(where: { $0.id == shot.id }) else { return }
+        do { draft = try project.plan(sceneID: current.id, shot: shot, scene: current) } catch {
+            session.errorMessage = StudioSession.describe(error)
+        }
     }
 
     @ViewBuilder private var stepContent: some View {
@@ -337,9 +333,9 @@ extension ShotPage {
         } else {
             do {
                 try store.flush() // Blockout's latest order and length, which it saves after a short delay.
-                try session.addToScene(shot.id, in: scene.id, of: project)
+                try project.addToScene(shotID: shot.id, sceneID: scene.id)
                 refreshTakes()
-            } catch { session.errorMessage = StudioSession.describe(error) }
+            } catch { session.show(error) }
         }
     }
 
@@ -400,35 +396,35 @@ extension ShotPage {
         ) { _ in refreshTakes() })
     }
 
+    /// Saves what changed since the plan on screen was read or last saved.
     private func persist(_ plan: ShotPlan) throws {
-        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        guard let draft else { return }
+        try store.flush()
+        self.draft = try project.savePlan(plan, replacing: draft, for: shot, in: scene)
     }
 
     private func changeFrame(aspect: ShotAspect?, megapixels: Double?) {
         guard var updated = draft else { return }
         do {
             try updated.setFrame(for: shot, aspect: aspect, megapixels: megapixels, in: store, persist: persist)
-            draft = updated
             renderError = nil
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     private func removeAssignment(_ slug: String) {
         guard var updated = draft else { return }
         do {
             try updated.removeAssignment(slug, from: shot, in: store, project: project, persist: persist)
-            draft = updated
             renderError = nil
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func save(_ changed: ShotPlan) {
         guard !store.isReadOnly else { return }
         do {
             try persist(changed)
-            draft = changed
             renderError = nil
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     private func render() {

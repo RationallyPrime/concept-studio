@@ -217,6 +217,6 @@ struct SceneExportSheet: View {
 
     private func fail(_ error: Error) {
         dismiss()
-        session.errorMessage = StudioSession.describe(error)
+        session.show(error)
     }
 }

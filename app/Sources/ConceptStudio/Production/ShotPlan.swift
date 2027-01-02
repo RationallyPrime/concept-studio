@@ -100,16 +100,13 @@ struct ShotPlan: Codable, Equatable {
     // nil follows the current Blockout draft. An empty string is an intentional edit.
     var writtenShot: String?
     var routes: [ShotRoute] = []
-    /// During an assignment edit, shots.json alone commits whether this route is active.
-    /// Consumed on load. The next plan save or scene edit drops the marker from disk.
+    /// ConceptStudio 1.3 left this while it saved a shot's assets: shots.json alone says whether the route is active.
+    /// Consumed on load, and nothing writes it any more.
     var routeIfAssigned: String?
     var runName: String?
     // An edit shifts the next render ordinal. Later queued renders advance it automatically.
     var runNumberOffset: Int?
     var namedAspect: ShotAspect?
-    /// The frames Setup has written, keyed by the Blockout canvas each produced. Undo and redo restore only the
-    /// canvas, so Setup and Render recover the aspect and megapixels that belong to it from here.
-    var frameHistory: [ShotFrameChoice]?
     var fixedSeed: Int?
     // Distinguishes explicit requests either side of 15 s that land on the same H3 grid point.
     var requestedSeconds: Double?
@@ -130,7 +127,7 @@ struct ShotPlan: Codable, Equatable {
     var ingredients: LTXIngredients.Wording?
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
 
-    /// Keep or drop the route an assignment edit left open, as the shot's asset list decides.
+    /// Keeps or drops the route an interrupted edit in 1.3 left open, as the shot's asset list decides.
     mutating func settleAssignment(for shot: Shot) {
         guard let slug = routeIfAssigned else { return }
         if !shot.referenceAssetSlugs.contains(slug) { routes.removeAll { $0.slug == slug } }
@@ -328,16 +325,16 @@ extension H3CockpitFieldAddress {
 
 extension ProductionProject {
     func plan(sceneID: String, shot: Shot, scene currentScene: PrevisScene? = nil) throws -> ShotPlan {
-        let url = try planURL(sceneID: sceneID, shotID: shot.id)
+        try resolved(storedPlan(.plan(sceneID, shot.id)), sceneID: sceneID, shot: shot, scene: currentScene)
+    }
+
+    /// The plan as a shot uses it: suggested when nothing is saved, and with a route for everything in the shot.
+    private func resolved(
+        _ stored: ShotPlan?, sceneID: SceneID, shot: Shot, scene currentScene: PrevisScene?
+    ) -> ShotPlan {
         let scene = currentScene ?? scenes.first { $0.id == sceneID }
-        var plan: ShotPlan
-        var isNew = false
-        do {
-            plan = try Self.storedPlan(at: url)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            plan = .suggested(for: shot, in: scene)
-            isNew = true
-        }
+        var plan = stored ?? .suggested(for: shot, in: scene)
+        let isNew = stored == nil
         plan.settleAssignment(for: shot)
         if let scene {
             let bound = Set(scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs)
@@ -354,22 +351,28 @@ extension ProductionProject {
         return plan
     }
 
-    private static func storedPlan(at url: URL) throws -> ShotPlan {
-        let data = try Data(contentsOf: url)
+    /// Nil when the shot has none yet.
+    private func storedPlan(_ file: FilmFile) throws -> ShotPlan? {
+        let plan: ShotPlan?
+        do { plan = try history.read(ShotPlan.self, from: file) } catch let error where !(error is CocoaError) {
+            throw try StudioError.message(Self.unreadablePlan(file.url(in: directory)))
+        }
         // Only the current version opens. The file is left as it is and nothing is written.
-        guard let plan = try? JSONDecoder().decode(ShotPlan.self, from: data),
-              plan.version == ShotPlan.currentVersion else { throw StudioError.message(unreadablePlan(url)) }
+        guard plan == nil || plan?.version == ShotPlan.currentVersion else {
+            throw try StudioError.message(Self.unreadablePlan(file.url(in: directory)))
+        }
         return plan
     }
 
-    /// Plans without an open assignment, and plans that cannot be read, are left untouched.
+    /// Finishes what 1.3 may have left open in a shot's plan when it stopped halfway through changing the shot's
+    /// assets. Plans without that, and plans that cannot be read, are left untouched.
     func settlePlans(in document: ShotsDocument) throws {
         for scene in document.scenes {
             for shot in scene.shots {
-                guard var plan = try? Self.storedPlan(at: planURL(sceneID: scene.id, shotID: shot.id)),
-                      plan.routeIfAssigned != nil else { continue }
+                let file = FilmFile.plan(scene.id, shot.id)
+                guard var plan = try? storedPlan(file), plan.routeIfAssigned != nil else { continue }
                 plan.settleAssignment(for: shot)
-                try savePlan(plan, sceneID: scene.id, shotID: shot.id)
+                try history.save(nil) { film in try film.write(FilmFile.json(plan), to: file) }
             }
         }
     }
@@ -379,19 +382,24 @@ extension ProductionProject {
             + "format, so it was not opened or changed."
     }
 
-    func savePlan(_ plan: ShotPlan, sceneID: String, shotID: String) throws {
-        let url = try planURL(sceneID: sceneID, shotID: shotID)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try AtomicFile.write(JSONEncoder().encode(plan), to: url)
+    /// Saves the changes made to `base`, and nothing else. What someone else changed in the plan meanwhile stays, and
+    /// a field changed on both sides is refused. Returns the plan as it is now.
+    @discardableResult
+    func savePlan(
+        _ plan: ShotPlan, replacing base: ShotPlan, for shot: Shot, in scene: PrevisScene, as name: String? = nil
+    ) throws -> ShotPlan {
+        let file = FilmFile.plan(scene.id, shot.id), place = place(scene.id, shot: shot.id)
+        var change = try FilmChange(plan: base, to: plan, shot: shot.id, at: place)
+        if let name { change.name = name }
+        return try history.save(change) { film in
+            let current = try resolved(storedPlan(file), sceneID: scene.id, shot: shot, scene: scene)
+            return try film.merge(plan, replacing: base, over: current, in: file, at: place)
+        }
     }
 
-    private func planURL(sceneID: String, shotID: String) throws -> URL {
-        guard !sceneID.contains("/"), !shotID.contains("/"),
-              let url = ReferenceAssetCatalog.safeRelativeURL(
-                  "scenes/\(sceneID)/shots/\(shotID)/plan.json",
-                  base: directory
-              )
-        else { throw StudioError.message("Choose a shot inside this production.") }
-        return url
+    /// The first plan of a shot that is being made.
+    func startPlan(_ plan: ShotPlan, sceneID: SceneID, shotID: ShotID) throws {
+        let change = FilmChange(name: "Add shot", place: place(sceneID))
+        try history.save(change) { film in try film.write(FilmFile.json(plan), to: .plan(sceneID, shotID)) }
     }
 }

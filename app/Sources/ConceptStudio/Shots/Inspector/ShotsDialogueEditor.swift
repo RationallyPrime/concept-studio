@@ -32,7 +32,7 @@ struct ShotsDialogueEditor: View {
                     try await store.importScratchAudio(from: result.get(), shotID: target.shotID, lineID: target.lineID)
                 } catch {
                     guard !Task.isCancelled else { return }
-                    store.onError?(error.localizedDescription)
+                    store.onError?(error)
                 }
             }
         }

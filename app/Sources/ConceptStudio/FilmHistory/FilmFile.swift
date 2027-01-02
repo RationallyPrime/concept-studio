@@ -1,0 +1,102 @@
+import ConceptCore
+import Foundation
+import PrevisCore
+
+/// The files that hold what a person wrote or decided in a film. Everything that saves one goes through
+/// `FilmHistory`. Takes, pictures, recordings and receipts aren't here, so Undo can't reach them.
+enum FilmFile: Hashable {
+    /// The film's World, its defaults and the order of its scenes.
+    case film
+    case scriptLinks
+    case cut(SceneID)
+    case blockout(SceneID)
+    case cast(SceneID)
+    case style(SceneID)
+    case plan(SceneID, ShotID)
+
+    var path: String {
+        switch self {
+        case .film: ProjectFolderKind.production.rawValue
+        case .scriptLinks: ProductionScreenplay.recordName
+        case let .cut(scene): "scenes/\(scene)/scene.json"
+        case let .blockout(scene): "scenes/\(scene)/shots.json"
+        case let .cast(scene): "scenes/\(scene)/\(ProductionProject.sceneCastFile)"
+        case let .style(scene): "scenes/\(scene)/\(ProductionProject.sceneStyleFile)"
+        case let .plan(scene, shot): "scenes/\(scene)/shots/\(shot)/plan.json"
+        }
+    }
+
+    /// Nil for any path this app wouldn't have written, so a damaged history can't name another file.
+    init?(path: String) {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        let candidates: [Self] = switch parts.count {
+        case 1: [.film, .scriptLinks]
+        case 3: [.cut(parts[1]), .blockout(parts[1]), .cast(parts[1]), .style(parts[1])]
+        case 5: [.plan(parts[1], parts[3])]
+        default: []
+        }
+        guard let match = candidates.first(where: { $0.path == path }) else { return nil }
+        self = match
+    }
+
+    /// The film and scene a Blockout file belongs to. Nil for the Blockout of an adapter project or a loose file.
+    static func blockout(at url: URL) -> (film: URL, scene: SceneID)? {
+        let scene = url.resolvingSymlinksInPath().deletingLastPathComponent()
+        let film = scene.deletingLastPathComponent().deletingLastPathComponent()
+        let file = Self.blockout(scene.lastPathComponent)
+        guard film.appendingPathComponent(file.path).path == url.resolvingSymlinksInPath().path,
+              FileManager.default.fileExists(atPath: ProjectFolderKind.production.recordURL(in: film).path)
+        else { return nil }
+        return (film, scene.lastPathComponent)
+    }
+
+    func url(in film: URL) throws -> URL {
+        guard Self(path: path) == self else { throw StudioError.message("Choose a shot inside this production.") }
+        return film.appendingPathComponent(path)
+    }
+
+    /// Lists that stand for a set. Swift writes them in a new order each time, which would look like a change.
+    private static let sets: Set = ["branches", "retained", "retainedAppearances"]
+
+    static func json(_ value: some Encodable) throws -> JSONValue {
+        try sorted(JSONValue(encoding: value))
+    }
+
+    static func json(reading data: Data) throws -> JSONValue {
+        try sorted(JSONValue(parsing: data))
+    }
+
+    private static func sorted(_ value: JSONValue) -> JSONValue {
+        switch value {
+        case let .array(items): return .array(items.map(sorted))
+        case let .object(object):
+            return .object(JSONObject(object.pairs.map { key, value in
+                let names = sets.contains(key) ? value.arrayValue?.compactMap(\.stringValue) : nil
+                return (key, names.map { .array($0.sorted().map(JSONValue.string)) } ?? sorted(value))
+            }))
+        default: return value
+        }
+    }
+
+    func data(_ value: JSONValue) -> Data {
+        switch self {
+        case .blockout, .scriptLinks: value.pythonDumpsData(indent: 2)
+        default: value.pythonDumpsData()
+        }
+    }
+
+    /// Throws unless Studio can open the file again. Undo and a merged save both ask before they write.
+    func check(_ value: JSONValue) throws {
+        let data = data(value), decoder = JSONDecoder()
+        switch self {
+        case .film: try ProductionProject.checkRecord(data)
+        case .scriptLinks: _ = try decoder.decode(ScreenplayLinks.self, from: data)
+        case .cut: _ = try decoder.decode(SceneEdit.self, from: data)
+        case .blockout: _ = try decoder.decode(ShotsDocument.self, from: data)
+        case .cast: _ = try decoder.decode([SceneCastMember].self, from: data)
+        case .style: _ = try decoder.decode(ShotStyle.self, from: data)
+        case .plan: _ = try decoder.decode(ShotPlan.self, from: data)
+        }
+    }
+}

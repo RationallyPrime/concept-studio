@@ -254,7 +254,8 @@ extension ProductionProject {
         guard !reuseCast || shot.model == .h3 else {
             throw StudioError.message("Set only the first frame. Reusing its RefPacks requires MiniMax H3.")
         }
-        var plan = try plan(sceneID: scene.id, shot: shot, scene: scene)
+        let original = try plan(sceneID: scene.id, shot: shot, scene: scene)
+        var plan = original
         if reuseCast {
             // An H3 Image adapter works on pictures only, so the shot takes the RefPacks.
             let packs = batch.packRoutes
@@ -270,7 +271,7 @@ extension ProductionProject {
             plan.routes = packs.map { $0.wornBy.map(cast.contains) == false ? $0.worn(by: nil) : $0 } + other
         }
         try plan.setSource(importFramePicture(picture.file(in: self)), for: .first)
-        try savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        try savePlan(plan, replacing: original, for: shot, in: scene, as: "Set first frame")
     }
 }
 

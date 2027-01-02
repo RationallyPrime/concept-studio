@@ -9,6 +9,7 @@ enum ConceptStudioLaunch {
     @MainActor
     static func main() async {
         let arguments = CommandLine.arguments.dropFirst()
+        OutsideEdit.isOutside = ["production", "caption", "mcp"].contains(arguments.first)
         if arguments.first == "production" {
             do {
                 try await print(ProductionCommand.run(Array(arguments.dropFirst())))

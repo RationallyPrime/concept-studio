@@ -68,7 +68,7 @@ final class ShotCameraPreviewSession {
     private var desiredRequest: ShotCameraRenderRequest?
     private var inFlightRequest: ShotCameraRenderRequest?
     private var pendingRequest: ShotCameraRenderRequest?
-    private var onErrorHandler: (@MainActor (String) -> Void)?
+    private var onErrorHandler: (@MainActor (any Error) -> Void)?
     private var drainTask: Task<Void, Never>?
     private var activeDrainRunID: UInt64 = 0
 
@@ -107,7 +107,7 @@ final class ShotCameraPreviewSession {
         requestRender(ShotCameraRenderRequest.make(from: store), onError: store.onError)
     }
 
-    func requestRender(_ request: ShotCameraRenderRequest?, onError: (@MainActor (String) -> Void)? = nil) {
+    func requestRender(_ request: ShotCameraRenderRequest?, onError: (@MainActor (any Error) -> Void)? = nil) {
         onErrorHandler = onError
         guard let request else {
             clearContext()
@@ -195,7 +195,7 @@ final class ShotCameraPreviewSession {
                     errorMessage = message
                     renderedImage = nil
                     renderedRequest = nil
-                    onErrorHandler?(message)
+                    onErrorHandler?(StudioError.message(message))
                 }
             }
         }

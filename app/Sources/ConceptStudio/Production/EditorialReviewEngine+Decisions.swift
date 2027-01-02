@@ -93,11 +93,7 @@ extension EditorialReviewEngine {
 
     /// Accepts one local, reversible editorial alternative into `scene.json` using the app's canonical
     /// edit operations. Refuses stale cuts and refuses to auto-render proposed repairs.
-    func accept(
-        alternativeID: UUID,
-        in noteID: UUID,
-        history: SceneEditHistory? = nil
-    ) async throws {
+    func accept(alternativeID: UUID, in noteID: UUID) async throws {
         guard let noteIndex = session.notes.firstIndex(where: { $0.id == noteID }) else {
             throw StudioError.message("Select a review note first.")
         }
@@ -124,7 +120,7 @@ extension EditorialReviewEngine {
         // Changes made elsewhere since review are still waiting to be inspected. Other notes keep being
         // compared against the cut they were written for, so this accept must not move that baseline.
         let changedElsewhere = session.baseline.diff(against: diskEdit, cut: diskCut, scene: scene).isStale
-        let detail = try await commitAlternative(alternative, diskEdit: diskEdit, diskCut: diskCut, history: history)
+        let detail = try await commitAlternative(alternative, diskEdit: diskEdit, diskCut: diskCut)
         try await advanceSessionAfterAccept(noteID: noteID, detail: detail, keepingBaseline: changedElsewhere)
     }
 
@@ -210,8 +206,7 @@ extension EditorialReviewEngine {
     private func commitAlternative(
         _ alternative: EditorialAlternative,
         diskEdit: SceneEdit,
-        diskCut: SceneCut,
-        history: SceneEditHistory?
+        diskCut: SceneCut
     ) async throws -> String {
         switch alternative {
         case let .trimAudition(trim):
@@ -225,8 +220,7 @@ extension EditorialReviewEngine {
                 last: trim.outFrameExclusive - 1,
                 frameCount: resolved.frameCount
             )
-            try project.saveEdit(updated, replacing: diskEdit, for: scene.id)
-            history?.record("review trim", from: diskEdit, to: updated)
+            try project.saveEdit(updated, replacing: diskEdit, for: scene.id, as: "Trim from review")
             return "Trimmed to source frames \(trim.inFrame)–\(trim.outFrameExclusive - 1)."
 
         case let .unusedTake(alt):
@@ -236,14 +230,12 @@ extension EditorialReviewEngine {
             guard choice.original == diskEdit else {
                 throw StudioError.message("The cut changed while this take was loading. Refresh the cut and review it.")
             }
-            try project.commitChoice(choice)
-            history?.record("review take choice", from: choice.original, to: choice.proposed)
+            try project.commitChoice(choice, as: "Choose take from review")
             return "Chose \(alt.label)."
 
         case let .cropAudition(cropAlt):
             let updated = try applyCrop(cropAlt, to: diskEdit, cut: diskCut)
-            try project.saveEdit(updated, replacing: diskEdit, for: scene.id)
-            history?.record("review crop", from: diskEdit, to: updated)
+            try project.saveEdit(updated, replacing: diskEdit, for: scene.id, as: "Crop from review")
             if let span = cropAlt.sourceRange {
                 return "Applied \(cropAlt.crop.summary) to frames \(span.lowerBound)–\(span.upperBound - 1)."
             }

@@ -108,25 +108,26 @@ extension ProductionProject {
     }
 
     /// Recheck the snapshot after any alert and publish trims and choice in a single write.
-    @MainActor func commitChoice(_ choice: TakeChoice) throws {
+    func commitChoice(
+        _ choice: TakeChoice, as name: String = "Choose take", by author: FilmChange.Author = .person
+    ) throws {
         let receipt = try take(sceneID: choice.sceneID, shotID: choice.shotID, id: choice.takeID)
         guard let output = receipt.completedMovie,
               try reviewMovieURL(output, sceneID: choice.sceneID, shotID: choice.shotID, takeID: choice.takeID) ==
               choice.output else {
             throw StudioError.message("Restore the original output before choosing this take.")
         }
-        guard try edit(for: choice.sceneID) == choice.original else {
-            throw StudioError.message("The edit changed. Review its current trims before choosing this take.")
-        }
-        try AtomicFile.write(JSONEncoder().encode(choice.proposed), to: editURL(for: choice.sceneID))
+        try saveEdit(
+            choice.proposed, replacing: choice.original, for: choice.sceneID, as: name, shot: choice.shotID, by: author
+        )
     }
 
-    @MainActor func addToScene(shotID: ShotID, sceneID: SceneID) throws {
-        try requireNotBroken(sceneID)
+    func addToScene(shotID: ShotID, sceneID: SceneID) throws {
         let scene = try requireShot(shotID, in: sceneID)
-        var edit = try edit(for: sceneID)
+        let original = try edit(for: sceneID)
+        var edit = original
         _ = place(shotID, in: scene, edit: &edit)
-        try AtomicFile.write(JSONEncoder().encode(edit), to: editURL(for: sceneID))
+        try saveEdit(edit, replacing: original, for: sceneID, as: "Add shot to cut", shot: shotID)
     }
 
     func place(_ shotID: ShotID, in scene: PrevisScene, edit: inout SceneEdit) -> UUID {

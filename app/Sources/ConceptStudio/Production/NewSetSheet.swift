@@ -47,7 +47,7 @@ struct NewSetButton: View {
         Button("New set…") {
             opening()
             do { opened = try Opened(mask: project.wholeMask(for: take, sceneID: sceneID)) } catch {
-                session.errorMessage = StudioSession.describe(error)
+                session.show(error)
             }
         }
         .help("Put this performance over another picture or movie, using its approved mask")

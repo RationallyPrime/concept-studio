@@ -155,11 +155,16 @@ enum VoiceCastingTransfer {
         return PreparedVoiceImport(recordings: [prepared])
     }
 
+    /// Recordings aren't a step of Undo, so neither are the choices that arrive with them.
     @discardableResult
     static func apply(
-        _ prepared: PreparedVoiceImport,
-        to project: inout ProductionProject,
-        assetID: UUID
+        _ prepared: PreparedVoiceImport, to project: inout ProductionProject, assetID: UUID
+    ) throws -> AppliedVoiceImport {
+        try project.history.save(nil) { _ in try record(prepared, in: &project, assetID: assetID) }
+    }
+
+    private static func record(
+        _ prepared: PreparedVoiceImport, in project: inout ProductionProject, assetID: UUID
     ) throws -> AppliedVoiceImport {
         try project.requireWritable()
         var savedRecords: [VoiceAuditionRecord] = []

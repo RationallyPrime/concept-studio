@@ -42,16 +42,19 @@ struct ShotCastStep: View {
                 ForEach(unbound) { asset in
                     Button(asset.title) {
                         do {
-                            try store.perform(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
                             var updated = plan
                             updated.routes.append(project.defaultRoute(for: asset.slug, model: shot.model))
                             let scene = store.currentScene.map { project.sceneCast($0.id) } ?? []
                             if let person = scene.first(where: { $0.slug == asset.slug })?.wornBy {
                                 updated.assignOutfit(asset.slug, to: person, assets: project.assets)
                             }
-                            plan = updated
+                            try store.together(named: "Add to shot", shot: shot.id) {
+                                let slugs = shot.referenceAssetSlugs + [asset.slug]
+                                try store.perform(.setShotReferenceAssets(shot.id, slugs))
+                                plan = updated
+                            }
                             selected = asset.slug
-                        } catch { session.errorMessage = StudioSession.describe(error) }
+                        } catch { session.show(error) }
                     }
                 }
             } label: {
@@ -99,7 +102,7 @@ struct ShotCastStep: View {
                     do {
                         try project.recast(shot, to: project.swapping(slug, for: next, in: plan.cast), in: store)
                         selected = next
-                    } catch { session.errorMessage = StudioSession.describe(error) }
+                    } catch { session.show(error) }
                 }.disabled(store.isReadOnly).help("Only this shot changes.")
                 ShotRouteEditor(
                     session: session, project: project, route: Binding(

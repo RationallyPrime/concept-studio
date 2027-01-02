@@ -124,7 +124,7 @@ struct SceneStoryboardButton: View {
                 try document.pdf().write(to: url, options: .atomic)
                 didSave(url)
             } catch {
-                if !Task.isCancelled { session.errorMessage = StudioSession.describe(error) }
+                if !Task.isCancelled { session.show(error) }
             }
         }
     }

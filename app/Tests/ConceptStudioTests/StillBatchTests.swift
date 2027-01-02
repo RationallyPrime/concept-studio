@@ -437,7 +437,7 @@ extension StillBatchTests {
         plan.writtenShot = "Use the window in <Picture 4>."
         try persist(plan)
         var problem: String?
-        store.onError = { problem = $0 }
+        store.onError = { problem = $0.localizedDescription }
         store.undo()
         #expect(problem?.contains("<Picture 4>") == true)
         #expect(store.canUndo && !store.canRedo)

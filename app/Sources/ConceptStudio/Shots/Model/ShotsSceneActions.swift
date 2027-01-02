@@ -61,10 +61,9 @@ extension ShotsStore {
     }
 
     @discardableResult
-    func copyShot(_ id: ShotID, preparing: (ShotID) throws -> Void = { _ in }) throws -> ShotID {
+    func copyShot(_ id: ShotID, preparing: @escaping (ShotID) throws -> Void = { _ in }) throws -> ShotID {
         let copyID = newID("shot")
-        try preparing(copyID)
-        try perform(.duplicateShot(id, newID: copyID))
+        try perform(.duplicateShot(id, newID: copyID), alongside: { try preparing(copyID) })
         selectShot(copyID)
         return copyID
     }

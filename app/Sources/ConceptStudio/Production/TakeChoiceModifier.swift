@@ -38,7 +38,6 @@ struct TakeChoiceModifier: ViewModifier {
         defer { requested = nil }
         do {
             try project.commitChoice(choice)
-            session.editHistory(for: sceneID).record("take choice", from: choice.original, to: choice.proposed)
             onChoose(choice.takeID)
         } catch { onError(error) }
     }

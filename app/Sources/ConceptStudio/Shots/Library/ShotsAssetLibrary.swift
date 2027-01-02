@@ -43,7 +43,7 @@ struct ShotsAssetLibrary: View {
                             if asset.rig == .person {
                                 Button("Add formation", systemImage: "person.3") {
                                     do { try store.addLibraryAsset(asset.id, asFormation: true) } catch {
-                                        store.onError?(error.localizedDescription)
+                                        store.onError?(error)
                                     }
                                 }
                                 .labelStyle(.iconOnly)
@@ -53,7 +53,7 @@ struct ShotsAssetLibrary: View {
                             }
                             Button("Add to scene", systemImage: "plus") {
                                 do { try store.addLibraryAsset(asset.id) } catch {
-                                    store.onError?(error.localizedDescription)
+                                    store.onError?(error)
                                 }
                             }
                             .labelStyle(.iconOnly)

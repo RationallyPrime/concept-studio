@@ -305,7 +305,7 @@ private struct SidebarScene: View {
             shotsWithTakes = try Set(savedShotIDs.filter {
                 try !project.takeIDs(sceneID: scene.id, shotID: $0).isEmpty
             })
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     @ViewBuilder private func shotRow(_ shot: Shot) -> some View {

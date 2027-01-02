@@ -174,7 +174,7 @@ extension ShotPage {
                 } else {
                     throw StudioError.message("Open Compute to reconnect to this take’s GPU.")
                 }
-            } catch { session.errorMessage = StudioSession.describe(error) }
+            } catch { session.show(error) }
         }
     }
 

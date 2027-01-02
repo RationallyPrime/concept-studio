@@ -374,7 +374,7 @@ struct CastAssetPage: View {
                     let files = try asset.picturesNeedingCut
                         .map { try $0.source(in: project.directory, useCut: false) }
                     if !files.isEmpty { cutReview = CutReview(files: files, existing: true) }
-                } catch { session.errorMessage = StudioSession.describe(error) }
+                } catch { session.show(error) }
             }
         }
         if let id = asset.adapterID, training?.latestAdapterResult == nil {
@@ -423,7 +423,7 @@ private extension CastAssetPage {
                 try current.addPictures(files, cuts: review?.files ?? [:], originals: originals, to: asset.id)
             }
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func beginCrop(for picture: ProductionPicture) {
@@ -431,7 +431,7 @@ private extension CastAssetPage {
             let original = try picture.source(in: project.directory, useCut: false)
             cropTarget = PictureTarget(id: picture.id, name: picture.name, originalURL: original)
         } catch {
-            session.errorMessage = StudioSession.describe(error)
+            session.show(error)
         }
     }
 
@@ -443,7 +443,7 @@ private extension CastAssetPage {
             session.production = current
             return true
         } catch {
-            session.errorMessage = StudioSession.describe(error)
+            session.show(error)
             return false
         }
     }
@@ -460,7 +460,7 @@ private extension CastAssetPage {
             let original = try picture.source(in: project.directory, useCut: false)
             recutTarget = PictureTarget(id: picture.id, name: picture.name, originalURL: original)
         } catch {
-            session.errorMessage = StudioSession.describe(error)
+            session.show(error)
         }
     }
 
@@ -469,7 +469,7 @@ private extension CastAssetPage {
         do {
             try current.replaceCut(cutURL, for: pictureID, in: asset.id)
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func removePicture(_ pictureID: UUID) {
@@ -477,7 +477,7 @@ private extension CastAssetPage {
         do {
             try current.removePicture(pictureID, from: asset.id)
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func movePicture(_ pictureID: UUID, offset: Int) {
@@ -485,7 +485,7 @@ private extension CastAssetPage {
         do {
             try current.movePicture(pictureID, offset: offset, in: asset.id)
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func link(_ id: UUID?) {
@@ -495,7 +495,7 @@ private extension CastAssetPage {
         do {
             try current.storeAsset(linked)
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func loadAdapter() async {

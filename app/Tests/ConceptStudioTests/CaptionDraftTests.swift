@@ -58,6 +58,42 @@ struct CaptionDraftTests {
         #expect(session.unsavedCaptionCount == 1)
     }
 
+    /// The other writer can be Terminal or a connected AI app, which the open window knows nothing about.
+    @Test(arguments: [true, false])
+    func aCaptionSavedElsewhereIsNeverWrittenOverUnseen(announced: Bool) async throws {
+        let session = try await makeSession()
+        let project = try #require(session.project)
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let image = try #require(project.images.first)
+        session.setCaptionDraft(CaptionDraft(text: "NORA7 by the window.", isFinal: false), for: image.id)
+        func saveElsewhere(_ text: String, over version: String) async throws {
+            try await StudioProject.writeCaption(
+                id: image.id, text: text, final: true, imagesDirectory: project.imagesDirectory,
+                skill: project.skillName, profile: project.job.profile, basedOn: version
+            )
+        }
+        let sink = try SidecarSink(directory: project.imagesDirectory), read = sink.saved(image.id).version
+        try await saveElsewhere("NORA7 in the garden.", over: read)
+        let refused = await #expect(throws: CaptionConflict.self) { try await saveElsewhere("NORA7.", over: read) }
+        #expect(refused?.current.text == "NORA7 in the garden.")
+        if announced {
+            session.followOutsideCaptions(Notification(
+                name: OutsideEdit.captionsSaved, object: OutsideEdit.name(of: project.imagesDirectory)
+            ))
+            #expect(session.project?.images.first?.caption == "NORA7 in the garden.")
+        }
+
+        session.saveCaption(id: image.id, text: "NORA7 by the window.", final: false)
+        await session.editTask?.value
+        let conflict = try #require(session.conflict)
+        #expect(conflict.saved == "NORA7 in the garden." && conflict.mine == "NORA7 by the window.")
+        #expect(sink.saved(image.id).text == "NORA7 in the garden." && session.unsavedCaptionCount == 1)
+        conflict.keepMine()
+        await session.editTask?.value
+        #expect(sink.saved(image.id) == SavedCaption(text: "NORA7 by the window.", isFinal: false))
+        #expect(session.unsavedCaptionCount == 0)
+    }
+
     @Test func failedDiskSaveRetainsDraftForSuccessfulRetry() async throws {
         let session = try await makeSession()
         let project = try #require(session.project)

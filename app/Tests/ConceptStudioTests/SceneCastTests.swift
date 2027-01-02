@@ -60,8 +60,7 @@ import Testing
         let document = ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene])
         try ShotsDocumentFile.save(document, to: url)
         try project.reloadScenes()
-        let store = try ShotsStore(catalog: .bundled(), document: document, saveURL: url)
-        store.settlePlans = project.settlePlans
+        let store = try project.sceneStore(for: scene)
         return Film(
             project: project, scene: scene, store: store, dry: dry.slug, wet: wet.slug, cloak: cloak.slug,
             coat: coat.slug, landing: landing.slug

@@ -489,7 +489,7 @@ extension LTXClipTests {
         )
         session.sceneShots = store
         var inspectorError: String?
-        store.onError = { inspectorError = $0 }
+        store.onError = { inspectorError = $0.localizedDescription }
 
         var plan = ShotPlan(writtenShot: priorPrompt)
         let offline = LTXRecordingTransport([], failure: URLError(.notConnectedToInternet))

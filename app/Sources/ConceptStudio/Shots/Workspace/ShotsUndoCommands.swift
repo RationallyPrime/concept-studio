@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The studio session owns Blockout and Edit history. Other workspaces and windows keep the standard Edit commands.
+/// Film screens share the film's Undo, and a loose Blockout has its own. Other workspaces and windows keep the standard Edit commands.
 struct ShotsUndoCommands: Commands {
     let session: StudioSession
     @StateObject private var native = ShotsUndoCommandState()
@@ -9,10 +9,10 @@ struct ShotsUndoCommands: Commands {
     var body: some Commands {
         if let target = native.activeTarget(for: session) {
             CommandGroup(replacing: .undoRedo) {
-                Button("Undo") { native.undo(in: target) }
+                Button(native.undoTitle(in: target)) { native.undo(in: target) }
                     .keyboardShortcut("z", modifiers: .command)
                     .disabled(!native.canUndo(in: target))
-                Button("Redo") { native.redo(in: target) }
+                Button(native.redoTitle(in: target)) { native.redo(in: target) }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(!native.canRedo(in: target))
             }
@@ -30,6 +30,8 @@ final class ShotsUndoCommandState: NSObject, ObservableObject {
         var target: ObjectIdentifier?
         var documentCanUndo: Bool
         var documentCanRedo: Bool
+        var undoName: String?
+        var redoName: String?
         var editor: ObjectIdentifier?
         var canUndo: Bool
         var canRedo: Bool
@@ -69,8 +71,22 @@ final class ShotsUndoCommandState: NSObject, ObservableObject {
         refresh()
     }
 
+    /// The field being typed in, whose own Undo comes first. One with nothing of its own to undo or redo lets the
+    /// film's through, so that a change made for you in the field you are in can still be taken back.
     private var editor: NSTextView? {
-        currentWindow()?.firstResponder as? NSTextView
+        guard let editor = currentWindow()?.firstResponder as? NSTextView,
+              let typing = editor.undoManager, typing.canUndo || typing.canRedo else { return nil }
+        return editor
+    }
+
+    func undoTitle(in target: any StudioUndoTarget) -> String {
+        guard editor == nil, let name = target.undoName else { return "Undo" }
+        return "Undo " + name
+    }
+
+    func redoTitle(in target: any StudioUndoTarget) -> String {
+        guard editor == nil, let name = target.redoName else { return "Redo" }
+        return "Redo " + name
     }
 
     func activeTarget(for session: StudioSession) -> (any StudioUndoTarget)? {
@@ -114,6 +130,8 @@ final class ShotsUndoCommandState: NSObject, ObservableObject {
             target: target.map(ObjectIdentifier.init),
             documentCanUndo: target?.canUndo == true,
             documentCanRedo: target?.canRedo == true,
+            undoName: target?.undoName,
+            redoName: target?.redoName,
             editor: editor.map(ObjectIdentifier.init),
             canUndo: editor?.undoManager?.canUndo == true,
             canRedo: editor?.undoManager?.canRedo == true

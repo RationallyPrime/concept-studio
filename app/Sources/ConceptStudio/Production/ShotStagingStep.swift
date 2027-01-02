@@ -70,8 +70,10 @@ struct ShotStagingStep: View {
                 Picker("Guide", selection: Binding(
                     get: { plan.usesSolar ? nil : (plan.blockingGuide ?? .pose) },
                     set: { (choice: BlockingGuide?) in
-                        plan.fullScene = choice == nil ? true : nil
-                        if let choice { plan.blockingGuide = choice }
+                        var updated = plan
+                        updated.fullScene = choice == nil ? true : nil
+                        if let choice { updated.blockingGuide = choice }
+                        plan = updated
                     }
                 )) {
                     Text("Pose").tag(BlockingGuide.pose)
@@ -88,9 +90,10 @@ struct ShotStagingStep: View {
                 if plan.usesSolar, !SolarMode.supports(shot.canvas, frames: 22),
                    let size = SolarMode.closest(to: shot.canvas) {
                     Button("Use \(size.width) × \(size.height) for Full scene") {
-                        do { try plan.setFrame(for: shot, exactly: size, in: store) } catch {
-                            session.errorMessage = error.localizedDescription
-                        }
+                        do {
+                            var updated = plan
+                            try updated.setFrame(for: shot, exactly: size, in: store) { plan = $0 }
+                        } catch { session.show(error) }
                     }.disabled(store.isReadOnly)
                 }
             }
@@ -249,7 +252,7 @@ struct ShotStagingStep: View {
         do {
             let picture = try project.importFramePicture(url)
             plan.setSource(picture, for: endpoint)
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 }
 

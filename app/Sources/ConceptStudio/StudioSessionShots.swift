@@ -27,7 +27,7 @@ extension StudioSession {
             let loaded = try ShotsDocumentFile.load(from: url)
             let document = demoMode && !existed ? ShotsSamples.twoPersonWalk() : loaded.document
             let store = ShotsStore(catalog: catalog, document: document, saveURL: url, readOnly: loaded.readOnly)
-            store.onError = { [weak self] in self?.errorMessage = $0 }
+            store.onError = { [weak self] in self?.show($0) }
             store.plateFolder = PlateImages.folder(inProject: project.directory)
             adapterShots = store
             if let notice = loaded.notice { errorMessage = notice }
@@ -48,7 +48,7 @@ extension StudioSession {
             }
             return true
         } catch {
-            errorMessage = Self.describe(error)
+            show(error)
             return false
         }
     }

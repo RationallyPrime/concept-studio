@@ -342,9 +342,11 @@ struct StudioProject {
     }
 
     /// Write a caption sidecar and its response record without holding a copy of the project
-    /// across the await, so a caption run's results that arrive meanwhile are not lost.
+    /// across the await, so a caption run's results that arrive meanwhile are not lost. Refused with
+    /// `CaptionConflict` when a `version` is given and the saved caption is no longer that one.
     static func writeCaption(
-        id: String, text: String, final: Bool, imagesDirectory: URL, skill: String, profile: String
+        id: String, text: String, final: Bool, imagesDirectory: URL, skill: String, profile: String,
+        basedOn version: String? = nil
     ) async throws {
         let sink = try SidecarSink(directory: imagesDirectory)
         var record = try await sink.record(id) ?? ResponseRecord(
@@ -354,7 +356,10 @@ struct StudioProject {
         record.status = .written
         record.source = final ? "human" : "model"
         record.caption = Caption(caption: text)
-        try await sink.write(id, caption: text, record: record)
+        guard try await sink.write(id, caption: text, record: record, over: version) else {
+            throw CaptionConflict(id: id, current: sink.saved(id))
+        }
+        OutsideEdit.announceCaptions(in: imagesDirectory)
     }
 
     mutating func applySavedCaption(id: String, text: String, final: Bool) {
@@ -370,6 +375,25 @@ struct StudioProject {
         image.isFinal = final
         image.isImported = image.isImported && !final
         image.status = .written
+    }
+}
+
+/// A caption that wasn't saved because a newer one is there. It says what is there now and its version, so the change
+/// can be made again at once.
+struct CaptionConflict: LocalizedError {
+    let id: String
+    let current: SavedCaption
+
+    var errorDescription: String? {
+        "The caption for \(id) has changed since you read it. Nothing was saved. The current revision is "
+            + "\(current.version) and it now reads:\n\(current.text)"
+    }
+}
+
+extension ProjectImage {
+    /// The caption on screen, as it was last read or saved.
+    var savedCaption: SavedCaption {
+        SavedCaption(text: caption, isFinal: isFinal)
     }
 }
 

@@ -21,7 +21,7 @@ enum ShotsEditingError: Error, LocalizedError {
 }
 
 @MainActor @Observable
-final class ShotsStore {
+final class ShotsStore: StudioUndoTarget {
     var defaultRenderModel: ShotRenderModel = .h3
     /// The film's shape for new shots. Nil outside a production.
     var defaultCanvas: ShotCanvas?
@@ -46,7 +46,7 @@ final class ShotsStore {
 
     /// Drawn in order, never saved or undoable; empty between gestures (`CONTRACTS.md` section 7).
     var preview: [ShotsCommand] = []
-    var onError: (@MainActor (String) -> Void)?
+    var onError: (@MainActor (any Error) -> Void)?
     /// Where the project keeps its plate images (`Shots/Plates`); nil when the store has no project folder.
     var plateFolder: URL?
     var audioDirectory: URL? {
@@ -55,21 +55,12 @@ final class ShotsStore {
 
     @ObservationIgnored var scratchImports: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored let saveURL: URL?
-    typealias RestorePlan = (_ current: ShotsDocument, _ undo: Bool) throws -> Void
-    private struct HistoryEntry {
-        let document: ShotsDocument
-        let restorePlan: RestorePlan?
-        var order = 0
-        /// Whether running the restore the other way puts the plans back when the document can't be saved.
-        var isReversible = false
-    }
-
-    /// Drops any route an assignment edit kept for recovery once this document has decided it.
-    @ObservationIgnored var settlePlans: ((ShotsDocument) throws -> Void)?
-    /// True on opening too, because the last session may have stopped straight after an assignment edit.
-    @ObservationIgnored private var plansNeedSettling = true
-    private var undoDocuments: [HistoryEntry] = []
-    private var redoDocuments: [HistoryEntry] = []
+    /// Set when this is a scene of a film. Saves and Undo then go through the film's own history, and the documents
+    /// below stay empty.
+    @ObservationIgnored private var film: FilmBlockout?
+    private var waiting: FilmBlockout.Waiting?
+    private var undoDocuments: [ShotsDocument] = []
+    private var redoDocuments: [ShotsDocument] = []
     @ObservationIgnored private var lastEdit: (key: ShotsCoalescingKey, time: ContinuousClock.Instant)?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var dirty = false
@@ -82,6 +73,7 @@ final class ShotsStore {
         self.document = document
         self.saveURL = saveURL
         isReadOnly = readOnly
+        film = FilmBlockout(at: saveURL, holding: document)
         currentSceneID = document.scenes.first?.id
         currentShotID = document.scenes.first?.shots.first?.id
     }
@@ -120,19 +112,29 @@ final class ShotsStore {
     }
 
     var canUndo: Bool {
-        !isReadOnly && !undoDocuments.isEmpty
+        guard let film else { return !isReadOnly && !undoDocuments.isEmpty }
+        return !isReadOnly && (waiting != nil || film.history.latest().undo != nil)
     }
 
     var canRedo: Bool {
-        !isReadOnly && !redoDocuments.isEmpty
+        !isReadOnly && (film.map { $0.history.latest().redo != nil } ?? !redoDocuments.isEmpty)
     }
 
-    var lastDone: Int? {
-        undoDocuments.last?.order
+    var undoName: String? {
+        unsavedEdit ?? film?.history.latest().undo?.name
     }
 
-    var lastUndone: Int? {
-        redoDocuments.last?.order
+    var redoName: String? {
+        film?.history.latest().redo?.name
+    }
+
+    /// The name of an edit on screen that hasn't been saved yet.
+    var unsavedEdit: String? {
+        waiting?.change.name
+    }
+
+    var hasUnsavedEdit: Bool {
+        waiting != nil
     }
 
     var problems: [ShotsProblem] {
@@ -147,44 +149,90 @@ final class ShotsStore {
         return ShotsValidation.problems(in: candidate, catalog: catalog) + (evaluator?.warnings() ?? [])
     }
 
+    /// `alongside` saves what belongs to the same edit but lives beside the document, such as the shots' plans. In a
+    /// film that is one step: either all of it is saved or none of it, and one Undo takes all of it back.
     func perform(
-        _ command: ShotsCommand, coalescing: Bool = false, beforeCommit: () throws -> Void = {},
-        restorePlan: RestorePlan? = nil
+        _ command: ShotsCommand, coalescing: Bool = false, named name: String? = nil,
+        alongside: (() throws -> Void)? = nil
     ) throws {
-        try perform(
-            [command], coalescingKey: command.coalescingKey, coalescing: coalescing,
-            restorePlan: restorePlan, beforeCommit: beforeCommit
-        )
+        try perform([command], joining: coalescing ? command.coalescingKey : nil, named: name, alongside: alongside)
     }
 
-    /// One undoable edit that also changes the shots' plans. Whoever shows a plan reads it again.
-    func performWithPlans(
-        _ commands: [ShotsCommand], beforeCommit: () throws -> Void, restorePlan: @escaping RestorePlan
-    ) throws {
-        try perform(
-            commands, coalescingKey: nil, coalescing: false, restorePlan: restorePlan, beforeCommit: beforeCommit
-        )
-        undoDocuments[undoDocuments.count - 1].isReversible = true
-        historyRestores += 1
-    }
-
-    func perform(_ commands: [ShotsCommand]) throws {
-        try perform(commands, coalescingKey: nil, coalescing: false)
+    func perform(_ commands: [ShotsCommand], named name: String? = nil, alongside: (() throws -> Void)? = nil) throws {
+        try perform(commands, joining: nil, named: name, alongside: alongside)
     }
 
     private func perform(
-        _ commands: [ShotsCommand],
-        coalescingKey key: ShotsCoalescingKey?,
-        coalescing: Bool,
-        restorePlan: RestorePlan? = nil,
-        beforeCommit: () throws -> Void = {}
+        _ commands: [ShotsCommand], joining key: ShotsCoalescingKey?, named name: String?,
+        alongside: (() throws -> Void)?
     ) throws {
         guard !isReadOnly else { throw ShotsEditingError.readOnly }
-        guard !commands.isEmpty || restorePlan != nil else { return }
+        // A different edit ends the gesture before it, which then is a step of its own.
+        if let waiting, waiting.key != key || alongside != nil { try flush() }
+        let before = document
+        let candidate = try edited(by: commands)
+        guard candidate != before || alongside != nil else { preview = []; return }
+        if film != nil {
+            try saveToFilm(candidate, commands, joining: key, named: name, alongside: alongside)
+        } else {
+            try alongside?()
+            remember(before, joining: key)
+        }
+        document = candidate
+        preview = []
+        reconcileSelection()
+        if film == nil || waiting != nil { scheduleSave() }
+        if alongside != nil { historyRestores += 1 }
+    }
+
+    /// Makes one step of everything `body` saves in the film, such as a new length and the plan that asked for it.
+    func together(
+        named name: String, shot: ShotID, repeats: Bool = false, _ body: () throws -> Void
+    ) throws {
+        try flush()
+        guard var change = film?.change([.renameShot(shot, name: "")], named: name, from: document, to: document)
+        else { return try body() }
+        if repeats { change.joining = .init(key: "\(name) \(shot)", within: FilmChange.gesture) }
+        do { try film?.history.save(change) { _ in try body() } } catch {
+            reload()
+            throw error
+        }
+    }
+
+    private func saveToFilm(
+        _ candidate: ShotsDocument, _ commands: [ShotsCommand], joining key: ShotsCoalescingKey?, named name: String?,
+        alongside: (() throws -> Void)?
+    ) throws {
+        guard var change = film?.change(commands, named: name, from: document, to: candidate) else { return }
+        if let key, alongside == nil {
+            change.joining = .init(key: "blockout \(key)", within: FilmChange.gesture)
+            waiting = .init(key: key, change: change)
+            return
+        }
+        do { try film?.save(candidate, as: change, alongside: alongside ?? {}) } catch {
+            if error is FilmConflict { reload() }
+            throw error
+        }
+    }
+
+    private func remember(_ before: ShotsDocument, joining key: ShotsCoalescingKey?) {
+        let now = ContinuousClock.now
+        let joinsPrevious = key != nil && lastEdit?.key == key
+            && lastEdit.map { $0.time.duration(to: now) <= .milliseconds(800) } == true
+        if !joinsPrevious {
+            undoDocuments.append(before)
+            if undoDocuments.count > 200 { undoDocuments.removeFirst() }
+        }
+        lastEdit = key.map { ($0, now) }
+        redoDocuments.removeAll()
+    }
+
+    /// The document after these commands, checked and with its scenes' revisions moved on.
+    private func edited(by commands: [ShotsCommand]) throws -> ShotsDocument {
         let before = document
         var candidate = before
         try apply(commands, to: &candidate)
-        guard candidate != before || restorePlan != nil else { preview = []; return }
+        guard candidate != before else { return before }
         let failures = ShotsValidation.problems(in: candidate, catalog: catalog).filter { $0.severity == .error }
         guard failures.isEmpty else { throw ShotsError.invalid(failures) }
         let hasSceneMutation = commands.contains { command in
@@ -193,64 +241,22 @@ final class ShotsStore {
             default: true
             }
         }
-        if hasSceneMutation {
-            // Compare mixed batches against the original with just the explicit reference edits applied.
-            // A reference for a newly added shot has no counterpart in the original.
-            var revisionBaseline = before
-            for case let .setReference(id, reference) in commands {
-                try? ShotsCommandApplication.apply(
-                    .setReference(id, reference),
-                    to: &revisionBaseline,
-                    catalog: catalog
-                )
-            }
-            for index in candidate.scenes.indices {
-                let scene = candidate.scenes[index]
-                if let previous = revisionBaseline.scenes.first(where: { $0.id == scene.id }) {
-                    if previous != scene { candidate.scenes[index].revision = previous.revision + 1 }
-                } else {
-                    candidate.scenes[index].revision += 1
-                }
+        guard hasSceneMutation else { return candidate }
+        // Compare mixed batches against the original with just the explicit reference edits applied.
+        // A reference for a newly added shot has no counterpart in the original.
+        var revisionBaseline = before
+        for case let .setReference(id, reference) in commands {
+            try? ShotsCommandApplication.apply(.setReference(id, reference), to: &revisionBaseline, catalog: catalog)
+        }
+        for index in candidate.scenes.indices {
+            let scene = candidate.scenes[index]
+            if let previous = revisionBaseline.scenes.first(where: { $0.id == scene.id }) {
+                if previous != scene { candidate.scenes[index].revision = previous.revision + 1 }
+            } else {
+                candidate.scenes[index].revision += 1
             }
         }
-        try settleAssignments(reopening: restorePlan != nil)
-        try beforeCommit()
-        if restorePlan != nil { try saveAssignment(candidate) }
-        let now = ContinuousClock.now
-        let joinsPrevious = coalescing && key != nil && lastEdit?.key == key
-            && lastEdit.map { $0.time.duration(to: now) <= .milliseconds(800) } == true
-        if !joinsPrevious {
-            undoDocuments.append(HistoryEntry(
-                document: before, restorePlan: restorePlan
-            ))
-            if undoDocuments.count > 200 { undoDocuments.removeFirst() }
-        }
-        undoDocuments[undoDocuments.count - 1].order = UndoOrder.next()
-        lastEdit = key.map { ($0, now) }
-        redoDocuments.removeAll()
-        document = candidate
-        preview = []
-        reconcileSelection()
-        if restorePlan == nil { scheduleSave() }
-    }
-
-    /// A kept route belongs to the last assignment edit alone. Left in place, it would come back when a later
-    /// edit, undo or redo lists the same asset again. `reopening` says that this edit is about to keep another one.
-    private func settleAssignments(reopening: Bool) throws {
-        if plansNeedSettling, let settlePlans {
-            try flush()
-            try settlePlans(document)
-        }
-        plansNeedSettling = reopening
-    }
-
-    /// Commit the shot before advancing history or changing the displayed document.
-    private func saveAssignment(_ candidate: ShotsDocument) throws {
-        guard let saveURL, candidate != document else { return }
-        try ShotsDocumentFile.save(candidate, to: saveURL)
-        saveTask?.cancel()
-        saveTask = nil
-        dirty = false
+        return candidate
     }
 
     private func apply(_ commands: [ShotsCommand], to candidate: inout ShotsDocument) throws {
@@ -263,7 +269,7 @@ final class ShotsStore {
         do {
             try perform(command, coalescing: coalescing)
         } catch {
-            onError?(error.localizedDescription)
+            onError?(error)
         }
     }
 
@@ -271,53 +277,50 @@ final class ShotsStore {
         do {
             try perform(commands)
         } catch {
-            onError?(error.localizedDescription)
+            onError?(error)
         }
     }
 
-    /// Counts undo, redo and edits made to several plans at once, so state kept beside the document (a production shot
-    /// plan) can follow them.
+    /// Counts undo, redo, edits made outside this editor and edits made to several plans at once, so state kept beside
+    /// the document (a production shot plan) can follow them.
     private(set) var historyRestores = 0
 
     func undo() {
-        restoreHistory(undo: true)
+        restore(undo: true)
     }
 
     func redo() {
-        restoreHistory(undo: false)
+        restore(undo: false)
     }
 
-    private func restoreHistory(undo: Bool) {
-        guard !isReadOnly, let entry = undo ? undoDocuments.last : redoDocuments.last else { return }
-        // Leave both documents and the history position intact if the companion edit cannot be saved.
-        do {
-            try settleAssignments(reopening: entry.restorePlan != nil)
-            if let restore = entry.restorePlan {
-                try restore(document, undo)
-                do { try saveAssignment(entry.document) } catch {
-                    if entry.isReversible { try? restore(document, !undo) }
-                    throw error
-                }
-            }
-        } catch {
-            onError?(error.localizedDescription)
+    private func restore(undo: Bool) {
+        guard !isReadOnly else { return }
+        if let film {
+            do {
+                try flush()
+                _ = try undo ? film.history.undo() : film.history.redo()
+            } catch { onError?(error) }
+            reload()
             return
         }
-        let reverse = HistoryEntry(
-            document: document, restorePlan: entry.restorePlan, order: entry.order, isReversible: entry.isReversible
-        )
-        if undo {
-            undoDocuments.removeLast()
-            redoDocuments.append(reverse)
-        } else {
-            redoDocuments.removeLast()
-            undoDocuments.append(reverse)
-        }
-        document = entry.document
-        preview = []
+        guard let restored = undo ? undoDocuments.popLast() : redoDocuments.popLast() else { return }
+        if undo { redoDocuments.append(document) } else { undoDocuments.append(document) }
         lastEdit = nil
+        show(restored)
+        scheduleSave()
+    }
+
+    /// Shows what the film holds now. An edit still waiting is saved first, or refused if something newer is there.
+    func reload() {
+        guard film != nil else { return }
+        do { try flush() } catch { onError?(error) }
+        if let saved = film?.read() { show(saved) }
+    }
+
+    private func show(_ restored: ShotsDocument) {
+        document = restored
+        preview = []
         reconcileSelection()
-        if entry.restorePlan == nil { scheduleSave() }
         historyRestores += 1
     }
 
@@ -328,7 +331,17 @@ final class ShotsStore {
     func flush() throws {
         saveTask?.cancel()
         saveTask = nil
-        guard dirty, !isReadOnly, let saveURL else { return }
+        if let waiting {
+            // It leaves the queue first. If it is refused, the person gets to choose, and it must not come back.
+            self.waiting = nil
+            do { try film?.save(document, as: waiting.change) } catch {
+                guard error is FilmConflict else { self.waiting = waiting; throw error }
+                if let saved = film?.read() { show(saved) }
+                throw error
+            }
+            return
+        }
+        guard film == nil, dirty, !isReadOnly, let saveURL else { return }
         try ShotsDocumentFile.save(document, to: saveURL)
         dirty = false
     }
@@ -342,7 +355,7 @@ final class ShotsStore {
                 try await Task.sleep(for: .milliseconds(500))
                 try self?.flush()
             } catch is CancellationError {} catch {
-                self?.onError?(error.localizedDescription)
+                self?.onError?(error)
             }
         }
     }

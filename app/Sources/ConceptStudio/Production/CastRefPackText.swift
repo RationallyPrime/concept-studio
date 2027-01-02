@@ -9,6 +9,8 @@ struct CastRefPackText: View {
     let buildEntry: ReferenceLibraryEntry?
     /// The page's, because rebuilding the RefPack uses what is typed here.
     @Binding var text: String
+    /// The saved text that `text` started from.
+    @State private var basis = ""
     @State private var writing = false
     @State private var errorText = ""
     @State private var rewriter = ShotWritingRewriter()
@@ -42,7 +44,11 @@ struct CastRefPackText: View {
         }
         .onChange(of: asset.description, initial: true) { oldValue, newValue in
             // Text typed and not yet saved stays, also when Undo changes what is saved.
-            if trimmed(text).isEmpty || trimmed(text) == trimmed(oldValue) { text = newValue }
+            if trimmed(text).isEmpty || trimmed(text) == trimmed(oldValue) {
+                text = newValue
+                basis = newValue
+            }
+            if trimmed(text) == trimmed(newValue) { basis = newValue }
         }
     }
 
@@ -94,14 +100,11 @@ struct CastRefPackText: View {
     }
 
     private func save(_ value: String) {
-        guard var current = session.production, current.id == project.id,
-              var updated = current.assets.first(where: { $0.id == asset.id }) else { return }
-        updated.description = trimmed(value)
+        guard var current = session.production, current.id == project.id else { return }
         do {
-            try current.storeAsset(updated)
+            try current.saveDescription(trimmed(value), replacing: basis, of: asset.id)
+            basis = trimmed(value)
             session.production = current
-        } catch {
-            errorText = StudioSession.describe(error)
-        }
+        } catch { session.show(error) }
     }
 }

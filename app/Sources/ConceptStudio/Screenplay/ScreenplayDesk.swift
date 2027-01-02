@@ -88,12 +88,12 @@ extension StudioSession {
         do {
             try production.addScreenplay(from: url)
             selectScreenplay()
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 
     func useScreenplay(_ source: String) {
         guard let production else { return }
-        do { try production.useScreenplay(source) } catch { errorMessage = Self.describe(error) }
+        do { try production.useScreenplay(source) } catch { show(error) }
         screenplay.reload(production)
     }
 
@@ -104,7 +104,7 @@ extension StudioSession {
         change(&updated)
         guard updated.record != original.record else { return }
         do { try production.saveScreenplay(updated, replacing: original) } catch {
-            errorMessage = Self.describe(error)
+            show(error)
         }
         screenplay.reload(production)
     }

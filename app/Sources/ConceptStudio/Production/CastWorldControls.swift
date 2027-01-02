@@ -116,7 +116,7 @@ struct CastWorldControls: View {
             try current.restoreWorld(in: session.worldLibrary)
             session.production = current
             refresh()
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     private func load() async {

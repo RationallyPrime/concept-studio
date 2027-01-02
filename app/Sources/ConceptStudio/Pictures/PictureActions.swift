@@ -34,7 +34,7 @@ struct PictureAction: View {
                 defer { loading = false }
                 do {
                     start = try await PictureStart(base())
-                } catch { session.errorMessage = StudioSession.describe(error) }
+                } catch { session.show(error) }
             }
         }
         .disabled(loading || session.demoMode || session.busy)

@@ -42,7 +42,7 @@ struct ShotsFormationInspector: View {
                 do {
                     try store.addNamedMember(slot, assetID: assetID ?? entity.assetID, name: trimmedName)
                     name = ""
-                } catch { store.onError?(error.localizedDescription) }
+                } catch { store.onError?(error) }
             }
             .disabled(trimmedName.isEmpty || occupied)
         }

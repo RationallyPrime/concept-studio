@@ -78,7 +78,7 @@ struct ShotsStoreBoundaryTests {
         #expect(store.frame?.index == 61)
         #expect(!store.canUndo)
         var message: String?
-        store.onError = { message = $0 }
+        store.onError = { message = $0.localizedDescription }
         store.run(.renameScene("missing_scene", name: "Commit"))
         #expect(message?.contains("scene") == true)
         #expect(store.document == original)
