@@ -45,6 +45,22 @@ struct StudioSection<Content: View>: View {
     }
 }
 
+/// An underlined text button, for the small ways on from a screen.
+struct TextLink: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { Text(title).underline().font(.system(size: 13, weight: .semibold)) }
+            .buttonStyle(.plain).foregroundStyle(StudioStyle.accent)
+    }
+}
+
 struct StudioNotice: View {
     let text: String
     var symbol = "info.circle"

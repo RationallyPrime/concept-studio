@@ -58,16 +58,6 @@ extension StudioSession {
             + "\(mappingReviewExceptions.count) need review; Not sure samples were skipped."
     }
 
-    static func nextUnconfirmed(
-        after id: String,
-        order: [String],
-        confirmed: Set<String>,
-        notSure: Set<String>
-    ) -> String? {
-        guard let index = order.firstIndex(of: id) else { return nil }
-        return order.dropFirst(index + 1).first { !confirmed.contains($0) && !notSure.contains($0) }
-    }
-
     func requestMappingSuggestions() async throws {
         guard let project else { return }
         let concepts = project.job.concepts.filter(\.targetConcept.requiresLocator)

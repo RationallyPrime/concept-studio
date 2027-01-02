@@ -429,11 +429,16 @@ private extension CastAssetPage {
     }
 
     func beginCrop(for picture: ProductionPicture) {
+        if let target = target(for: picture) { cropTarget = target }
+    }
+
+    private func target(for picture: ProductionPicture) -> PictureTarget? {
         do {
             let original = try picture.source(in: project.directory, useCut: false)
-            cropTarget = PictureTarget(id: picture.id, name: picture.name, originalURL: original)
+            return PictureTarget(id: picture.id, name: picture.name, originalURL: original)
         } catch {
             session.show(error)
+            return nil
         }
     }
 
@@ -458,12 +463,7 @@ private extension CastAssetPage {
     }
 
     func beginRecut(for picture: ProductionPicture) {
-        do {
-            let original = try picture.source(in: project.directory, useCut: false)
-            recutTarget = PictureTarget(id: picture.id, name: picture.name, originalURL: original)
-        } catch {
-            session.show(error)
-        }
+        if let target = target(for: picture) { recutTarget = target }
     }
 
     func replaceCut(_ cutURL: URL?, for pictureID: UUID) {

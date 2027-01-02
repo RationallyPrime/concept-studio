@@ -222,7 +222,7 @@ actor SFaceRecognizer {
                 warnings.append("Low reference clarity: choose a sharper, well-lit face.")
             }
             let roll = abs(face.roll?.doubleValue ?? 0) * 180 / .pi
-            let points = Self.fivePoints(marked?.landmarks, size: size)
+            let points = FaceAlignment.fivePoints(marked?.landmarks, size: size)
             var reason: String?
             if roll > policy.maximumRollDegrees { reason = "Face tilted more than 35°" }
             if let points {
@@ -236,26 +236,6 @@ actor SFaceRecognizer {
             ))
         }
         return result
-    }
-
-    private static func fivePoints(_ landmarks: VNFaceLandmarks2D?, size: CGSize) -> [CGPoint]? {
-        func points(_ region: VNFaceLandmarkRegion2D?) -> [CGPoint] {
-            region?.pointsInImage(imageSize: size).map { CGPoint(x: $0.x, y: size.height - $0.y) } ?? []
-        }
-        let left = points(landmarks?.leftEye), right = points(landmarks?.rightEye)
-        let nose = points(landmarks?.nose), lips = points(landmarks?.outerLips)
-        guard !left.isEmpty, !right.isEmpty, !nose.isEmpty, lips.count >= 2 else { return nil }
-        var first = FaceAlignment.mean(left), second = FaceAlignment.mean(right)
-        let mouth = FaceAlignment.mean(lips), eye = FaceAlignment.mean([first, second])
-        let dx = mouth.x - eye.x, dy = mouth.y - eye.y, length = hypot(dx, dy)
-        guard length > 0.001 else { return nil }
-        func projection(_ point: CGPoint) -> Double {
-            (point.x * dy - point.y * dx) / length
-        }
-        if projection(first) > projection(second) { swap(&first, &second) }
-        guard let mouthLeft = lips.min(by: { projection($0) < projection($1) }),
-              let mouthRight = lips.max(by: { projection($0) < projection($1) }) else { return nil }
-        return [first, second, FaceAlignment.mean(nose), mouthLeft, mouthRight]
     }
 
     static func image(_ url: URL) throws -> CGImage {

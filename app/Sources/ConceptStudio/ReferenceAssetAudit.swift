@@ -145,7 +145,7 @@ enum ReferenceFaceAudit {
         _ = try? handler.perform([landmarks])
         let size = CGSize(width: cgImage.width, height: cgImage.height)
         if let marked = landmarks.results?.first?.landmarks,
-           let points = extractFivePoints(marked, size: size) {
+           let points = FaceAlignment.fivePoints(marked, size: size) {
             let angle = classifyAngle(fivePoints: points, yawRadians: face.yaw?.doubleValue)
             return FaceInspection(faceCount: 1, angle: angle)
         }
@@ -168,32 +168,6 @@ enum ReferenceFaceAudit {
         let hasFace = !(faces.results?.isEmpty ?? true)
         let hasHuman = humans.results?.contains(where: { $0.confidence >= 0.5 }) ?? false
         return hasFace || hasHuman
-    }
-
-    private static func extractFivePoints(_ landmarks: VNFaceLandmarks2D, size: CGSize) -> [CGPoint]? {
-        func points(_ region: VNFaceLandmarkRegion2D?) -> [CGPoint] {
-            region?.pointsInImage(imageSize: size).map { CGPoint(x: $0.x, y: size.height - $0.y) } ?? []
-        }
-        let left = points(landmarks.leftEye)
-        let right = points(landmarks.rightEye)
-        let nose = points(landmarks.nose)
-        let lips = points(landmarks.outerLips)
-        guard !left.isEmpty, !right.isEmpty, !nose.isEmpty, lips.count >= 2 else { return nil }
-        var first = FaceAlignment.mean(left)
-        var second = FaceAlignment.mean(right)
-        let mouth = FaceAlignment.mean(lips)
-        let eye = FaceAlignment.mean([first, second])
-        let dx = mouth.x - eye.x
-        let dy = mouth.y - eye.y
-        let length = hypot(dx, dy)
-        guard length > 0.001 else { return nil }
-        func projection(_ point: CGPoint) -> Double {
-            (point.x * dy - point.y * dx) / length
-        }
-        if projection(first) > projection(second) { swap(&first, &second) }
-        guard let mouthLeft = lips.min(by: { projection($0) < projection($1) }),
-              let mouthRight = lips.max(by: { projection($0) < projection($1) }) else { return nil }
-        return [first, second, FaceAlignment.mean(nose), mouthLeft, mouthRight]
     }
 }
 

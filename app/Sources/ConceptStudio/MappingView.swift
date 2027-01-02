@@ -430,11 +430,8 @@ private extension MappingView {
         guard session.project?.job.mapping(for: image.id) != nil else { return }
         let confirmed = Set(session.project?.images.filter { session.project?.job.mapping(for: $0.id) != nil }
             .map(\.id) ?? [])
-        if let next = StudioSession.nextUnconfirmed(
-            after: image.id,
-            order: order,
-            confirmed: confirmed,
-            notSure: Set(session.projectState.notSure.keys)
+        if let next = ReviewSelection.next(
+            after: image.id, in: order, skipping: confirmed.union(session.projectState.notSure.keys)
         ) {
             choose(next, modifiers: [])
         } else { load() }

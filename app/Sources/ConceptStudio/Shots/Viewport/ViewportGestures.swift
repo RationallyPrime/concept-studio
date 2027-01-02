@@ -148,9 +148,8 @@ struct ViewportScrollWheelOverlay: NSViewRepresentable {
         }
     }
 
-    final class ScrollCapturingView: NSView {
+    final class ScrollCapturingView: ViewportKeyView {
         weak var session: ViewportLiveSession?
-        var onClaimedFocus: (() -> Void)?
         var onScroll: ((NSEvent) -> Void)?
         var onDrag: ((CGSize, Bool) -> Void)?
         var onDragEnded: (() -> Void)?
@@ -160,31 +159,17 @@ struct ViewportScrollWheelOverlay: NSViewRepresentable {
         var onHandleMouseDragged: ((Point2, Bool) -> Void)?
         var onHandleMouseUp: ((Point2, Bool) -> Void)?
         var onHandleCancel: (() -> Void)?
-        var onKeyDown: ((String?, UInt16, NSEvent.ModifierFlags) -> Bool)?
         private var mouseDownLocation: NSPoint?
         private var lastMouseLocation: NSPoint?
         private var accumulatedSubThresholdDelta: CGSize = .zero
         private var didDragBeyondThreshold = false
         private var isDraggingHandle = false
-        private var pendingFocusRequest = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if window == nil {
                 cancelPendingGesture()
-            } else if pendingFocusRequest {
-                requestFocusIfNeeded()
             }
-        }
-
-        func requestFocusIfNeeded() {
-            guard let window else {
-                pendingFocusRequest = true
-                return
-            }
-            pendingFocusRequest = false
-            window.makeFirstResponder(self)
-            onClaimedFocus?()
         }
 
         override func viewDidMoveToSuperview() {
@@ -207,14 +192,6 @@ struct ViewportScrollWheelOverlay: NSViewRepresentable {
         }
 
         override var isFlipped: Bool {
-            true
-        }
-
-        override var acceptsFirstResponder: Bool {
-            true
-        }
-
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
             true
         }
 
@@ -335,21 +312,6 @@ struct ViewportScrollWheelOverlay: NSViewRepresentable {
 
         override func magnify(with event: NSEvent) {
             onMagnify?(event.magnification)
-        }
-
-        override func keyDown(with event: NSEvent) {
-            if let responder = window?.firstResponder {
-                if responder is NSText {
-                    return
-                }
-                if responder !== self, responder !== window {
-                    return
-                }
-            }
-            if onKeyDown?(event.charactersIgnoringModifiers, event.keyCode, event.modifierFlags) == true {
-                return
-            }
-            super.keyDown(with: event)
         }
     }
 }

@@ -13,13 +13,13 @@ enum ShotsPlateCommands {
     private static func applyPlate(_ command: ShotsCommand, to document: inout ShotsDocument) throws -> Bool {
         switch command {
         case let .addPlate(sceneID, plate):
-            let scene = try sceneIndex(sceneID, in: document)
+            let scene = try document.sceneIndex(sceneID)
             guard !document.scenes[scene].plates.contains(where: { $0.id == plate.id }) else {
                 throw ShotsEditingError.duplicate(plate.id)
             }
             document.scenes[scene].plates.append(plate)
         case let .updatePlate(sceneID, plate):
-            let scene = try sceneIndex(sceneID, in: document)
+            let scene = try document.sceneIndex(sceneID)
             guard let index = document.scenes[scene].plates.firstIndex(where: { $0.id == plate.id }) else {
                 throw ShotsEditingError.missing("plate")
             }
@@ -33,7 +33,7 @@ enum ShotsPlateCommands {
                 sync(&document.scenes[scene].shots[shot], to: plate)
             }
         case let .deletePlate(sceneID, plateID):
-            let scene = try sceneIndex(sceneID, in: document)
+            let scene = try document.sceneIndex(sceneID)
             document.scenes[scene].plates.removeAll { $0.id == plateID }
             for shot in document.scenes[scene].shots.indices
                 where document.scenes[scene].shots[shot].plateID == plateID {
@@ -48,7 +48,7 @@ enum ShotsPlateCommands {
     private static func applyShot(_ command: ShotsCommand, to document: inout ShotsDocument) throws -> Bool {
         switch command {
         case let .setShotPlate(shotID, plateID):
-            let index = try shotIndex(shotID, in: document)
+            let index = try document.shotIndex(shotID)
             guard let plateID else {
                 document.scenes[index.scene].shots[index.shot].plateID = nil
                 break
@@ -58,10 +58,10 @@ enum ShotsPlateCommands {
             }
             sync(&document.scenes[index.scene].shots[index.shot], to: plate)
         case let .setKeyCanvas(shotID, canvas):
-            let index = try shotIndex(shotID, in: document)
+            let index = try document.shotIndex(shotID)
             document.scenes[index.scene].shots[index.shot].keyCanvas = canvas
         case let .setAsks(shotID, asks):
-            let index = try shotIndex(shotID, in: document)
+            let index = try document.shotIndex(shotID)
             document.scenes[index.scene].shots[index.shot].asks = asks
         case let .setSetPiece(entityID, piece):
             for scene in document.scenes.indices {
@@ -79,13 +79,13 @@ enum ShotsPlateCommands {
             }
             throw ShotsEditingError.missing("set piece")
         case let .giveOwnBlocking(shotID, takeID):
-            let index = try shotIndex(shotID, in: document)
+            let index = try document.shotIndex(shotID)
             guard !document.scenes.contains(where: { $0.blocking.contains { $0.id == takeID } }) else {
                 throw ShotsEditingError.duplicate(takeID)
             }
             document.scenes[index.scene].giveOwnBlocking(to: shotID, takeID: takeID)
         case let .replaceScene(scene):
-            let index = try sceneIndex(scene.id, in: document)
+            let index = try document.sceneIndex(scene.id)
             document.scenes[index] = scene
         default:
             return false
@@ -124,20 +124,6 @@ enum ShotsPlateCommands {
         if entity.setPiece != nil { heading = (heading / (.pi / 2)).rounded() * (.pi / 2) }
         entity.placement.heading = heading
         return entity
-    }
-
-    private static func sceneIndex(_ id: SceneID, in document: ShotsDocument) throws -> Int {
-        guard let index = document.scenes.firstIndex(where: { $0.id == id }) else {
-            throw ShotsEditingError.missing("scene")
-        }
-        return index
-    }
-
-    private static func shotIndex(_ id: ShotID, in document: ShotsDocument) throws -> (scene: Int, shot: Int) {
-        for scene in document.scenes.indices {
-            if let shot = document.scenes[scene].shots.firstIndex(where: { $0.id == id }) { return (scene, shot) }
-        }
-        throw ShotsEditingError.missing("shot")
     }
 }
 

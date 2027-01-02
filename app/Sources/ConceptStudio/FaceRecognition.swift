@@ -1,4 +1,5 @@
 import Foundation
+import Vision
 
 enum FaceMatchBand: String, Codable, Sendable {
     case match, needsReview, noMatch
@@ -135,6 +136,28 @@ struct FaceAlignment: Sendable {
         guard a * a + b * b > 0.000001 else {
             throw StudioError.message("The face landmarks have collapsed. Review this photo manually.")
         }
+    }
+
+    /// Both eyes, the nose and the corners of the mouth, left to right as the face is turned, from the top left
+    /// of the picture. Nil when a part was not found.
+    static func fivePoints(_ landmarks: VNFaceLandmarks2D?, size: CGSize) -> [CGPoint]? {
+        func points(_ region: VNFaceLandmarkRegion2D?) -> [CGPoint] {
+            region?.pointsInImage(imageSize: size).map { CGPoint(x: $0.x, y: size.height - $0.y) } ?? []
+        }
+        let left = points(landmarks?.leftEye), right = points(landmarks?.rightEye)
+        let nose = points(landmarks?.nose), lips = points(landmarks?.outerLips)
+        guard !left.isEmpty, !right.isEmpty, !nose.isEmpty, lips.count >= 2 else { return nil }
+        var first = FaceAlignment.mean(left), second = FaceAlignment.mean(right)
+        let mouth = FaceAlignment.mean(lips), eye = FaceAlignment.mean([first, second])
+        let dx = mouth.x - eye.x, dy = mouth.y - eye.y, length = hypot(dx, dy)
+        guard length > 0.001 else { return nil }
+        func projection(_ point: CGPoint) -> Double {
+            (point.x * dy - point.y * dx) / length
+        }
+        if projection(first) > projection(second) { swap(&first, &second) }
+        guard let mouthLeft = lips.min(by: { projection($0) < projection($1) }),
+              let mouthRight = lips.max(by: { projection($0) < projection($1) }) else { return nil }
+        return [first, second, FaceAlignment.mean(nose), mouthLeft, mouthRight]
     }
 
     func sourcePoint(x destinationX: Double, y destinationY: Double) -> CGPoint {
