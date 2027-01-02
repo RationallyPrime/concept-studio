@@ -311,11 +311,11 @@ extension PreviewRenderTests {
         let record = HuggingFaceOAuthRecord(
             clientID: "fixture-public-client", profile: profile, tokens: HuggingFaceTokens(
                 accessToken: "example", refreshToken: "example",
-                expiresAt: huggingFaceTestNow.addingTimeInterval(3600), scopes: Set(HuggingFaceAuthorization.scopes)
+                expiresAt: huggingFaceTestNow.addingTimeInterval(3600), scopes: Set(HuggingFaceGrant.person.scopes)
             )
         )
         let secrets = try HuggingFaceTestSecrets([
-            HuggingFaceSession.oauthAccount: #require(String(bytes: JSONEncoder().encode(record), encoding: .utf8)),
+            HuggingFaceGrant.person.account: #require(String(bytes: JSONEncoder().encode(record), encoding: .utf8)),
         ])
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }

@@ -33,18 +33,17 @@ private struct HuggingFaceTokenFailure: Error {
 enum HuggingFaceStoredCredential {
     case oauth(String), manual(String?)
 
-    static func read(from secrets: any SecretStore) throws -> Self {
-        if let record = try secrets.read(HuggingFaceSession.oauthAccount) { return .oauth(record) }
-        return try .manual(secrets.read(HuggingFaceSession.manualAccount).flatMap { $0.isEmpty ? nil : $0 })
+    static func read(from secrets: any SecretStore, grant: HuggingFaceGrant) throws -> Self {
+        if let record = try secrets.read(grant.account) { return .oauth(record) }
+        guard let manual = grant.manualAccount else { return .manual(nil) }
+        return try .manual(secrets.read(manual).flatMap { $0.isEmpty ? nil : $0 })
     }
 }
 
-/// The only writer for Hugging Face credentials. An OAuth record always takes precedence,
+/// The only writer for one Hugging Face sign-in. An OAuth record always takes precedence,
 /// including when its tokens have expired or been revoked; it never falls back to a pasted token.
 actor HuggingFaceSession {
-    static let oauthAccount = "huggingface.oauth"
-    static let manualAccount = "huggingface"
-
+    private let grant: HuggingFaceGrant
     private let secrets: any SecretStore
     private let transport: any HTTPTransport
     private let clientID: String
@@ -61,12 +60,12 @@ actor HuggingFaceSession {
     private var refreshing: (id: UUID, task: Task<String, any Error>)?
 
     init(
-        secrets: any SecretStore, transport: any HTTPTransport, clientID: String,
+        grant: HuggingFaceGrant, secrets: any SecretStore, transport: any HTTPTransport, clientID: String,
         callbackFactory: @escaping @Sendable () -> any ChatGPTCallback,
         openBrowser: @escaping @Sendable (URL) async throws -> Void,
         now: @escaping @Sendable () -> Date
     ) {
-        self.secrets = secrets; self.transport = transport; self.clientID = clientID
+        self.grant = grant; self.secrets = secrets; self.transport = transport; self.clientID = clientID
         self.callbackFactory = callbackFactory; self.openBrowser = openBrowser; self.now = now
     }
 
@@ -107,13 +106,13 @@ actor HuggingFaceSession {
         callback = (version, listener)
         do {
             let redirect = try await listener.start()
-            let attempt = try HuggingFaceAuthorization(redirectURI: redirect, clientID: clientID)
+            let attempt = try HuggingFaceAuthorization(redirectURI: redirect, scopes: grant.scopes, clientID: clientID)
             try check(version)
             try await openBrowser(attempt.browserURL)
             let response = try await listener.wait()
             await listener.cancel()
             try check(version)
-            let tokens = try await exchange(attempt.exchangeRequest(callback: response)).tokens(now: now())
+            let tokens = try await exchange(attempt.exchangeRequest(callback: response)).tokens(for: grant, now: now())
             let profile = try await profile(token: tokens.accessToken, oauth: true)
             try check(version)
             try persist(HuggingFaceOAuthRecord(clientID: clientID, profile: profile, tokens: tokens))
@@ -128,15 +127,15 @@ actor HuggingFaceSession {
 
     func saveManualToken(_ value: String) async throws {
         let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { try await signOut(); return }
+        guard !token.isEmpty, let account = grant.manualAccount else { try await signOut(); return }
         try loadSaved()
         let version = await cancelPending()
         try check(version)
         let identity = try await profile(token: token, oauth: false)
         try check(version)
-        try secrets.save(token, account: Self.manualAccount)
+        try secrets.save(token, account: account)
         // Failure here deliberately leaves OAuth selected, even though the replacement token was saved.
-        try secrets.save("", account: Self.oauthAccount)
+        try secrets.save("", account: grant.account)
         manualToken = token; manualProfile = identity; oauth = nil; blocked = false
     }
 
@@ -146,19 +145,20 @@ actor HuggingFaceSession {
         let version = await cancelPending()
         try check(version)
         // Manual first: a failed OAuth removal must never reveal a stale manual fallback.
-        try secrets.save("", account: Self.manualAccount)
+        if let manual = grant.manualAccount { try secrets.save("", account: manual) }
         manualToken = nil; manualProfile = nil
-        try secrets.save("", account: Self.oauthAccount)
+        try secrets.save("", account: grant.account)
         oauth = nil; loaded = true; blocked = false
     }
 
-    func optionalAccessToken() async throws -> String? {
+    /// `lasting` is how long the token has to stay valid, as far as Hugging Face allows.
+    func optionalAccessToken(lasting: TimeInterval = 60) async throws -> String? {
         try Task.checkCancellation()
         try loadSaved()
         guard !blocked else { throw signInRequired() }
         guard let oauth else { return manualToken }
         guard let tokens = oauth.tokens else { throw signInRequired() }
-        if tokens.expiresAt == nil || tokens.expiresAt! > now().addingTimeInterval(60) {
+        if tokens.expiresAt == nil || tokens.expiresAt! > now().addingTimeInterval(lasting) {
             return tokens.accessToken
         }
         guard tokens.refreshToken != nil else {
@@ -206,7 +206,7 @@ actor HuggingFaceSession {
             let response = try await exchange(HuggingFaceAuthorization.tokenRequest([
                 "grant_type": "refresh_token", "client_id": record.clientID, "refresh_token": refreshToken,
             ]))
-            let tokens = try response.tokens(previous: previous, now: now())
+            let tokens = try response.tokens(for: grant, previous: previous, now: now())
             try check(version)
             var updated = record
             updated.tokens = tokens
@@ -257,7 +257,7 @@ actor HuggingFaceSession {
     private func loadSaved() throws {
         try Task.checkCancellation()
         guard !loaded else { return }
-        switch try HuggingFaceStoredCredential.read(from: secrets) {
+        switch try HuggingFaceStoredCredential.read(from: secrets, grant: grant) {
         case let .oauth(saved):
             guard let record = try? JSONDecoder().decode(HuggingFaceOAuthRecord.self, from: Data(saved.utf8)) else {
                 throw HuggingFaceAuthError(
@@ -276,7 +276,7 @@ actor HuggingFaceSession {
         guard let encoded = String(bytes: data, encoding: .utf8) else {
             throw HuggingFaceAuthError("Hugging Face credentials could not be saved.")
         }
-        try secrets.save(encoded, account: Self.oauthAccount)
+        try secrets.save(encoded, account: grant.account)
         oauth = record; loaded = true
     }
 

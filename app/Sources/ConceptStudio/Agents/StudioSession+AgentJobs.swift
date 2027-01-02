@@ -207,7 +207,7 @@ extension ServerlessRenderRoute {
     let shot: Shot
     let plan: ShotPlan
     private let before: (shot: Shot, plan: ShotPlan)
-    private let megapixels: Double?
+    private let frame: ShotFrameChoice?
 
     var changesSettings: Bool {
         plan != before.plan || shot != before.shot
@@ -219,7 +219,7 @@ extension ServerlessRenderRoute {
             throw StudioError.message("This scene has no such shot.")
         }
         let original = try film.plan(sceneID: scene.id, shot: saved, scene: scene)
-        var shot = saved, plan = original
+        var shot = saved, plan = original, frame: ShotFrameChoice?
         if work.speed != nil || work.gpu != nil || work.megapixels != nil, saved.model != .h3 || original.usesSolar {
             throw StudioError.message("Speed, size and GPU can be chosen for MiniMax H3 shots. Leave them out here.")
         }
@@ -234,6 +234,7 @@ extension ServerlessRenderRoute {
             let choice = try ShotFrame(shot: saved, plan: plan).edited(megapixels: megapixels)
             plan.applyFrame(choice)
             shot.canvas = choice.canvas
+            frame = choice
         }
         if let gpu = work.gpu {
             let card = try H3Card(named: gpu)
@@ -243,7 +244,7 @@ extension ServerlessRenderRoute {
             }
         }
         (self.film, self.address, self.scene) = (film.id, address, scene)
-        (self.shot, self.plan, megapixels) = (shot, plan, work.megapixels)
+        (self.shot, self.plan, self.frame) = (shot, plan, frame)
         before = (saved, original)
     }
 
@@ -253,7 +254,7 @@ extension ServerlessRenderRoute {
         func save(_ plan: ShotPlan) throws {
             _ = try project.savePlan(plan, replacing: before.plan, for: before.shot, in: scene, by: .agent)
         }
-        guard let megapixels else { return try save(plan) }
+        guard let frame else { return try save(plan) }
         // The size is the scene's and the rest is the plan's. One step holds both, in the app's name.
         try store.flush()
         let change = FilmChange(
@@ -263,7 +264,7 @@ extension ServerlessRenderRoute {
         do {
             try project.history.save(change) { _ in
                 var edited = plan
-                try edited.setFrame(for: before.shot, megapixels: megapixels, in: store, persist: save)
+                try edited.setFrame(for: before.shot, to: frame, in: store, persist: save)
             }
         } catch {
             store.reload()

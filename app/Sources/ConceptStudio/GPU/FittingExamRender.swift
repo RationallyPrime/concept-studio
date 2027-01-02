@@ -68,17 +68,16 @@ extension StudioSession {
         }.value
         let route = ServerlessRenderRoute.ref2va
         let provider = try requireServerlessComputeReady()
-        let client = RunPodServerless(
-            key: provider.key, transport: provider.transport, render: route, readsHub: true
-        )
-        let readToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !readToken.isEmpty, quote.price.seconds == route.timeout, quote.revision == route.revision,
+        var client = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
+        guard quote.price.seconds == route.timeout, quote.revision == route.revision,
               try route.image() == quote.image else {
-            throw StudioError.message("Check the Hugging Face read token and review the current worker.")
+            throw StudioError.message("The render worker changed. Review the pair again.")
         }
         try requireServerlessAccount(quote.price.account)
         try await gpu.requireLicence(for: route)
-        let hub = try await RenderHub(token: readToken, transport: hubTransport).access(to: route, privateInputs: true)
+        let hub = try await renderHub(token: token, transport: hubTransport)
+            .access(to: route, privateInputs: !inputs.uploads.isEmpty)
+        client.readsHub = !hub.token.isEmpty
         try await checkExamRate(client, quote: quote)
         let pins = try await fittingPins(for: inputs, quote: quote, hub: hub)
         let payloads = try takes.map { take in
@@ -88,7 +87,7 @@ extension StudioSession {
         }
         try Task.checkCancellation()
         try requireServerlessAccount(quote.price.account)
-        try await storeRenderToken(readToken, provider: provider)
+        try await storeRenderToken(hub.token, provider: provider)
         try requireServerlessAccount(quote.price.account)
         let endpoint = try await gpu.readyQueue(client, key: gpu.renderEndpointKey(route), image: quote.image)
         defer { gpu.releaseQueue(endpoint) }
@@ -104,7 +103,7 @@ extension StudioSession {
         do {
             try jobs.dispatch(job.id, podID: nil, external: endpoint.queueURL, ceiling: nil, spend: nil)
             try await renderFittingTakes(
-                job, approval: approval, quote: quote, in: folder, client: client, endpoint: endpoint,
+                job, approval: approval, quote: quote, in: folder, client: client, endpoint: endpoint, hub: hub,
                 requests: Array(zip(takes, payloads))
             )
         } catch {
@@ -135,7 +134,7 @@ extension StudioSession {
     private func renderFittingTakes(
         _ job: ComputeJob, approval: FittingExam.ApprovedPairRender, quote: FittingExam.ServerlessQuote,
         in folder: URL, client: RunPodServerless, endpoint: RunPodServerless.Endpoint,
-        requests: [(FittingExam.PlannedTake, JSONObject)]
+        hub: RenderHub, requests: [(FittingExam.PlannedTake, JSONObject)]
     ) async throws {
         let jobs = compute.jobs
         var previous: String?
@@ -157,6 +156,9 @@ extension StudioSession {
                   gpu.renderEndpoint(.ref2va) == endpoint else {
                 throw StudioError.message("The pair or queue changed. Review the remaining take again.")
             }
+            // This queue drops a job long before its links expire.
+            let (input, _) = try await client.linked(payload, hub: hub, on: endpoint)
+            try Task.checkCancellation()
             let code = take.blindCode
             let detail = "Fitting pair \(approval.pair) · take \(i + 1) of \(requests.count)"
             message = detail
@@ -176,7 +178,7 @@ extension StudioSession {
             let remote: String
             do {
                 // Cancellation must wait for the acknowledgement to be saved.
-                remote = try await Task { try await client.submit(payload, to: endpoint) }.value
+                remote = try await Task { try await client.submit(input, to: endpoint) }.value
             } catch is RunPodServerless.SubmissionRejected {
                 try exam.finishSubmission(for: code, in: folder, status: nil)
                 try jobs.update(

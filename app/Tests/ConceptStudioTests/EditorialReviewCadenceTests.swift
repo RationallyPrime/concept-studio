@@ -51,6 +51,18 @@ private struct FastTakeFixture {
 @MainActor
 @Suite("Editorial review on takes that are not 24 fps", .serialized)
 struct EditorialReviewCadenceTests {
+    @Test func aShorterEndIsComparedWhereTheCutChanges() async throws {
+        let f = try await FastTakeFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let edit = try f.project.edit(for: f.scene.id)
+        let cut = try await f.project.resolveCut(scene: f.scene, edit: edit)
+        let trim = try #require(try await DirectorCutChange.prepare(
+            .trim(0 ... 3), for: f.placementID, in: f.project, scene: f.scene, edit: edit, cut: cut
+        ))
+        // Four of the take's frames play in two frames of the cut.
+        #expect(trim.atFrame == 2)
+    }
+
     @Test func aCropOnPartOfAPlacementIsRefusedWhereSplittingWouldChangeTheSceneLength() async throws {
         let f = try await FastTakeFixture.make()
         defer { try? FileManager.default.removeItem(at: f.root) }

@@ -247,11 +247,11 @@ struct ServerlessPostTests {
                 take, project: project, sceneID: "scene", repositories: "user/adapter",
                 token: "first-token", hubTransport: hub,
                 verifiedAccess: .init(
-                    account: session.gpu.runpodKeyFingerprint, route: .fl2va, publication: nil, token: "first-token"
+                    account: session.gpu.runpodKeyFingerprint, route: .fl2va, publication: nil,
+                    hub: RenderHub(token: "first-token", transport: hub)
                 )
             )
         }
-        #expect(try secrets.read(session.gpu.renderTokenKey) == nil)
         #expect(runpod.requests == ["GET /v2/catalog/gpus"])
         #expect(session.compute.jobs.records.isEmpty)
     }
@@ -318,10 +318,10 @@ struct ServerlessPostTests {
         await release.open()
         try #require(await eventually { old.returnedCancelled == true })
         try await sheet.requireText("Frames 2–4 · Steady camera.")
-        try await sheet.requireText("Render model access")
-        try await sheet.requireText("Hugging Face tokens")
+        try await sheet.requireText(FilmSetup.Requirement.modelAccess.title)
+        // The account behind this token has not accepted the model's terms.
         let submit = try #require(sheet.find("Send and run", control: true))
-        #expect(submit.isAccessibilityEnabled?() == true)
+        #expect(submit.isAccessibilityEnabled?() == false)
         #expect(sheet.find("Frames 2–4 · Old account.") == nil)
         #expect(freezeCalls == 2)
         #expect(old.requests == ["GET /v2/catalog/gpus"])

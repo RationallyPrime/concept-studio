@@ -63,6 +63,6 @@ extension DirectorCutChange {
             try updated.trim(answer.id, first: start, last: answer.outFrameExclusive - 1, frameCount: answer.frameCount)
             changes.append("\(answer.name) · restore frames \(start)–\(answer.inFrame - 1) at the start")
         }
-        return Draft(edit: updated, changes: changes, offset: 0)
+        return Draft(edit: updated, changes: changes)
     }
 }
