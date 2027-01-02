@@ -46,6 +46,8 @@ under its own terms, in your account.
     and its audio, with their file names.
   - *Writing and checking shot prompts, staging, take names and help* send the words involved,
     such as your shot text, directions and the names of the film, scene, shot and cast.
+    Checking a shot's wording also sends the words of the shots before and after it, the
+    descriptions and wardrobe of its cast, and the screenplay passages linked to it.
   - *Director's notes and cut review* send still frames from your takes, with your note, the
     shot's words and its names.
   - *Reading training samples* sends sample pictures, or the first frame of sample clips, with the

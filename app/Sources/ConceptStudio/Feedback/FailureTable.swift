@@ -318,6 +318,10 @@ extension FailureRule {
 
     private static let modelServices: [FailureRule] = [
         FailureRule(
+            match: "^You chose not to send this film to AI labs|^Studio has to ask you before it sends this film",
+            charge: .notSent, fix: settings(.models), places: [.studio], keepsText: true
+        ),
+        FailureRule(
             match: "^No [\\w .]+ key is saved\\.", next: "Add the key, or choose another account.",
             charge: .notSent, fix: settings(.modelAccounts), places: [.studio], keepsText: true
         ),

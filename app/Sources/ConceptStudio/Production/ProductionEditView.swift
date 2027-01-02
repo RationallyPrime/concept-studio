@@ -139,7 +139,8 @@ private struct SceneEditView: View {
             if let edit, let cut, let selection {
                 DirectorNoteSheet(
                     session: session, project: project, scene: scene, edit: edit, cut: cut,
-                    placementID: selection, endpoint: { try await session.promptEndpoint(for: .directorNote) }
+                    placementID: selection,
+                    endpoint: { try await session.promptEndpoint(for: .directorNote, film: project) }
                 )
             }
         }

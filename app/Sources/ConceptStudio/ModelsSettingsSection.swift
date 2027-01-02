@@ -27,6 +27,18 @@ struct ModelsSettingsSection: View {
             note("Medium is our pick for each job. Small and Large move every job one step down or up at the same "
                 + "lab. A job with a model of its own stays on it.")
             if let size = session.models.sizeNote(session.modelTier, on: session.mainAccount) { note(size) }
+            if let film = session.production {
+                Picker("Send “\(film.name)” to AI labs", selection: Binding(
+                    get: { session.filmSharing[film.id] }, set: { session.filmSharing[film.id] = $0 }
+                )) {
+                    Text("Ask first").tag(Bool?.none)
+                    Text("Send").tag(Bool?.some(true))
+                    Text("Don’t send").tag(Bool?.some(false))
+                }
+                .fixedSize()
+                note("Studio asks once for each film and keeps the answer on this Mac. Your own server isn’t a lab, "
+                    + "so jobs that use it always run.")
+            }
             ForEach(ModelJob.Group.allCases, id: \.self) { group in
                 Text(group.rawValue).font(.headline).padding(.top, 8)
                 ForEach(ModelJob.allCases.filter { $0.group == group }, id: \.self) { job in

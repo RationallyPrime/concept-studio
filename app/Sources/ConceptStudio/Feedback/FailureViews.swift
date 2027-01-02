@@ -151,7 +151,7 @@ extension View {
 
 /// The parts of Settings a failure or a notification can send someone to.
 enum SettingsAnchor: Hashable {
-    case setup, modelAccounts, huggingFace, runPod, notifications
+    case setup, modelAccounts, models, huggingFace, runPod, notifications
 }
 
 @MainActor @Observable

@@ -43,6 +43,15 @@ extension ModelJob {
         }
     }
 
+    /// Can be about a film, so Studio asks before it first goes to a lab.
+    var readsFilms: Bool {
+        switch self {
+        case .describeReference, .writeShotPrompt, .checkWording, .directReveal, .stageScene, .nameTake, .reviewCut,
+             .directorNote, .improvePicturePrompt, .makePicture, .speakLines: true
+        default: false
+        }
+    }
+
     /// Sends pictures, so only a model that reads them can do it.
     var sendsPictures: Bool {
         switch self {

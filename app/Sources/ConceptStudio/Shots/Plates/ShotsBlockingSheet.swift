@@ -143,8 +143,14 @@ struct ShotsBlockingSheet: View {
         let rows = rows(in: text)
         let withModel = usesModel && session.promptModelUnavailableReason(for: .stageScene) == nil
         do {
-            let endpoint = withModel && !rows.isEmpty
-                ? try await session.promptEndpoint(for: .stageScene, transport: transport) : nil
+            let endpoint: ResolvedEndpoint?
+            do {
+                endpoint = withModel && !rows.isEmpty
+                    ? try await session.promptEndpoint(for: .stageScene, transport: transport) : nil
+            } catch FilmNotSent.declined {
+                // Studio reads the rows itself.
+                endpoint = nil
+            }
             let outcomes = try await block(rows: rows, sceneID: sceneID, in: store) { row, scene in
                 if let endpoint {
                     return try await ShotBlockingWriter.read(row, scene: scene, endpoint: endpoint)

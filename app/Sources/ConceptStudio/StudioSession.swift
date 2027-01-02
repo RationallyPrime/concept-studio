@@ -279,6 +279,8 @@ final class StudioSession {
 
     /// Which model each job uses and what the models can do. See StudioModelChoices.swift.
     var modelSetup: ModelSetup
+    /// Which films may go to AI labs.
+    let filmSharing: FilmSharing
 
     var openAIUsesChatGPT = false
     var chatGPT: ChatGPTAccounts
@@ -334,6 +336,7 @@ final class StudioSession {
         self.preferences = preferences
         rewriteShortShotPrompts = preferences.object(forKey: "rewriteShortShotPrompts") as? Bool ?? true
         modelSetup = ModelSetup(preferences: preferences)
+        filmSharing = FilmSharing(preferences: preferences)
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
         voiceCastingAvailability = VoiceCastingAvailability.load(from: preferences)
         self.secrets = secrets

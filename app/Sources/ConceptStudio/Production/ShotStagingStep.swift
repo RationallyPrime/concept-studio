@@ -49,7 +49,7 @@ struct ShotStagingStep: View {
                 .sheet(isPresented: $directing) {
                     ShotRevealSheet(
                         session: session, project: project, store: store, scene: scene, shot: shot, edit: edit,
-                        plan: plan, endpoint: { try await session.promptEndpoint(for: .directReveal) }
+                        plan: plan, endpoint: { try await session.promptEndpoint(for: .directReveal, film: project) }
                     )
                 }
         } right: {

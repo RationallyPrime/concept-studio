@@ -1,6 +1,6 @@
 import Foundation
 
-/// Our picks and what each model can do, read from `ModelList.json`. The file only names models: it has no
+/// Our picks, what each model can do and what each described job reads, from `ModelList.json`. The file has no
 /// field for a host, a key or a billing route, and `ModelAccount` decides those.
 public struct ModelList: Sendable {
     public struct Model: Equatable, Sendable {
@@ -38,15 +38,28 @@ public struct ModelList: Sendable {
     let models: [String: Model]
     let gateways: [String: String]
     let jobs: [ModelJob: Job]
+    /// The jobs that are described rather than programmed.
+    let briefs: [ModelJob: ModelBrief]
 
     /// The list comes with the app, so every model in it was added together with the code that asks it.
     public static let bundled: ModelList = {
         guard let url = Bundle.module.url(forResource: "ModelList", withExtension: "json"),
-              let data = try? Data(contentsOf: url), let list = try? ModelList(data: data) else {
+              let data = try? Data(contentsOf: url),
+              let list = try? ModelList(data: data, instructions: Self.instructions) else {
             preconditionFailure("The app was built without a usable model list.")
         }
         return list
     }()
+
+    private static func instructions(for job: ModelJob) -> String? {
+        Bundle.module.url(forResource: job.rawValue, withExtension: "md", subdirectory: "JobInstructions")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+
+    /// What `job` is told and what it reads. Nil for a job that still puts its own request together.
+    public func brief(for job: ModelJob) -> ModelBrief? {
+        briefs[job]
+    }
 
     // MARK: Choosing
 

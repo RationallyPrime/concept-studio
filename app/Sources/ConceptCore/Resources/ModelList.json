@@ -1,5 +1,5 @@
 {
-  "about": "Which model Studio uses for each job. This file only names models. Hosts, keys and billing are in the code.",
+  "about": "Which model Studio uses for each job, the facts the job reads, most important first, and how many characters of them fit. Hosts, keys and billing are in the code.",
 
   "thinking": {
     "never": {"ask": "never"},
@@ -143,7 +143,10 @@
     "describeReference": {"pick": "middle", "think": "low"},
     "explainControl": {"pick": "small", "think": "low"},
     "writeShotPrompt": {"pick": "middle", "think": "medium"},
-    "checkWording": {"pick": "middle", "think": "low"},
+    "checkWording": {
+      "pick": "middle", "think": "low",
+      "facts": ["references", "shotBefore", "shotAfter", "wardrobe", "script"], "limit": 40000
+    },
     "directReveal": {"pick": "middle", "think": "medium"},
     "stageScene": {"pick": "middle", "think": "medium"},
     "nameTake": {"pick": "small", "think": "minimal"},

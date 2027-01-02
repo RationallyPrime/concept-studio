@@ -86,7 +86,7 @@ struct StudioSettingsView: View {
                     modelAccounts.id(SettingsAnchor.modelAccounts)
                     AIPlansDisclosure(preferences: session.preferences)
                     Divider()
-                    ModelsSettingsSection(session: session, failure: $failure)
+                    ModelsSettingsSection(session: session, failure: $failure).id(SettingsAnchor.models)
                     Divider()
                     ShotPromptSettings(session: session, failure: $failure, choosesModel: false)
                     Divider()
