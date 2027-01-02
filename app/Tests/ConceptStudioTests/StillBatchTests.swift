@@ -429,18 +429,10 @@ extension StillBatchTests {
         #expect(throws: StudioError.self) {
             try plan.removeAssignment("suit", from: shot, in: store, project: project, persist: persist)
         }
-        #expect(!store.canUndo && plan == original)
+        #expect(plan == original)
         #expect(try project.plan(sceneID: scene.id, shot: shot) == original)
         plan.writtenShot = "<Subject 1> turns toward the window."
         try plan.removeAssignment("suit", from: shot, in: store, project: project, persist: persist)
-        // A new tag for the room must not move to the jacket when undoing this plan-only removal.
-        plan.writtenShot = "Use the window in <Picture 4>."
-        try persist(plan)
-        var problem: String?
-        store.onError = { problem = $0 }
-        store.undo()
-        #expect(problem?.contains("<Picture 4>") == true)
-        #expect(store.canUndo && !store.canRedo)
         #expect(try project.plan(sceneID: scene.id, shot: shot) == plan)
     }
 
@@ -451,10 +443,10 @@ extension StillBatchTests {
         var scene = try #require(project.scenes.first)
         scene.shots[0].referenceAssetSlugs = ["suit", "room"]
         let shot = scene.shots[0]
-        let store = try ShotsStore(
-            catalog: .bundled(), document: .init(version: ShotsDocument.currentVersion, scenes: [scene]),
-            saveURL: project.shotsURL(for: scene.id)
+        try ShotsDocumentFile.save(
+            .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
         )
+        let store = try project.sceneStore(for: scene)
         var routes = draft.routes
         routes[1] = ShotRoute(
             slug: "suit", method: .adapter, strength: 0.72, runID: "first", checkpoint: "coat.safetensors",

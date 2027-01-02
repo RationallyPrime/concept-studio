@@ -120,7 +120,7 @@ struct ShotsStoreTests {
             readOnly: loaded.readOnly
         )
         var error: String?
-        store.onError = { error = $0 }
+        store.onError = { error = $0.localizedDescription }
 
         store.run(.deleteScene("anything"))
         try store.flush()

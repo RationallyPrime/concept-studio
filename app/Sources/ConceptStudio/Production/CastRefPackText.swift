@@ -1,6 +1,46 @@
 import ConceptCore
 import SwiftUI
 
+/// RefPack text being written on an asset's page.
+struct RefPackDraft: Equatable {
+    var text = ""
+    /// The saved text it was written over. Saving is refused when something else is saved by then.
+    var basis = ""
+
+    var words: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The saved text changed. Words typed and not yet saved stay, also when Undo changes what is saved.
+    mutating func follow(_ saved: String, from old: String) {
+        if words.isEmpty || words == old.trimmingCharacters(in: .whitespacesAndNewlines) { text = saved }
+        if words == saved.trimmingCharacters(in: .whitespacesAndNewlines) { basis = saved }
+    }
+}
+
+extension StudioSession {
+    /// False when the text wasn't saved. If something newer is there, the person is asked which to keep, and `draft`
+    /// follows the choice.
+    @discardableResult
+    func saveRefPackText(_ text: String, draft: Binding<RefPackDraft>, of asset: ProductionAsset) -> Bool {
+        guard var current = production, current.assets.contains(where: { $0.id == asset.id }) else { return false }
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try current.saveDescription(words, replacing: draft.wrappedValue.basis, of: asset.id)
+            draft.wrappedValue.basis = words
+            production = current
+            return true
+        } catch {
+            show(error, keepSaved: { [weak self] in
+                guard let saved = self?.production?.assets.first(where: { $0.id == asset.id })?.description
+                else { return }
+                draft.wrappedValue = RefPackDraft(text: saved, basis: saved)
+            })
+            return false
+        }
+    }
+}
+
 /// The text an asset's RefPack carries into shots: typed by the person, or written by the captioner over it.
 struct CastRefPackText: View {
     let session: StudioSession
@@ -8,7 +48,7 @@ struct CastRefPackText: View {
     let asset: ProductionAsset
     let buildEntry: ReferenceLibraryEntry?
     /// The page's, because rebuilding the RefPack uses what is typed here.
-    @Binding var text: String
+    @Binding var draft: RefPackDraft
     @State private var writing = false
     @State private var errorText = ""
     @State private var rewriter = ShotWritingRewriter()
@@ -21,19 +61,19 @@ struct CastRefPackText: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             ShotWritingEditor(
-                title: "RefPack text", text: $text, readOnly: false, rewriter: rewriter,
+                title: "RefPack text", text: $draft.text, readOnly: false, rewriter: rewriter,
                 placeholder: "Leave empty for the captioner to write when you build"
             )
             .field(height: 76)
             HStack(spacing: 10) {
-                let isBlank = trimmed(text).isEmpty
+                let isBlank = draft.words.isEmpty
                 let hasMedia = !captionerMedia.visuals.isEmpty || captionerMedia.audio != nil
                 Button(isBlank ? "Write with captioner" : "Rewrite with captioner", systemImage: "sparkles") {
                     rewrite()
                 }
                 .disabled(writing || session.busy || !hasMedia)
-                if trimmed(text) != trimmed(asset.description) {
-                    Button("Save text") { save(text) }
+                if draft.words != trimmed(asset.description) {
+                    Button("Save text") { save(draft.text) }
                         .disabled(writing)
                 }
                 if writing { ProgressView().controlSize(.small) }
@@ -41,8 +81,7 @@ struct CastRefPackText: View {
             if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
         }
         .onChange(of: asset.description, initial: true) { oldValue, newValue in
-            // Text typed and not yet saved stays, also when Undo changes what is saved.
-            if trimmed(text).isEmpty || trimmed(text) == trimmed(oldValue) { text = newValue }
+            draft.follow(newValue, from: oldValue)
         }
     }
 
@@ -70,7 +109,7 @@ struct CastRefPackText: View {
         session.writeRefPackDescription(
             name: asset.name,
             role: asset.role,
-            userNotes: text,
+            userNotes: draft.text,
             sampleURLs: media.visuals,
             audioURL: media.audio,
             apply: { written in
@@ -82,7 +121,7 @@ struct CastRefPackText: View {
                     undo: { save(saved) },
                     redo: { save(written) }
                 )
-                if !replaced { text = written }
+                if !replaced { draft.text = written }
                 save(written)
             },
             onFailure: { error in
@@ -94,14 +133,6 @@ struct CastRefPackText: View {
     }
 
     private func save(_ value: String) {
-        guard var current = session.production, current.id == project.id,
-              var updated = current.assets.first(where: { $0.id == asset.id }) else { return }
-        updated.description = trimmed(value)
-        do {
-            try current.storeAsset(updated)
-            session.production = current
-        } catch {
-            errorText = StudioSession.describe(error)
-        }
+        session.saveRefPackText(value, draft: $draft, of: asset)
     }
 }

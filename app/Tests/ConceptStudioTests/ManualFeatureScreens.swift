@@ -295,7 +295,7 @@ extension PreviewRenderTests {
                 ShotCastStep(
                     session: session, project: film, store: store,
                     shot: plan == two ? apart : together, plan: .constant(plan),
-                    remove: { _ in }
+                    savePlan: { _ in }, remove: { _ in }
                 ).padding(16).frame(height: 520)
                 Divider()
             }

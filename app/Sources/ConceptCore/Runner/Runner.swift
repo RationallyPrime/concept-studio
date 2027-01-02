@@ -159,11 +159,33 @@ public struct Runner: Sendable {
         let outcome: Outcome
         do {
             outcome = try await process(sample, sink: sink, onPartialCaption: onPartialCaption)
+        } catch is NewerCaption {
+            outcome = await keptNewer(sample.sampleID, sink: sink)
         } catch {
             outcome = Outcome(sampleID: sample.sampleID, status: .failed, notes: [Self.describe(error)])
         }
         await onPartialCaption?(sample.sampleID, "")
         return outcome
+    }
+
+    /// Someone saved another caption while the model was writing this one.
+    private struct NewerCaption: Error {}
+
+    /// The newer caption stays, and the reply is dropped.
+    private func keptNewer(_ sampleID: String, sink: some CaptionSink) async -> Outcome {
+        let record = try? await sink.record(sampleID)
+        return Outcome(
+            sampleID: sampleID, status: .skipped, caption: record?.caption?.caption,
+            notes: ["This caption was changed while the model was writing, so the newer one was kept."], record: record
+        )
+    }
+
+    private func store(
+        _ caption: String?, _ record: ResponseRecord, for context: SampleContext, in sink: some CaptionSink
+    ) async throws {
+        guard try await sink.write(context.sampleID, caption: caption, record: record, over: context.version) else {
+            throw NewerCaption()
+        }
     }
 
     /// An error that describes itself is shown as written. Any other gets its type name in front, because
@@ -189,6 +211,8 @@ public struct Runner: Sendable {
     /// the trigger validator (which lets an unusable verdict through untouched).
     private struct SampleContext {
         let sampleID: String
+        /// The caption that was there before the model was asked.
+        let version: String?
         let mapping: Job.Mapping
         let image: UserContent
         let isVideo: Bool
@@ -198,7 +222,7 @@ public struct Runner: Sendable {
     }
 
     private func context(
-        for sample: Sample, mapping: Job.Mapping,
+        for sample: Sample, version: String?, mapping: Job.Mapping,
         onPartialCaption: (@Sendable (String, String) async -> Void)?
     ) throws -> SampleContext {
         let media = try MediaInput.content(data: sample.data, suffix: sample.suffix)
@@ -210,6 +234,7 @@ public struct Runner: Sendable {
         }
         return try SampleContext(
             sampleID: sample.sampleID,
+            version: version,
             mapping: mapping,
             image: media,
             isVideo: Sources.isVideo(sample.suffix),
@@ -236,6 +261,7 @@ public struct Runner: Sendable {
         guard let mapping = job.mapping(for: sampleID) else {
             return Outcome(sampleID: sampleID, status: .needsMapping, notes: ["no subject mapping"])
         }
+        let version = try await sink.version(sampleID)
         let existing = try await sink.record(sampleID)
         if let existing, existing.isHumanFinal {
             return Outcome(sampleID: sampleID, status: .skipped, notes: ["human-final"], record: existing)
@@ -245,7 +271,7 @@ public struct Runner: Sendable {
         }
 
         var record = baseRecord(for: sampleID)
-        let context = try context(for: sample, mapping: mapping, onPartialCaption: onPartialCaption)
+        let context = try context(for: sample, version: version, mapping: mapping, onPartialCaption: onPartialCaption)
         let opening: [ChatMessage] = [.user([.text(Prompt.userTurn), context.image])]
         var run: StageRun<Caption>
         switch try await captionRound(context, messages: opening, attempt: 1, record: &record, sink: sink) {
@@ -257,7 +283,7 @@ public struct Runner: Sendable {
         if !run.output.usable {
             record.status = .unusable
             let notes = run.output.note.map { [$0] } ?? []
-            try await sink.write(sampleID, caption: nil, record: record)
+            try await store(nil, record, for: context, in: sink)
             return Outcome(sampleID: sampleID, status: .unusable, notes: notes, record: record)
         }
 
@@ -272,7 +298,7 @@ public struct Runner: Sendable {
         }
 
         record.status = .written
-        try await sink.write(sampleID, caption: run.output.caption, record: record)
+        try await store(run.output.caption, record, for: context, in: sink)
         return Outcome(
             sampleID: sampleID,
             status: .written,
@@ -315,7 +341,7 @@ public struct Runner: Sendable {
             if case let .success(caption) = StructuredStage<Caption>.decode(ReplyText.unfenced(lastReply.text)) {
                 record.caption = caption
             }
-            try await sink.write(context.sampleID, caption: nil, record: record)
+            try await store(nil, record, for: context, in: sink)
             return .rejected(Outcome(sampleID: context.sampleID, status: .rejected, notes: problems, record: record))
         }
         record.attempts = attempt
@@ -367,7 +393,7 @@ public struct Runner: Sendable {
         if verdict.approved {
             return .approved(notes: verdict.notes)
         }
-        try await sink.write(context.sampleID, caption: nil, record: record)
+        try await store(nil, record, for: context, in: sink)
         return .rejected(Outcome(sampleID: context.sampleID, status: .rejected, notes: verdict.notes, record: record))
     }
 

@@ -87,7 +87,7 @@ struct EditorialReviewNoteCard: View {
                         do {
                             try engine.revise(noteID: note.id, text: revisionDraft)
                             revising = false
-                        } catch { session.errorMessage = StudioSession.describe(error) }
+                        } catch { session.show(error) }
                     }
                     .buttonStyle(.borderedProminent)
                     Button("Cancel") { revising = false }
@@ -104,7 +104,7 @@ struct EditorialReviewNoteCard: View {
                 if note.decision.isResolved {
                     Button("Reopen") {
                         do { try engine.reopen(noteID: note.id) } catch {
-                            session.errorMessage = StudioSession.describe(error)
+                            session.show(error)
                         }
                     }
                     .controlSize(.small)
@@ -116,7 +116,7 @@ struct EditorialReviewNoteCard: View {
                     .controlSize(.small)
                     Button("Dismiss") {
                         do { try engine.dismiss(noteID: note.id) } catch {
-                            session.errorMessage = StudioSession.describe(error)
+                            session.show(error)
                         }
                     }
                     .controlSize(.small)
@@ -169,12 +169,8 @@ struct EditorialReviewNoteCard: View {
             Button("Accept") {
                 Task {
                     do {
-                        try await engine.accept(
-                            alternativeID: alt.id,
-                            in: note.id,
-                            history: session.editHistory(for: scene.id)
-                        )
-                    } catch { session.errorMessage = StudioSession.describe(error) }
+                        try await engine.accept(alternativeID: alt.id, in: note.id)
+                    } catch { session.show(error) }
                 }
             }
             .controlSize(.small)

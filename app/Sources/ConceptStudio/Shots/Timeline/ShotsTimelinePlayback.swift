@@ -50,7 +50,7 @@ extension ShotsStore {
                     do {
                         try audio.play(shot: playingShot, at: playhead, endFrame: end, in: audioDirectory)
                     } catch {
-                        onError?(error.localizedDescription)
+                        onError?(error)
                     }
                     // At the next cut or loop, seek to the displayed frame even if the clock woke late.
                     nextAudioFrame = elapsedFrames + end - playhead
@@ -59,7 +59,7 @@ extension ShotsStore {
             }
         } catch is CancellationError {} catch {
             isPlaying = false
-            onError?(error.localizedDescription)
+            onError?(error)
         }
     }
 

@@ -243,7 +243,7 @@ extension StudioSession {
                 try Task.checkCancellation()
                 try await StudioProject.writeCaption(
                     id: image.id, text: image.caption, final: true, imagesDirectory: project.imagesDirectory,
-                    skill: project.skillName, profile: project.job.profile
+                    skill: project.skillName, profile: project.job.profile, basedOn: image.savedCaption.version
                 )
                 self.project?.applySavedCaption(id: image.id, text: image.caption, final: true)
             }
@@ -526,12 +526,18 @@ extension StudioSession {
                 throw StudioError.message("Write a caption before saving or protecting it as final.")
             }
             guard let project = self.project else { return }
-            try await StudioProject.writeCaption(
-                id: id, text: text, final: final,
-                imagesDirectory: project.allMedia.first { $0.id == id }?.url.deletingLastPathComponent()
-                    ?? project.imagesDirectory,
-                skill: project.skillName, profile: project.job.profile
-            )
+            let image = project.allMedia.first { $0.id == id }
+            do {
+                try await StudioProject.writeCaption(
+                    id: id, text: text, final: final,
+                    imagesDirectory: image?.url.deletingLastPathComponent() ?? project.imagesDirectory,
+                    skill: project.skillName, profile: project.job.profile,
+                    basedOn: self.captionBasis(for: id) ?? image?.savedCaption.version
+                )
+            } catch let refused as CaptionConflict {
+                self.show(refused, draft: CaptionDraft(text: text, isFinal: final))
+                return
+            }
             self.project?.applySavedCaption(id: id, text: text, final: final)
             if final {
                 self.project?.mediaState.editedCaptions.remove(id)

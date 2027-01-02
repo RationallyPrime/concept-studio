@@ -94,7 +94,7 @@ struct ProductionRoutingTests {
         #expect(await session.releaseProject())
     }
 
-    @Test func switchingScenesPreservesUndoAndRedo() async throws {
+    @Test func undoReachesTheLatestChangeInAnotherScene() async throws {
         defer { clean() }
         let session = makeTestSession(preferences: preferences.defaults)
         let directory = parent.appendingPathComponent("City Lights")
@@ -108,18 +108,18 @@ struct ProductionRoutingTests {
         await session.task?.value
         let market = try #require(session.selectedSceneID)
         #expect(market != rooftop)
-        #expect(session.shots?.canUndo == false)
-        session.openScene(rooftop)
-        let store = try #require(session.shots)
-        #expect(store.currentShot?.name == "City skyline")
-        store.undo()
-        #expect(store.currentShot?.name == shot.name)
+        // The film has one Undo, so it says which scene it changed and offers to go there.
+        let undo = try #require(session.undoTarget)
+        undo.undo()
+        let notice = try #require(session.filmUndo?.notice)
+        #expect(notice.text.contains("Rooftop") && session.selectedSceneID == market)
+        session.open(notice.place)
+        #expect(session.selectedSceneID == rooftop && session.shots?.currentShot?.name == shot.name)
 
         session.openScene(market)
+        undo.redo()
         session.openScene(rooftop)
-        let returned = try #require(session.shots)
-        returned.redo()
-        #expect(returned.currentShot?.name == "City skyline")
+        #expect(session.shots?.currentShot?.name == "City skyline")
         #expect(await session.releaseProject())
     }
 

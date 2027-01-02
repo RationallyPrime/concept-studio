@@ -50,7 +50,7 @@ struct ShotsExportView: View {
                     AccessibilityNotification.Announcement("This scene's packages now go to \(url.lastPathComponent).")
                         .post()
                 } catch {
-                    store.onError?(error.localizedDescription)
+                    store.onError?(error)
                 }
             },
             useProject: {
@@ -124,11 +124,11 @@ struct ShotsExportView: View {
                     summary = "Export cancelled."
                     AccessibilityNotification.Announcement("Export cancelled.").post()
                 } catch {
-                    store.onError?(error.localizedDescription)
+                    store.onError?(error)
                 }
             }
         } catch {
-            store.onError?(error.localizedDescription)
+            store.onError?(error)
         }
     }
 }

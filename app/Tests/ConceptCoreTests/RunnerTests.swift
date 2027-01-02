@@ -353,6 +353,26 @@ struct RunnerTests {
         #expect(await critic.requests.isEmpty) // no review of an unusable sample
     }
 
+    /// A person can save a caption from another copy of the app while the model is still writing this one.
+    @Test(arguments: [true, false])
+    func aCaptionSavedWhileTheModelWritesIsKept(usable: Bool) async throws {
+        let space = try Workspace(), sink = try space.sink
+        let captioner = FakeModelClient { _ in
+            var record = ResponseRecord(
+                sampleID: "solo.png", status: .written, source: "human", skill: "s", profile: "p",
+                captioner: ModelNames(requested: "human"), critic: nil
+            )
+            record.caption = Caption(caption: "A person wrote this.")
+            try await sink.write("solo.png", caption: "A person wrote this.", record: record)
+            return try FakeModelClient.Reply(encoding: Caption(caption: Fixtures.h3("nora7 at a desk"), usable: usable))
+        }
+        let summary = try await runner(captioner: captioner).run(source: space.source, sink: sink, only: ["solo.png"])
+        #expect(summary.outcomes.first?.status == .skipped)
+        #expect(summary.outcomes.first?.caption == "A person wrote this.")
+        #expect(try space.text("solo.txt") == "A person wrote this.")
+        #expect(try space.record("solo.json").isHumanFinal)
+    }
+
     @Test func unusableWithoutNoteHasNoNotes() async throws {
         let space = try Workspace()
         let runner = try runner(captioner: FakeModelClient.caption(Caption(caption: "", usable: false)))

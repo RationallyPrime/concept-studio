@@ -165,7 +165,7 @@ struct ShotsSceneBoard: View {
             AccessibilityNotification.Announcement("Framing table saved. Showing it in Finder.").post()
             NSWorkspace.shared.activateFileViewerSelecting([url])
         } catch {
-            store.onError?(error.localizedDescription)
+            store.onError?(error)
         }
     }
 }

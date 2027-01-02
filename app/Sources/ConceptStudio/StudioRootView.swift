@@ -56,7 +56,16 @@ struct StudioRootView: View {
         .onReceive(DistributedNotificationCenter.default().publisher(for: OutsideEdit.saved)) {
             session.followOutsideEdit($0)
         }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: OutsideEdit.captionsSaved)) {
+            session.followOutsideCaptions($0)
+        }
         .sheet(isPresented: $session.showingNewScene) { NewSceneSheet(session: session) }
+        .background {
+            Color.clear.sheet(item: $session.conflict) { WordsConflictSheet(session: session, conflict: $0) }
+        }
+        .overlay(alignment: .bottom) {
+            if let undo = session.filmUndo { FilmUndoNotice(session: session, undo: undo) }
+        }
         .modifier(AgentBudgetsPresenter(budgets: session.agentBudgets))
         .alert("Locate adapter folder?", isPresented: Binding(
             get: { session.adapterToRelink != nil }, set: { if !$0 { session.adapterToRelink = nil } }

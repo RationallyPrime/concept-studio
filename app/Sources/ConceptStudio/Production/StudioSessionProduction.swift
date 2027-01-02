@@ -13,7 +13,7 @@ extension StudioSession {
         } catch {
             step = .images
             workspace = .training
-            errorMessage = Self.describe(error)
+            show(error)
         }
     }
 
@@ -34,7 +34,7 @@ extension StudioSession {
         } catch {
             if let entry = adapterLibrary.entries.first(where: { $0.id == id }) {
                 adapterToRelink = (entry, comparingCheckpoints)
-            } else { errorMessage = Self.describe(error) }
+            } else { show(error) }
         }
     }
 
@@ -44,7 +44,7 @@ extension StudioSession {
             defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
             try adapterLibrary.relink(id, to: directory)
             openAdapter(id, comparingCheckpoints: comparingCheckpoints)
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 
     func enterProduction(_ opened: ProductionProject) {
@@ -57,7 +57,7 @@ extension StudioSession {
             try worldLibrary.start(opened.world)
             // Another film may have published this version since.
             try opened.rememberWorldCommit(in: worldLibrary)
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
         production = opened
         telemetry.record(.projectOpened(.production))
         workspace = .production(opened.id)
@@ -127,33 +127,34 @@ extension StudioSession {
         do {
             if sceneStores[id] == nil {
                 let store = try production.sceneStore(for: scene)
-                store.onError = { [weak self] in self?.errorMessage = $0 }
+                store.onError = { [weak self] in self?.show($0) }
+                store.newShot = { [weak self] in
+                    guard let film = self?.production else { return .init() }
+                    return .init(model: film.defaultRenderModel, canvas: film.defaultShape.startingCanvas)
+                }
                 sceneStores[id] = store
             }
             editingBlockout = false
             shotStep = .setup
             sceneShots = sceneStores[id]
-            sceneShots?.defaultRenderModel = production.defaultRenderModel
-            sceneShots?.defaultCanvas = production.defaultShape.startingCanvas
             if let shotID { sceneShots?.selectShot(shotID) }
             workspace = edit ? .sceneEdit(production.id, id) : .sceneShots(production.id, id)
             recents.rememberScene(id, in: production.directory)
             message = ""
-        } catch { errorMessage = Self.describe(error) }
+        } catch { show(error) }
     }
 }
 
 @MainActor
 extension ProductionProject {
-    /// The one editor for a scene, shared by its shot pages and Blockout.
+    /// The one editor for a scene, shared by its shot pages and Blockout. It starts from what is saved now, which can
+    /// be newer than `scene`.
     func sceneStore(for scene: PrevisScene) throws -> ShotsStore {
-        let store = try ShotsStore(
-            catalog: .bundled(),
-            document: ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
-            saveURL: shotsURL(for: scene.id), readOnly: !isSceneWritable(scene.id)
-        )
+        let url = try FilmFile.blockout(scene.id).url(in: directory), readOnly = !isSceneWritable(scene.id)
+        let document = try ShotsDocumentFile.load(from: url, recoverUnreadable: false).document
+        let store = try ShotsStore(catalog: .bundled(), document: document, saveURL: url, readOnly: readOnly)
         store.plateFolder = PlateImages.folder(inProject: directory)
-        store.settlePlans = settlePlans
+        if !readOnly { try settlePlans(in: document) }
         return store
     }
 }

@@ -44,7 +44,7 @@ struct CastAssetPage: View {
     @State private var movies: [SceneID: [ShotID: URL]] = [:]
     @State private var routes: [ShotRoute] = []
     @State private var progress = ""
-    @State private var refPackText = ""
+    @State private var refPackText = RefPackDraft()
     @State private var buildEntry: ReferenceLibraryEntry?
     /// Bumped when the build sheet closes: restoring source media changes the files the entry is derived
     /// from without changing the build record.
@@ -70,7 +70,7 @@ struct CastAssetPage: View {
                 }
                 CastAssetVoiceSection(session: session, asset: asset, project: project, onOpen: onOpenVoiceCasting)
                 CastRefPackText(
-                    session: session, project: project, asset: asset, buildEntry: buildEntry, text: $refPackText
+                    session: session, project: project, asset: asset, buildEntry: buildEntry, draft: $refPackText
                 )
                 if let clip = asset.clip {
                     CastClipPrint(clip: clip, project: project)
@@ -290,17 +290,8 @@ struct CastAssetPage: View {
                     .font(.callout).monospacedDigit()
                 RefPackHubRow(session: session, asset: buildEntry.asset).id(buildEntry.asset.buildDirectory)
                 if let request = buildEntry.rebuildRequest {
-                    Button("Rebuild RefPack") {
-                        let updated = asset.rebuiltRequest(
-                            from: request, description: refPackText, in: project.directory
-                        )
-                        session.buildReferenceAsset(
-                            updated, in: project.directory, onProgress: { progress = $0 },
-                            onSuccess: { _ in progress = ""; refresh() },
-                            onFailure: { progress = ""; session.errorMessage = $0 },
-                            onCancelled: { progress = "" }
-                        )
-                    }.disabled(session.busy || session.gpu.referenceAssetUnavailableReason != nil)
+                    Button("Rebuild RefPack") { rebuild(from: request) }
+                        .disabled(session.busy || session.gpu.referenceAssetUnavailableReason != nil)
                 } else {
                     Text("Source media is missing. Restore its original files to rebuild.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -374,7 +365,7 @@ struct CastAssetPage: View {
                     let files = try asset.picturesNeedingCut
                         .map { try $0.source(in: project.directory, useCut: false) }
                     if !files.isEmpty { cutReview = CutReview(files: files, existing: true) }
-                } catch { session.errorMessage = StudioSession.describe(error) }
+                } catch { session.show(error) }
             }
         }
         if let id = asset.adapterID, training?.latestAdapterResult == nil {
@@ -399,6 +390,20 @@ struct CastAssetPage: View {
 }
 
 private extension CastAssetPage {
+    /// The build takes what is typed and saves it on the asset. So typed words are saved first, and nothing is built
+    /// when newer ones are in the way. Empty text is for the captioner to write during the build.
+    func rebuild(from request: ReferenceAssetBuildRequest) {
+        if !refPackText.words.isEmpty, refPackText.words != asset.description,
+           !session.saveRefPackText(refPackText.text, draft: $refPackText, of: asset) { return }
+        session.buildReferenceAsset(
+            asset.rebuiltRequest(from: request, description: refPackText.text, in: project.directory),
+            in: project.directory, onProgress: { progress = $0 },
+            onSuccess: { _ in progress = ""; refresh() },
+            onFailure: { progress = ""; session.errorMessage = $0 },
+            onCancelled: { progress = "" }
+        )
+    }
+
     func reconnect(_ id: UUID) {
         if let folder = ProjectAccess.chooseFolder(prompt: "Link adapter") { session.relinkAdapter(id, to: folder) }
     }
@@ -423,7 +428,7 @@ private extension CastAssetPage {
                 try current.addPictures(files, cuts: review?.files ?? [:], originals: originals, to: asset.id)
             }
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func beginCrop(for picture: ProductionPicture) {
@@ -431,7 +436,7 @@ private extension CastAssetPage {
             let original = try picture.source(in: project.directory, useCut: false)
             cropTarget = PictureTarget(id: picture.id, name: picture.name, originalURL: original)
         } catch {
-            session.errorMessage = StudioSession.describe(error)
+            session.show(error)
         }
     }
 
@@ -443,7 +448,7 @@ private extension CastAssetPage {
             session.production = current
             return true
         } catch {
-            session.errorMessage = StudioSession.describe(error)
+            session.show(error)
             return false
         }
     }
@@ -460,7 +465,7 @@ private extension CastAssetPage {
             let original = try picture.source(in: project.directory, useCut: false)
             recutTarget = PictureTarget(id: picture.id, name: picture.name, originalURL: original)
         } catch {
-            session.errorMessage = StudioSession.describe(error)
+            session.show(error)
         }
     }
 
@@ -469,7 +474,7 @@ private extension CastAssetPage {
         do {
             try current.replaceCut(cutURL, for: pictureID, in: asset.id)
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func removePicture(_ pictureID: UUID) {
@@ -477,7 +482,7 @@ private extension CastAssetPage {
         do {
             try current.removePicture(pictureID, from: asset.id)
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func movePicture(_ pictureID: UUID, offset: Int) {
@@ -485,7 +490,7 @@ private extension CastAssetPage {
         do {
             try current.movePicture(pictureID, offset: offset, in: asset.id)
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func link(_ id: UUID?) {
@@ -495,7 +500,7 @@ private extension CastAssetPage {
         do {
             try current.storeAsset(linked)
             session.production = current
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     func loadAdapter() async {

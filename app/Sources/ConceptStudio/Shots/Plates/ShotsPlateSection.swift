@@ -255,7 +255,7 @@ struct ShotsPlateSection: View {
         } catch CocoaError.userCancelled {
             // Cancelling the file picker is not a failure.
         } catch {
-            store.onError?(error.localizedDescription)
+            store.onError?(error)
         }
     }
 }

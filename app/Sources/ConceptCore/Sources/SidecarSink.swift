@@ -1,6 +1,7 @@
 // Sidecar <stem>.txt captions and <stem>.json response records out.
 // Python counterpart: sources/local.py::SidecarSink, atomic_write_text/json.
 
+import CryptoKit
 import Foundation
 
 public enum AtomicFile {
@@ -44,6 +45,24 @@ public enum AtomicFile {
     }
 }
 
+/// A caption as it is saved beside its picture or clip.
+public struct SavedCaption: Sendable, Equatable {
+    public let text: String
+    /// Written or approved by a person. Model runs leave it alone.
+    public let isFinal: Bool
+
+    public init(text: String, isFinal: Bool) {
+        self.text = text
+        self.isFinal = isFinal
+    }
+
+    /// Made from the contents, so equal captions always have the same one.
+    public var version: String {
+        SHA256.hash(data: Data(((isFinal ? "final\n" : "draft\n") + text).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 public struct SidecarSink: CaptionSink {
     public let name = "sidecar"
     public let directory: URL
@@ -84,6 +103,10 @@ public struct SidecarSink: CaptionSink {
     /// JSON). Any object loads, however sparse or hand-edited; a missing `sample_id` is taken
     /// from the id asked for, so a human-final record is never mistaken for no record.
     public func record(_ sampleID: String) async throws -> ResponseRecord? {
+        storedRecord(sampleID)
+    }
+
+    private func storedRecord(_ sampleID: String) -> ResponseRecord? {
         let url = recordURL(for: sampleID)
         guard isFile(url), let data = try? Data(contentsOf: url),
               let json = try? JSONValue(parsing: data) else { return nil }
@@ -93,6 +116,32 @@ public struct SidecarSink: CaptionSink {
     /// The record first, as `json.dumps(record, ensure_ascii=False, indent=1)`, then the caption
     /// when there is one; each write is atomic.
     public func write(_ sampleID: String, caption: String?, record: ResponseRecord) async throws {
+        try FolderLock.hold(directory) { try store(sampleID, caption: caption, record: record) }
+    }
+
+    /// What is saved for a sample now. Empty and not final when nothing is.
+    public func saved(_ sampleID: String) -> SavedCaption {
+        SavedCaption(
+            text: (try? String(contentsOf: captionURL(for: sampleID), encoding: .utf8)) ?? "",
+            isFinal: storedRecord(sampleID)?.isHumanFinal ?? false
+        )
+    }
+
+    public func version(_ sampleID: String) async throws -> String? {
+        saved(sampleID).version
+    }
+
+    public func write(
+        _ sampleID: String, caption: String?, record: ResponseRecord, over version: String?
+    ) async throws -> Bool {
+        try FolderLock.hold(directory) {
+            guard version == nil || saved(sampleID).version == version else { return false }
+            try store(sampleID, caption: caption, record: record)
+            return true
+        }
+    }
+
+    private func store(_ sampleID: String, caption: String?, record: ResponseRecord) throws {
         try AtomicFile.write(record.jsonValue.pythonDumpsData(indent: 1), to: recordURL(for: sampleID))
         if let caption {
             try AtomicFile.write(text: caption, to: captionURL(for: sampleID))

@@ -127,7 +127,7 @@ struct PromptRouteTests {
 
         let store = try makeInspectorStore()
         var reportedError: String?
-        store.onError = { reportedError = $0 }
+        store.onError = { reportedError = $0.localizedDescription }
         let wrote = await ShotsShotInspector.writePrompt(store: store, session: session, transport: transport)
         #expect(wrote && reportedError == nil)
         #expect(store.currentShot?.prompt?.writtenBy == "gpt-6.2-sol")
@@ -215,7 +215,7 @@ struct PromptRouteTests {
         session.mainAccount = .ownServer
         #expect(!session.hasPromptModel)
         var serverError: String?
-        store.onError = { serverError = $0 }
+        store.onError = { serverError = $0.localizedDescription }
         #expect(await !ShotsShotInspector.writePrompt(store: store, session: session, transport: transport))
         #expect(serverError?.contains("server URL") == true)
         #expect(store.currentShot?.prompt == savedPrompt)
@@ -227,7 +227,7 @@ struct PromptRouteTests {
             _ = try await session.promptEndpoint(for: .writeShotPrompt, transport: transport)
         }
         var podError: String?
-        store.onError = { podError = $0 }
+        store.onError = { podError = $0.localizedDescription }
         #expect(await !ShotsShotInspector.writePrompt(store: store, session: session, transport: transport))
         #expect(podError?.contains("cloud GPU") == true && podError?.contains("Models") == true)
         #expect(store.currentShot?.prompt == savedPrompt)
@@ -256,7 +256,7 @@ struct PromptRouteTests {
 
         let store = try makeInspectorStore()
         var reportedError: String?
-        store.onError = { reportedError = $0 }
+        store.onError = { reportedError = $0.localizedDescription }
         #expect(await ShotsShotInspector.writePrompt(store: store, session: session, transport: transport))
         #expect(reportedError == nil && store.currentShot?.prompt?.writtenBy == "plan-first")
         #expect(await transport.requests.compactMap { $0.url?.path } == ["/v1/models", "/v1/responses"])
@@ -335,7 +335,7 @@ struct PromptRouteTests {
         let existing = ShotPrompt(text: "Director's saved draft.", sceneRevision: 0, writtenBy: "user")
         try store.perform(.setPrompt(shot.id, existing))
         var errorMessage: String?
-        store.onError = { errorMessage = $0 }
+        store.onError = { errorMessage = $0.localizedDescription }
         #expect(await !ShotsShotInspector.writePrompt(store: store, session: session, transport: transport))
         #expect(errorMessage?.contains("Demo projects") == true)
         #expect(store.currentShot?.prompt == existing)
@@ -360,7 +360,7 @@ extension PromptRouteTests {
         let existing = ShotPrompt(text: "Keep me.", sceneRevision: 0, writtenBy: "user")
         try store.perform(.setPrompt(shot.id, existing))
         var reportedError: String?
-        store.onError = { reportedError = $0 }
+        store.onError = { reportedError = $0.localizedDescription }
         let inspectorTask = Task { @MainActor in
             await ShotsShotInspector.writePrompt(store: store, session: session, transport: inspectorTransport)
         }
@@ -461,7 +461,7 @@ extension PromptRouteTests {
         // 1. ShotsShotInspector
         let store = try makeInspectorStore()
         var inspectorError: String?
-        store.onError = { inspectorError = $0 }
+        store.onError = { inspectorError = $0.localizedDescription }
         #expect(await !ShotsShotInspector.writePrompt(store: store, session: session, transport: transport))
         try assertRedacted(#require(inspectorError))
 

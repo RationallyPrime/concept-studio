@@ -126,7 +126,8 @@ struct ManualStateChecksTests {
             let controls = ShotControls(
                 content: ShotSetupStep(
                     session: session, project: project, store: store, scene: scene, shot: shot, takes: [],
-                    plan: plan, requirements: requirements, changeFrame: { _, _ in }
+                    plan: plan, savePlan: { plan.wrappedValue = $0 }, requirements: requirements,
+                    changeFrame: { _, _ in }
                 )
                 .pickerStyle(.inline),
                 size: CGSize(width: 1200, height: 860)

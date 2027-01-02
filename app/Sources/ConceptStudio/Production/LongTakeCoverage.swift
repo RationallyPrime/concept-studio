@@ -102,7 +102,6 @@ extension TakeRecord {
             var plan = plan
             plan.runName = nil
             plan.runNumberOffset = nil
-            plan.frameHistory = nil
             plan.fixedSeed = nil
             return plan
         }

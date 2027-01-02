@@ -37,7 +37,7 @@ struct ShotsReferenceEditor: View {
             } catch CocoaError.userCancelled {
                 return
             } catch {
-                store.onError?(error.localizedDescription)
+                store.onError?(error)
             }
         }
     }

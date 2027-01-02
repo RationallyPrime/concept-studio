@@ -291,45 +291,35 @@ struct ShotFrameTests {
         }
     }
 
+    /// The canvas is saved in the scene and its megapixels and name in the plan. One Undo has to bring back both.
     @MainActor @Test func undoAndRedoOfASetupFrameEditRestoreItsMegapixelsAndAspect() throws {
-        let store = try store(with: ShotCanvas(width: 704, height: 704))
-        let graph = try ShotPlan.graph()
-        var plan = ShotPlan(writtenShot: "Dust in the hall.")
-        plan.controls[ShotPlan.megapixels.fieldID] = .double(0.5)
-        let original = try #require(store.currentShot)
-        #expect(ShotFrame(shot: original, plan: plan).aspect == .square)
-        try plan.setFrame(for: original, megapixels: 1, in: store)
-        let edited = try #require(store.currentShot)
-        #expect(try ShotFrame(shot: edited, plan: plan).resolution() == .init(width: 992, height: 992))
-
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        try project.saveDefaults(shape: .square)
+        let scene = try project.createScene(named: "Hall"), shot = scene.shots[0]
+        let store = try project.sceneStore(for: scene)
+        var plan = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
+        func frame() throws -> ShotFrame {
+            let shot = try #require(store.currentShot)
+            return try ShotFrame(shot: shot, plan: project.plan(sceneID: scene.id, shot: shot))
+        }
+        func set(aspect: ShotAspect? = nil, megapixels: Double? = nil) throws {
+            let base = plan, shot = try #require(store.currentShot)
+            try plan.setFrame(for: shot, aspect: aspect, megapixels: megapixels, in: store) { updated in
+                try project.savePlan(updated, replacing: base, for: shot, in: scene)
+            }
+        }
+        let start = try frame().choice
+        try set(megapixels: 1)
+        let larger = try frame().choice
+        #expect(larger.megapixels == 1 && larger.canvas != start.canvas)
+        try set(aspect: .cinema)
         store.undo()
-        #expect(store.historyRestores == 1)
-        let undone = try #require(store.currentShot)
-        let followed1 = plan.followHistory(to: undone)
-        #expect(followed1)
-        let restored = ShotFrame(shot: undone, plan: plan)
-        #expect(undone.canvas == original.canvas)
-        #expect(restored.aspect == .square && restored.megapixels == 0.5)
-        #expect(try restored.resolution() == .init(width: 704, height: 704))
-        let request = try plan.request(for: undone, id: UUID(), seed: 7, inputs: [], graph: graph)
-        #expect(request.controls["18.aspect_ratio"]?.stringValue == "1:1")
-        #expect(request.controls[ShotPlan.megapixels.fieldID]?.doubleValue == 0.5)
-
+        #expect(try frame().choice == larger)
+        store.undo()
+        #expect(try frame().choice == start)
         store.redo()
-        let redone = try #require(store.currentShot)
-        let followed2 = plan.followHistory(to: redone)
-        #expect(followed2)
-        let again = ShotFrame(shot: redone, plan: plan)
-        #expect(again.aspect == .square && again.megapixels == 1)
-
-        store.undo()
-        let followed3 = try plan.followHistory(to: #require(store.currentShot))
-        #expect(followed3)
-        try plan.setFrame(for: #require(store.currentShot), aspect: .cinema, in: store)
-        store.undo()
-        let followed4 = try plan.followHistory(to: #require(store.currentShot))
-        #expect(followed4)
-        let back = try ShotFrame(shot: #require(store.currentShot), plan: plan)
-        #expect(back.aspect == .square && back.megapixels == 0.5)
+        #expect(try frame().choice == larger)
     }
 }

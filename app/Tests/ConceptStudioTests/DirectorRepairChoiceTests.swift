@@ -46,7 +46,7 @@ extension DirectorNoteTests {
         #expect(choice.edit.chosenTakeByShot[child.shotID] == child.id.uuidString)
         #expect(choice.edit.placements == f.edit.placements)
         // The earlier pause and repairs belong to the replaced take.
-        #expect(throws: StudioError.self) { try oldPause.apply(in: f.project) }
+        #expect(throws: FilmConflict.self) { try oldPause.apply(in: f.project) }
         #expect(throws: StudioError.self) { try before.requireCurrent(6 ..< 8, in: f.project) }
 
         let after = try await DirectorNote.load(
@@ -61,7 +61,7 @@ extension DirectorNoteTests {
         #expect(pause.atFrame == oldPause.atFrame && pause.changes == oldPause.changes)
         try pause.apply(in: f.project)
         // Going back needs the pause undone first, and undoing it keeps the repair.
-        #expect(throws: StudioError.self) { try choice.undo(in: f.project) }
+        #expect(throws: FilmConflict.self) { try choice.undo(in: f.project) }
         try pause.undo(in: f.project)
         #expect(try f.project.edit(for: f.scene.id) == choice.edit)
         try choice.undo(in: f.project)
@@ -111,7 +111,7 @@ extension DirectorNoteTests {
         var louder = f.edit
         louder.loudness = LoudnessTarget.allCases.first { $0 != f.edit.loudness }
         try f.project.saveEdit(louder, replacing: f.edit, for: f.scene.id)
-        await #expect(throws: StudioError.self) { _ = try await choosing.value }
+        await #expect(throws: (any Error).self) { _ = try await choosing.value }
         #expect(try f.project.edit(for: f.scene.id) == louder)
     }
 
@@ -132,11 +132,11 @@ extension DirectorNoteTests {
         try await controls.requireText("The repair is in the cut")
         let repaired = try f.project.edit(for: f.scene.id)
         #expect(repaired.chosenTakeByShot[source.shotID] == child.id.uuidString)
-        let history = session.editHistory(for: f.scene.id)
-        #expect(history.done.map(\.name) == ["repair choice"])
+        let undo = try #require(session.filmUndo)
+        #expect(undo.undoName == "Use repair")
         try await controls.press("Apply pause only")
         try await controls.press("Undo pause")
-        #expect(history.done.map(\.name) == ["repair choice"] && history.undone.map(\.name) == ["pause"])
+        #expect(undo.undoName == "Use repair" && undo.redoName == "Add pause")
         #expect(try f.project.edit(for: f.scene.id) == repaired)
         try await controls.press("Go back to the earlier take")
         try await controls.requireText("Use this repair")

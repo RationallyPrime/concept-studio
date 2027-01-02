@@ -30,20 +30,7 @@ extension ProductionProject {
 
     /// Nil until someone chooses a cast for the scene. It sits beside the scene's shots.
     func savedSceneCast(_ scene: SceneID) -> [SceneCastMember]? {
-        try? JSONDecoder().decode([SceneCastMember].self, from: Data(contentsOf: castURL(scene)))
-    }
-
-    private func castURL(_ scene: SceneID) -> URL {
-        shotsURL(for: scene).deletingLastPathComponent().appendingPathComponent(Self.sceneCastFile)
-    }
-
-    private func saveSceneCast(_ cast: [SceneCastMember]?, for scene: SceneID) throws {
-        try requireWritableScene(scene)
-        guard let cast else {
-            if savedSceneCast(scene) != nil { try FileManager.default.removeItem(at: castURL(scene)) }
-            return
-        }
-        try AtomicFile.write(JSONEncoder().encode(cast), to: castURL(scene))
+        try? history.read([SceneCastMember].self, from: .cast(scene))
     }
 
     /// Who and what another scene can start with: this scene's cast, or what its shots use when nobody has chosen one.
@@ -161,9 +148,20 @@ extension ProductionProject {
                 } catch { kept.append(shot.name) }
             }
             // A shot nobody has opened reads its wearers from the scene. Written down, it stays as it is.
-            try savePlan(plan, sceneID: scene, shotID: shot.id)
+            recasts.append(Recast(shot: shot, slugs: shot.referenceAssetSlugs, before: plan, after: plan))
         }
-        try apply(recasts, in: current, store: store, sceneCast: (saved, new))
+        try requireWritableScene(scene)
+        let place = place(scene)
+        try apply(recasts, in: current, store: store, named: "Change scene cast") { film in
+            guard try film.read([SceneCastMember].self, from: .cast(scene)) == saved else {
+                throw try FilmConflict(
+                    .cast(scene),
+                    now: .init(FilmFile.json(sceneCast(scene)).pythonDumps()),
+                    at: place
+                )
+            }
+            try film.write(FilmFile.json(new), to: .cast(scene))
+        }
         return kept
     }
 
@@ -173,7 +171,7 @@ extension ProductionProject {
         guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
         guard let scene = store.currentScene,
               scene.shots.contains(shot) else { throw ShotsEditingError.missing("shot") }
-        try apply([recast(shot, to: cast, in: scene)], in: scene, store: store)
+        try apply([recast(shot, to: cast, in: scene)], in: scene, store: store, named: "Change shot cast")
     }
 
     private func recast(_ shot: Shot, to cast: [SceneCastMember], in scene: PrevisScene) throws -> Recast {
@@ -204,85 +202,30 @@ extension ProductionProject {
         try requireSameTags(from: before, to: after, renamed: swaps, scene: scene, shot: shot)
         let linked = Set(scene.entities.compactMap(\.referenceAssetSlug)).subtracting(shot.referenceAssetSlugs)
         return Recast(
-            shot: shot.id, slugs: after.routes.map(\.slug).filter { !linked.contains($0) },
-            before: before.routes, after: after.routes, swaps: swaps
+            shot: shot, slugs: after.routes.map(\.slug).filter { !linked.contains($0) }, before: before, after: after
         )
     }
 
-    /// One edit for all of them, so one undo puts every shot back with the same reference settings, and the scene's own
+    /// One edit for all of them, so one Undo puts every shot back with the same reference settings, and the scene's own
     /// cast with them.
     @MainActor
     private func apply(
-        _ recasts: [Recast], in scene: PrevisScene, store: ShotsStore,
-        sceneCast: (old: [SceneCastMember]?, new: [SceneCastMember])? = nil
+        _ recasts: [Recast], in scene: PrevisScene, store: ShotsStore, named name: String,
+        alongside: @escaping (FilmTransaction) throws -> Void = { _ in }
     ) throws {
-        let folder = directory, sceneID = scene.id
-        var replaced: [ShotID: ShotPlan] = [:]
-        do {
-            try store.performWithPlans(
-                recasts.map { .setShotReferenceAssets($0.shot, $0.slugs) },
-                beforeCommit: {
-                    replaced = try save(recasts, in: scene, undo: false)
-                    if let sceneCast { try saveSceneCast(sceneCast.new, for: sceneID) }
-                },
-                restorePlan: { document, undo in
-                    guard let scene = document.scenes.first(where: { $0.id == sceneID }) else {
-                        throw ShotsEditingError.missing("scene")
-                    }
-                    let project = try ProductionProject.open(at: folder)
-                    try project.requireWritableScene(sceneID)
-                    let replaced = try project.save(recasts, in: scene, undo: undo)
-                    guard let sceneCast else { return }
-                    do {
-                        try project.saveSceneCast(undo ? sceneCast.old : sceneCast.new, for: sceneID)
-                    } catch {
-                        project.putBack(replaced, in: sceneID)
-                        throw error
-                    }
+        let changed = recasts.filter { $0.slugs != $0.shot.referenceAssetSlugs }
+        try store.perform(changed.map { .setShotReferenceAssets($0.shot.id, $0.slugs) }, named: name) {
+            try history.save(nil) { film in
+                for recast in recasts {
+                    try savePlan(recast.after, replacing: recast.before, for: recast.shot, in: scene)
                 }
-            )
-        } catch {
-            // The shots weren't saved, so their plans go back too.
-            putBack(replaced, in: sceneID)
-            if let sceneCast { try? saveSceneCast(sceneCast.old, for: sceneID) }
-            throw error
-        }
-    }
-
-    /// Only the references change. If one plan can't be saved, the ones already written go back. It returns the plans
-    /// it replaced.
-    private func save(_ recasts: [Recast], in scene: PrevisScene, undo: Bool) throws -> [ShotID: ShotPlan] {
-        var written: [ShotID: ShotPlan] = [:]
-        do {
-            for recast in recasts {
-                guard let shot = scene.shots.first(where: { $0.id == recast.shot }) else {
-                    throw ShotsEditingError.missing("shot")
-                }
-                let current = try plan(sceneID: scene.id, shot: shot, scene: scene)
-                var changed = current
-                changed.routes = recast.routes(from: current.routes, undo: undo)
-                // The text may have changed since the edit this takes off or puts back.
-                try requireSameTags(
-                    from: current, to: changed, renamed: recast.renamed(undo: undo), scene: scene, shot: shot
-                )
-                try savePlan(changed, sceneID: scene.id, shotID: shot.id)
-                written[shot.id] = current
+                try alongside(film)
             }
-        } catch {
-            putBack(written, in: scene.id)
-            throw error
-        }
-        return written
-    }
-
-    private func putBack(_ plans: [ShotID: ShotPlan], in scene: SceneID) {
-        for (shot, plan) in plans {
-            try? savePlan(plan, sceneID: scene, shotID: shot)
         }
     }
 
     /// Text that names a picture by its tag must keep meaning that picture.
-    private func requireSameTags(
+    func requireSameTags(
         from before: ShotPlan, to after: ShotPlan, renamed: [String: String], scene: PrevisScene, shot: Shot
     ) throws {
         let text = [before.shotText(for: shot)] + (shot.model == .h3 ? before.sharedPromptFields : [])
@@ -303,27 +246,10 @@ extension ProductionProject {
     }
 }
 
-/// One shot's references before and after a change of cast.
+/// One shot's plan before and after a change of cast, and the assets the shot then lists.
 private struct Recast {
-    let shot: ShotID
+    let shot: Shot
     let slugs: [String]
-    let before: [ShotRoute]
-    let after: [ShotRoute]
-    let swaps: [String: String]
-
-    func renamed(undo: Bool) -> [String: String] {
-        undo ? Dictionary(swaps.map { ($0.value, $0.key) }) { first, _ in first } : swaps
-    }
-
-    /// Takes the change on or off. What it didn't touch keeps the settings it has now.
-    func routes(from current: [ShotRoute], undo: Bool) -> [ShotRoute] {
-        let old = undo ? after : before, new = undo ? before : after
-        let kept = new.map { route in
-            guard let now = current.first(where: { $0.slug == route.slug }),
-                  let was = old.first(where: { $0.slug == route.slug }) else { return route }
-            return was.wornBy == route.wornBy ? now : now.worn(by: route.wornBy)
-        }
-        let others = current.filter { route in !(old + new).contains { $0.slug == route.slug } }
-        return kept + others
-    }
+    let before: ShotPlan
+    let after: ShotPlan
 }

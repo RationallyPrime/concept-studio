@@ -161,28 +161,21 @@ struct RefPackMediaPrepTests {
         try project.movePicture(p2.id, offset: -1, in: outfit.id)
         #expect(try ProductionProject.open(at: root).assets.first?.pictures.map(\.id) == [p2.id, p1.id])
 
-        // Replace cut on first picture and verify old cut file is removed while original stays intact.
-        let oldCutURL = try p1.source(in: root)
+        // Replace cut on first picture while the original stays intact.
         try project.replaceCut(cut2, for: p1.id, in: outfit.id)
         let updatedP1 = try #require(ProductionProject.open(at: root).assets.first?.pictures.first { $0.id == p1.id })
         #expect(try Data(contentsOf: updatedP1.source(in: root)) == Data([30, 40]))
         #expect(try Data(contentsOf: updatedP1.source(in: root, useCut: false)) == Data([1, 2]))
-        #expect(!FileManager.default.fileExists(atPath: oldCutURL.path))
 
-        // Revert to original clears approvedCut and deletes cut file.
-        let replacedCutURL = try updatedP1.source(in: root)
+        // Revert to original clears approvedCut.
         try project.replaceCut(nil, for: p1.id, in: outfit.id)
         let reverted = try #require(ProductionProject.open(at: root).assets.first?.pictures.first { $0.id == p1.id })
         #expect(reverted.approvedCut == nil)
         #expect(reverted.originalApproved == true)
-        #expect(!FileManager.default.fileExists(atPath: replacedCutURL.path))
         #expect(try Data(contentsOf: reverted.source(in: root)) == Data([1, 2]))
 
-        // Remove picture deletes stored files and updates manifest.
-        let origP2 = try p2.source(in: root, useCut: false)
         try project.removePicture(p2.id, from: outfit.id)
         #expect(try ProductionProject.open(at: root).assets.first?.pictures.map(\.id) == [p1.id])
-        #expect(!FileManager.default.fileExists(atPath: origP2.path))
     }
 
     @MainActor @Test func projectReferenceEditorShowsWhiteCutToggleForOutfitAndHidesItForLocation() async throws {
@@ -236,16 +229,12 @@ struct RefPackMediaPrepTests {
         let added = try #require(project.assets.first).pictures
         let first = added[0]
         let second = added[1]
-        let prevOriginal = try first.source(in: root, useCut: false)
-        let prevCut = try first.source(in: root)
 
         try project.cropPicture(first.id, to: CGRect(x: 0.2, y: 0.25, width: 0.5, height: 0.5), in: character.id)
 
         let reloadedAsset = try #require(ProductionProject.open(at: root).assets.first)
         let croppedPic = try #require(reloadedAsset.pictures.first { $0.id == first.id })
         #expect(croppedPic.name == first.name && croppedPic.approvedCut == nil)
-        #expect(!FileManager.default.fileExists(atPath: prevOriginal.path))
-        #expect(!FileManager.default.fileExists(atPath: prevCut.path))
         let croppedImage = try MediaEditor.orientedImage(Data(contentsOf: croppedPic.source(in: root)))
         #expect(croppedImage.width == 50 && croppedImage.height == 40)
 

@@ -111,12 +111,7 @@ final class StudioSession {
     }
 
     var demoMode = false
-    var workspace = StudioWorkspace.training {
-        didSet {
-            if case .sceneEdit = oldValue, workspace != oldValue { shotPageFloor = UndoOrder.next() }
-        }
-    }
-
+    var workspace = StudioWorkspace.training
     let compute: ComputeService
     let agentBudgets: AgentBudgets
     var cockpit: H3CockpitRun? {
@@ -140,7 +135,8 @@ final class StudioSession {
         didSet {
             guard let production, production.id == oldValue?.id else {
                 sceneStores.removeAll()
-                editHistories.removeAll()
+                filmUndo = production.map { FilmUndo(session: self, film: $0.directory) }
+                conflict = nil
                 stillDraft = StillDraft()
                 sceneShots = nil
                 screenplay.open(production)
@@ -166,20 +162,15 @@ final class StudioSession {
     let runPodSignIn = RunPodSignIn()
     var showingNewScene = false
     var adapterShots: ShotsStore?
-    /// Counts the cuts saved by Terminal or a connected AI app while this production is open.
+    /// Counts the times the open film was read again because its files changed without the page in front: by Undo, by
+    /// Terminal or by a connected AI app.
     var outsideEdits = 0
+    var filmUndo: FilmUndo?
+    /// Words that weren't saved because newer ones were there first.
+    var conflict: WordsConflict?
     @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]
-    @ObservationIgnored var editHistories: [String: SceneEditHistory] = [:]
     var shotStep = ShotStep.setup
-    var editingBlockout = false {
-        didSet {
-            if oldValue, !editingBlockout { shotPageFloor = UndoOrder.next() }
-        }
-    }
-
-    /// The shot page's Undo stops at steps taken before this, out of its sight in Blockout or Edit.
-    @ObservationIgnored var shotPageFloor = 0
-    @ObservationIgnored var shotPageHistory: ShotPageHistory?
+    var editingBlockout = false
     var sceneShots: ShotsStore?
     var selectedSceneID: String? {
         sceneShots?.currentSceneID
@@ -262,6 +253,8 @@ final class StudioSession {
     var mappingUndo: [MappingUndo] = []
     var comparison = ""
     var captionDrafts: [String: CaptionDraft] = [:]
+    /// The version of the saved caption that each draft was written over.
+    @ObservationIgnored var captionBases: [String: String] = [:]
     var recaptionBackups: [String: CaptionDraft] = [:]
     var usingPodCaptioner = false
     var startupRestored = false
@@ -390,6 +383,7 @@ final class StudioSession {
         guard let image = project?.images.first(where: { $0.id == id }) else { return }
         let saved = CaptionDraft(text: image.caption, isFinal: image.isFinal)
         if draft != saved { recaptionBackups[id] = nil }
+        if captionDrafts[id] == nil { captionBases[id] = image.savedCaption.version }
         captionDrafts[id] = draft == saved ? nil : draft
     }
 

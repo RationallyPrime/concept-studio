@@ -125,7 +125,7 @@ import Testing
         let out = root.appendingPathComponent("export-stale")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         for command in [trim + stale, choose + stale, ["export"] + base + ["--out", out.path] + stale] {
-            await #expect(throws: StudioError.self) { _ = try await ProductionCommand.run(command) }
+            await #expect(throws: FilmConflict.self) { _ = try await ProductionCommand.run(command) }
         }
         #expect(try Data(contentsOf: f.project.editURL(for: f.sceneID)) == bytes)
         #expect(movies(in: root).isEmpty)

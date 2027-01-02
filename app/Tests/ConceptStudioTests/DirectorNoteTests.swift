@@ -134,11 +134,11 @@ struct DirectorNoteTests {
         }
         let pause = try #require(try await f.note().pause)
         try f.project.saveEdit(short, replacing: f.edit, for: f.scene.id)
-        #expect(throws: StudioError.self) { try pause.apply(in: f.project) }
+        #expect(throws: FilmConflict.self) { try pause.apply(in: f.project) }
         try f.project.saveEdit(f.edit, replacing: short, for: f.scene.id)
         try pause.apply(in: f.project)
         try f.project.saveEdit(finished, replacing: pause.proposed, for: f.scene.id)
-        #expect(throws: StudioError.self) { try pause.undo(in: f.project) }
+        #expect(throws: FilmConflict.self) { try pause.undo(in: f.project) }
         #expect(try f.project.edit(for: f.scene.id) == finished)
     }
 
@@ -214,7 +214,7 @@ struct DirectorNoteTests {
         let session = makeTestSession()
         session.production = f.project
         let model = NoteClient()
-        let history = session.editHistory(for: f.scene.id)
+        let undo = try #require(session.filmUndo)
         let sheet = DirectorNoteSheet(
             session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
             placementID: f.edit.placements[1].placementID, endpoint: { .init(client: model) }
@@ -227,13 +227,12 @@ struct DirectorNoteTests {
         try await controls.requireText("Review coat and price…")
         try await controls.press("Apply pause only")
         try await controls.requireText("Undo pause")
-        #expect(try f.project.edit(for: f.scene.id) == history.done.last?.after)
-        #expect(history.done.map(\.name) == ["pause"])
+        #expect(try f.project.edit(for: f.scene.id) != f.edit && undo.undoName == "Add pause")
         try await controls.requireText("Review coat and price…")
         try await controls.requireText("Review hand and price…")
         try await controls.press("Undo pause")
         #expect(try f.project.edit(for: f.scene.id) == f.edit)
-        #expect(!history.canUndo && history.canRedo)
+        #expect(undo.redoName == "Add pause")
         #expect(session.compute.jobs.records.isEmpty)
         #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.scene.shots[1].id).count == 1)
     }

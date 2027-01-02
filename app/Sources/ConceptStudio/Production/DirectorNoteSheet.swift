@@ -285,10 +285,6 @@ struct DirectorNoteSheet: View {
         } catch { problem = StudioSession.describe(error) }
     }
 
-    private var history: SceneEditHistory {
-        session.editHistory(for: scene.id)
-    }
-
     private var chosen: DirectorRepairChoice? {
         choices.last
     }
@@ -329,7 +325,6 @@ struct DirectorNoteSheet: View {
             do {
                 let choice = try await source.choose(repair.id, scene: scene, cut: cut, in: project)
                 choices.append(choice)
-                history.record("repair choice", from: choice.original, to: choice.edit)
                 await load()
                 if context != nil, let next = repair.repair?.next {
                     proposal = .init(actions: [.init(kind: .pause, change: next, box: [])])
@@ -343,7 +338,6 @@ struct DirectorNoteSheet: View {
         do {
             try choice.undo(in: project)
             choices.removeLast()
-            history.reconcile(with: choice.original)
             Task { await load() }
         } catch { problem = StudioSession.describe(error) }
     }
@@ -365,13 +359,7 @@ struct DirectorNoteSheet: View {
     private func commit(_ pause: DirectorPause) {
         clock.pause()
         do {
-            if applied {
-                try pause.undo(in: project)
-                history.reconcile(with: pause.original)
-            } else {
-                try pause.apply(in: project)
-                history.record("pause", from: pause.original, to: pause.proposed)
-            }
+            if applied { try pause.undo(in: project) } else { try pause.apply(in: project) }
             applied.toggle()
             problem = nil
         } catch { problem = StudioSession.describe(error) }

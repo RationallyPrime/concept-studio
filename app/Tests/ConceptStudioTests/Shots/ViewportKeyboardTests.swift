@@ -123,7 +123,7 @@ extension ViewportKeyboardTests {
         // 3. Adversarial atomic rollback: valid first entity + invalid second entity fails without mutating document
         let beforeFailureDoc = store.document
         var capturedError: String?
-        store.onError = { capturedError = $0 }
+        store.onError = { capturedError = $0.localizedDescription }
         store.selection = .entities([manID, "ent_missing_invalid"])
         #expect(!pressKey("\u{F703}", keyCode: 124, in: store, session: session))
         #expect(capturedError != nil)

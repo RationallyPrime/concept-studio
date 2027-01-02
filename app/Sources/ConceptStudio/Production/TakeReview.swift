@@ -180,7 +180,7 @@ struct TakeReview: View {
             return .handled
         }
         .onChange(of: session.compute.jobs.records) { _, _ in refresh() }
-        .onChange(of: [session.outsideEdits, session.editHistory(for: scene.id).steps]) { readChoice() }
+        .onChange(of: session.outsideEdits) { readChoice() }
         .sheet(isPresented: $repairing) {
             if let current {
                 TakeRepairSheet(
@@ -202,7 +202,7 @@ struct TakeReview: View {
             shotID: shot.id,
             requested: $choosing,
             onChoose: { chosen = $0; onChoose($0) },
-            onError: { session.errorMessage = StudioSession.describe($0) }
+            onError: { session.show($0) }
         ))
     }
 
@@ -344,7 +344,7 @@ struct TakeReview: View {
     private func readChoice() {
         do {
             chosen = try project.edit(for: scene.id).chosenTakeByShot[shot.id].flatMap(UUID.init(uuidString:))
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     private func open() {
@@ -390,7 +390,7 @@ struct TakeReview: View {
             if let child = playable.first(where: { $0.id == requestedChild }), compareRepair(child) {
                 requestedChild = nil
             }
-        } catch { session.errorMessage = StudioSession.describe(error) }
+        } catch { session.show(error) }
     }
 
     private func showNewSet(_ child: TakeRecord) {
@@ -424,7 +424,7 @@ struct TakeReview: View {
         guard let id, let take = playable.first(where: { $0.takeID == id }) else { return nil }
         do {
             return try project.reviewReel(for: take, sceneID: scene.id)
-        } catch { session.errorMessage = StudioSession.describe(error); return nil }
+        } catch { session.show(error); return nil }
     }
 }
 
@@ -456,7 +456,7 @@ private extension TakeReview {
             } catch {
                 guard !Task.isCancelled else { return }
                 rehearsing = nil
-                session.errorMessage = StudioSession.describe(error)
+                session.show(error)
                 bID = playable.first { $0.id != aID }?.id
             }
         }

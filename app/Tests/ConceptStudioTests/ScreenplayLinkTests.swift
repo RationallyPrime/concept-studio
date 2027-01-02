@@ -55,10 +55,10 @@ import Testing
         }
     }
 
-    /// Every file of the film with its bytes, so a test can say that nothing else changed.
+    /// Every file of the film with its bytes, apart from its Undo, so a test can say that nothing else changed.
     private func files(_ folder: URL) throws -> [String: Data] {
         let all = FileManager.default.enumerator(atPath: folder.path)?.allObjects as? [String] ?? []
-        return try all.reduce(into: [:]) { result, path in
+        return try all.filter { !$0.hasPrefix(ProjectAppState.folderName) }.reduce(into: [:]) { result, path in
             let url = folder.appendingPathComponent(path)
             guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return }
             result[path] = try Data(contentsOf: url)

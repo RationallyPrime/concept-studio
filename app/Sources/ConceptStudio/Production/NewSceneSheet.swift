@@ -231,7 +231,7 @@ struct NewSceneSheet: View {
 
     private func chooseFolder() {
         guard let url = ProjectAccess.chooseFolder(prompt: "Use project") else { return }
-        do { try add(readProduction(url)) } catch { session.errorMessage = StudioSession.describe(error) }
+        do { try add(readProduction(url)) } catch { session.show(error) }
     }
 
     private func add(_ choice: Destination) {

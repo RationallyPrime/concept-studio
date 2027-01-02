@@ -27,6 +27,9 @@ import Testing
         ], requestedSeconds: 15.1)
         plan.setSource(.blockout, for: .last)
         let original = plan
+        try ShotsDocumentFile.save(
+            ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
+        )
         let store = try project.sceneStore(for: scene)
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         try store.perform(.setRenderModel(shot.id, .ltx25))

@@ -10,6 +10,8 @@ struct ShotSetupStep: View {
     let shot: Shot
     let takes: [TakeRecord]
     @Binding var plan: ShotPlan
+    /// For a larger step. It throws what setting `plan` only shows, so the whole step is dropped.
+    let savePlan: (ShotPlan) throws -> Void
     let requirements: ShotRequirements
     let changeFrame: (ShotAspect?, Double?) -> Void
     @State private var triggers: [String] = []
@@ -306,9 +308,14 @@ struct ShotSetupStep: View {
         numberField("Duration", unit: "seconds", value: Binding(get: { plan.duration(for: shot) }, set: { seconds in
             guard seconds.isFinite, seconds > 0, seconds <= shot.model.maximumShotSeconds else { return }
             do {
-                try store.perform(.setFrameCount(shot.id, ShotPlan.frameCount(seconds: seconds, model: shot.model)))
-                plan.requestedSeconds = seconds
-            } catch { session.errorMessage = StudioSession.describe(error) }
+                var updated = plan
+                updated.requestedSeconds = seconds
+                try store.together(named: "Change duration", shot: shot.id, repeats: true) {
+                    let frames = ShotPlan.frameCount(seconds: seconds, model: shot.model)
+                    try store.perform(.setFrameCount(shot.id, frames))
+                    try savePlan(updated)
+                }
+            } catch { session.show(error) }
         }), range: 1 ... shot.model.maximumShotSeconds, step: 1, precision: .fractionLength(0 ... 3))
         Divider()
     }
@@ -438,12 +445,7 @@ private extension ShotSetupStep {
         Picker("New shots", selection: Binding(
             get: { project.defaultRenderModel },
             set: { model in
-                do {
-                    try session.production?.saveDefaultRenderModel(model)
-                    for open in session.sceneStores.values {
-                        open.defaultRenderModel = model
-                    }
-                } catch { session.errorMessage = StudioSession.describe(error) }
+                do { try session.production?.saveDefaultRenderModel(model) } catch { session.show(error) }
             }
         )) {
             ForEach(ShotRenderModel.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -457,7 +459,7 @@ private extension ShotSetupStep {
             do {
                 try store.perform(.setRenderModel(shot.id, model))
                 cancelLTXPromptWrite()
-            } catch { session.errorMessage = StudioSession.describe(error) }
+            } catch { session.show(error) }
         })) {
             ForEach(ShotRenderModel.allCases, id: \.self) { Text($0.title).tag($0) }
         }

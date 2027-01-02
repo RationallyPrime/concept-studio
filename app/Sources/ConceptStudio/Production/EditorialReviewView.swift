@@ -424,7 +424,7 @@ private extension EditorialReviewSheet {
             Button("Acknowledge changes and re-anchor notes") {
                 Task {
                     do { try await engine.acknowledgeCutChanges() } catch {
-                        session.errorMessage = StudioSession.describe(error)
+                        session.show(error)
                     }
                 }
             }
@@ -464,7 +464,7 @@ private extension EditorialReviewSheet {
                 showingAssistantPrompt = false
                 assistantFocus = ""
             } catch {
-                session.errorMessage = StudioSession.describe(error)
+                session.show(error)
             }
         }
     }
@@ -481,7 +481,7 @@ private extension EditorialReviewSheet {
             repairOperation = repair.operation
             repairRequest = RepairSheetContext(noteID: noteID, repair: repair, parent: parent, attempts: attempts)
         } catch {
-            session.errorMessage = StudioSession.describe(error)
+            session.show(error)
         }
     }
 }

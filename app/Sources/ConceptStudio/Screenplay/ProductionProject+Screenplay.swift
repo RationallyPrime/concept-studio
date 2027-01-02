@@ -52,32 +52,35 @@ extension ProductionProject {
     }
 
     private func screenplayLinks() throws -> ScreenplayLinks {
-        guard FileManager.default.fileExists(atPath: screenplayRecordURL.path) else { return ScreenplayLinks() }
-        try requireOnThisMac(screenplayRecordURL)
+        if FileManager.default
+            .fileExists(atPath: screenplayRecordURL.path) { try requireOnThisMac(screenplayRecordURL) }
         struct Version: Decodable { let version: Int }
-        let data = try Data(contentsOf: screenplayRecordURL)
-        let decoder = JSONDecoder()
-        guard let version = try? decoder.decode(Version.self, from: data).version,
-              version <= ScreenplayLinks.currentVersion else {
-            throw StudioError.message("This film’s screenplay links need a newer ConceptStudio.")
-        }
-        return try decoder.decode(ScreenplayLinks.self, from: data)
+        let newer = StudioError.message("This film’s screenplay links need a newer ConceptStudio.")
+        let version: Version?
+        do { version = try history.read(Version.self, from: .scriptLinks) } catch is DecodingError { throw newer }
+        guard let version else { return ScreenplayLinks() }
+        guard version.version <= ScreenplayLinks.currentVersion else { throw newer }
+        return try history.read(ScreenplayLinks.self, from: .scriptLinks) ?? ScreenplayLinks()
     }
 
     /// Refused when the links or the script changed on disk since `original` was read.
-    func saveScreenplay(_ updated: ProductionScreenplay, replacing original: ProductionScreenplay) throws {
+    func saveScreenplay(
+        _ updated: ProductionScreenplay, replacing original: ProductionScreenplay, as name: String = "Link script",
+        by author: FilmChange.Author = .person
+    ) throws {
         try requireWritable()
-        guard let current = try screenplay(), current.record == original.record,
-              current.script.revision == original.script.revision else {
-            throw StudioError.message("The screenplay or its links changed on disk. Look at the passage again first.")
+        let place = FilmPlace(title: "Screenplay")
+        try history.save(FilmChange(name: name, author: author, place: place)) { film in
+            guard let current = try screenplay(), current.script.revision == original.script.revision else {
+                throw StudioError.message("The screenplay changed on disk. Look at the passage again first.")
+            }
+            guard current.record == original.record else {
+                throw try FilmConflict(
+                    .scriptLinks, now: .init(FilmFile.json(current.record).pythonDumps()), at: place
+                )
+            }
+            try film.write(FilmFile.json(updated.record), to: .scriptLinks)
         }
-        try writeScreenplayLinks(updated.record)
-    }
-
-    private func writeScreenplayLinks(_ record: ScreenplayLinks) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try AtomicFile.write(encoder.encode(record), to: screenplayRecordURL)
     }
 
     /// Uses another script in the film's folder. Links confirmed in the old one stay, and wait for review.
@@ -86,9 +89,11 @@ extension ProductionProject {
         guard screenplayFiles.contains(source) else {
             throw StudioError.message("Choose a Fountain file in this film’s Screenplay folder.")
         }
-        var record = try screenplayLinks()
-        record.source = source
-        try writeScreenplayLinks(record)
+        try history.save(FilmChange(name: "Choose screenplay", place: FilmPlace(title: "Screenplay"))) { film in
+            var record = try screenplayLinks()
+            record.source = source
+            try film.write(FilmFile.json(record), to: .scriptLinks)
+        }
     }
 
     /// Copies a script into the film, byte for byte, and uses it. The original stays where it is.

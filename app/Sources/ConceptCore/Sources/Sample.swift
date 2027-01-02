@@ -98,6 +98,25 @@ public protocol CaptionSink: Sendable {
     func record(_ sampleID: String) async throws -> ResponseRecord?
     /// Store the caption (when there is one) and the record.
     func write(_ sampleID: String, caption: String?, record: ResponseRecord) async throws
+    /// Names the caption stored now, so that a later write can tell whether it is still there. Nil when the sink
+    /// doesn't keep track.
+    func version(_ sampleID: String) async throws -> String?
+    /// Stores like `write`, but only over the caption that `version` named. False when a different one is there by
+    /// now, and then nothing is stored.
+    func write(_ sampleID: String, caption: String?, record: ResponseRecord, over version: String?) async throws -> Bool
     /// Flush anything buffered (e.g. push a dataset) and return a summary.
     func finalize() async throws -> JSONObject
+}
+
+public extension CaptionSink {
+    func version(_: String) async throws -> String? {
+        nil
+    }
+
+    func write(
+        _ sampleID: String, caption: String?, record: ResponseRecord, over _: String?
+    ) async throws -> Bool {
+        try await write(sampleID, caption: caption, record: record)
+        return true
+    }
 }

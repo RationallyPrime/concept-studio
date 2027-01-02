@@ -86,12 +86,11 @@ struct DirectorPause {
 
     @MainActor func apply(in project: ProductionProject) throws {
         try project.requireWritableScene(sceneID)
-        try project.saveEdit(proposed, replacing: original, for: sceneID)
+        try project.saveEdit(proposed, replacing: original, for: sceneID, as: "Add pause")
     }
 
     @MainActor func undo(in project: ProductionProject) throws {
-        try project.requireWritableScene(sceneID)
-        try project.saveEdit(original, replacing: proposed, for: sceneID)
+        try project.takeBack(proposed, to: original, for: sceneID, as: "Remove pause")
     }
 
     /// Use the same two-reel clock as take comparison and the same compositions as export.

@@ -215,7 +215,7 @@ struct ShotsShotInspector: View {
             return false
         } catch {
             if Task.isCancelled { return false }
-            store.onError?(StudioSession.describePromptError(error))
+            store.onError?(StudioError.message(StudioSession.describePromptError(error)))
             return false
         }
     }

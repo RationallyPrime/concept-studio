@@ -43,10 +43,11 @@ import ShotsMedia
     No command renders a take or spends anything.
     """
 
-    static func run(_ arguments: [String]) async throws -> String {
+    /// `author` is who the film's Undo says made the change.
+    static func run(_ arguments: [String], by author: FilmChange.Author = .person) async throws -> String {
         if arguments == ["--help"] { return usage }
         guard arguments.count >= 2, !arguments[1].isEmpty else { throw StudioError.message(usage) }
-        return try await withProject(at: arguments[1]) { try await execute(arguments, in: $0) }
+        return try await withProject(at: arguments[1]) { try await execute(arguments, in: $0, by: author) }
     }
 
     /// Opens the production at `path` with the folder access Studio saved for it, and keeps that access for `body`.
@@ -76,7 +77,9 @@ import ShotsMedia
         return grant.url
     }
 
-    private static func execute(_ arguments: [String], in project: ProductionProject) async throws -> String {
+    private static func execute(
+        _ arguments: [String], in project: ProductionProject, by author: FilmChange.Author
+    ) async throws -> String {
         let rest = arguments.dropFirst(2)
         switch arguments[0] {
         case "inspect":
@@ -99,12 +102,12 @@ import ShotsMedia
             return try await choose(Options(
                 rest, values: ["--scene", "--shot", "--take", "--revision"],
                 flags: ["--accept-moved-trims", "--dry-run"]
-            ), in: project)
+            ), in: project, by: author)
         case "trim":
             return try await trim(Options(
                 rest, values: ["--scene", "--placement", "--in-frame", "--out-frame-exclusive", "--revision"],
                 flags: ["--dry-run"]
-            ), in: project)
+            ), in: project, by: author)
         case "export":
             return try await export(Options(
                 rest, values: ["--scene", "--out", "--codec", "--revision"], flags: ["--subtitles"]
@@ -134,7 +137,9 @@ import ShotsMedia
     }
 
     /// The app asks before a new take moves existing trims. Here the caller confirms with a flag instead.
-    private static func choose(_ options: Options, in project: ProductionProject) async throws -> String {
+    private static func choose(
+        _ options: Options, in project: ProductionProject, by author: FilmChange.Author
+    ) async throws -> String {
         let scene = try scene(options.required("--scene"), in: project)
         guard let take = try UUID(uuidString: options.required("--take")) else {
             throw StudioError.message("Use a take ID from production inspect.")
@@ -142,7 +147,7 @@ import ShotsMedia
         let choice = try await project.prepareChoice(
             sceneID: scene.id, shotID: options.required("--shot"), takeID: take
         )
-        try require(options["--revision"], names: choice.original)
+        try require(options["--revision"], names: choice.original, of: scene, in: project)
         let save = !options.has("--dry-run")
         if save {
             guard choice.affected.isEmpty || options.has("--accept-moved-trims") else {
@@ -152,8 +157,7 @@ import ShotsMedia
                 )
             }
             try project.requireWritableScene(scene.id)
-            try project.commitChoice(choice)
-            OutsideEdit.announce(project.id)
+            try project.commitChoice(choice, by: author)
         }
         return try await report(
             scene, from: choice.original, to: choice.proposed, movedTrims: choice.affected, saved: save, in: project
@@ -161,7 +165,9 @@ import ShotsMedia
     }
 
     /// The same check and save as the editor's trim fields, which show the last frame included.
-    private static func trim(_ options: Options, in project: ProductionProject) async throws -> String {
+    private static func trim(
+        _ options: Options, in project: ProductionProject, by author: FilmChange.Author
+    ) async throws -> String {
         let scene = try scene(options.required("--scene"), in: project)
         guard let id = try UUID(uuidString: options.required("--placement")) else {
             throw StudioError.message("Use a placement ID from production inspect.")
@@ -171,7 +177,7 @@ import ShotsMedia
             throw StudioError.message("Give both frames as whole numbers.")
         }
         let edit = try project.edit(for: scene.id)
-        try require(options["--revision"], names: edit)
+        try require(options["--revision"], names: edit, of: scene, in: project)
         let cut = try await project.resolveCut(scene: scene, edit: edit)
         guard let item = cut.placements.first(where: { $0.id == id }) else {
             throw StudioError.message("Use a placement ID from production inspect.")
@@ -184,8 +190,10 @@ import ShotsMedia
         let save = !options.has("--dry-run")
         if save {
             try project.requireWritableScene(scene.id)
-            try project.saveEdit(updated, replacing: edit, for: scene.id)
-            OutsideEdit.announce(project.id)
+            try project.saveEdit(
+                updated, replacing: edit, for: scene.id, as: "Trim",
+                shot: updated.placements.first { $0.placementID == id }?.shotID, by: author
+            )
         }
         return try await report(scene, from: edit, to: updated, movedTrims: [], saved: save, in: project)
     }
@@ -204,7 +212,7 @@ import ShotsMedia
         }
         let scene = try scene(id, in: project)
         let edit = try project.edit(for: scene.id)
-        try require(options["--revision"], names: edit)
+        try require(options["--revision"], names: edit, of: scene, in: project)
         let cut = try await project.resolveCut(scene: scene, edit: edit)
         try SceneExport.validate(cut, mode: .movie, allowGaps: false)
         let lines = try options.has("--subtitles") ? project.spokenLines(in: scene, edit: edit).lines : [:]
@@ -248,9 +256,11 @@ import ShotsMedia
         return scene
     }
 
-    private static func require(_ revision: String?, names edit: SceneEdit) throws {
+    private static func require(
+        _ revision: String?, names edit: SceneEdit, of scene: PrevisScene, in project: ProductionProject
+    ) throws {
         guard let revision, try revision != edit.revision() else { return }
-        throw StudioError.message("The saved cut has changed since that revision. Inspect it again first.")
+        throw try FilmConflict(.cut(scene.id), now: FilmPart.text(of: edit), at: project.place(scene.id))
     }
 
     private static func report(

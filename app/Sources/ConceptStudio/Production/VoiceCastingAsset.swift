@@ -359,7 +359,7 @@ extension ProductionProject {
             casting.language = result.request.language
             casting.recordings.append(record)
             asset.voiceCasting = casting
-            try storeAsset(asset)
+            try storeAsset(asset, undoable: false)
             return record
         } catch {
             try? FileManager.default.removeItem(at: target)
@@ -383,7 +383,7 @@ extension ProductionProject {
             casting.approvedRecordingID = nil
         }
         asset.voiceCasting = casting
-        try storeAsset(asset)
+        try storeAsset(asset, undoable: false)
         if let url = ReferenceAssetCatalog.safeRelativeURL(removed.audioRelativePath, base: directory) {
             try? FileManager.default.removeItem(at: url)
         }
