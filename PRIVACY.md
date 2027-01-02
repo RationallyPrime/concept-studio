@@ -99,14 +99,17 @@ app you connect, which reads as described below.
   They get links that expire for your private files on Hugging Face. For a model that asks for
   an account, they use a read-only approval saved as a secret in your RunPod account.
   **The computer you rent** receives the pictures, clips and captions of the job you start on
-  it, and the sign-ins that job needs, such as your Hugging Face token to download a model.
-  Training pictures and captions go straight from your Mac to that computer, and are published
-  only if you choose to publish them.
+  it. Training pictures and captions go straight from your Mac to that computer, and are
+  published only if you choose to publish them.
+  On Secure Cloud, if you are signed in to Hugging Face, the computer also gets that sign-in, or
+  the write token you pasted. It can change your Hugging Face repositories, not only read them.
+  The computer uses it to download models and your private files, and to publish what you chose
+  to publish, such as the adapter. A computer on Community Cloud never gets it.
   On Secure Cloud, running one of ConceptStudio's own images, it may also receive your RunPod
-  key so that it can stop itself. For Secure Cloud rentals your Hugging Face token, and your
-  Logfire token if you saved one, are also stored as secrets in your RunPod account so that the
-  rented computer can read them. Those copies stay there after the pod is removed, until you
-  delete them in RunPod.
+  key so that it can stop itself. For Secure Cloud rentals your Hugging Face sign-in or token,
+  and your Logfire token if you saved one, are also stored as secrets in your RunPod account so
+  that the rented computer can read them. Those copies stay there after the pod is removed,
+  until you delete them in RunPod.
 - **Hugging Face** receives the datasets and adapters you choose to publish, in your account.
   Studio can also store RefPacks, prepared H3 inputs and files you agree to stage for
   a render in private datasets on your account. These can include local adapters,
