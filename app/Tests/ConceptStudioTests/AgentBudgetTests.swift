@@ -98,7 +98,7 @@ import Testing
             rows.set(unknown.id, .unknown)
             throw Lost()
         } == -1)
-        // It ended, but nobody measured it.
+        // It ended, but nobody measured it, so it counts as the most it could cost.
         let unmeasured = job(1)
         #expect(try await left(after: unmeasured) {
             rows.set(unmeasured.id, .failed)
@@ -117,7 +117,8 @@ import Testing
         } == -1)
         rows.set(unknown.id, .done, cost: 0.25)
         budgets.settleFinished()
-        #expect(budgets.all.first?.spent == 0.25)
+        #expect(budgets.all.first?.spent == 3.25)
+        #expect(budgets.all.first?.held == 0)
     }
 
     @Test func onlyAnApprovedBudgetOfThisFilmPaysAndEachJobOnce() throws {

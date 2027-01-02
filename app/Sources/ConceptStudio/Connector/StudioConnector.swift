@@ -5,7 +5,7 @@ import MCP
 /// Lets an AI app on this Mac work on saved films over the Model Context Protocol. The app starts
 /// `ConceptStudio mcp` and talks to it through standard input and output. Every change goes through
 /// `ProductionCommand`, so an agent meets the same checks as Terminal and the window. Money is the open window's
-/// business: see `WindowRequest`. Nothing here renders or spends.
+/// business: see `WindowRequest`. Nothing in this process renders or spends.
 @MainActor struct StudioConnector {
     let recents: RecentProjects
     var window = WindowLink.standardPath
@@ -29,7 +29,14 @@ import MCP
     Reading, choosing, trimming and exporting work with Studio closed. request_budget needs Studio open with the film. \
     It asks the director for an amount to spend on one task, in your words and your figure. They approve it once, in \
     Studio, and retries come out of it. You can't approve or raise it. Ask for what the whole task needs, and only \
-    when the director wants paid work done. No tool here starts a paid job yet.
+    when the director wants paid work done.
+
+    start_job starts a take, a RefPack, a picture, a voice line or a training run, and it spends the director's money. \
+    Use dry_run first to see the most a job can cost and which GPUs can do it, then ask for a budget that leaves room \
+    for retries. Studio holds back the most each job can cost and refuses one that no longer fits. A job runs in \
+    Studio, one at a time, and can take many minutes: request_budget with the budget ID says when it ended, what it \
+    cost and why it failed. Accepting a licence or terms, signing in, and deciding whether a film may go to a lab are \
+    the director's. When a call says one is missing, tell them and wait.
 
     choose_take and trim_placement save at once and need the revision from inspect_scene. Use dry_run to show the \
     director the result first. If a call says the cut has changed, inspect the scene again before retrying.
@@ -67,6 +74,7 @@ import MCP
         await addScreenplay(to: server)
         await addEditing(to: server)
         await addBudget(to: server)
+        await addJobs(to: server)
         return server
     }
 

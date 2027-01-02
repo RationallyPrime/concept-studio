@@ -1,3 +1,4 @@
+import ConceptCore
 import Foundation
 
 /// Money a person lets an AI app use for one task in one film.
@@ -13,6 +14,8 @@ struct AgentBudget: Codable, Equatable, Identifiable {
         let title: String
         let most: Double
         var cost: Double?
+        /// Why it failed, or nil. Some jobs fail before the film has anything to show for them.
+        var problem: String?
     }
 
     let id: UUID
@@ -55,6 +58,11 @@ struct AgentJob {
         var hasComputeRow: Bool {
             self == .render || self == .refPack || self == .pictures
         }
+
+        /// A rented GPU bills until RunPod confirms that it has stopped, whatever became of the run on it.
+        var isRental: Bool {
+            self == .training
+        }
     }
 
     /// The ID its take, picture batch or build has in Compute.
@@ -62,6 +70,25 @@ struct AgentJob {
     let kind: Kind
     let title: String
     let most: MostItCanCost
+}
+
+/// A job that failed when Studio can tell what it cost, which is nothing when it was never sent.
+struct AgentJobFailure: LocalizedError {
+    let cost: Double
+    let reason: String
+    var errorDescription: String? {
+        reason
+    }
+}
+
+/// What is known of the GPU an AI app's training run rents.
+enum AgentRental {
+    /// It bills, or RunPod has not said that it stopped.
+    case mayBill
+    /// Nil when Studio never saw it run, so it counts as the most it could cost.
+    case stopped(cost: Double?)
+    /// Studio has no record of one. That record comes before the request to RunPod.
+    case never
 }
 
 /// Comes only from the quotes Studio shows a person, so an AI app's job has no price of its own.
@@ -73,6 +100,13 @@ struct MostItCanCost {
     init(serverless prices: [ServerlessPost.Price]) {
         dollars = prices.reduce(0) { $0 + $1.maximumExecutionCost }
         stages = prices.count
+    }
+
+    /// A lab charges for the words of a voice line and for the sound it makes of them.
+    init?(voice request: VoiceAuditionRequest) {
+        guard let most = request.mostUSD else { return nil }
+        dollars = most
+        stages = 1
     }
 
     /// The rental's spending limit must be set to `dollars`. Its stop time can move later, but never past that limit.

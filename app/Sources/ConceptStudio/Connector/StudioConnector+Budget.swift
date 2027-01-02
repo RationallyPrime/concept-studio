@@ -31,8 +31,9 @@ extension StudioConnector {
         await server.addTool(Tool(
             name: "request_budget",
             description: "Asks the director to approve an amount to spend on one task in the open film, or reports a "
-                + "budget's state. Give task and amount_usd to ask. It returns a budget ID at once, and the director "
-                + "answers in ConceptStudio. Give budget instead to see whether it was approved and what is left.",
+                + "budget's state and jobs. Give task and amount_usd to ask. It returns a budget ID at once, and the "
+                + "director answers in ConceptStudio. Give budget instead to see whether it was approved, what is "
+                + "left, and what each job cost or why it failed.",
             inputSchema: Self.schema([
                 "film": Self.film,
                 "task": [
@@ -52,10 +53,12 @@ extension StudioConnector {
     }
 
     /// Everything that needs the open window goes through here.
-    func askWindow(_ action: WindowRequest.Action, film: String, app: String?) async throws -> String {
+    func askWindow(
+        _ action: WindowRequest.Action, film: String, app: String?, patience: TimeInterval = 20
+    ) async throws -> String {
         _ = try path(film)
         let request = try JSONEncoder().encode(WindowRequest(film: film, app: app, action: action))
-        let reply = try await WindowLink.ask(request, at: window)
+        let reply = try await WindowLink.ask(request, at: window, patience: patience)
         guard let answer = try? JSONDecoder().decode(WindowAnswer.self, from: reply) else {
             throw WindowLink.Failure.otherVersion
         }
