@@ -168,67 +168,67 @@ struct StudioTermCatalogTests {
     }
 
     @Test func allThirtyTwoAuditTermsAndAliasesResolveDirectly() {
-        let checks: [(String, StudioTerm)] = [
-            ("Access token", .accessToken),
-            ("Appearance", .appearance),
-            ("Artifact", .artifact),
-            ("Blockout", .blockout),
-            ("Clip", .clip),
-            ("Dataset", .dataset),
-            ("Denoising", .sampling),
-            ("Distilled model", .distillation),
-            ("Draft", .ltxDraft),
-            ("H3", .minimaxH3),
-            ("Hub", .hub),
-            ("Image to video", .imageToVideo),
-            ("Ingredients", .ltxIngredients),
-            ("INT8", .quantization),
-            ("LTX-2.5", .ltx25),
-            ("LUFS", .lufs),
-            ("Managed pod", .cloudGPU),
-            ("Megapixel", .megapixel),
-            ("Placement", .placement),
-            ("Production", .production),
-            ("Ref2VA", .ref2va),
-            ("Reference sheet", .referenceSheet),
-            ("RefPack", .refPack),
-            ("Rendering", .rendering),
-            ("SDR", .sdr),
-            ("Serverless", .serverless),
-            ("Take", .take),
-            ("Text to video", .textToVideo),
-            ("Trim", .trim),
-            ("Verdict", .verdict),
-            ("Worker", .worker),
-            ("World", .world),
-            ("Resizing", .resizing),
-            ("Interpolation", .frameInterpolation),
+        let checks: [(String, String)] = [
+            ("Access token", "access-token"),
+            ("Appearance", "appearance"),
+            ("Artifact", "artifact"),
+            ("Blockout", "blockout"),
+            ("Clip", "clip"),
+            ("Dataset", "dataset"),
+            ("Denoising", "sampling"),
+            ("Distilled model", "distillation"),
+            ("Draft", "ltx-draft"),
+            ("H3", "minimax-h3"),
+            ("Hub", "hub"),
+            ("Image to video", "image-to-video"),
+            ("Ingredients", "ltx-ingredients"),
+            ("INT8", "quantization"),
+            ("LTX-2.5", "ltx-25"),
+            ("LUFS", "lufs"),
+            ("Managed pod", "cloud-gpu"),
+            ("Megapixel", "megapixel"),
+            ("Placement", "placement"),
+            ("Production", "production"),
+            ("Ref2VA", "ref2va"),
+            ("Reference sheet", "reference-sheet"),
+            ("RefPack", "refpack"),
+            ("Rendering", "rendering"),
+            ("SDR", "sdr"),
+            ("Serverless", "serverless"),
+            ("Take", "take"),
+            ("Text to video", "text-to-video"),
+            ("Trim", "trim"),
+            ("Verdict", "verdict"),
+            ("Worker", "worker"),
+            ("World", "world"),
+            ("Resizing", "image-resampling"),
+            ("Interpolation", "frame-interpolation"),
         ]
         for (query, expected) in checks {
-            #expect(StudioTerm.matching(query) == expected, "Expected matching('\(query)') == \(expected.rawValue)")
-            #expect(
-                StudioTerm.search(query).first == expected,
-                "Expected search('\(query)').first == \(expected.rawValue)"
-            )
+            #expect(StudioTerm.matching(query)?.rawValue == expected, "matching('\(query)')")
+            #expect(StudioTerm.search(query).first?.rawValue == expected, "search('\(query)')")
         }
     }
 
-    @Test func frameGridAndUpscalingDefinitionsDistinguishModelsAndOperations() {
-        #expect(StudioTerm.frameGrid.definition.contains("MiniMax H3"))
-        #expect(StudioTerm.frameGrid.definition.contains("17k + 5"))
-        #expect(StudioTerm.frameGrid.definition.contains("LTX-2.5"))
-        #expect(StudioTerm.frameGrid.definition.contains("8k + 1"))
-        #expect(StudioTerm.frameGrid.definition.contains("993"))
-        #expect(StudioTerm.frameGrid.technicalDefinition.contains("209, 345, 481, 617, 753 and 889"))
+    @Test func frameGridAndUpscalingDefinitionsDistinguishModelsAndOperations() throws {
+        let frameGrid = try #require(StudioTerm(rawValue: "shots-frame-grid"))
+        let resizing = try #require(StudioTerm(rawValue: "image-resampling"))
+        let interpolation = try #require(StudioTerm(rawValue: "frame-interpolation"))
+        #expect(frameGrid.definition.contains("MiniMax H3"))
+        #expect(frameGrid.definition.contains("17k + 5"))
+        #expect(frameGrid.definition.contains("LTX-2.5"))
+        #expect(frameGrid.definition.contains("8k + 1"))
+        #expect(frameGrid.definition.contains("993"))
+        #expect(frameGrid.technicalDefinition.contains("209, 345, 481, 617, 753 and 889"))
 
         #expect(StudioTerm.upscaling.definition.contains("reconstruct detail"))
         #expect(StudioTerm.upscaling.definition.contains("2×"))
         #expect(StudioTerm.upscaling.definition.contains("Resizing"))
         #expect(StudioTerm.upscaling.definition.contains("Interpolation"))
         #expect(StudioTerm.upscaling.technicalDefinition.contains("super-resolution"))
-        #expect(StudioTerm.upscaling.related.contains(.resizing))
-        #expect(StudioTerm.upscaling.related.contains(.frameInterpolation))
-        #expect(StudioTerm.resizing.technicalDefinition.contains("bilinear"))
-        #expect(StudioTerm.frameInterpolation.technicalDefinition.contains("intermediate temporal positions"))
+        #expect(StudioTerm.upscaling.related.contains(resizing))
+        #expect(StudioTerm.upscaling.related.contains(interpolation))
+        #expect(resizing.technicalDefinition.contains("bilinear"))
+        #expect(interpolation.technicalDefinition.contains("intermediate temporal positions"))
     }
 }
