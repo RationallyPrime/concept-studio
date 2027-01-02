@@ -2,6 +2,19 @@ import PrevisCore
 import ShotsMedia
 import SwiftUI
 
+/// A result stands until the words or the cast it was about change.
+private struct WordingInput: Hashable {
+    let shot: ShotID
+    let words: String
+    let cast: [String]
+
+    init(shot: ShotID, words: String, routes: [ShotRoute]) {
+        self.shot = shot
+        self.words = words
+        cast = routes.map { "\($0.slug)\n\($0.wornBy ?? "")\n\($0.method.rawValue)\n\($0.buildID ?? "")" }
+    }
+}
+
 struct ShotCastStep: View {
     let session: StudioSession
     let project: ProductionProject
@@ -32,9 +45,13 @@ struct ShotCastStep: View {
             if let usageReport {
                 Divider()
                 ShotCastReferenceUsageSummary(report: usageReport)
-                if let check = ShotWordingCheck(shot: plan.shotText(for: shot), report: usageReport) {
-                    ShotWordingCheckView(input: check, session: session).id(check)
-                }
+            }
+            if let scene = store.currentScene {
+                ShotWordingCheckView(
+                    session: session,
+                    film: FilmFacts(project: project, openScene: scene, openPlans: [shot.id: plan]),
+                    place: FilmPlace(scene: scene.id, shot: shot.id), name: shot.name, words: plan.shotText(for: shot)
+                ).id(WordingInput(shot: shot.id, words: plan.shotText(for: shot), routes: plan.routes))
             }
             Divider()
             let unbound = project.assets.filter { asset in !plan.routes.contains { $0.slug == asset.slug } }
