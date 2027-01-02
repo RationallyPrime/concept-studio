@@ -43,6 +43,25 @@ struct PictureLookingTests {
         #expect(told[1].contains("Reference-image edit prompt writing guide"))
     }
 
+    @Test func aRewriteIsRefusedWhenThePicturesChangedMeanwhile() async throws {
+        let film = try ProductionProject.create(at: temporaryTestDirectory("improve-changed"))
+        defer { try? FileManager.default.removeItem(at: film.directory) }
+        let lab = StandInLab { _ in #"{"text":"A red coat beside a blue door."}"# }
+        let session = StudioSession.withLab(film: film)
+        let red = try PicturePrompt.reference(Self.plain(64, .red), label: "Picture 1")
+        let blue = try PicturePrompt.reference(Self.plain(64, .blue), label: "Picture 1")
+        #expect(try await session.improvedPicturePrompt(
+            "the coat", gathering: { .init(pictures: [red], guide: "") }, film: film, transport: lab
+        ) == "A red coat beside a blue door.")
+        var gathered = 0
+        await #expect(throws: StudioError.self) {
+            try await session.improvedPicturePrompt("the coat", gathering: {
+                gathered += 1
+                return .init(pictures: [gathered == 1 ? red : blue], guide: "")
+            }, film: film, transport: lab)
+        }
+    }
+
     @Test func aFilmKeptFromLabsSendsNoPictureToImproveAPrompt() async throws {
         let film = try ProductionProject.create(at: temporaryTestDirectory("improve-declined"))
         defer { try? FileManager.default.removeItem(at: film.directory) }

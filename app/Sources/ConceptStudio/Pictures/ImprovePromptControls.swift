@@ -51,7 +51,7 @@ struct ImprovePromptControls: View {
         task = Task {
             defer { task = nil }
             do {
-                let rewrite = try await session.improvedPicturePrompt(written, about: request(), film: film)
+                let rewrite = try await session.improvedPicturePrompt(written, gathering: request, film: film)
                 try Task.checkCancellation()
                 guard direction == written else {
                     error = "The direction changed while it was being rewritten, so it was left as it is."

@@ -6,12 +6,12 @@ import ShotsMedia
 /// Improve prompt…: a model rewrites a picture direction after looking at the pictures it is about.
 enum PicturePrompt {
     /// One picture the direction is about, with what to call it.
-    struct Reference: Sendable {
+    struct Reference: Sendable, Equatable {
         let label: String
         let picture: UserContent
     }
 
-    struct Request: Sendable {
+    struct Request: Sendable, Equatable {
         var pictures: [Reference]
         /// What the model that makes the picture needs from its prompt.
         var guide: String
@@ -88,5 +88,21 @@ extension StudioSession {
             .improvePicturePrompt, about: subject, adding: request.guide, for: .text(), film: film,
             transport: transport
         ).output.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Asks with what `request` gathers now, and refuses the answer if the pictures, their order, their marks or the
+    /// model changed while it was being written.
+    func improvedPicturePrompt(
+        _ direction: String, gathering request: @MainActor () async throws -> PicturePrompt.Request,
+        film: ProductionProject? = nil, transport: any HTTPStreamingTransport = URLSessionTransport()
+    ) async throws -> String {
+        let asked = try await request()
+        let rewrite = try await improvedPicturePrompt(direction, about: asked, film: film, transport: transport)
+        guard await (try? request()) == asked else {
+            throw StudioError.message(
+                "The pictures or settings changed while the direction was being rewritten, so it was left as it is."
+            )
+        }
+        return rewrite
     }
 }
