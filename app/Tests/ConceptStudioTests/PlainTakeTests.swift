@@ -220,6 +220,35 @@ struct PlainTakeTests {
         #expect(try await hub.links(in: payload) != nil)
     }
 
+    /// A saved Cockpit run too big to send inline is a private file of its own, beside the other inputs.
+    @Test func aContinuedCockpitRunTravelsAsALink() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func request(_ action: String) throws -> CockpitServerlessRequest {
+            let graph = try H3CockpitGraph.bundled().prompt(
+                for: .init(scene: "", seconds: 2, shotCount: 1, seed: 4),
+                stage: .generateOnly, branches: [.manualPrompts],
+                overrides: [
+                    .init(node: "71", input: "action"): .string(action),
+                    .init(node: "35", input: "shots_json"): .string(#"[{"text":"An empty pier.","seconds":2}]"#),
+                ]
+            )
+            return try CockpitServerlessRequest(graph: graph, stage: .generateOnly, project: root)
+        }
+        let run = try CockpitServerlessRequest.stateURL(in: root, key: request("generate").stateKey)
+        try AtomicFile.write(Data(count: RunPodServerless.maxRequestBytes), to: run)
+        let next = try request("reroll last")
+        let file = try #require(next.files.first { $0.name == "run" && $0.upload }).source
+        let payload = try next.payload(pins: [
+            file.sha256: RenderHubFile(url: PlainTakeWire.pin, sha256: file.sha256, bytes: file.bytes),
+        ])
+        let link = PlainTakeWire.signed(minutes: 60)
+        let hub = try await signedIn().renderHub(token: "", transport: PlainTakeWire(link: link))
+        let sent = try #require(try await hub.links(in: payload)).payload
+        #expect(sent["run"]?.objectValue?["url"] == .string(link))
+        #expect(sent["run"]?.objectValue?["sha256"] == .string(file.sha256))
+    }
+
     /// The approval opens the model. It cannot open the person's own adapter, and this worker takes no links for one.
     @Test func aGatedModelGetsTheReadingApprovalOnly() async throws {
         let wire = PlainTakeWire(gated: true, acceptedToken: "fresh-access", link: PlainTakeWire.signed(minutes: 60))

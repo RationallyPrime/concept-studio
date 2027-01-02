@@ -1,8 +1,9 @@
 import ConceptCore
 import Foundation
 
-/// Private files reach a worker as links that Hugging Face signs and that expire, so the sign-in that can write
-/// stays on this Mac. Links belong in the request to RunPod only. Saved takes and receipts keep the pinned file.
+/// Private files reach a render worker as links that Hugging Face signs and that expire, so the worker never needs
+/// the sign-in that can write. Links belong in the request to RunPod only. Saved takes and receipts keep the pinned
+/// file.
 struct RenderLinks {
     let payload: JSONObject
     /// The one storage address these links point at. The worker refuses any other.
@@ -45,8 +46,9 @@ extension RenderHub {
         guard account != nil else { return nil }
         var files = Set<String>(), fixed = Set<String>()
         for (key, value) in payload.pairs {
-            // The worker takes a link for these. Anything else has to be a pinned file on Hugging Face.
-            if ["assets", "conditioning"].contains(key) { files.formUnion(value.hubFiles) } else {
+            // The worker takes a link for these. "run" is the saved run that a Cockpit job continues.
+            // Anything else, such as an LTX adapter, has to be a pinned file on Hugging Face.
+            if ["assets", "conditioning", "run"].contains(key) { files.formUnion(value.hubFiles) } else {
                 fixed.formUnion(value.hubFiles)
             }
         }
