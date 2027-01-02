@@ -74,21 +74,24 @@ import Foundation
     }
 
     private func train(_ job: AgentJob, on choice: GPUChoice, expecting set: URL) async throws {
-        let workspace = gpu, ownRunLimit = gpu.runBudget, ownLimit = gpu.budget
+        let workspace = gpu, own = (run: gpu.runBudget, rental: gpu.budget, keepsRunning: gpu.keepsRunningWhenIdle)
+        func restoreRentalSettings() {
+            (workspace.budget, workspace.keepsRunningWhenIdle) = (own.rental, own.keepsRunning)
+        }
         workspace.selectedGPU = choice.id
         workspace.rentsCaptionServer = false
         workspace.keepsRunningWhenIdle = false
         // The rental can never spend more than the budget holds back.
         (workspace.budget, workspace.runBudget, workspace.agentJob) = (job.most.dollars, job.most.dollars, job.id)
-        defer { (workspace.runBudget, workspace.agentJob) = (ownRunLimit, nil) }
+        defer { (workspace.runBudget, workspace.agentJob) = (own.run, nil) }
         guard workspace.quotedHourlyRate == choice.hourlyPrice else {
-            workspace.budget = ownLimit
+            restoreRentalSettings()
             throw StudioError.message("RunPod’s price changed. Ask again to see what it costs now.")
         }
         workspace.failure = nil
         await workspace.rent()
         guard workspace.hasRunningPod, workspace.saved?.agentJob == job.id else {
-            workspace.budget = ownLimit
+            restoreRentalSettings()
             throw StudioError.message(workspace.failure ?? compute.problem ?? "RunPod did not rent the GPU.")
         }
         do {

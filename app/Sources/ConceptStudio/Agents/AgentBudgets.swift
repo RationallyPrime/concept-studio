@@ -38,7 +38,7 @@ final class AgentBudgets {
             computeRow: { [weak compute] id in compute?.jobs.records.first { $0.id == id } }
         )
         compute.jobsChanged = { [weak self] in self?.settleFinished() }
-        compute.store.forgettingAgentRental = { [weak self] id, cost in
+        compute.store.forgotAgentRental = { [weak self] id, cost in
             guard let self, let job = running.first(where: { $0.id == id }) else { return }
             try? settle(id, cost: cost ?? job.most)
         }

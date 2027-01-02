@@ -135,8 +135,8 @@ final class ComputeStore {
     private(set) var records = ComputeRecords()
     private(set) var failure: String?
     let url: URL
-    /// Told of an AI app's rental, and what it cost if that is known, before its record goes away.
-    @ObservationIgnored var forgettingAgentRental: @MainActor (UUID, Double?) -> Void = { _, _ in }
+    /// Told of an AI app's rental, and what it cost if that is known, when its record goes away.
+    @ObservationIgnored var forgotAgentRental: @MainActor (UUID, Double?) -> Void = { _, _ in }
 
     init(preferences: UserDefaults, url: URL) {
         self.url = url
@@ -160,14 +160,14 @@ final class ComputeStore {
         if let failure { throw StudioError.message(failure) }
         var next = records
         change(&next)
-        let kept = Set(next.agentRentals.keys)
-        for (job, rental) in records.agentRentals where !kept.contains(job) {
-            // A request RunPod knows nothing of rented nothing.
-            forgettingAgentRental(job, rental.map(\.agentCost) ?? 0)
-        }
+        let rentals = records.agentRentals
         do { try write(next) } catch {
             failure = "Compute could not save the rental record. " + error.localizedDescription
             throw error
+        }
+        for (job, rental) in rentals where records.agentRentals[job] == nil {
+            // A request RunPod knows nothing of rented nothing.
+            forgotAgentRental(job, rental.map(\.agentCost) ?? 0)
         }
     }
 

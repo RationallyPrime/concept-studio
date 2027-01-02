@@ -19,7 +19,7 @@ import ShotsMedia
         )
         if quoteOnly {
             return PreparedAgentJob(
-                job: agentJob, needs: "A GPU with 24 GB. RunPod picks one, and Studio has no choice for it.",
+                job: agentJob, needs: "A GPU with at least 24 GB. RunPod picks one, and Studio has no choice for it.",
                 run: { nil }
             )
         }
