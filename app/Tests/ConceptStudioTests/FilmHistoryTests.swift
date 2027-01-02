@@ -9,7 +9,7 @@ import Testing
 @MainActor @Suite("A film's Undo")
 struct FilmHistoryTests {
     @MainActor
-    private struct Film {
+    struct Film {
         let root = temporaryTestDirectory("film-history")
         let project: ProductionProject
         let scene: PrevisScene
