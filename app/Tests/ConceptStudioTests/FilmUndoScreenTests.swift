@@ -77,6 +77,37 @@ struct FilmUndoScreenTests {
         #expect(session.conflict == nil && session.errorMessage == nil)
     }
 
+    /// A new duration is saved in Blockout and in the shot's plan. Here the plan is refused.
+    @Test func aChangeOfTwoFilesIsDroppedWholeWhenTheSecondIsRefused() async throws {
+        let film = try Film()
+        defer { film.remove() }
+        let session = film.session, shot = film.scene.shots[0]
+        session.openScene(film.scene.id)
+        session.showShotStep(.setup)
+        let controls = ShotControls(session: session)
+        defer { controls.close() }
+        try await controls.requireText("Duration")
+        try ProductionProject.open(at: film.root).editPlan(shot, in: film.scene) { $0.requestedSeconds = 9 }
+
+        try await controls.increase("Duration")
+        #expect(session.errorMessage != nil)
+        let saved = try ProductionProject.open(at: film.root)
+        #expect(saved.scenes.first == film.scene)
+        #expect(try saved.plan(sceneID: film.scene.id, shot: shot).requestedSeconds == 9)
+
+        // Nothing in the window is ahead of the film, so the next edits are saved.
+        session.errorMessage = nil
+        let store = try #require(session.sceneShots)
+        store.run(.renameShot(shot.id, name: "Arrival"))
+        try #require(await eventually { controls.containsText("Arrival") })
+        try await controls.increase("Duration")
+        #expect(session.errorMessage == nil)
+        let after = try ProductionProject.open(at: film.root), renamed = try #require(after.scenes.first?.shots.first)
+        let longer = try film.project.plan(sceneID: film.scene.id, shot: shot).duration(for: shot) + 1
+        #expect(renamed.name == "Arrival" && renamed.frameCount == ShotPlan.frameCount(seconds: longer))
+        #expect(try after.plan(sceneID: film.scene.id, shot: renamed).requestedSeconds == longer)
+    }
+
     @Test func theEditScreenNamesTheStepAndShowsTheRestoredCut() async throws {
         let film = try Film()
         defer { film.remove() }

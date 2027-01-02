@@ -8,6 +8,8 @@ struct ShotCastStep: View {
     let store: ShotsStore
     let shot: Shot
     @Binding var plan: ShotPlan
+    /// For a larger step. It throws what setting `plan` only shows, so the whole step is dropped.
+    let savePlan: (ShotPlan) throws -> Void
     let remove: (String) -> Void
     @State private var selected: String?
 
@@ -51,7 +53,7 @@ struct ShotCastStep: View {
                             try store.together(named: "Add to shot", shot: shot.id) {
                                 let slugs = shot.referenceAssetSlugs + [asset.slug]
                                 try store.perform(.setShotReferenceAssets(shot.id, slugs))
-                                plan = updated
+                                try savePlan(updated)
                             }
                             selected = asset.slug
                         } catch { session.show(error) }

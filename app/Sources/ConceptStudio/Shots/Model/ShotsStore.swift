@@ -186,7 +186,8 @@ final class ShotsStore: StudioUndoTarget {
         if alongside != nil { historyRestores += 1 }
     }
 
-    /// Makes one step of everything `body` saves in the film, such as a new length and the plan that asked for it.
+    /// Makes one step of everything `body` saves in the film, such as a new length and the plan that asked for it. An
+    /// error that leaves `body` drops all of it. So `body` must not catch what a save throws, and the caller shows it.
     func together(
         named name: String, shot: ShotID, repeats: Bool = false, _ body: () throws -> Void
     ) throws {
@@ -218,7 +219,8 @@ final class ShotsStore: StudioUndoTarget {
             try film.save(candidate, as: change, alongside: alongside ?? {})
             self.film = film
         } catch {
-            if error is FilmConflict { reload() }
+            // What was saved alongside has already told its screen that it was.
+            if error is FilmConflict || alongside != nil { reload() }
             throw error
         }
     }

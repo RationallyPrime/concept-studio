@@ -11,6 +11,8 @@ struct ShotStagingStep: View {
     let scene: PrevisScene
     let shot: Shot
     @Binding var plan: ShotPlan
+    /// For a larger step. It throws what setting `plan` only shows, so the whole step is dropped.
+    let savePlan: (ShotPlan) throws -> Void
     let advanced: Bool
     let editBlocking: () -> Void
     @State private var selected = ShotFrameEndpoint.first
@@ -92,7 +94,7 @@ struct ShotStagingStep: View {
                     Button("Use \(size.width) × \(size.height) for Full scene") {
                         do {
                             var updated = plan
-                            try updated.setFrame(for: shot, exactly: size, in: store) { plan = $0 }
+                            try updated.setFrame(for: shot, exactly: size, in: store, persist: savePlan)
                         } catch { session.show(error) }
                     }.disabled(store.isReadOnly)
                 }

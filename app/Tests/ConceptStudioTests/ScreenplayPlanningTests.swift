@@ -43,6 +43,38 @@ import Testing
         #expect(try reopened.edit(for: scene.id) == edit)
     }
 
+    /// The script's links are saved last. When they are refused, the shot made for them must not stay behind.
+    @Test func aShotIsNotMadeWhenItsLinkCantBeSaved() async throws {
+        let film = try await ScreenplayLinkTests.Film()
+        defer { film.remove() }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = try opened(film, preferences), sceneID = film.take.sceneID
+        let script = try #require(session.screenplay.screenplay).script
+        let candle = script.search("candle")[0], boots = script.search("boots")[0]
+
+        // Another process links a passage. The window hasn't heard of it.
+        let other = try ProductionProject.open(at: film.folder)
+        let before = try #require(other.scenes.first { $0.id == sceneID })
+        let links = try #require(try other.screenplay())
+        var linked = links
+        linked.change(boots ... boots, adding: [.init(sceneID: sceneID)], removing: [])
+        try other.saveScreenplay(linked, replacing: links, by: .agent)
+
+        session.planShot(from: candle ... candle, in: sceneID, blocking: false)
+        #expect(session.errorMessage != nil)
+        let store = try #require(session.sceneShots)
+        #expect(store.currentScene == before)
+        #expect(try ProductionProject.open(at: film.folder).scenes.first { $0.id == sceneID } == before)
+        #expect(session.screenplay.screenplay?.record == linked.record)
+
+        // The window caught up, so the same request now goes through.
+        session.errorMessage = nil
+        session.planShot(from: candle ... candle, in: sceneID, blocking: false)
+        #expect(session.errorMessage == nil)
+        #expect(store.currentScene?.shots.count == before.shots.count + 1)
+    }
+
     @Test func aHeadingBecomesASceneInScriptOrderAndItsFirstShotIsNotLeftEmpty() async throws {
         let film = try await ScreenplayLinkTests.Film()
         defer { film.remove() }
