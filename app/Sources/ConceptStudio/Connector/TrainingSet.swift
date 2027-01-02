@@ -50,21 +50,35 @@ struct TrainingSet {
         if let address {
             return try AgentReply.json(caption(image(at: address), from: sink))
         }
-        var room = ReplyRoom()
-        let captions = try room.keep(project.images.map { caption($0, from: sink) }, address: \.address)
-        return try AgentReply.json(Listing(
-            set: id, name: project.directory.lastPathComponent, captions: captions, leftOut: room.leftOut
-        ))
+        let captions = project.images.map { caption($0, from: sink) }
+        return try ReplyRoom.reply { room in
+            let captions = try room.keep(captions, address: \.address)
+            return Listing(
+                set: id, name: project.directory.lastPathComponent, captions: captions, leftOut: room.leftOut
+            )
+        }
     }
 
-    /// The picture, or a sheet of still frames from a clip.
-    func look(at address: String) async throws -> [ContentBlock] {
-        let image = try image(at: address)
+    /// The picture, or a clip's frames: the ones asked for, or a sheet of them from the whole clip.
+    func look(at address: String, show: [Int]?) async throws -> [ContentBlock] {
+        let image = try image(at: address), show = show ?? []
         guard Sources.isVideo(Sources.suffix(of: image.id)) else {
+            guard show.allSatisfy({ $0 == 0 }) else {
+                throw StudioError.message("This is one picture. Leave out show, or ask for 0.")
+            }
             guard case let .image(data, type) = try await StudioAssistant.thumbnail(image.url, maxPixels: 1024) else {
                 return []
             }
             return [.image(data, mimeType: type)]
+        }
+        if !show.isEmpty {
+            let times = try await MediaEditor.videoTimeline(url: image.url).times
+            let found = try await TakeStills.read(image.url, times: times, show)
+            var content: [ContentBlock] = [.text("This clip has \(found.frameCount) frames, numbered from 0.")]
+            for still in found.stills {
+                content += [.text("Frame \(still.frame)"), .image(still.jpeg, mimeType: "image/jpeg")]
+            }
+            return content
         }
         let type = UTType(filenameExtension: image.url.pathExtension)?.preferredMIMEType ?? "video/mp4"
         let sheet = try await ClipFrameSheet.prepare(data: Data(contentsOf: image.url), mediaType: type)
@@ -103,9 +117,9 @@ struct TrainingSet {
                 version: conflict.current.version, now: conflict.current.text
             ))
         }
-        return try AgentReply.result(Saved(
-            address: address, version: sink.saved(image.id).version, was: before.text
-        ))
+        // Another app may already have saved over it, so the version is the one of the words written here.
+        let version = SavedCaption(text: text, isFinal: false).version
+        return try AgentReply.result(Saved(address: address, version: version, was: before.text))
     }
 
     private func image(at address: String) throws -> ProjectImage {

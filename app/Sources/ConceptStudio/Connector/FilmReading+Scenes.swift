@@ -134,28 +134,30 @@ extension FilmReading {
         )
     }
 
-    func scene(_ id: SceneID) async throws -> SceneDetail {
+    func scene(_ id: SceneID) async throws -> String {
         let scene = try project.editableScene(id)
         let cut = try await cut(id)
         let edit = try project.edit(for: id)
-        var room = ReplyRoom()
-        let shots = try room.keep(scene.shots.map { detail($0, in: scene, edit: edit) }, address: \.address)
-        return SceneDetail(
-            address: FilmAddress.scene(id).address, name: scene.name, style: project.style(for: id).rawValue,
-            wardrobe: (try? facts.wardrobe(FactPlace(scene: id)).map(Fact.init)) ?? [],
-            cast: project.castToReuse(from: scene).compactMap { member in
-                asset(member.slug).map { found in
-                    CastMember(
-                        address: FilmAddress.worldItem(found.id).address, name: found.title,
-                        wornBy: member.wornBy.flatMap(asset)?.title
-                    )
-                }
-            },
-            cut: cut, shots: shots, leftOut: room.leftOut
-        )
+        let shots = scene.shots.map { detail($0, in: scene, edit: edit) }
+        let wardrobe = (try? facts.wardrobe(FactPlace(scene: id)).map(Fact.init)) ?? []
+        let cast = project.castToReuse(from: scene).compactMap { member in
+            asset(member.slug).map { found in
+                CastMember(
+                    address: FilmAddress.worldItem(found.id).address, name: found.title,
+                    wornBy: member.wornBy.flatMap(asset)?.title
+                )
+            }
+        }
+        return try ReplyRoom.reply { room in
+            let shots = try room.keep(shots, address: \.address)
+            return SceneDetail(
+                address: FilmAddress.scene(id).address, name: scene.name, style: project.style(for: id).rawValue,
+                wardrobe: wardrobe, cast: cast, cut: cut, shots: shots, leftOut: room.leftOut
+            )
+        }
     }
 
-    func oneShot(_ id: ShotID, in sceneID: SceneID) throws -> ShotDetail {
+    func oneShot(_ id: ShotID, in sceneID: SceneID) throws -> String {
         let scene = try project.editableScene(sceneID)
         guard let shot = scene.shots.first(where: { $0.id == id }) else {
             throw StudioError.message("There is no shot with the ID “\(id)” in this scene.")
@@ -167,11 +169,13 @@ extension FilmReading {
             result.shotAfter = try facts.neighbour(.shotAfter, of: place).map(Fact.init)
             result.wardrobe = try facts.wardrobe(place).map(Fact.init)
         } catch { result.problems.append(error.localizedDescription) }
-        var room = ReplyRoom()
         // The newest takes matter most, so they are the ones kept.
-        result.takes = try room.keep(result.takes.reversed(), address: \.details.address).reversed()
-        result.leftOut = room.leftOut
-        return result
+        let newest = Array(result.takes.reversed())
+        return try ReplyRoom.reply { room in
+            result.takes = try room.keep(newest, address: \.details.address).reversed()
+            result.leftOut = room.leftOut
+            return result
+        }
     }
 
     /// One unreadable file leaves a note instead of losing the rest of the scene.

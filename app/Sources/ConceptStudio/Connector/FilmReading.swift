@@ -60,28 +60,31 @@ import ShotsMedia
 
     /// The whole film: Cast & World, every scene with its shots' words, and the script.
     func film(id: String, selected: SelectionReport?) throws -> String {
-        var room = ReplyRoom()
         let spend = ProductionInspection.spend(project)
-        let world = try room.keep(entries(), address: \.address)
-        let materials = try room.keep(project.materials.map(appearance), address: \.address)
-        let scenes = try room.keep(project.scenes.map(outline), address: \.address)
-        var screenplay: Script?
-        var note: String?
-        do {
-            if let found = try project.screenplay() {
-                screenplay = try script(found, into: &room)
-            } else { note = "This film has no screenplay." }
-        } catch { note = error.localizedDescription }
-        return try AgentReply.json(Film(
-            film: id, name: project.name, selected: selected,
-            costs: Costs(
-                currency: spend.currency, knownEstimate: spend.knownEstimate, perChosenTake: spend.perChosenTake,
-                incomplete: spend.incomplete
-            ),
-            world: world, materials: materials, scenes: scenes,
-            unreadableScenes: Dictionary(uniqueKeysWithValues: project.brokenScenes.map { ($0.id, $0.reason) }),
-            screenplay: screenplay, scriptNote: note, leftOut: room.leftOut
-        ))
+        let costs = Costs(
+            currency: spend.currency, knownEstimate: spend.knownEstimate, perChosenTake: spend.perChosenTake,
+            incomplete: spend.incomplete
+        )
+        let entries = entries(), materials = project.materials.map(appearance), scenes = project.scenes.map(outline)
+        let broken = Dictionary(uniqueKeysWithValues: project.brokenScenes.map { ($0.id, $0.reason) })
+        let found = Result { try project.screenplay() }
+        return try ReplyRoom.reply { room in
+            let world = try room.keep(entries, address: \.address)
+            let materials = try room.keep(materials, address: \.address)
+            let scenes = try room.keep(scenes, address: \.address)
+            var screenplay: Script?
+            var note: String?
+            do {
+                if let found = try found.get() {
+                    screenplay = try script(found, into: &room)
+                } else { note = "This film has no screenplay." }
+            } catch { note = error.localizedDescription }
+            return Film(
+                film: id, name: project.name, selected: selected, costs: costs, world: world, materials: materials,
+                scenes: scenes, unreadableScenes: broken, screenplay: screenplay, scriptNote: note,
+                leftOut: room.leftOut
+            )
+        }
     }
 
     /// Anything smaller than the film, by its address.
@@ -91,8 +94,8 @@ import ShotsMedia
         case let .passage(id): return try await passage(id)
         case .world: return try world()
         case let .worldItem(id): return try item(id)
-        case let .scene(scene): return try await AgentReply.json(self.scene(scene))
-        case let .shot(scene, shot): return try AgentReply.json(oneShot(shot, in: scene))
+        case let .scene(scene): return try await self.scene(scene)
+        case let .shot(scene, shot): return try oneShot(shot, in: scene)
         case let .take(scene, shot, take): return try AgentReply.json(oneTake(take, shot: shot, in: scene))
         case let .placement(scene, id):
             guard let placement = try await cut(scene).placements.first(where: { $0.first.id == id }) else {

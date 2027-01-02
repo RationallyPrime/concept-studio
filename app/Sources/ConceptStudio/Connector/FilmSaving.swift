@@ -51,7 +51,7 @@ import PrevisCore
             return try stale(reading.requireScreenplay())
         }
         return try AgentReply.result(Saved(
-            address: FilmPart.scriptLinks.address, version: reading.linksVersion(reading.requireScreenplay())
+            address: FilmPart.scriptLinks.address, version: reading.linksVersion(updated)
         ))
     }
 

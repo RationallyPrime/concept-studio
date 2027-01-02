@@ -26,7 +26,7 @@ extension StudioConnector {
     func look(_ arguments: ConnectorLookArguments) async throws -> [ContentBlock] {
         if let id = arguments.set {
             guard arguments.film == nil else { throw StudioError.message("Give a film or a set, not both.") }
-            return try await set(id) { try await $0.look(at: arguments.at) }
+            return try await set(id) { try await $0.look(at: arguments.at, show: arguments.show) }
         }
         let address = try FilmAddress(arguments.at)
         return try await film(arguments.film) {

@@ -52,6 +52,20 @@ struct ReplyRoom {
     private var left: Int
     private(set) var leftOut: [String] = []
 
+    /// The reply `write` makes, asked for again with less room until the whole of it fits, its addresses included.
+    static func reply(
+        within limit: Int = Self.characters, _ write: (inout Self) throws -> some Encodable
+    ) throws -> String {
+        var characters = limit
+        while true {
+            var room = Self(characters: characters)
+            let reply = try AgentReply.json(write(&room))
+            let over = reply.utf8.count - limit
+            guard over > 0, characters > 0 else { return reply }
+            characters = max(0, characters - over)
+        }
+    }
+
     init(characters: Int = Self.characters) {
         left = characters
     }

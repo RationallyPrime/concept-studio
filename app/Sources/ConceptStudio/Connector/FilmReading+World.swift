@@ -45,10 +45,12 @@ extension FilmReading {
     }
 
     func world() throws -> String {
-        var room = ReplyRoom()
-        let world = try room.keep(entries(), address: \.address)
-        let materials = try room.keep(project.materials.map(appearance), address: \.address)
-        return try AgentReply.json(World(world: world, materials: materials, leftOut: room.leftOut))
+        let entries = entries(), materials = project.materials.map(appearance)
+        return try ReplyRoom.reply { room in
+            let world = try room.keep(entries, address: \.address)
+            let materials = try room.keep(materials, address: \.address)
+            return World(world: world, materials: materials, leftOut: room.leftOut)
+        }
     }
 
     /// An entry shares its first appearance's ID, so that address means the whole entry.
