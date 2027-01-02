@@ -144,7 +144,10 @@
     "explainControl": {"pick": "small", "think": "low"},
     "answerHelp": {"pick": "small", "think": "low", "facts": ["manual"], "limit": 40000},
     "explainFailure": {"pick": "small", "think": "low", "facts": [], "limit": 40000},
-    "writeShotPrompt": {"pick": "middle", "think": "medium"},
+    "writeShotPrompt": {
+      "pick": "middle", "think": "medium",
+      "facts": ["rejections", "wardrobe", "shotBefore", "shotAfter", "script"], "limit": 40000
+    },
     "checkWording": {
       "pick": "middle", "think": "low",
       "facts": ["references", "shotBefore", "shotAfter", "wardrobe", "script"], "limit": 40000
@@ -152,8 +155,17 @@
     "directReveal": {"pick": "middle", "think": "medium"},
     "stageScene": {"pick": "middle", "think": "medium"},
     "nameTake": {"pick": "small", "think": "minimal"},
-    "reviewCut": {"pick": "middle", "think": "medium"},
-    "directorNote": {"pick": "middle", "think": "low"},
+    "reviewCut": {
+      "pick": "middle", "think": "medium",
+      "facts": ["script", "rejections", "cutSound", "takeFrames"], "limit": 300000
+    },
+    "directorNote": {
+      "pick": "middle", "think": "low",
+      "facts": [
+        "takeFrames", "references", "wardrobe", "rejections", "script", "shotBefore", "shotAfter"
+      ],
+      "limit": 40000
+    },
     "improvePicturePrompt": {"pick": "middle", "think": "low", "facts": [], "limit": 40000}
   }
 }

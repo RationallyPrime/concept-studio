@@ -35,10 +35,10 @@ struct PictureLookingTests {
             )
             #expect(rewrite == "A red coat on a wet platform.")
         }
-        #expect(await lab.pictures.map(\.count) == [2, 2])
+        #expect(await lab.asked.map(\.media.count) == [2, 2])
         #expect(await lab.requests.first?.contains("the coat on the platform") == true)
         #expect(await lab.requests.first?.contains("Red coat:") == true)
-        let told = await lab.instructions
+        let told = await lab.asked.map(\.instructions)
         #expect(told[0].contains("Text-to-image prompt writing guide"))
         #expect(told[1].contains("Reference-image edit prompt writing guide"))
     }
@@ -107,7 +107,7 @@ struct PictureLookingTests {
         let draft = try await session.boundaryDraft("Learn this person", transport: lab)
 
         #expect(draft.learn == ["the face"])
-        #expect(await lab.pictures.map(\.count) == [StudioSession.boundaryPictureLimit])
+        #expect(await lab.asked.map(\.media.count) == [StudioSession.boundaryPictureLimit])
         #expect(await lab.requests.first?.hasPrefix("Learn this person") == true)
     }
 }

@@ -9,7 +9,9 @@ import Testing
 /// A repair accepted from a note, then the pause the same note asked for.
 extension DirectorNoteTests {
     /// The repaired movie plays the same frames but is another file, so a stale digest cannot pass for it.
-    private func deliverRepair(of take: TakeRecord, in f: Fixture, next: String?) async throws -> TakeRecord {
+    private func deliverRepair(
+        of take: TakeRecord, in f: Fixture, next: String?, later: String? = nil
+    ) async throws -> TakeRecord {
         let frozen = try await f.project.freezeRepair(
             parentID: take.id, sceneID: f.scene.id, shotID: take.shotID, operation: .region, frames: 6 ..< 8,
             change: "Relax the left hand.",
@@ -20,6 +22,7 @@ extension DirectorNoteTests {
         )
         child.parentTakeID = take.id
         child.repair = frozen.repair
+        child.repair?.later = later
         let index = try #require(child.outputs.firstIndex { $0.media != nil })
         let movie = f.project.directory.appendingPathComponent(child.outputs[index].relativePath)
         try (Data(contentsOf: movie) + Data([0, 0, 0, 8]) + Data("free".utf8)).write(to: movie)
@@ -119,14 +122,16 @@ extension DirectorNoteTests {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let f = try await fixture(root)
-        let session = makeTestSession()
-        session.production = f.project
+        let session = StudioSession.withLab(film: f.project)
         let source = try await f.note().current.take
-        let child = try await deliverRepair(of: source, in: f, next: "Let him hesitate.")
-        let controls = ShotControls(content: DirectorNoteSheet(
-            session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
-            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: NoteClient()) }
-        ))
+        let child = try await deliverRepair(
+            of: source, in: f, next: "Let him hesitate.", later: "the coat is grey"
+        )
+        let controls = ShotControls(content: sheet(for: f, in: session, lab: StandInLab { _ in
+            Self.reply([
+                Self.answer(["the coat is grey"], .region, "Match the red tweed coat.", box: [0, 0, 500, 1000]),
+            ])
+        }))
         defer { controls.close() }
         try await controls.press("Use this repair")
         try await controls.requireText("The repair is in the cut")
@@ -134,8 +139,17 @@ extension DirectorNoteTests {
         #expect(repaired.chosenTakeByShot[source.shotID] == child.id.uuidString)
         let undo = try #require(session.filmUndo)
         #expect(undo.undoName == "Use repair")
+        // The note goes on with what the repair left undone.
+        #expect(controls.words(in: "Director’s instructions") == "the coat is grey")
         try await controls.press("Apply pause only")
+        try await controls.requireText("Undo pause")
+        // The pause is still there beside the next repair, and when the note is revised.
+        try await controls.press("Propose changes")
+        try await controls.requireText("Review repair and price…")
         try await controls.press("Undo pause")
+        try await controls.press("Revise note or marks")
+        try await controls.requireText("Propose changes")
+        try await controls.requireText("Apply pause only")
         #expect(undo.undoName == "Use repair" && undo.redoName == "Add pause")
         #expect(try f.project.edit(for: f.scene.id) == repaired)
         try await controls.press("Go back to the earlier take")
@@ -154,10 +168,7 @@ extension DirectorNoteTests {
         let source = try await f.note().current.take
         let first = try await deliverRepair(of: source, in: f, next: nil)
         let second = try await deliverRepair(of: first, in: f, next: nil)
-        let controls = ShotControls(content: DirectorNoteSheet(
-            session: session, project: f.project, scene: f.scene, edit: f.edit, cut: f.cut,
-            placementID: f.edit.placements[1].placementID, endpoint: { .init(client: NoteClient()) }
-        ))
+        let controls = ShotControls(content: sheet(for: f, in: session, lab: StandInLab { _ in "" }))
         defer { controls.close() }
         func chosen() throws -> String? {
             try f.project.edit(for: f.scene.id).chosenTakeByShot[source.shotID]

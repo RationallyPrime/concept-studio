@@ -3,7 +3,7 @@ import Foundation
 import PrevisCore
 
 /// The model's reply for standard 3-section FL2VA prompts.
-struct WrittenSections: Decodable, Sendable {
+enum WrittenSections {
     static let schemaName = "ShotPromptSections"
     static let jsonSchema: JSONValue = .object([
         "type": .string("object"),
@@ -30,25 +30,18 @@ struct WrittenSections: Decodable, Sendable {
         "additionalProperties": .bool(false),
     ])
 
-    var integratedMultimodalDescription: String
-    var overallSoundscape: String
-    var nonDiegeticMusic: String
-
-    private enum CodingKeys: String, CodingKey {
-        case integratedMultimodalDescription = "integrated_multimodal_description"
-        case overallSoundscape = "overall_soundscape"
-        case nonDiegeticMusic = "non_diegetic_music"
-    }
-
-    var texts: [String] {
-        [integratedMultimodalDescription, overallSoundscape, nonDiegeticMusic].map {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-    }
-
     /// Empty sections, and sections that repeat their own key, go back to the model once.
-    var problems: [String] {
-        zip(ShotPromptCompiler.sectionKeys, texts).compactMap { key, text in
+    static let form = AnswerForm<[String: String]>(name: schemaName, schema: jsonSchema) { written in
+        problems(written, keys: ShotPromptCompiler.sectionKeys)
+            + ShotPromptCompiler.foreignLabelProblems(in: written.values.joined(separator: "\n"), known: [])
+    }
+
+    static func texts(_ written: [String: String], keys: [String]) -> [String] {
+        keys.map { (written[$0] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    static func problems(_ written: [String: String], keys: [String]) -> [String] {
+        zip(keys, texts(written, keys: keys)).compactMap { key, text in
             if text.isEmpty { return "\(key) is empty." }
             return text.hasPrefix("\(key):") ? "Write \(key) without repeating its key." : nil
         }
@@ -56,7 +49,7 @@ struct WrittenSections: Decodable, Sendable {
 }
 
 /// The model's reply for structured 6-section H3 RefPack prompts (`allowRawPrompt = true`).
-struct WrittenReferenceSections: Decodable, Sendable {
+enum WrittenReferenceSections {
     static let schemaName = "ShotReferencePromptSections"
     static let jsonSchema: JSONValue = .object([
         "type": .string("object"),
@@ -98,57 +91,27 @@ struct WrittenReferenceSections: Decodable, Sendable {
         "additionalProperties": .bool(false),
     ])
 
-    var subjectDefinitions: String
-    var summary: String
-    var retentionAnalysis: String
-    var detailedDescription: String
-    var overallSoundscape: String
-    var nonDiegeticMusic: String
-
-    private enum CodingKeys: String, CodingKey {
-        case subjectDefinitions = "subject_definitions"
-        case summary
-        case retentionAnalysis = "retention_analysis"
-        case detailedDescription = "detailed_description"
-        case overallSoundscape = "overall_soundscape"
-        case nonDiegeticMusic = "non_diegetic_music"
-    }
-
-    var texts: [String] {
-        [
-            subjectDefinitions, summary, retentionAnalysis,
-            detailedDescription, overallSoundscape, nonDiegeticMusic,
-        ].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-    }
-
-    func problems(validTags: Set<String>) -> [String] {
-        var issues = zip(ShotPromptCompiler.referenceSectionKeys, texts).compactMap { key, text -> String? in
-            if text.isEmpty { return "\(key) is empty." }
-            return text.hasPrefix("\(key):") ? "Write \(key) without repeating its key." : nil
+    static func form(validTags: Set<String>) -> AnswerForm<[String: String]> {
+        let keys = ShotPromptCompiler.referenceSectionKeys
+        return AnswerForm(name: schemaName, schema: jsonSchema) { written in
+            var issues = WrittenSections.problems(written, keys: keys)
+            let combined = WrittenSections.texts(written, keys: keys).joined(separator: "\n")
+            for tag in ShotPromptCompiler.nativeTags(in: combined) where !validTags.contains(tag) {
+                issues.append("Do not use \(tag); it is not in this shot's reference map.")
+            }
+            for alias in ShotPromptCompiler.aliasTags(in: combined) {
+                issues.append("Replace \(alias) with its native <Subject n>, <Picture n>, <Video n>, or <Audio n> tag.")
+            }
+            return issues
         }
-        let combined = texts.joined(separator: "\n")
-        for tag in ShotPromptCompiler.nativeTags(in: combined) where !validTags.contains(tag) {
-            issues.append("Do not use \(tag); it is not in this shot's reference map.")
-        }
-        for alias in ShotPromptCompiler.aliasTags(in: combined) {
-            issues.append("Replace \(alias) with its native <Subject n>, <Picture n>, <Video n>, or <Audio n> tag.")
-        }
-        return issues
     }
 }
 
-/// Deterministic RefPack schema bindings and LLM writer for 6-section H3 RefPack prompts (`allowRawPrompt = true`).
+/// Deterministic RefPack schema bindings and the request to a model for 6-section H3 RefPack prompts (`allowRawPrompt =
+/// true`).
 enum ReferencePromptTemplate {
-    static func write(_ facts: PromptFacts, endpoint: ResolvedEndpoint) async throws -> ShotPrompt {
+    static func request(for facts: PromptFacts) throws -> ShotPromptRequest {
         let skill = try H3PromptSkill.instructions(hasReferences: true, isLongTake: false)
-        let factsJSON = try facts.modelFactsJSON()
-        let validTags = validNativeTags(in: facts.references)
-        let stage = StructuredStage<WrittenReferenceSections>(
-            name: "shot reference prompt",
-            endpoint: endpoint,
-            schemaName: WrittenReferenceSections.schemaName,
-            schema: WrittenReferenceSections.jsonSchema
-        )
         let overhead = ShotPromptCompiler.referenceSectionKeys.map { $0.count + 4 }.reduce(0, +)
         let budget = ShotPromptCompiler.targetCharacters - overhead
         let task = """
@@ -174,17 +137,17 @@ enum ReferencePromptTemplate {
         for `audio reuse`. \
         Preserve dialogue and sound in `overall_soundscape` and soundtrack in `non_diegetic_music` (or `N/A`).
         """
-        let run = try await stage.run(
+        return try ShotPromptRequest(
             instructions: skill + "\n\n" + task,
-            messages: [.user(
-                "Write the six sections for this shot, under \(budget) characters together. "
-                    + facts.dialogueInstruction + "Its facts:\n\n" + factsJSON
-            )],
-            validate: { $0.problems(validTags: validTags) }
-        )
-        return ShotPromptCompiler.assembleReference(
-            facts, sections: run.output.texts, writtenBy: endpoint.requested, servedModel: run.servedModel
-        )
+            message: "Write the six sections for this shot, under \(budget) characters together. "
+                + facts.dialogueInstruction + "Its facts:\n\n" + facts.modelFactsJSON(),
+            form: WrittenReferenceSections.form(validTags: validNativeTags(in: facts.references))
+        ) { written, writtenBy, servedModel in
+            ShotPromptCompiler.assembleReference(
+                facts, sections: WrittenSections.texts(written, keys: ShotPromptCompiler.referenceSectionKeys),
+                writtenBy: writtenBy, servedModel: servedModel
+            )
+        }
     }
 
     static func sharedSections(for references: [PromptFacts.Reference], setting: String = "") -> [String] {

@@ -77,15 +77,9 @@ import Testing
         )
     }
 
-    private func take(_ f: Fixture, _ plan: ShotPlan, model: ShotPromptModelStub?) async throws -> TakeRecord {
-        var writer: ShotPromptWriter.Write?
-        if let model {
-            writer = { input in try await ShotPromptWriter.write(
-                input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
-            ) }
-        }
-        return try await f.project.freezeTake(
-            scene: f.scene, shot: f.scene.shots[0], plan: plan, catalog: .bundled(), writePrompts: writer,
+    private func take(_ f: Fixture, _ plan: ShotPlan, model: StandInLab?) async throws -> TakeRecord {
+        try await f.project.freezeTake(
+            scene: f.scene, shot: f.scene.shots[0], plan: plan, catalog: .bundled(), writePrompts: model?.writer,
             adapterFolder: { _ in throw CancellationError() }
         )
     }
@@ -109,11 +103,11 @@ import Testing
         #expect(f.issues(saved).isEmpty)
         let isSource = use == .edit || use == .continuation
         let sections = use.map { written($0.rawValue) }
-        let model = ShotPromptModelStub(
+        let model = StandInLab.writing(
             ["integrated_multimodal_description: She crosses as in <Video 1>."], sections: isSource ? sections : nil
         )
         let take = try await take(f, saved, model: model)
-        let line = try #require(await model.scene?.split(separator: "\n").first { $0.hasPrefix("Clip use (JSON): ") })
+        let line = try #require(await model.shot?.split(separator: "\n").first { $0.hasPrefix("Clip use (JSON): ") })
         let clips = try JSONDecoder().decode(
             [ShotVideoReference].self, from: Data(line.dropFirst("Clip use (JSON): ".count).utf8)
         )
@@ -125,7 +119,7 @@ import Testing
         #expect(sent.summary.contains(packed == 107 ? "Only 107 of them are sent." : "held for 3 more") && sent.summary
             .contains("<Audio 1>"))
 
-        let message = try #require(await model.scene)
+        let message = try #require(await model.shot)
         #expect(message.contains("Reference sections to write:") == isSource)
         // The writer binds the labels itself, so it needs each asset's own description.
         #expect(message.contains(f.clip.description) == isSource)
@@ -211,9 +205,9 @@ import Testing
         let f = try fixture(at: root)
         let action = ["integrated_multimodal_description: She crosses."]
         for model in [
-            nil, ShotPromptModelStub(nil), ShotPromptModelStub(action),
-            ShotPromptModelStub(action, sections: written("reference generation")),
-            ShotPromptModelStub(action, sections: written("video editing", naming: "<Video 2>")),
+            nil, StandInLab.writing(nil), StandInLab.writing(action),
+            StandInLab.writing(action, sections: written("reference generation")),
+            StandInLab.writing(action, sections: written("video editing", naming: "<Video 2>")),
         ] {
             await #expect { try await take(f, f.plan(.edit), model: model) } throws: {
                 $0.localizedDescription.contains(ShotPromptWriter.clipFailure)

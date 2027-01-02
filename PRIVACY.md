@@ -48,9 +48,12 @@ under its own terms, in your account.
   - *Writing and checking shot prompts, staging, take names and help* send the words involved,
     such as your shot text, directions and the names of the film, scene, shot and cast.
     Checking a shot's wording also sends the words of the shots before and after it, the
-    descriptions and wardrobe of its cast, and the screenplay passages linked to it.
+    descriptions and wardrobe of its cast, and the screenplay passages linked to it. Writing a
+    shot's prompt sends the same, and why you rejected earlier takes of it.
   - *Director's notes and cut review* send still frames from your takes, with your note, the
-    shot's words and its names.
+    shots' words and names, the screenplay passages linked to them and why you rejected takes.
+    A director's note also sends the shots before and after, and the descriptions and wardrobe of
+    the cast. Cut review also sends the sound of the cut to a model that can hear.
   - *Reading training samples* sends sample pictures, or the first frame of sample clips, with the
     prompts that made them.
   - *Voice auditions* send the line and your voice direction to Gemini or OpenAI.

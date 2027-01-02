@@ -165,7 +165,11 @@ struct ShotReveal {
         guard plan.hasValidDuration(for: original.shot) else { throw StudioError.message(ShotPlan.durationError) }
         let history = try project.takes(sceneID: original.scene.id, shotID: original.shot.id)
         var results = [TakeRecord]()
-        var writer = session.shotPromptWriter(for: plan.recipe(for: original.shot), film: project)
+        var writer = session.shotPromptWriter(
+            for: plan.recipe(for: original.shot),
+            about: FactPlace(scene: original.scene.id, shot: original.shot.id),
+            in: FilmFacts(project: project, openScene: original.scene)
+        )
         for setup in pair {
             var draft = renderPlan
             draft.runName = "\(name) · reveal at frame \(setup.frame)"

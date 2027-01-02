@@ -20,7 +20,7 @@ public enum LTXPromptSkill {
 }
 
 /// The model's reply for single-paragraph LTX-2.5 prompts.
-struct WrittenLTXPrompt: Decodable, Sendable {
+enum WrittenLTXPrompt {
     static let schemaName = "LTXShotPrompt"
     static let jsonSchema: JSONValue = .object([
         "type": .string("object"),
@@ -37,10 +37,14 @@ struct WrittenLTXPrompt: Decodable, Sendable {
         "additionalProperties": .bool(false),
     ])
 
-    var prompt: String
+    static func form(requiredDialogue: [PromptFacts.Dialogue]) -> AnswerForm<[String: String]> {
+        AnswerForm(name: schemaName, schema: jsonSchema) {
+            ShotPromptCompiler.ltxProblems(in: text($0), requiredDialogue: requiredDialogue)
+        }
+    }
 
-    func problems(requiredDialogue: [PromptFacts.Dialogue] = []) -> [String] {
-        ShotPromptCompiler.ltxProblems(in: prompt, requiredDialogue: requiredDialogue)
+    static func text(_ written: [String: String]) -> String {
+        (written["prompt"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

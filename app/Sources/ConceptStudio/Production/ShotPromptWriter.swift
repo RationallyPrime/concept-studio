@@ -10,6 +10,8 @@ enum ShotPromptWriter {
         var prompts: [String]
         /// The reference sections the input asked for, by key.
         var sections: [String: String] = [:]
+        /// What the writer could not be told about the film, for the person who reads the take.
+        var leftOut: [String] = []
 
         init(prompts: [String], sections: [String: String] = [:]) {
             self.prompts = prompts
@@ -177,37 +179,10 @@ enum ShotPromptWriter {
         return redact(raw)
     }
 
-    static func write(
-        _ input: Input,
-        using endpoint: @escaping @MainActor () async throws -> ResolvedEndpoint,
-        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
-            try await Task.sleep(until: deadline, clock: .continuous)
-        }
-    ) async throws -> Written {
-        try await runWithDeadline(using: endpoint, waitForDeadline: waitForDeadline) { resolved in
-            try await generate(input, endpoint: resolved)
-        }
-    }
-
-    static func writeLTX(
-        _ facts: PromptFacts,
-        using endpoint: @escaping @MainActor () async throws -> ResolvedEndpoint,
-        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
-            try await Task.sleep(until: deadline, clock: .continuous)
-        }
-    ) async throws -> ShotPrompt {
-        guard facts.renderModel == .ltx25 else {
-            throw Failure.failed("Use the H3 prompt writer for MiniMax H3 shots.")
-        }
-        return try await runWithDeadline(using: endpoint, waitForDeadline: waitForDeadline) { resolved in
-            try await ShotPromptCompiler.write(facts, endpoint: resolved)
-        }
-    }
-
-    private static func runWithDeadline<Value: Sendable>(
-        using endpoint: @escaping @MainActor () async throws -> ResolvedEndpoint,
-        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void,
-        work: @escaping @Sendable (ResolvedEndpoint) async throws -> Value
+    /// Runs `work` for at most `timeout`, measured by `waitForDeadline`.
+    static func withDeadline<Value: Sendable>(
+        _ waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void,
+        work: @escaping @MainActor () async throws -> Value
     ) async throws -> Value {
         try Task.checkCancellation()
         let deadline = ContinuousClock.now + timeout
@@ -216,9 +191,7 @@ enum ShotPromptWriter {
         )
         let request = Task {
             do {
-                let resolved = try await endpoint()
-                let value = try await work(resolved)
-                result.yield(.success(value))
+                try await result.yield(.success(work()))
             } catch is CancellationError {
                 result.yield(.failure(CancellationError()))
             } catch {
@@ -275,18 +248,13 @@ enum ShotPromptWriter {
         return skill + "\n\n" + task
     }
 
-    private static func generate(_ input: Input, endpoint: ResolvedEndpoint) async throws -> Written {
-        try Task.checkCancellation()
-        let stage = StructuredStage<Reply>(
-            name: "Shot prompt", endpoint: endpoint, schemaName: "ShotPrompts",
-            schema: Reply.schema(sections: input.sections),
-            retries: input.sections.isEmpty ? 0 : 1
-        )
+    /// The form of an answer, with everything a worker would trip over.
+    static func form(for input: Input) -> AnswerForm<Reply> {
         let count = input.beatFrames.count
-        let promptInstructions = try instructions(for: input)
-        let reply = try await stage.run(
-            instructions: promptInstructions, messages: [.user(input.message)]
-        ) { reply in
+        let known = Set(
+            ShotPromptCompiler.nativeTags(in: input.message) + ShotPromptCompiler.aliasTags(in: input.message)
+        )
+        return AnswerForm(name: "ShotPrompts", schema: Reply.schema(sections: input.sections)) { reply in
             guard reply.prompts.count == count, reply.prompts.allSatisfy({ !$0.isBlank }) else {
                 return ["Return one nonempty prompt per window."]
             }
@@ -308,13 +276,18 @@ enum ShotPromptWriter {
             } else if (reply.prompts + [reply.opening]).contains(where: { audioField(in: $0) != nil }) {
                 return ["Return action beats with shared audio left to the take."]
             }
-            return sectionProblems(reply.sections ?? [:], input: input)
+            return ShotPromptCompiler.foreignLabelProblems(
+                in: ([reply.opening] + reply.prompts).joined(separator: "\n"), known: known
+            ) + sectionProblems(reply.sections ?? [:], input: input)
         }
-        let prompts = reply.output.prompts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let sections = (reply.output.sections ?? [:]).mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard count > 1 else { return Written(prompts: prompts, sections: sections) }
+    }
+
+    static func written(_ reply: Reply) -> Written {
+        let prompts = reply.prompts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let sections = (reply.sections ?? [:]).mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard prompts.count > 1 else { return Written(prompts: prompts, sections: sections) }
         // Every window opens with the same tokens because the opening is written once and pasted, not repeated.
-        let opening = reply.output.opening.trimmingCharacters(in: .whitespacesAndNewlines)
+        let opening = reply.opening.trimmingCharacters(in: .whitespacesAndNewlines)
         return Written(prompts: prompts.map { opening + " " + $0 }, sections: sections)
     }
 
@@ -340,12 +313,12 @@ enum ShotPromptWriter {
         return problems
     }
 
-    private struct Reply: Decodable {
+    struct Reply: Decodable {
         let opening: String
         let prompts: [String]
         let sections: [String: String]?
 
-        static func schema(sections: [String]) -> JSONValue {
+        fileprivate static func schema(sections: [String]) -> JSONValue {
             var properties: JSONObject = [
                 "opening": .object(["type": .string("string")]),
                 "prompts": .object(["type": .string("array"), "items": .object(["type": .string("string")])]),

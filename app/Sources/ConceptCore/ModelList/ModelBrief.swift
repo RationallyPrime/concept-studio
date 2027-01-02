@@ -16,7 +16,8 @@ public struct ModelBrief: Sendable {
     /// model never quotes from half a text. A fact the film doesn't have is normal and isn't mentioned.
     ///
     /// `takes` is what the chosen model can take in. Nil when nobody knows. A clip is never left out for that,
-    /// because a model that can't watch one is sent still frames of it.
+    /// because a model that can't watch one is sent still frames of it. Sound goes only to a model known to hear,
+    /// because a lab refuses the whole request otherwise.
     public func gather(
         takes: Set<ModelMedia>? = nil,
         isolation _: isolated (any Actor)? = #isolation,
@@ -32,7 +33,7 @@ public struct ModelBrief: Sendable {
                 continue
             }
             for fact in found {
-                if let media = fact.media, media != .clips, let takes, !takes.contains(media) {
+                if let media = fact.media, !Self.fits(media, takes) {
                     result.leftOut.append(.init(name: fact.name, reason: .cannotTake(media)))
                 } else if fact.size > room {
                     result.leftOut.append(.init(name: fact.name, reason: .noRoom))
@@ -43,6 +44,14 @@ public struct ModelBrief: Sendable {
             }
         }
         return result
+    }
+
+    private static func fits(_ media: ModelMedia, _ takes: Set<ModelMedia>?) -> Bool {
+        switch media {
+        case .clips: true
+        case .pictures: takes?.contains(media) ?? true
+        case .sound: takes?.contains(media) ?? false
+        }
     }
 
     /// Asks once, and once more when the answer doesn't fit the form. After that it throws, and nothing was changed.
