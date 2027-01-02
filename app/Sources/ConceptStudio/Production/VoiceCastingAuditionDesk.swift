@@ -254,6 +254,10 @@ struct VoiceCastingAuditionDesk: View {
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(.quaternary))
                 .disabled(readOnly || auditioning)
                 .accessibilityLabel("Voice direction")
+            if let limits = selectedVoice.provider.limits {
+                Text(limits).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             auditionActionBar
         }
@@ -298,12 +302,20 @@ struct VoiceCastingAuditionDesk: View {
                     ProgressView().controlSize(.small)
                     Button("Cancel", action: onCancelAudition)
                 } else {
-                    Text(model + (mostUSD.map { " · up to \(StudioMoney.format($0)), usually far less" } ?? ""))
+                    Text(model + priceText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
         }
+    }
+
+    private var priceText: String {
+        guard let mostUSD else { return "" }
+        if mostUSD < 0.01 { return " · under \(StudioMoney.format(0.01))" }
+        return selectedVoice.provider.price?.isExact == true
+            ? " · \(StudioMoney.format(mostUSD))"
+            : " · up to \(StudioMoney.format(mostUSD)), usually far less"
     }
 
     private func metadataDisclosure(_ record: VoiceAuditionRecord) -> some View {

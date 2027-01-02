@@ -2,12 +2,15 @@ import Foundation
 
 public enum VoiceCastingProvider: String, CaseIterable, Codable, Identifiable, Sendable {
     case gemini = "Gemini"
+    case grok = "Grok"
     case openAI = "OpenAI"
     case local = "Local"
 
-    public static let remoteProviders: [Self] = [.gemini, .openAI]
+    public static let remoteProviders: [Self] = [.gemini, .grok, .openAI]
     public static let openAIModel = "gpt-realtime-2.1"
     public static let geminiModel = "gemini-3.8-flash-tts"
+    /// xAI's speech service takes no model name. This is its name in xAI's list of models.
+    public static let grokModel = "text-to-speech"
 
     public var id: String {
         rawValue
@@ -21,13 +24,14 @@ public enum VoiceCastingProvider: String, CaseIterable, Codable, Identifiable, S
         switch self {
         case .openAI: Self.openAIModel
         case .gemini: Self.geminiModel
+        case .grok: Self.grokModel
         case .local: nil
         }
     }
 
     public var apiVersion: String? {
         switch self {
-        case .openAI: "v1"
+        case .openAI, .grok: "v1"
         case .gemini: "v1beta"
         case .local: nil
         }
@@ -37,6 +41,7 @@ public enum VoiceCastingProvider: String, CaseIterable, Codable, Identifiable, S
         switch self {
         case .openAI: "realtime"
         case .gemini: "interactions"
+        case .grok: "tts"
         case .local: nil
         }
     }
@@ -45,14 +50,28 @@ public enum VoiceCastingProvider: String, CaseIterable, Codable, Identifiable, S
         switch self {
         case .openAI: .openai
         case .gemini: .google
+        case .grok: .xai
         case .local: nil
         }
+    }
+
+    /// Whether a written direction is sent. Grok is steered only by tags inside the lines.
+    public var takesDirection: Bool {
+        self != .grok
+    }
+
+    /// What to say before a line is sent to this lab. Nil when there is nothing to add.
+    public var limits: String? {
+        guard self == .grok else { return nil }
+        return "Grok takes no written direction, so none is sent. Tags such as [pause] or <whisper> in the lines "
+            + "change the delivery. Give the language as a code such as en, es-ES or pt-BR, or auto."
     }
 
     public static func parse(_ value: String) -> Self {
         switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "openai", "open_ai": .openAI
         case "gemini", "google": .gemini
+        case "grok", "xai": .grok
         default: .local
         }
     }
@@ -96,8 +115,17 @@ public enum VoiceCatalog {
         "Zubenelgenubi", "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat",
     ]
 
+    /// https://docs.grok.com/developers/rest-api-reference/inference/voice, "List voices".
+    public static let grokVoices: [String] = [
+        "altair", "ara", "atlas", "carina", "castor", "celeste", "cosmo", "eve", "helios", "helix", "iris", "kepler",
+        "leo", "lumen", "luna", "lux", "naksh", "orion", "perseus", "rex", "rigel", "sal", "sirius", "ursa",
+        "zagan", "zenith",
+    ]
+
+    /// Lab by lab, in the alphabetical order of their names.
     public static let builtIn: [VoiceCatalogEntry] =
         geminiVoices.map { VoiceCatalogEntry(provider: .gemini, voiceID: $0) }
+            + grokVoices.map { VoiceCatalogEntry(provider: .grok, voiceID: $0) }
             + openAIVoices.map { VoiceCatalogEntry(provider: .openAI, voiceID: $0) }
 }
 
@@ -136,6 +164,13 @@ public struct VoiceAuditionRequest: Equatable, Sendable {
     public var direction: String
     public var language: String
     public var requestedModel: String
+
+    /// The words that are spoken, a paragraph for each line.
+    public var spokenText: String {
+        lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+    }
 
     public init(
         provider: VoiceCastingProvider,

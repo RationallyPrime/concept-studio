@@ -1,26 +1,6 @@
 import ConceptCore
 import SwiftUI
 
-enum VoiceProviderFilter: String, CaseIterable, Identifiable {
-    case all = "All providers"
-    case gemini = "Gemini"
-    case openAI = "OpenAI"
-    case local = "Local"
-
-    var id: String {
-        rawValue
-    }
-
-    func matches(_ provider: VoiceCastingProvider) -> Bool {
-        switch self {
-        case .all: true
-        case .gemini: provider == .gemini
-        case .openAI: provider == .openAI
-        case .local: provider == .local
-        }
-    }
-}
-
 extension VoiceCastingView {
     static let deskWidth: CGFloat = 400
     static let browserWidth: CGFloat = 300
@@ -37,7 +17,8 @@ struct VoiceCastingBrowser: View {
     let playingRecordingID: UUID?
     let readOnly: Bool
     @Binding var searchText: String
-    @Binding var providerFilter: VoiceProviderFilter
+    /// Nil shows every provider.
+    @Binding var providerFilter: VoiceCastingProvider?
     @Binding var shortlistedOnly: Bool
     @Binding var recordedOnly: Bool
     let onSelect: (VoiceCatalogEntry) -> Void
@@ -50,8 +31,9 @@ struct VoiceCastingBrowser: View {
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Find a voice")
                 Picker("Provider", selection: $providerFilter) {
-                    ForEach(VoiceProviderFilter.allCases) { option in
-                        Text(option.rawValue).tag(option)
+                    Text("All providers").tag(VoiceCastingProvider?.none)
+                    ForEach(VoiceCastingProvider.allCases) { provider in
+                        Text(provider.displayName).tag(Optional(provider))
                     }
                 }
                 .labelsHidden()
