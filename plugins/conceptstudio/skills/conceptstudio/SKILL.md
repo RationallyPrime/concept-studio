@@ -112,7 +112,7 @@ Everything in this list works with Studio closed. `request_budget` and `start_jo
 2. Call `request_budget` with the task in plain words and an amount for all of it, retries included. Ask the person to choose the budget button at the top of the Studio window and press **Approve**.
 3. Call `start_job` with the budget ID. It starts a take, a RefPack (a World entry's reference), a picture, a voice line or a training run. Call `request_budget` with the ID to see what ended, what it cost and why it failed.
 
-Studio holds back the most each job can cost and replaces that with the estimated cost when it ends. A job that no longer fits is refused. Only the person can add money to a budget or end it. RunPod's bill also counts startup and idle time, so the real charge can be higher. If a call says the person must accept, sign in or answer something, tell them and wait.
+Studio holds back the most each job can cost and replaces that with the estimated cost when it ends. A job that no longer fits is refused. Only the person can approve or end a budget. An amount can't be raised, so for more money ask for a new budget. RunPod's bill also counts startup and idle time, so the real charge can be higher. If a call says the person must accept, sign in or answer something, tell them and wait.
 
 ## Other connectors that help
 
