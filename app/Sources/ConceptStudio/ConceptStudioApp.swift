@@ -141,6 +141,7 @@ struct ConceptStudioApp: App {
             AppUpdateCommands()
             JourneyCommands(session: session)
             ShotsUndoCommands(session: session)
+            SearchCommands()
             CommandGroup(replacing: .help) {
                 Button("ConceptStudio Help") { openWindow(id: "help") }
                     .keyboardShortcut("?", modifiers: .command)

@@ -162,6 +162,11 @@ struct ShotPage: View {
         .onDisappear { live.stop() }
         .onChange(of: jobs + finishJobs, initial: true) { _, _ in refreshTakes() }
         .onChange(of: session.outsideEdits) { refreshTakes() }
+        .onChange(of: session.shown.takeToShow, initial: true) { _, wanted in
+            guard let wanted, wanted.scene == scene.id, wanted.shot == shot.id else { return }
+            selected = wanted.take
+            session.shown.takeToShow = nil
+        }
         .onChange(of: shot.model) { _, _ in renderError = nil }
         .onChange(of: [session.outsideEdits, store.historyRestores]) { readPlan() }
     }
