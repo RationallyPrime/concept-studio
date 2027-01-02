@@ -977,23 +977,22 @@ def _invalid(
     )
 
 
+def _script(paths: Paths, name: str) -> Path:
+    """One of ``pod/scripts``: the image's copy, else the checkout's."""
+    script = paths.scripts / name
+    return script if script.is_file() else Path(__file__).resolve().parents[3] / "scripts" / name
+
+
 def _h3_rules(paths: Paths) -> dict[str, Any]:
-    script = paths.scripts / "h3_recipe.py"
-    if not script.is_file():
-        script = Path(__file__).resolve().parents[3] / "scripts/h3_recipe.py"
-    return runpy.run_path(str(script))
+    return runpy.run_path(str(_script(paths, "h3_recipe.py")))
 
 
 def _model_table(paths: Paths) -> dict[str, Any]:
     """``scripts/model_table.py``'s namespace: the lookups over the model table.
 
-    Loaded the way ``_h3_rules`` loads its file (the image copy, else the checkout), because the
-    wrapper scripts load the same file with runpy and the agent must read one table, not two.
+    Loaded with runpy, as the wrapper scripts load it: the agent must read one table, not two.
     """
-    script = paths.scripts / "model_table.py"
-    if not script.is_file():
-        script = Path(__file__).resolve().parents[3] / "scripts/model_table.py"
-    return runpy.run_path(str(script))
+    return runpy.run_path(str(_script(paths, "model_table.py")))
 
 
 def _run_row(table: dict[str, Any], base_model: Any, trainer: str) -> dict[str, Any] | None:
@@ -1155,9 +1154,7 @@ def _validate_training_start(name: str, params: RunConfig, paths: Paths) -> None
         _invalid(params, str(error))
     if params.steps <= step:
         _invalid(params, f"Resume steps must exceed the saved checkpoint step {step}")
-    helper = paths.scripts / "restore_dataset.py"
-    if not helper.is_file():
-        helper = Path(__file__).resolve().parents[3] / "scripts" / "restore_dataset.py"
+    helper = _script(paths, "restore_dataset.py")
     try:
         runpy.run_path(str(helper))["restore_arguments"](
             params.model_dump(), run_dir, paths.workspace
@@ -1494,9 +1491,7 @@ def _minimax_h3_trainer_config(
                 rules["read_initialization"](run_dir, cfg.initialization.model_dump(), cfg.rank)
             finally:
                 release_stage(paths, cfg.initialization.name)
-    helper = paths.scripts / "launch_common.py"
-    if not helper.is_file():
-        helper = Path(__file__).resolve().parents[3] / "scripts/launch_common.py"
+    helper = _script(paths, "launch_common.py")
     merge = runpy.run_path(str(helper))["deep_merge"]
     videos = any(
         p.suffix.lower() in {".mp4", ".mov", ".m4v"} for p in Path(cfg.dataset.path).rglob("*")
@@ -1935,5 +1930,3 @@ for _trainer in ("aitoolkit", "ltx", "musubi"):
         run_id=_params_run_id,
         available=lambda paths, trainer=_trainer: availability.generation(paths, trainer),
     )
-
-SERVICE_NAMES: tuple[str, ...] = tuple(CATALOG)
