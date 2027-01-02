@@ -60,7 +60,7 @@ extension LTXAdapterTests {
 
         // Automated scores stay strictly separate and never populate or unlock human verdict/reveal.
         let seed42Entries = try #require(sheet.groups.first(where: { $0.seed == 42 })?.entries)
-        try comparison.recordAutomatedScore(LTXIdentityComparison.AutomatedScore(
+        comparison.automatedScores.append(LTXIdentityComparison.AutomatedScore(
             presentationCode: seed42Entries[0].presentationCode,
             metricName: "ArcFace",
             score: 0.51,
@@ -85,7 +85,7 @@ extension LTXAdapterTests {
         #expect(reopened.checkpointDigest == fixture.checkpointDigest
             && reopened.hasCompleteControlGroup && reopened.hasDistinctPresentationCodes)
         #expect(reopened.humanVerdict == verdict && reopened.revealedAt != nil)
-        #expect(reopened.effectiveDecision(in: root) == .adoptForCast
+        #expect(reopened.validatedHumanVerdict(given: reopened.evidenceStatus(in: root))?.decision == .adoptForCast
             && reopened.evidenceStatus(in: root) == .complete)
         #expect(reopened.automatedScores.first?.presentationCode == seed42Entries[0].presentationCode
             && reopened.humanVerdict?.seedChoices[42] == .preferred(code: seed42Entries[1].presentationCode))
@@ -394,7 +394,7 @@ extension LTXAdapterTests {
         #expect(!tamperedStatus.isComplete)
         #expect(tamperedStatus.reasons.contains { $0.contains("changed on disk") })
         #expect(!tamperedStatus.reasons.joined(separator: " ").contains("No adapter"))
-        #expect(reopenedTampered.effectiveDecision(in: localRoot) == .inconclusive)
+        #expect(reopenedTampered.validatedHumanVerdict(given: tamperedStatus)?.decision == .inconclusive)
     }
 
     @Test func retainsExternalHeldOutPhotoInsideComparisonStorageForReopen() throws {

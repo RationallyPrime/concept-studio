@@ -62,22 +62,6 @@ enum ReferenceFaceAudit {
     static let frontMaxNoseOffset = 0.14
     static let threeQuarterMaxNoseOffset = 0.34
 
-    static func soloMatchSampleIDs(
-        from batch: FaceRecognitionBatch,
-        trigger: String
-    ) -> Set<String> {
-        soloMatchSampleIDs(from: batch.samples, trigger: trigger)
-    }
-
-    static func soloMatchSampleIDs(
-        from results: [String: FaceRecognitionResult],
-        trigger: String
-    ) -> Set<String> {
-        Set(results.compactMap { id, result in
-            result.singleMatch(for: trigger) ? id : nil
-        })
-    }
-
     /// Classifies front vs. 3/4 vs. profile from the 5-point `FaceAlignment` landmarks
     /// (`[leftEye, rightEye, nose, mouthLeft, mouthRight]`) using roll-invariant eye/nose projection.
     static func classifyAngle(fivePoints: [CGPoint], yawRadians: Double? = nil) -> FaceAngleBucket {
@@ -118,10 +102,6 @@ enum ReferenceFaceAudit {
             }
         }
         return FaceAngleSpread(front: front, threeQuarter: threeQuarter, profile: profile, unknown: unknown)
-    }
-
-    static func detectAngle(for imageURL: URL) -> FaceAngleBucket {
-        inspect(for: imageURL).angle
     }
 
     static func inspect(for imageURL: URL) -> FaceInspection {
@@ -217,18 +197,6 @@ struct AudioReferenceAudit: Equatable, Sendable {
         let seconds = String(format: "%.2f", leadingSilenceSeconds)
         return "Clip starts with \(seconds) s of silence. MiniMax H3 reads audio references from t = 0.0 s — "
             + "trim leading silence so voice identity locks cleanly."
-    }
-
-    static func leadingSilenceSeconds(
-        samples: [Float],
-        sampleRate: Double,
-        threshold: Float = defaultAmplitudeThreshold
-    ) -> Double {
-        guard sampleRate > 0, !samples.isEmpty else { return 0 }
-        for (index, sample) in samples.enumerated() where abs(sample) >= threshold {
-            return Double(index) / sampleRate
-        }
-        return Double(samples.count) / sampleRate
     }
 
     static func inspect(
@@ -330,7 +298,6 @@ extension StudioAssistant {
             return "\(role.displayName) reference showing \(name)."
         }
         let stage = StructuredStage<ReferenceDescriptionDraft>(
-            name: "RefPack description",
             endpoint: endpoint,
             schemaName: "ReferenceDescriptionDraft",
             schema: ReferenceDescriptionDraft.schema
@@ -449,22 +416,5 @@ extension StudioAssistant {
         case .reference:
             "Describe only the invariant visual subject clearly shown in the reference media."
         }
-    }
-
-    func draftReferenceDescription(
-        concept: Concept,
-        role: RefPackRole,
-        sampleURLs: [URL],
-        audioURL: URL? = nil,
-        userNotes: String = ""
-    ) async throws -> String {
-        try await writeRefPackDescription(
-            name: concept.trigger,
-            role: role,
-            userNotes: userNotes,
-            sampleURLs: sampleURLs,
-            audioURL: audioURL,
-            traitsHint: concept.traitsToLearn
-        )
     }
 }

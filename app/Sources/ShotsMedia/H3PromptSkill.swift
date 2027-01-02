@@ -11,13 +11,6 @@ public enum H3PromptSkill {
         "references/pipe-timeline-en.txt": ("h3-prompt-writing-pipe-timeline-en", "txt"),
     ]
 
-    public static let relativeFiles = [
-        "SKILL.md",
-        "references/base-en.txt",
-        "references/ref-en.txt",
-        "references/pipe-timeline-en.txt",
-    ]
-
     private static let handoffStart = "## 6a. "
     private static let handoffEnd = "## 7. "
 

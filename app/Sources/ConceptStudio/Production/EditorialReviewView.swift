@@ -31,7 +31,6 @@ struct EditorialReviewSheet: View {
         let noteID: UUID
         let repair: EditorialAlternative.ProposedRepair
         let parent: TakeRecord
-        let attempts: [TakeRecord]
     }
 
     private struct TakeReviewTarget: Identifiable {
@@ -136,7 +135,6 @@ struct EditorialReviewSheet: View {
             frames: context.repair.sourceRange,
             retry: nil,
             operation: $repairOperation,
-            attempts: context.attempts,
             queued: { _ in
                 if let engine { try? engine.reopen(noteID: context.noteID) }
             },
@@ -485,9 +483,8 @@ private extension EditorialReviewSheet {
         engine.pause()
         do {
             let parent = try project.take(sceneID: scene.id, shotID: repair.shotID, id: repair.takeID)
-            let attempts = try project.readableTakes(sceneID: scene.id, shotID: repair.shotID).takes
             repairOperation = repair.operation
-            repairRequest = RepairSheetContext(noteID: noteID, repair: repair, parent: parent, attempts: attempts)
+            repairRequest = RepairSheetContext(noteID: noteID, repair: repair, parent: parent)
         } catch {
             session.show(error)
         }

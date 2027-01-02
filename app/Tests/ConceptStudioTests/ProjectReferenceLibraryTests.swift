@@ -2,7 +2,7 @@ import ConceptCore
 @testable import ConceptStudio
 import CoreGraphics
 import Foundation
-import ShotsMedia
+@testable import ShotsMedia
 import Testing
 
 struct ProjectReferenceLibraryTests {
@@ -179,11 +179,11 @@ struct ProjectReferenceLibraryTests {
         try JSONEncoder().encode(detachedReceipt)
             .write(to: legacy.buildDirectory.appendingPathComponent("receipt.json"))
         let state = ProjectAppState(referenceConfigs: [concept.trigger: config], builtReferenceAssets: [owned])
-        let missing = ReferenceScreenLibrary(project: project, state: state)
-        let row = try #require(missing.entries.first)
-        #expect(row.entry.asset.buildDirectory == legacy.buildDirectory)
-        #expect(row.entry.rebuildRequest == nil)
-        let restoration = try #require(row.restoration)
+        let asset = try #require(ProjectReferenceLibrary.records(in: directory).first)
+        let missing = ReferenceLibraryEntry(asset: asset, in: directory)
+        #expect(missing.asset.buildDirectory == legacy.buildDirectory)
+        #expect(missing.rebuildRequest == nil)
+        let restoration = ReferenceSourceRestoration(entry: missing, owner: owned, conceptConfig: config)
         #expect(restoration.trigger == concept.trigger)
         #expect(restoration.config == config && !restoration.cutOntoWhite)
         let saved = ReferenceAssetBuildRequest(
@@ -191,27 +191,10 @@ struct ProjectReferenceLibraryTests {
             visualInputs: [.init(sampleID: "portrait.png", fileURL: picture, kind: .image)],
             audioInput: nil
         )
-        // The catalog snapshot retains the absence of media until explicitly refreshed.
         try ProjectReferenceSources.save(saved, buildID: "detached-build", in: directory)
-        #expect(missing.entries.first?.entry.rebuildRequest == nil)
-        let refreshed = ReferenceScreenLibrary(project: project, state: state)
-        let request = try #require(refreshed.entries.first?.entry.rebuildRequest)
-        #expect(request.trigger == concept.trigger && request.config == config)
-
-        let conceptRequest = try StudioSession.makeReferenceAssetBuildRequest(
-            for: concept, config: config, in: project, built: [owned]
-        )
-        #expect(conceptRequest.trigger == concept.trigger && conceptRequest.slug == "violet")
-        #expect(throws: Error.self) {
-            try StudioSession.makeReferenceAssetBuildRequest(for: concept, config: config, in: project)
-        }
-
-        let outsideProject = directory.appendingPathComponent("external-project")
-        let external = try writeBuild(in: outsideProject, id: "imported", date: "2026-03-01T00:00:00Z")
-        try ProjectReferenceLibrary.importBuild(external, from: outsideProject, as: "violet", into: directory)
-        let imported = try #require(ProjectReferenceLibrary.records(in: directory).first)
-        #expect(ProjectReferenceLibrary.owner(of: imported, in: directory, built: [owned]) == nil)
-        try FileManager.default.removeItem(at: imported.buildDirectory)
+        var request = try #require(ReferenceLibraryEntry(asset: asset, in: directory).rebuildRequest)
+        #expect(request.config == config)
+        request.trigger = restoration.trigger
 
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
@@ -228,7 +211,8 @@ struct ProjectReferenceLibraryTests {
         )
         try await #require(task).value
         try await expectUploadedManifest(from: agent, matching: request)
-        #expect(session.projectState.latestBuiltReferenceAsset(forTrigger: concept.trigger)?.buildID != owned.buildID)
+        let builds = session.projectState.builtReferenceAssets.filter { $0.trigger == concept.trigger }
+        #expect(builds.count == 2 && builds.last?.buildID != owned.buildID)
     }
 
     @Test func restoresRecordedOptionsEvenWhenSavedMediaIsMissing() throws {

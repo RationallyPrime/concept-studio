@@ -145,7 +145,7 @@ extension GPUWorkspace {
             try self.confirmTrainerStart(revision: revisionAtStart, job: computeJob)
             self.persist(); self.persistResult()
             await self.recordNewTrainingRun(
-                agent, datasetRepo: local == nil ? repo : "", params: params, localInputDigest: local?.digest
+                agent, params: params, localInputDigest: local?.digest
             )
             try await self.startRunMonitor(agent)
             self.trainingState = "running"

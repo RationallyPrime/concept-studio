@@ -132,7 +132,6 @@ struct ShotPage: View {
         .instantPrintGround()
         .preference(key: ShotPrimaryAction.self, value: footer)
         .modifier(TakeChoiceModifier(
-            session: session,
             project: project,
             sceneID: scene.id,
             shotID: shot.id,

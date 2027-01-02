@@ -76,7 +76,7 @@ struct ProviderSettingsTests {
             ProviderModelCatalog.forCaptioning(models, includesVideo: true, on: account).map(\.id)
         }
         #expect(offered(on: .openrouter) == ["anthropic/claude-sonnet-5.6"])
-        #expect(offered(on: .xai) == models.map(\.id))
+        #expect(offered(on: ModelAccount(rawValue: "xai")) == models.map(\.id))
     }
 
     @Test func anthropicFiltersOnlyTheCapabilityThatItsMetadataReports() async throws {

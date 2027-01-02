@@ -51,7 +51,7 @@ struct ShotRevealQuestion {
 
     func ask(_ question: String, using endpoint: ResolvedEndpoint) async throws -> Reply {
         let stage = StructuredStage<Reply>(
-            name: "Direct a reveal", endpoint: endpoint, schemaName: "RevealQuestion", schema: .object([
+            endpoint: endpoint, schemaName: "RevealQuestion", schema: .object([
                 "type": .string("object"),
                 "properties": .object([
                     "answer": .object(["type": .string("string")]),

@@ -17,7 +17,6 @@ struct StructuredStageTests {
 
     func stage(_ fake: FakeModelClient, mode: OutputMode = .native) -> StructuredStage<Caption> {
         StructuredStage(
-            name: "cap",
             endpoint: Fixtures.endpoint(fake, outputMode: mode),
             schemaName: "Caption",
             schema: Caption.jsonSchema
@@ -193,7 +192,6 @@ struct RetryPromptTests {
         #expect(RetryPrompt.validator("Fix it.", mode: .native) == prefixed)
         #expect(RetryPrompt.validator("Fix it.", mode: .prompted) == prefixed)
         #expect(RetryPrompt.validator("Fix it.", mode: .tool) == "Fix it.\n\nFix the errors and try again.")
-        #expect(StructuredStage<Caption>.retrySuffix == RetryPrompt.suffix)
     }
 
     @Test func decodeFailuresMapOntoPydanticErrorTypes() throws {

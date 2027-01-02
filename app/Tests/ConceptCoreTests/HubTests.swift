@@ -144,7 +144,7 @@ enum Hub {
     /// A hub origin for ns/name with a captioned a.png and an uncaptioned b.jpg, no network behind it.
     static func origin(_ transport: StubTransport) throws -> HubFolderSource {
         try HubFolderSource(
-            client: client(transport), repo: RepoID(repo), revision: "main", captionColumn: "caption",
+            client: client(transport), repo: RepoID(repo), revision: "main",
             files: [
                 HubFile(path: "a.png", size: 4096, oid: "sha-a", isLFS: true),
                 HubFile(path: "b.jpg", size: 3, oid: "blob-b", isLFS: false),
@@ -390,7 +390,9 @@ struct HubClientTests {
             return try StubTransport.json(["objects": answer])
         }
         let client = Hub.client(transport)
-        _ = try await client.uploadFile(repo: RepoID(Hub.repo), path: "a.png", data: stored, message: "m")
+        _ = try await client.commit(
+            repo: RepoID(Hub.repo), operations: [.add(path: "a.png", data: stored)], message: "m"
+        )
         let requests = await transport.requests
         #expect(requests.map(Hub.route) == [Hub.preuploadRoute, Hub.batchRoute, Hub.commitRoute], "no PUT")
         let lines = try Hub.commitLines(#require(requests.last))
@@ -498,10 +500,8 @@ struct HubFolderSourceTests {
             }
         }
         let source = try await HubFolderSource.open(client: Hub.client(transport), repo: RepoID(Hub.repo))
-        #expect(source.name == "hub" && source.files.map(\.path) == ["a.png", "b.jpg"])
+        #expect(source.files.map(\.path) == ["a.png", "b.jpg"])
         #expect(source.files[0].isLFS && !source.files[1].isLFS)
-        #expect(try await source.sampleIDs() == ["a.png", "b.jpg"])
-        #expect(try await source.count() == 2)
         #expect(source.rows.map(\.fileName) == ["a.png", "b.jpg"])
         #expect(source.rows[0].caption == Hub.existingCaption && source.rows[0].record == Hub.existingRecord)
         #expect(source.rows[1].caption == nil)

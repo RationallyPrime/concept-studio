@@ -144,6 +144,7 @@ final class ComputeJobList {
         self.save = save
     }
 
+    // periphery:ignore - tests reopen a saved queue with it, on a session that already exists
     func restore(_ records: [ComputeJob]) {
         self.records = records
         interruptedPreparations = Set(records.filter { $0.state == .preparing }.map(\.id))

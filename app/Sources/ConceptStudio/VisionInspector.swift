@@ -72,10 +72,6 @@ actor VisionInspector {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    func analyze(_ urls: [URL]) async throws -> [String: ImageAnalysis] {
-        try await analyze(urls, cacheIn: nil)
-    }
-
     /// Analyse `urls` in order, reusing and updating the cache stored in `cacheDirectory` (a project
     /// folder; nil keeps nothing). `progress` receives each photo's final result as soon as it is known.
     func analyze(
@@ -108,7 +104,7 @@ actor VisionInspector {
             cache.entries[hash] = entry
             let observation = entry.featurePrint.flatMap(Self.unarchive)
             let analysis = try Self.compare(
-                entry.analysis, name: name, hash: hash, observation: observation, hashes: hashes, prints: prints
+                entry.analysis, hash: hash, observation: observation, hashes: hashes, prints: prints
             )
             if hashes[hash] == nil, let observation { prints.append((name, observation)) }
             hashes[hash] = hashes[hash] ?? name
@@ -189,7 +185,6 @@ actor VisionInspector {
     /// Add the warnings that compare this photo with the ones before it.
     private static func compare(
         _ base: ImageAnalysis,
-        name: String,
         hash: String,
         observation: VNFeaturePrintObservation?,
         hashes: [String: String],

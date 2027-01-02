@@ -2,14 +2,6 @@ import ConceptCore
 import Foundation
 
 extension GPUWorkspace {
-    /// The model id of the row that has the `minimax_h3` native recipe hook.
-    nonisolated static let h3BaseModel: String = {
-        guard let row = ModelTable.shared.nativeRecipeRow(.minimaxH3) else {
-            fatalError("The bundled model table has no row with the minimax_h3 native_recipe hook")
-        }
-        return row.modelRef
-    }()
-
     /// The guidance target a new selection starts with, and the one a run without guidance settings shows.
     nonisolated static let defaultGuidanceTarget = "3.5"
 
@@ -17,18 +9,6 @@ extension GPUWorkspace {
     nonisolated static let resolutionChoices: [Int] = Array(
         Set(ModelTable.shared.models.flatMap(\.resolution.choices))
     ).sorted()
-
-    /// Host CUDA floor per trainer image (`trainers.<name>.min_cuda` in the model table). The reasoning is in
-    /// pod/images/README.md "CUDA and drivers": the ai-toolkit image carries cu130 wheels and the LTX image
-    /// cu132 wheels, both needing an R580+ driver, which RunPod reports as CUDA 13.0. The base image alone
-    /// (vLLM cu129 on CUDA 12.8.1) would run on 12.x, but the app only rents trainer images.
-    nonisolated static var minimumCUDAByTrainer: [String: String] {
-        ModelTable.shared.minimumCUDAByTrainer
-    }
-
-    nonisolated static func minimumCUDA(_ trainer: String) -> String {
-        ModelTable.shared.minimumCUDA(trainer)
-    }
 
     /// The table's row for the selected trainer and model, if it has one (a custom model has none).
     var exactModelRow: ModelRow? {
@@ -395,7 +375,6 @@ extension GPUWorkspace {
         return try TrainingInitialization(
             checkpoint: checkpoint,
             recipe: canonical,
-            originalRecipe: original,
             loraSHA256: RunArtifacts.sha256(of: checkpoint),
             recipeSHA256: RunArtifacts.sha256(of: canonical)
         )

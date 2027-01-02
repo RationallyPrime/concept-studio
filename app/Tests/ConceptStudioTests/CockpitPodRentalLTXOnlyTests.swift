@@ -444,36 +444,11 @@ private extension CockpitPodRentalTests {
             catalog: .bundled()
         ) { _ in throw CancellationError() }
 
-        var info: JSONObject = [:]
-        for (_, entry) in take.request.graph.pairs {
-            let node = try #require(entry.objectValue)
-            let kind = try #require(node["class_type"]?.stringValue)
-            let input = try #require(node["inputs"]?.objectValue)
-            var fields: JSONObject = [:]
-            for name in input.keys where !name.contains(".") {
-                if kind == "UNETLoader", name == "unet_name" {
-                    fields[name] =
-                        .array([.array(filenames.filter { $0.contains("transformer") }.map(JSONValue.string))])
-                } else if kind == "CLIPLoader", name == "clip_name" {
-                    fields[name] = .array([.array(filenames.filter { $0.contains("gemma") }.map(JSONValue.string))])
-                } else if kind == "VAELoader", name == "vae_name" {
-                    fields[name] = .array([.array(filenames.filter { $0.contains("-vae-") }.map(JSONValue.string))])
-                } else if kind == "LatentUpscaleModelLoader", name == "model_name" {
-                    fields[name] = .array([.array(filenames.filter { $0.contains("upscaler") }.map(JSONValue.string))])
-                } else {
-                    fields[name] = .array([.string("STRING")])
-                }
-            }
-            if kind == "SaveVideo" {
-                fields["format"] = try JSONValue(parsing: """
-                ["COMFY_DYNAMICCOMBO_V3",{"options":[{"key":"mp4","inputs":{"required":{"codec":[["auto"]]}}}]}]
-                """)
-            }
-            info[kind] = .object(["input": .object(["required": .object(fields)])])
-        }
-        try ProductionGraphCapabilities.validate(take, info: info)
-        info["UNETLoader"] = .object(["input": .object(["required": .object(["unet_name": .array([.array([])])])])])
-        #expect(throws: StudioError.self) { try ProductionGraphCapabilities.validate(take, info: info) }
+        // Every model file the frozen clip loads is one the rented GPU downloaded.
+        let needed = take.request.graph.pairs
+            .flatMap { $0.value.objectValue?["inputs"]?.objectValue?.pairs.compactMap(\.value.stringValue) ?? [] }
+            .filter { $0.hasSuffix(".safetensors") }
+        #expect(!needed.isEmpty && Set(needed).isSubset(of: filenames))
     }
 
     static func verifyLicenceScoping(offer: GPUOffer, wire: LTXOnlyRentalWire) async throws {

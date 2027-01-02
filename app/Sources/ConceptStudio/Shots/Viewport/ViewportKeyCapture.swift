@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import PrevisCore
 import SwiftUI
 
 /// Focusable AppKit key-capture overlay for `ShotCameraView` so look-through mode accepts viewport-focused
@@ -8,7 +7,6 @@ import SwiftUI
 /// text editing or non-viewport responders.
 struct ViewportKeyCaptureOverlay: NSViewRepresentable {
     var session: ViewportLiveSession?
-    var selection: ShotsSelection = .none
     var claimFocusOnAppear = false
     var onClaimedFocus: (() -> Void)?
     /// Pointer presses, drags and releases over the overlay, in its own points from the top left. The look-through
@@ -32,7 +30,6 @@ struct ViewportKeyCaptureOverlay: NSViewRepresentable {
     }
 
     private func configure(_ view: KeyCapturingView) {
-        view.session = session
         session?.hostView = view
         view.onKeyDown = onKeyDown
         view.onPointer = onPointer
@@ -43,7 +40,6 @@ struct ViewportKeyCaptureOverlay: NSViewRepresentable {
     }
 
     final class KeyCapturingView: NSView {
-        weak var session: ViewportLiveSession?
         var onClaimedFocus: (() -> Void)?
         var onKeyDown: ((String?, UInt16, NSEvent.ModifierFlags) -> Bool)?
         var onPointer: ((PointerPhase, CGPoint) -> Void)?

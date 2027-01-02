@@ -10,7 +10,6 @@ import PrevisCore
     enum Codec { case h264, proRes422HQ }
 
     let url: URL
-    let size: PixelSize
     let frameCount: Int
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
@@ -29,7 +28,6 @@ import PrevisCore
             )
         }
         self.url = url
-        self.size = size
         self.frameCount = frameCount
         try? FileManager.default.removeItem(at: url)
         writer = try AVAssetWriter(url: url, fileType: codec == .h264 ? .mp4 : .mov)

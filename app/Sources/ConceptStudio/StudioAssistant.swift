@@ -118,7 +118,7 @@ struct StudioAssistant {
             return Job.Mapping(concepts.map { ($0.trigger, "the person shown in the prepared demo photograph") })
         }
         let stage = StructuredStage<MappingDraft>(
-            name: "mapping proposal", endpoint: endpoint, schemaName: "MappingDraft", schema: MappingDraft.schema
+            endpoint: endpoint, schemaName: "MappingDraft", schema: MappingDraft.schema
         )
         var content: [UserContent] =
             [.text("Concept definitions: " + JSONValue.array(concepts.map(\.jsonValue)).pythonDumps())]

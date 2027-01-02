@@ -65,18 +65,6 @@ public struct CameraFrame: Sendable, Equatable {
         (Mat4.translation(position) * Mat4.rotation(orientation)).inverse
     }
 
-    /// A pinhole with the vertical field of view; near 0.05, far 500.
-    public func projection(aspect: Double) -> Mat4 {
-        let f = 1 / tan(verticalFOV / 2)
-        let (n, fa) = (Self.near, Self.far)
-        return Mat4([
-            f / aspect, 0, 0, 0,
-            0, f, 0, 0,
-            0, 0, (fa + n) / (n - fa), -1,
-            0, 0, 2 * fa * n / (n - fa), 0,
-        ])
-    }
-
     /// Pixels with the origin at the top left and y down; nil when the point is not in front of the camera.
     public func project(_ point: Vec3, size: PixelSize) -> Point2? {
         let c = viewMatrix().transform(point)

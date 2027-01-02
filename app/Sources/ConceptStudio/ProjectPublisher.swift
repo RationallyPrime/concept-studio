@@ -83,7 +83,6 @@ enum ProjectPublisher {
 }
 
 actor ComparisonSink: CaptionSink {
-    let name = "comparison"
     func exists(_ sampleID: String) async throws -> Bool {
         false
     }

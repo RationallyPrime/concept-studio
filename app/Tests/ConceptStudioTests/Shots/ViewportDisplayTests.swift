@@ -156,8 +156,11 @@ struct ViewportDisplayTests {
         )
         let session = try #require(captureView.session)
 
+        func mapped(in entity: Entity) -> [Entity] {
+            (entity.name.hasPrefix("previs:") ? [entity] : []) + entity.children.flatMap(mapped)
+        }
         #expect(store.frame != nil)
-        #expect(session.mappedEntityContainerNames.count == 4)
+        #expect(mapped(in: session.mapper.root).count == 4)
 
         let shotID = try #require(store.currentShot?.id)
         try store.perform(.deleteShot(shotID))
@@ -165,7 +168,7 @@ struct ViewportDisplayTests {
 
         #expect(store.currentShot == nil)
         #expect(store.frame == nil)
-        #expect(session.mappedEntityContainerNames.isEmpty)
+        #expect(mapped(in: session.mapper.root).isEmpty)
     }
 
     @Test(.enabled(if: viewportRenderingEnabled && ProcessInfo.processInfo.environment["SHOTS_SNAPSHOT_DIR"] != nil))
@@ -182,7 +185,10 @@ struct ViewportDisplayTests {
 
         let views = [
             ("d1-sample-default.png", EditorCamera.defaultView),
-            ("d1-sample-top.png", EditorCamera.topView),
+            ("d1-sample-top.png", EditorCamera(
+                target: Vec3(0, 0, -0.8), distance: 10, yaw: 0, pitch: -EditorCamera.maxPitch, focalLength: 24,
+                sensor: .super35
+            )),
         ]
         for (name, camera) in views {
             let image = try await ViewportSnapshotRenderer.renderSnapshot(

@@ -71,7 +71,7 @@ struct CockpitPodRentalTests {
         let rental = Self.model(preferences, wire: wire)
         await rental.refreshOffers()
         let offer = try #require(rental.inventory?.offers.first)
-        rental.includeLTX = true
+        rental.rentalProfile = .h3AndLTX
         await rental.rent(rental.quote(offer))
         #expect(rental.problem?.contains("Hugging Face read secret") == true)
         #expect(!rental.mayBeBilling)
@@ -296,42 +296,8 @@ struct CockpitPodRentalTests {
         #expect(rental.problem?.contains("higher rate than approved") == true)
     }
 
-    @Test func aReady5090ConnectsTheProjectAndPreservesChangesToItsMatchingMemoryProfile() async throws {
-        let wire = CockpitRentalWire()
-        let preferences = Self.preferences()
-        let rental = Self.model(preferences, wire: wire)
-        await rental.refreshOffers()
-        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [CockpitRentalReadyProtocol.self]
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        let project = temporaryTestDirectory("cockpit-rental-profile")
-        defer { try? FileManager.default.removeItem(at: project) }
-        let run = H3CockpitRun(
-            project: project, preferences: preferences, session: session, graphURL: project.appending(path: "absent")
-        )
-        run.server = "https://previous.invalid"
-        let memory = try #require(run.field("50.profile"))
-        run.setValue(.string("96 GB · RTX PRO 6000"), for: memory)
-        await rental.connect(run)
-        #expect(rental.readyURL?.absoluteString == run.connectedServer)
-        #expect(run.value(for: memory)?.stringValue == "32 GB · RTX 5090")
-        #expect(rental.receipt?.connectOnReady == false)
-
-        let chunks = try #require(run.field("50.profile.attention_head_chunks"))
-        run.setValue(.int(8), for: chunks)
-        let reopened = H3CockpitRun(
-            project: project, preferences: preferences, session: session, graphURL: project.appending(path: "absent")
-        )
-        await rental.connect(reopened)
-        #expect(reopened.value(for: memory)?.stringValue == "32 GB · RTX 5090")
-        #expect(reopened.value(for: chunks)?.intValue == 8)
-    }
-
     static func model(
         _ preferences: UserDefaults, wire: CockpitRentalWire, key: String = "configured-key",
-        acceptsRefPackProbe: Bool? = nil,
         clock: @escaping @Sendable () -> Date = { Date() },
         isReady: @escaping @Sendable (URL) async -> Bool = { $0.host() == "exact123-8188.proxy.runpod.net" }
     ) -> CockpitPodRental {
@@ -347,8 +313,7 @@ struct CockpitPodRentalTests {
                     spentUSD: policy.minimumSpentUSD,
                     spendingLimitUSD: policy.spendingLimitUSD,
                     hourlyRateUSD: policy.hourlyRateUSD,
-                    idleMinutes: policy.idleMinutes,
-                    acceptsRefPackProbe: acceptsRefPackProbe
+                    idleMinutes: policy.idleMinutes
                 )
             },
             queuedWork: { _ in false },
@@ -359,29 +324,4 @@ struct CockpitPodRentalTests {
     static func preferences() -> UserDefaults {
         UserDefaults(suiteName: "CockpitPodRentalTests.\(UUID().uuidString)")!
     }
-}
-
-private final class CockpitRentalReadyProtocol: URLProtocol {
-    override static func canInit(with request: URLRequest) -> Bool {
-        true
-    }
-
-    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
-        request
-    }
-
-    override func startLoading() {
-        guard let url = request.url, url.host() == "exact123-8188.proxy.runpod.net" else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
-            return
-        }
-        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
-        let body = url.path() == "/object_info" ? #"{"MMH3GenerateTakes":{"input":{}}}"# : "[]"
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
-    override func stopLoading() {}
 }

@@ -61,7 +61,7 @@ extension CockpitComfyClientTests {
         await reopened.task?.value
         #expect(!reopened.hasPending && reopened.problem.isEmpty)
         #expect(restoredList.records.first?.id == job.id && restoredList.records.first?.state == .done)
-        let movie = try #require(reopened.movie)
+        let movie = try #require(reopened.outputs.first { CockpitComfyClient.isMovie($0.lastPathComponent) })
         #expect(movie.deletingLastPathComponent() == folder.appending(
             path: "renders/cockpit",
             directoryHint: .isDirectory

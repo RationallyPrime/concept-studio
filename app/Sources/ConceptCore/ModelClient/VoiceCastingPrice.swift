@@ -2,10 +2,8 @@ import Foundation
 
 /// What a lab charges for one spoken line, in US dollars for a million tokens, from its public price and model pages.
 ///
-/// Check the pages again when a model here changes, and write down the day.
+/// Checked 2027-01-02. Check the pages again when a model here changes, and write down the day.
 public struct VoiceCastingPrice: Equatable, Sendable {
-    public static let checked = "2027-01-02"
-
     let words: Double
     /// Sound costs more than the words some models write beside it, so this is the price of anything it gives back.
     let sound: Double

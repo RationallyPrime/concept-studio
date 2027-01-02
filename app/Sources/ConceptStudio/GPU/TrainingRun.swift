@@ -214,7 +214,7 @@ struct ComparisonManifest: Decodable {
 
 extension GPUWorkspace {
     func recordNewTrainingRun(
-        _ agent: any PodAgent, datasetRepo: String, params: JSONObject, localInputDigest: String?
+        _ agent: any PodAgent, params: JSONObject, localInputDigest: String?
     ) async {
         if let index = runHistory.firstIndex(where: { $0.runID == runID }) {
             runHistory[index].params = params
@@ -521,7 +521,7 @@ extension GPUWorkspace {
             try self.confirmTrainerStart(revision: revisionAtStart, job: job)
             self.trainingState = "running"; self.lastActivity = Date()
             await self.recordNewTrainingRun(
-                agent, datasetRepo: run.datasetRepo, params: params, localInputDigest: run.localInputDigest
+                agent, params: params, localInputDigest: run.localInputDigest
             )
             self.persist(); self.persistResult()
             self.message = "Continuing run \(run.runID) toward \(totalSteps) total steps from its latest checkpoint."

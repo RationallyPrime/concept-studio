@@ -260,7 +260,7 @@ struct H3TrainingTests {
         let workspace = makeIsolatedWorkspace()
         let recipe = try NativeTrainingRecipe.load(Data(Self.recipe.utf8), row: Self.h3Row)
         workspace.nativeRecipe = recipe
-        workspace.resolution = recipe.resolution
+        workspace.resolution = 1024
         workspace.trainingResolutions = recipe.resolutions
         let imported = workspace.trainingParams(dataset: "synthetic", inputFacts: ("h3-still", "NORA7", false))
         #expect(imported["resolution"] == .array([.int(768), .int(1024)]))

@@ -103,13 +103,6 @@ enum H3ImageGraph {
         return graph
     }
 
-    /// Staged files are intentionally absent until after this check.
-    static func check(_ graph: JSONObject, on client: CockpitComfyClient) async throws {
-        let classes = Set(graph.pairs.compactMap { $0.value.objectValue?["class_type"]?.stringValue })
-        let catalog = try await client.installedChoices(classes: classes)
-        try validate(classes: classes, catalog: catalog)
-    }
-
     /// Reject arbitrary graphs or mismatched assets before any RunPod Serverless still submission.
     static func validateSubmission(_ payload: JSONObject) throws {
         guard let graph = payload["graph"]?.objectValue,
@@ -200,18 +193,5 @@ enum H3ImageGraph {
             adapters.append(Adapter(name: name, strength: strength))
         }
         return adapters
-    }
-
-    private static func validate(classes: Set<String>, catalog: CockpitPodCatalog) throws {
-        if let missing = classes.subtracting(catalog.options.keys).sorted().first {
-            throw StudioError.message("The render pod needs the H3 Image node \(missing).")
-        }
-        for (kind, field, file) in [
-            ("UNETLoader", "unet_name", checkpoint), ("CLIPLoader", "clip_name", encoder),
-            ("VAELoader", "vae_name", decoder),
-        ] where catalog.options[kind]?[field]?.contains(file) != true {
-            throw StudioError
-                .message("The render pod needs \(file) for H3 Image. Check its model downloads in Compute.")
-        }
     }
 }

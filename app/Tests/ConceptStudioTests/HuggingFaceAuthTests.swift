@@ -33,7 +33,7 @@ struct HuggingFaceAuthTests {
         let store = HuggingFaceTestSecrets(["huggingface": "existing-manual"]), fixture = HuggingFaceAuthFixture()
         let connection = huggingFaceTestConnection(store, fixture)
         #expect(await connection.signIn())
-        #expect(connection.isConnected && connection.usesOAuth)
+        #expect(connection.isConnected && connection.status.usesOAuth)
         #expect(connection.username == "fixture-user")
         #expect(store.values["huggingface"] == "existing-manual")
         let encoded = try #require(store.values[HuggingFaceSession.oauthAccount])
@@ -252,7 +252,7 @@ struct HuggingFaceAuthTests {
         )
         let connection = huggingFaceTestConnection(store, fixture)
         await #expect(throws: HuggingFaceAuthError.self) { try await connection.optionalAccessToken() }
-        #expect(connection.usesOAuth)
+        #expect(connection.status.usesOAuth)
         #expect(connection.status.needsSignIn == (status == 400))
         #expect(try (Self.record(store).tokens == nil) == (status == 400))
         #expect(store.values["huggingface"] == "stale-manual")
@@ -320,7 +320,7 @@ struct HuggingFaceAuthTests {
         let connection = huggingFaceTestConnection(store, HuggingFaceAuthFixture())
         await connection.load()
         #expect(await !connection.signOut())
-        #expect(connection.usesOAuth)
+        #expect(connection.status.usesOAuth)
         await #expect(throws: HuggingFaceAuthError.self) { try await connection.accessToken() }
         #expect(store.values[HuggingFaceSession.oauthAccount] != nil)
         #expect((store.values["huggingface"] != nil) == (failedAccount == "huggingface"))
@@ -331,7 +331,7 @@ struct HuggingFaceAuthTests {
         store.rejectWrites(to: HuggingFaceSession.oauthAccount)
         let connection = huggingFaceTestConnection(store, HuggingFaceAuthFixture())
         #expect(await !connection.saveManualToken("replacement"))
-        #expect(connection.usesOAuth)
+        #expect(connection.status.usesOAuth)
         #expect(try await connection.accessToken() == "old-access")
         #expect(store.values["huggingface"] == "replacement")
     }

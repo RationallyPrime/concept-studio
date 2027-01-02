@@ -1,4 +1,3 @@
-import ConceptCore
 import SwiftUI
 
 /// RefPack text being written on an asset's page.

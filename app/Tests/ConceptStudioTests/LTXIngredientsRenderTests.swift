@@ -21,7 +21,7 @@ extension CockpitComfyClientTests {
         }
     }
 
-    private func setup(rented: Bool = true) async throws -> Setup {
+    private func setup() async throws -> Setup {
         let root = temporaryTestDirectory("ingredients-render")
         var f = try LTXClipTests().makeApprovedIngredientsFixture(
             at: root, canvas: ShotCanvas(width: 512, height: 960)
@@ -39,45 +39,7 @@ extension CockpitComfyClientTests {
         studio.compute.jobs.permitsDispatch = { id, external in id == "exact123" && external == nil }
         studio.compute.jobs.ready = {}
         await rental.refreshOffers()
-        if rented { try await rental.rent(rental.quote(#require(rental.inventory?.offers.first))) }
         return Setup(root: root, studio: studio, f: f)
-    }
-
-    private func inventory(_ f: LTXClipTests.ApprovedIngredientsFixture, files: [String]) throws -> JSONObject {
-        try Self.installed(for: LTXIngredients.graph(
-            id: UUID(), sheetFilename: "sheet.png",
-            prompt: .init(sheetDescription: "A sheet.", actionPrompt: "A shot."), seed: 1, frames: 121, canvas: f.canvas
-        ), files: files)
-    }
-
-    /// What ComfyUI would list on a pod with this workflow's nodes and only these model files.
-    static func installed(for graph: JSONObject, files: [String]) throws -> JSONObject {
-        var info: JSONObject = [:]
-        for (_, entry) in graph.pairs {
-            let node = try #require(entry.objectValue)
-            let kind = try #require(node["class_type"]?.stringValue)
-            var fields: JSONObject = [:]
-            for (name, value) in try #require(node["inputs"]?.objectValue).pairs where !name.contains(".") {
-                let isFile = value.stringValue?.hasSuffix(".safetensors") == true
-                fields[name] = .array([isFile ? .array(files.map(JSONValue.string)) : .string("STRING")])
-            }
-            if kind == "SaveVideo" {
-                fields["format"] = try JSONValue(parsing: """
-                ["COMFY_DYNAMICCOMBO_V3",{"options":[{"key":"mp4","inputs":{"required":{"codec":[["auto"]]}}}]}]
-                """)
-            }
-            info[kind] = .object(["input": .object(["required": .object(fields)])])
-        }
-        return info
-    }
-
-    private func files(_ backbone: LTXIngredientsRecipe.Backbone, adapter: Bool = true) -> [String] {
-        [
-            backbone.transformerFile,
-            backbone.encoderFile,
-            LTXIngredientsRecipe.videoVAEFile,
-            LTXIngredientsRecipe.audioVAEFile,
-        ] + (adapter ? [LTXIngredientsRecipe.adapterFile] : [])
     }
 
     private func controls(_ s: Setup, _ box: PlanBox) -> ShotControls {
@@ -91,13 +53,9 @@ extension CockpitComfyClientTests {
         let s = try await setup()
         defer { try? FileManager.default.removeItem(at: s.root) }
         let f = s.f
-        let nodes = try JSONValue.object(inventory(f, files: files(.bf16))).pythonDumps()
         let movie = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Fixtures/Production/clip-121.mp4")
         let wire = try CockpitComfyTestProtocol.session(replies: [
-            .init(nodes), .init(nodes),
-            .init(#"{"name":"\#(f.approved.imageDigest).png","subfolder":"","type":"input"}"#),
-            .init(#"{"prompt_id":"sheet1"}"#),
             .init("""
             {"sheet1":{"status":{"completed":true},"outputs":{"71":{"images":[
             {"filename":"take.mp4","subfolder":"ConceptStudio","type":"output"}]}}}}
@@ -105,29 +63,30 @@ extension CockpitComfyClientTests {
             .init(status: 200, headers: ["Content-Type": "video/mp4"], body: Data(contentsOf: movie)),
         ])
         defer { wire.invalidateAndCancel() }
-        let quote = try #require(ProductionOperationQuote(rental: s.studio.compute.rental))
-        let take = try f.project.freezeLTXIngredientsTake(
+        let quote = ProductionOperationQuote(podID: "exact123", lease: UUID(), hourlyRate: 2, budget: 5)
+        var take = try f.project.freezeLTXIngredientsTake(
             scene: f.scene, shot: f.shot, plan: f.plan, prompt: f.plan.ingredientsPrompt(
                 for: f.shot,
                 sheet: f.approved
             ),
             seed: 77
         )
-        try await s.studio.queueProductionOperation(
-            take, sceneID: f.scene.id, in: f.project, quote: quote, transport: wire
-        )
+        take.cost.operationQuote = quote
         let jobs = s.studio.compute.jobs
-        try #require(await eventually(within: 10) { jobs.records.count == 1 })
+        try jobs.enqueueTakes([take], sceneID: f.scene.id, in: f.project, budget: quote.budget)
         let job = try #require(jobs.records.first)
         #expect(job.operationTitle == "Render with Ingredients" && job.budget == quote.budget)
 
         let queued = try f.project.take(sceneID: f.scene.id, shotID: f.shot.id, id: job.id)
         #expect(queued.cost.operationQuote == quote && queued.request.seed == 77)
-        let rental = s.studio.compute.rental
+        let endpoint = try #require(URL(string: "https://exact123-8188.proxy.runpod.net"))
         try jobs.dispatch(job.id, podID: quote.podID, ceiling: quote.budget, spend: 0)
+        let sent = try jobs.recordSubmission(
+            of: queued, as: "sheet1", at: endpoint, in: f.project, sceneID: f.scene.id
+        )
         try await TakeRenderer(
-            project: f.project, sceneID: f.scene.id, endpoint: #require(rental.readyURL), jobs: jobs, session: wire
-        ).submit(queued, rental: rental, approve: {})
+            project: f.project, sceneID: f.scene.id, endpoint: endpoint, jobs: jobs, session: wire
+        ).resume(sent)
 
         let saved = try ProductionProject.open(at: s.root).take(
             sceneID: f.scene.id, shotID: f.shot.id, id: job.id
@@ -139,11 +98,8 @@ extension CockpitComfyClientTests {
         Reference sheet: The traveller is on top, the lantern below.
         Generated video: The traveller steps into the archway carrying the lantern.
         """)
-        let sent = H3CockpitGraph.Draft(saved.request.graph)
-        #expect(sent.input("portrait", "image") == .string(f.approved.imageDigest + ".png"))
-        #expect(sent.input("model", "unet_name") == .string(LTXIngredientsRecipe.Backbone.bf16.transformerFile))
-        let posts = CockpitComfyTestProtocol.script.withLock { $0.requests.filter { $0.httpMethod == "POST" } }
-        #expect(posts.map { $0.url?.lastPathComponent } == ["image", "prompt"])
+        #expect(H3CockpitGraph.Draft(saved.request.graph).input("model", "unet_name")
+            == .string(LTXIngredientsRecipe.Backbone.bf16.transformerFile))
         // Its settings can be used again, and say what the new shot still needs.
         let draft = try f.project.draft(from: saved, named: "Again", in: f.scene) { _ in s.root }
         #expect(draft.plan.ingredients == f.plan.ingredients)
@@ -151,7 +107,7 @@ extension CockpitComfyClientTests {
     }
 
     @Test func ingredientsSheetOffersServerlessWithTheChosenBackbone() async throws {
-        let s = try await setup(rented: false)
+        let s = try await setup()
         defer { try? FileManager.default.removeItem(at: s.root) }
         let box = PlanBox(s.f.plan)
         for backbone in LTXIngredientsRecipe.Backbone.allCases {
@@ -162,21 +118,17 @@ extension CockpitComfyClientTests {
             #expect(sheet.containsText(backbone.note))
             #expect(sheet.isEnabled("Review Ingredients on RunPod…"))
             #expect(sheet.find("Open Compute", control: true) == nil)
-            let ready = try inventory(s.f, files: files(backbone))
-            #expect(LTXIngredients.missing(in: ready, for: backbone).isEmpty)
             let take = try s.f.project.freezeLTXIngredientsTake(
                 scene: s.f.scene, shot: s.f.shot, plan: box.plan,
                 prompt: box.plan.ingredientsPrompt(for: s.f.shot, sheet: s.f.approved), seed: 77,
                 backbone: backbone
             )
             #expect(take.ingredients?.backbone == backbone)
-            let other = try inventory(s.f, files: files(backbone == .int8 ? .bf16 : .int8))
-            #expect(throws: StudioError.self) { try ProductionGraphCapabilities.validate(take, info: other) }
         }
     }
 
     @Test func ingredientsSheetRefusesADescriptionOfAnotherSheetBeforeServerlessReview() async throws {
-        let s = try await setup(rented: false)
+        let s = try await setup()
         defer { try? FileManager.default.removeItem(at: s.root) }
         let box = PlanBox(s.f.plan)
         box.plan.ingredients?.sheetDigest = "an earlier sheet"

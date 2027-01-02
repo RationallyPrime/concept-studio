@@ -9,8 +9,6 @@ public actor HubFolderSink: CaptionSink {
         case folder(LocalFolderSource)
     }
 
-    // Configuration is immutable and Sendable, so it is readable without hopping onto the actor.
-    public nonisolated let name = "hub"
     public nonisolated let client: HubClient
     public nonisolated let repo: RepoID
     public nonisolated let origin: Origin

@@ -47,7 +47,7 @@ struct ScreenplayInspector: View {
         }
         let scenes = targets.map(\.sceneID).reduce(into: [SceneID]()) { if !$0.contains($1) { $0.append($1) } }
         ForEach(scenes, id: \.self) { id in
-            sceneSection(id, targets: targets.filter { $0.sceneID == id }, selection: selection)
+            sceneSection(id, targets: targets.filter { $0.sceneID == id })
         }
         if targets.isEmpty { gap(selection) }
         Button(targets.isEmpty ? "Link to the film…" : "Change links…") { linking = true }
@@ -89,7 +89,7 @@ struct ScreenplayInspector: View {
     // MARK: - One scene of the film
 
     @ViewBuilder private func sceneSection(
-        _ id: SceneID, targets: [ScreenplayLinks.Target], selection: ClosedRange<Int>
+        _ id: SceneID, targets: [ScreenplayLinks.Target]
     ) -> some View {
         let shots = Set(targets.compactMap(\.shotID))
         VStack(alignment: .leading, spacing: 10) {

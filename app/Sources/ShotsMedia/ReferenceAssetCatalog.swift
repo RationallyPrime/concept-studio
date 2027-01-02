@@ -82,33 +82,6 @@ public struct ReferenceAssetRecord: Sendable, Equatable, Identifiable {
     }
 }
 
-/// Summary of an assembled `.references.safetensors` bundle found in the reference-assets folder.
-public struct ReferenceBundleRecord: Sendable, Equatable, Identifiable {
-    public struct Group: Sendable, Equatable {
-        public var name: String
-        public var role: ReferenceAssetRole
-        public var roleID: Int
-        public var subjectID: Int?
-        public var entryKinds: [ReferenceMediaKind]
-    }
-
-    public var id: String {
-        slug
-    }
-
-    public var slug: String
-    public var url: URL
-    public var target: String?
-    public var groups: [Group]
-
-    public init(slug: String, url: URL, target: String? = nil, groups: [Group] = []) {
-        self.slug = slug
-        self.url = url
-        self.target = target
-        self.groups = groups
-    }
-}
-
 /// Scans `.conceptstudio/reference-assets/` receipts and `.references.safetensors` bundles.
 public enum ReferenceAssetCatalog {
     public static func folder(inProject project: URL) -> URL {
@@ -147,30 +120,6 @@ public enum ReferenceAssetCatalog {
         return candidates.sorted { lhs, rhs in
             lhs.sortKey != rhs.sortKey ? lhs.sortKey > rhs.sortKey : lhs.modified > rhs.modified
         }.map(\.record)
-    }
-
-    /// Scans `folder` (and `folder/bundles/`) for `.references.safetensors` bundles with valid metadata.
-    public static func scanBundles(in folder: URL) -> [ReferenceBundleRecord] {
-        let canonicalRoot = folder.resolvingSymlinksInPath().standardizedFileURL
-        var directories = [canonicalRoot]
-        let bundlesDir = canonicalRoot.appendingPathComponent(ReferenceAssetPaths.bundlesFolderName, isDirectory: true)
-        if isConfinedDirectory(bundlesDir, within: canonicalRoot) {
-            directories.append(bundlesDir)
-        }
-        var records: [ReferenceBundleRecord] = []
-        var seen: Set<String> = []
-        for directory in directories {
-            guard let files = try? FileManager.default.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-            ) else { continue }
-            for file in files where file.lastPathComponent.hasSuffix(ReferenceAssetPaths.referencesSuffix) {
-                guard isConfinedFile(file, within: canonicalRoot) else { continue }
-                if let bundle = parseBundle(at: file), seen.insert(bundle.slug).inserted {
-                    records.append(bundle)
-                }
-            }
-        }
-        return records.sorted { $0.slug < $1.slug }
     }
 
     static func safeFileSlug(_ slug: String) -> String {
@@ -253,31 +202,5 @@ public enum ReferenceAssetCatalog {
         let modified = (try? receiptURL.resourceValues(forKeys: [.contentModificationDateKey])
             .contentModificationDate) ?? .distantPast
         return (record, "\(receipt.createdAt ?? "")|\(canonicalBuild.lastPathComponent)", modified)
-    }
-
-    private static func parseBundle(at url: URL) -> ReferenceBundleRecord? {
-        guard let header = try? SafetensorsHeader.read(at: url),
-              let rawMeta = header.metadata["bexplains_references"],
-              let metaData = rawMeta.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: metaData) as? [String: Any],
-              json["format"] as? String == "bexplains.references",
-              let refs = json["references"] as? [String: Any],
-              let rawGroups = refs["groups"] as? [[String: Any]]
-        else { return nil }
-        let defaultSlug = String(url.lastPathComponent.dropLast(ReferenceAssetPaths.referencesSuffix.count))
-        let slug = (json["name"] as? String).flatMap(normalizedSlug) ?? defaultSlug
-        let groups: [ReferenceBundleRecord.Group] = rawGroups.compactMap { dict in
-            guard let name = dict["name"] as? String,
-                  let roleRaw = dict["role"] as? String,
-                  let role = ReferenceAssetRole(rawValue: roleRaw),
-                  let roleID = dict["role_id"] as? Int
-            else { return nil }
-            let entries = dict["entries"] as? [[String: Any]] ?? []
-            let kinds = entries.compactMap { ($0["kind"] as? String).flatMap(ReferenceMediaKind.init(rawValue:)) }
-            return ReferenceBundleRecord.Group(
-                name: name, role: role, roleID: roleID, subjectID: dict["subject_id"] as? Int, entryKinds: kinds
-            )
-        }
-        return ReferenceBundleRecord(slug: slug, url: url, target: refs["target"] as? String, groups: groups)
     }
 }

@@ -45,7 +45,6 @@ enum UpscaleModel: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    static let licenseName = "Apache License 2.0"
     static let licenseNotice = "SeedVR2 is by ByteDance Seed and licensed under the Apache License 2.0, "
         + "like the program that runs it on the cloud GPU (ComfyUI-SeedVR2_VideoUpscaler)."
     /// From the model card's own limitations, in the terms that matter for training data.
@@ -66,10 +65,6 @@ struct UpscaleTarget: Codable, Equatable {
     init(row: ModelRow, chosen: [Int]) {
         let offered = chosen.filter(row.resolution.choices.contains)
         shortSide = offered.max() ?? row.resolution.defaults.max() ?? 1024
-    }
-
-    init(shortSide: Int) {
-        self.shortSide = shortSide
     }
 
     /// Below the target size: the trainer would have to enlarge this sample to fill its largest bucket.

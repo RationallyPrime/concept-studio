@@ -39,6 +39,12 @@ private func float32Bytes(_ values: [Float]) -> Data {
     return data
 }
 
+extension SafetensorsFile {
+    func write(to url: URL) throws {
+        try AtomicFile.write(serialized(), to: url)
+    }
+}
+
 func writeRefPackFixture(to url: URL, name: String, target: String, entries: [TestRefPackEntry]) throws {
     var tensors: [String: SafetensorsTensor] = [:]
     let entryObjects: [JSONValue] = entries.enumerated().map { index, entry in
@@ -103,12 +109,7 @@ private func writeTestWAV(to url: URL, sampleRate: Double, leadingSilence: Doubl
 
 @Suite("Reference asset models and audit")
 struct ReferenceAssetTests {
-    @Test func roleDefaultsSlugAndTokenMathMatchUpstreamSpecs() {
-        #expect(RefPackRole.defaultRole(for: .facialIdentity) == .character)
-        #expect(RefPackRole.defaultRole(for: .fullIdentity) == .character)
-        #expect(RefPackRole.defaultRole(for: .characterDesign) == .subject)
-        #expect(RefPackRole.defaultRole(for: .object) == .item && RefPackRole.defaultRole(for: .style) == .style)
-        #expect(RefPackRole.defaultRole(for: .motion) == .motion && RefPackRole.defaultRole(for: .custom) == .subject)
+    @Test func roleGuidanceSlugAndTokenMathMatchUpstreamSpecs() {
         #expect(RefPackRole.character.guidance.localizedCaseInsensitiveContains("human"))
         #expect(RefPackRole.subject.guidance.localizedCaseInsensitiveContains("dragon"))
         #expect(RefPackRole.outfit.conceptType == "clothing" && RefPackRole.audio.conceptType == "voice")
@@ -132,22 +133,7 @@ struct ReferenceAssetTests {
         #expect(config.referenceMegapixels == 0.7)
     }
 
-    @Test func faceAuditAndAudioAuditDetectAnglesSoloMatchesAndLeadingSilence() throws {
-        let violet = FaceIdentityScore(trigger: "VIOLET", similarity: 0.55, band: .match)
-        let xaden = FaceIdentityScore(trigger: "XADEN", similarity: 0.51, band: .match)
-        let batch = FaceRecognitionBatch(
-            samples: [
-                "solo.png": FaceRecognitionResult(faces: [RecognizedFace(box: .zero, scores: [violet])]),
-                "duo.png": FaceRecognitionResult(faces: [
-                    RecognizedFace(box: .zero, scores: [violet]), RecognizedFace(box: .zero, scores: [xaden]),
-                ]),
-                "review.png": FaceRecognitionResult(
-                    faces: [RecognizedFace(box: .zero, scores: [violet])], reviewReason: "Blurry"
-                ),
-            ],
-            referenceWarnings: [:]
-        )
-        #expect(ReferenceFaceAudit.soloMatchSampleIDs(from: batch, trigger: "VIOLET") == ["solo.png"])
+    @Test func faceAuditAndAudioAuditDetectAnglesAndLeadingSilence() throws {
         let p: (Double, Double) -> CGPoint = { CGPoint(x: $0, y: $1) }
         let front = [p(40, 50), p(80, 50), p(61, 72), p(46, 92), p(74, 92)]
         let threeQuarter = [p(40, 50), p(80, 50), p(70, 72), p(48, 92), p(76, 92)]
@@ -178,34 +164,13 @@ struct ReferenceAssetTests {
         #expect(decoded == state)
     }
 
-    @Test func audioRoleBuildDropsHiddenProjectImagesAndPrunesRoleMedia() async throws {
-        let project = try await makeDemoProject()
-        defer { try? FileManager.default.removeItem(at: project.directory) }
-        let concept = try Concept(trigger: "NORA7", targetConcept: .facialIdentity)
-        let audioDir = ReferenceAssetPaths.audioFolder(in: project.directory)
-        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
-        let clipURL = audioDir.appendingPathComponent("nora7-voice.wav")
-        try writeTestWAV(to: clipURL, sampleRate: 16000, leadingSilence: 0.02, toneSeconds: 1.0)
-
-        var config = ConceptReferenceConfig.defaultConfig(for: concept, mediaNames: project.images.map(\.id))
-        #expect(!config.selectedMediaNames.isEmpty)
-        config.role = .audio
-        config.voiceClipRelativePath = ".conceptstudio/reference-assets/audio/nora7-voice.wav"
-
-        let request = try StudioSession.makeReferenceAssetBuildRequest(for: concept, config: config, in: project)
-        #expect(request.visualInputs.isEmpty && request.audioInput?.fileURL.lastPathComponent == "nora7-voice.wav")
-        try GPUWorkspace.validateReferenceAssetRequest(request, in: project.directory)
-        #expect(ConceptReferenceConfig.compatibleMediaNames(["a.png", "b.mp4"], for: .audio).isEmpty)
-        #expect(ConceptReferenceConfig.compatibleMediaNames(["a.png", "b.mp4"], for: .character) == ["a.png"])
-        #expect(ConceptReferenceConfig.compatibleMediaNames(["a.png", "b.mp4"], for: .motion) == ["b.mp4"])
-    }
-
     @Test func pathConfinementBlocksTraversalSymlinkEscapesAndDeletedArtifacts() throws {
         let root = temporaryTestDirectory("refasset-confinement")
         defer { try? FileManager.default.removeItem(at: root) }
         let projectDir = root.appendingPathComponent("project", isDirectory: true)
         let outsideDir = root.appendingPathComponent("outside", isDirectory: true)
-        let audioDir = ReferenceAssetPaths.audioFolder(in: projectDir)
+        let audioDir = ReferenceAssetPaths.rootFolder(in: projectDir)
+            .appendingPathComponent(ReferenceAssetPaths.audioFolderName, isDirectory: true)
         let buildDir = ReferenceAssetPaths.buildFolder(slug: "violet", buildID: "b1", in: projectDir)
         let refpackDir = buildDir.appendingPathComponent("refpack", isDirectory: true)
         for folder in [audioDir, outsideDir, refpackDir] {
@@ -220,17 +185,13 @@ struct ReferenceAssetTests {
         try FileManager.default.createSymbolicLink(at: symlinkAudio, withDestinationURL: secretAudio)
         try FileManager.default.createSymbolicLink(at: symlinkPack, withDestinationURL: secretPack)
 
-        let traversalCfg = ConceptReferenceConfig(role: .audio, voiceClipRelativePath: "../outside/secret.m4a")
-        let absoluteCfg = ConceptReferenceConfig(role: .audio, voiceClipRelativePath: secretAudio.path)
-        let symlinkCfg = ConceptReferenceConfig(
-            role: .audio, voiceClipRelativePath: ".conceptstudio/reference-assets/audio/escape.m4a"
-        )
-        #expect(traversalCfg.voiceClipURL(in: projectDir) == nil && absoluteCfg.voiceClipURL(in: projectDir) == nil)
-        #expect(symlinkCfg.voiceClipURL(in: projectDir) == nil)
+        for escape in [
+            "../outside/secret.m4a", secretAudio.path, ".conceptstudio/reference-assets/audio/escape.m4a",
+        ] {
+            #expect(ReferenceAssetPaths.confinedURL(relativePath: escape, in: projectDir) == nil)
+        }
 
-        let escapedAsset = BuiltReferenceAsset(
-            buildID: "b1", slug: "violet", trigger: "VIOLET",
-            relativeDirectory: ".conceptstudio/reference-assets/violet/b1",
+        let escapedAsset = ReferenceAssetRecord(
             receipt: ReferenceAssetReceipt(
                 slug: "violet", name: "Violet", role: .character, conceptType: "identity",
                 artifacts: [
@@ -238,17 +199,23 @@ struct ReferenceAssetTests {
                     ReferenceAssetArtifact(kind: .refpackAudio, path: "../../../../outside/secret.safetensors"),
                 ]
             ),
-            createdAt: Date()
+            buildDirectory: buildDir
         )
-        #expect(escapedAsset.artifactURL(kind: .refpackVisual, in: projectDir) == nil)
-        #expect(escapedAsset.artifactURL(kind: .refpackAudio, in: projectDir) == nil)
-        #expect(!escapedAsset.hasAvailableRefPack(in: projectDir))
-        let badReq = ReferenceAssetBuildRequest(
-            slug: "violet", name: "VIOLET", trigger: "VIOLET", config: ConceptReferenceConfig(role: .audio),
-            visualInputs: [],
-            audioInput: ReferenceAssetBuildInput(sampleID: "e.m4a", fileURL: symlinkAudio, kind: .audio)
-        )
-        #expect(throws: Error.self) { try GPUWorkspace.validateReferenceAssetRequest(badReq, in: projectDir) }
+        #expect(escapedAsset.artifactURL(for: .refpackVisual) == nil)
+        #expect(escapedAsset.artifactURL(for: .refpackAudio) == nil)
+        func request(_ clip: URL) -> ReferenceAssetBuildRequest {
+            ReferenceAssetBuildRequest(
+                slug: "violet", name: "VIOLET", trigger: "VIOLET", config: ConceptReferenceConfig(role: .audio),
+                visualInputs: [],
+                audioInput: ReferenceAssetBuildInput(sampleID: "e.m4a", fileURL: clip, kind: .audio)
+            )
+        }
+        #expect(throws: Error.self) {
+            try GPUWorkspace.validateReferenceAssetRequest(request(symlinkAudio), in: projectDir)
+        }
+        let ownAudio = audioDir.appendingPathComponent("own.m4a")
+        try Data("voice".utf8).write(to: ownAudio)
+        try GPUWorkspace.validateReferenceAssetRequest(request(ownAudio), in: projectDir)
     }
 }
 
@@ -311,7 +278,6 @@ extension ReferenceAssetTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let (entries, bundleURL, map) = try makeSceneBundleFixture(in: dir)
-        let mapURL = dir.appendingPathComponent("parapet-scene.reference-map.json")
         #expect(map.deduplicatedCount == 1 && map.target == "h3_video" && map.hasAudioRef && map.audioTokens == 320)
         let violetG = try #require(map.groups.first { $0.name == "violet" })
         let tairnG = try #require(map.groups.first { $0.name == "tairn" })
@@ -322,11 +288,10 @@ extension ReferenceAssetTests {
         #expect(map.groups.first { $0.name == "flight" }?.mediaTags == ["<Video 1>"])
         #expect(map.groups.first { $0.name == "violet-audio" }?.mediaTags == ["<Audio 1>"])
 
-        let reopened = try SafetensorsFile.read(from: bundleURL)
+        let reopened = try SafetensorsFile.read(from: Data(contentsOf: bundleURL))
         let rawMeta = try #require(reopened.metadata["bexplains_references"])
         let metaObj = try #require(JSONValue(parsing: rawMeta).objectValue)
         #expect(metaObj["format"]?.stringValue == "bexplains.references" && metaObj["version"]?.intValue == 1)
-        #expect(try JSONDecoder().decode(SceneReferenceMap.self, from: Data(contentsOf: mapURL)) == map)
         try verifyWorkerAssembly(entries, bundleURL: bundleURL)
     }
 
@@ -350,7 +315,6 @@ extension ReferenceAssetTests {
         try writeRefPackFixture(to: audioURL, name: "violet-audio", target: "h3_video", entries: [aud])
 
         let bundleURL = dir.appendingPathComponent("parapet-scene.references.safetensors")
-        let mapURL = dir.appendingPathComponent("parapet-scene.reference-map.json")
         let entries = [
             SceneBundleEntryInput(fileURL: violetURL, role: .character, description: "Violet"),
             SceneBundleEntryInput(fileURL: violetURL, role: .character, description: "Dup Violet"),
@@ -364,11 +328,9 @@ extension ReferenceAssetTests {
         #expect(throws: StudioError.self) {
             try ReferenceAssetSafetensors.previewSceneMap(entries: [tooLong], bundleName: "oversize")
         }
-        let map = try ReferenceAssetSafetensors.assembleSceneBundle(
-            entries: entries,
-            outputURL: bundleURL,
-            writeMapURL: mapURL
-        )
+        let map = try ReferenceAssetSafetensors.freezeBundle(
+            entries: entries, bundleName: "parapet-scene", outputURL: bundleURL
+        ).map
         return (entries, bundleURL, map)
     }
 
@@ -438,10 +400,10 @@ extension ReferenceAssetTests {
         try writeRefPackFixture(to: audioPackURL, name: "violet-audio", target: "h3_video", entries: [aud])
         try writeRefPackFixture(to: videoURL, name: "flight", target: "h3_video", entries: [vid])
 
-        let silentMap = try ReferenceAssetSafetensors.assembleSceneBundle(
-            entries: [SceneBundleEntryInput(fileURL: stillURL, role: .subject)],
+        let silentMap = try ReferenceAssetSafetensors.freezeBundle(
+            entries: [SceneBundleEntryInput(fileURL: stillURL, role: .subject)], bundleName: "silent",
             outputURL: dir.appendingPathComponent("silent.references.safetensors")
-        )
+        ).map
         #expect(!silentMap.hasAudioRef && silentMap.allowRawPromptWarning?.contains("Allow Raw Prompt") == true)
         let headerPreview = try ReferenceAssetSafetensors.previewSceneMap(
             entries: [
@@ -467,8 +429,8 @@ extension ReferenceAssetTests {
         try FileManager.default.removeItem(at: audioPackURL)
         #expect(ReferenceAssetSafetensors.bundleInputs(for: [built]).map(\.role) == [.character])
         #expect(throws: Error.self) {
-            _ = try ReferenceAssetSafetensors.assembleSceneBundle(
-                entries: [SceneBundleEntryInput(fileURL: videoURL, role: .character)],
+            _ = try ReferenceAssetSafetensors.freezeBundle(
+                entries: [SceneBundleEntryInput(fileURL: videoURL, role: .character)], bundleName: "bad",
                 outputURL: dir.appendingPathComponent("bad.references.safetensors")
             )
         }
@@ -533,14 +495,11 @@ extension ReferenceAssetTests {
         let slowAgent = FakeReferenceAssetAgent(outputs: [:], logText: "[refasset] starting violet", stayRunning: true)
         await slowAgent.useGuard(guardAgent)
         workspace.agent = slowAgent
-        let concept = try Concept(trigger: "VIOLET", targetConcept: .facialIdentity)
         var cancelledFlag = false
-        let cfg = ConceptReferenceConfig(
-            role: .character, referenceDescription: "Character reference for Violet.",
-            selectedMediaNames: [image.id]
-        )
+        var described = request
+        described.config.referenceDescription = "Character reference for Violet."
         let maybeTask = session.buildReferenceAsset(
-            for: concept, config: cfg, onProgress: { _ in },
+            described, onProgress: { _ in },
             onSuccess: { _ in Issue.record("Unexpected success") },
             onFailure: { Issue.record("Unexpected failure: \($0)") },
             onCancelled: { cancelledFlag = true }

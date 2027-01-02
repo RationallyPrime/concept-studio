@@ -54,13 +54,12 @@ public struct Runner: Sendable {
         self.concurrency = inFlight
         self.overwrite = overwrite
         captionerStage = StructuredStage(
-            name: "captioner",
             endpoint: captioner,
             schemaName: Caption.schemaName,
             schema: Caption.jsonSchema
         )
         criticStage = critic.map {
-            StructuredStage(name: "critic", endpoint: $0, schemaName: Critique.schemaName, schema: Critique.jsonSchema)
+            StructuredStage(endpoint: $0, schemaName: Critique.schemaName, schema: Critique.jsonSchema)
         }
     }
 

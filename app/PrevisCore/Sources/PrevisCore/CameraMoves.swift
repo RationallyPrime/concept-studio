@@ -40,8 +40,6 @@ public enum CameraMoves { // several subjects act as one virtual subject at thei
             subjectHeight: people.map(\.height).max() ?? 1.75,
             camera: CameraStart(
                 position: first.map { mount0?.world($0.position) ?? $0.position } ?? Vec3(0, 1.6, 6),
-                pan: (first?.pan ?? 0) + (mount0?.heading ?? 0),
-                tilt: first?.tilt ?? 0,
                 focalLength: first?.focalLength ?? 35
             ),
             duration: shot.duration

@@ -102,10 +102,11 @@ struct WorldHubSyncUploadTests {
             WorldHubFixture.treeItem("entries/amara.json", data: remoteEntry, lfs: false),
         ]
 
-        // 1. A lore-only PR updates Lore/Lanternfall.md without deleting remote World entries.
+        // 1. A PR that changes only the lore updates Lore/Lanternfall.md and deletes nothing.
         let loreFolder = try Fixtures.tempDirectory()
         let updatedLore = Data("# Lanternfall Bible v2\n".utf8)
         try WorldHubFixture.writeFile(updatedLore, relativePath: "Lore/Lanternfall.md", in: loreFolder)
+        try WorldHubFixture.writeFile(remoteEntry, relativePath: "entries/amara.json", in: loreFolder)
         let prTransport = StubTransport { request in
             switch Hub.route(request) {
             case "GET /api/datasets/ns/name": try StubTransport.json(["private": true])
@@ -128,7 +129,6 @@ struct WorldHubSyncUploadTests {
                 expectedParentCommit: WorldHubFixture.commitA,
                 createPR: true,
                 isPrivate: true,
-                deletionScope: .none,
                 message: "Update Lanternfall lore bible"
             )
         )

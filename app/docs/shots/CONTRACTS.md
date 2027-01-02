@@ -530,11 +530,9 @@ public enum BlockoutImport {                // notes: what was dropped or change
 public enum ShotsSamples {
     public static func twoPersonWalk(small: Bool = false) -> ShotsDocument
     // fixed ids. Full: 124 frames, 640×1152, guideFrames [61]. Small: 22 frames, 320×576, guideFrames [11].
-    public static func blockoutProjectJSON() -> Data      // small Blockout-format project for import tests
 }
-public enum PrevisCoreAttribution {          // the bundled Apache-2.0 texts, for the app's credits
+public enum PrevisCoreAttribution {          // the bundled Apache-2.0 notice, for the app's credits
     public static func notice() -> String
-    public static func license() -> String
 }
 ```
 
@@ -813,7 +811,6 @@ public struct PrevisLook: Sendable, Equatable {     // the one canonical look fo
     public init(look: PrevisLook)
     public func setLook(_ look: PrevisLook)
     public func apply(_ frame: SceneFrame)          // idempotent; adds, updates, removes by (entity id, part id)
-    public func entityID(of entity: Entity) -> EntityID?
     public func cameraEntity(for camera: CameraFrame) -> Entity
 }
 
@@ -1358,7 +1355,7 @@ and no real names in fixtures.
 | Test | Checkpoint | Where | Proves |
 |---|---|---|---|
 | IT1 | B3 | ShotsMediaTests | `twoPersonWalk()` (full size, the one full-length export) → evaluator → `ShotExporter` → `PackageValidator` clean. Pose keypoint pixels sit where `CameraFrame.project` puts them. |
-| IT2 | B4 | ShotsMediaTests | `blockoutProjectJSON()` → `BlockoutImport` → set the shot to 22 frames at 320 × 576 → export → validator clean. The same through `ShotsCommandLine.run(arguments:)` with `--frames 22 --canvas 320x576`. |
+| IT2 | B4 | ShotsMediaTests | `Tests/Fixtures/Blockout/two-actors.json` → `BlockoutImport` → set the shot to 22 frames at 320 × 576 → export → validator clean. The same through `ShotsCommandLine.run(arguments:)` with `--frames 22 --canvas 320x576`. |
 | IT3 | C3 | ConceptStudioTests/Shots | Temp project → store commands (scene, two entities, marks, camera mark, then `setFrameCount` 22 and `setCanvas` 320 × 576) → save → close → reopen → equal document → export → validator clean |
 | IT4 | D6 | ConceptStudioTests/Shots | Scripted viewport input on `twoPersonWalk(small: true)`: place a person, drop marks, drag with preview, commit, undo, redo → expected document. The look-through image for frame 11 equals the exported `middle-f0011-clean.png`, compared as decoded RGB. |
 

@@ -138,6 +138,7 @@ final class SleepAssertion {
         )
     }
 
+    // periphery:ignore - tests check the Mac stays awake with it
     var isHeld: Bool {
         activity != nil
     }
@@ -466,13 +467,6 @@ extension GPUWorkspace {
         } else {
             preferences.removeObject(forKey: Self.pendingResultKey)
         }
-    }
-
-    func forgetResult() {
-        result = nil
-        persist()
-        persistResult()
-        scheduleWatchdogSync()
     }
 
     func updateResult(_ state: TrainingResult.State) {

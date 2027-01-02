@@ -80,28 +80,6 @@ struct SceneFinish: Codable, Equatable {
             media.matchesClock(count: frameCount, fps: targetRate)
     }
 
-    static func estimate(
-        attempts: [TakeRecord],
-        quote: ProductionOperationQuote,
-        settings: Settings,
-        sourceSize: CGSize,
-        frames: Int
-    ) -> ShotRenderEstimate? {
-        let intervals = attempts.compactMap { attempt -> Double? in
-            guard attempt.execution.state == .done, attempt.execution.outputWasCached == false,
-                  let finish = attempt.finish, finish.settings == settings,
-                  finish.targetRate == settings.outputRate, finish.trim.count == frames,
-                  finish.targetWidth == Int(sourceSize.width) * settings.scale,
-                  finish.targetHeight == Int(sourceSize.height) * settings.scale,
-                  attempt.execution.podID == quote.podID, attempt.cost.operationQuote?.lease == quote.lease,
-                  attempt.cost.operationQuote?.combinedStart == quote.combinedStart,
-                  let start = attempt.execution.remoteStartedAt, let end = attempt.execution.remoteFinishedAt,
-                  end > start else { return nil }
-            return end.timeIntervalSince(start)
-        }
-        return ShotRenderEstimate.measured(intervals: intervals, rate: quote.hourlyRate)
-    }
-
     func request(source: String) -> TakeRequest {
         var inputs: JSONObject = ["source": .string(source)]
         let node: String

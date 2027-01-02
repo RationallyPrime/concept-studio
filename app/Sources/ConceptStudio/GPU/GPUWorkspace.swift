@@ -564,6 +564,7 @@ extension GPUWorkspace {
         return selectedVolume
     }
 
+    // periphery:ignore - tests check the Mac stays awake with it
     /// Whether the Mac is being kept awake for the running pod.
     var keepsMacAwake: Bool {
         compute?.keepsMacAwake ?? sleepGuard.isHeld

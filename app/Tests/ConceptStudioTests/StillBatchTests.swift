@@ -249,42 +249,16 @@ struct StillBatchTests {
 }
 
 extension StillBatchTests {
-    @MainActor @Test(arguments: [true, false])
-    func cacheProbesOnlyGoToGuardsThatAdvertiseThem(_ probes: Bool) async throws {
+    @Test func aPictureAndAShotOfTheSameRoomShareOneBundle() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let (prefs, suite) = try temporaryPreferences()
-        defer { prefs.removePersistentDomain(forName: suite) }
-        let wire = CockpitRentalWire()
-        let rental = CockpitPodRentalTests.model(
-            prefs,
-            wire: wire,
-            acceptsRefPackProbe: probes ? true : nil,
-            isReady: { _ in true }
-        )
-        await rental.refreshOffers()
-        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
-        await rental.refresh()
         let (project, draft) = try fitting(root)
         // Use just the room. A shot with a companion voice gets a different bundle.
         let routes = Array(draft.routes.dropFirst(2))
-        let request = StillDraft(prompt: "The empty room.", routes: routes)
-        let batch = try request.freeze(in: project, quote: quote)
+        let batch = try StillDraft(prompt: "The empty room.", routes: routes).freeze(in: project, quote: quote)
         let first = try #require(batch.input)
         let video = try project.freezeRoutes(routes, adapterFolder: { _ in throw CancellationError() })
-        let again = try #require(video.first)
-        #expect(first.digest == again.digest)
-        let retained = try batch.sourceURL(in: project)
-        let url = try #require(retained)
-        let name = try await rental.installTakeInput(first, file: url, takeID: batch.id)
-        let second = try await rental.installTakeInput(again, file: url, takeID: UUID())
-        #expect(name == second && name.hasSuffix(".references.safetensors"))
-        let requests = await wire.requests.filter { $0.url?.path == "/take-input" }
-        let bytes = try Data(contentsOf: url)
-        #expect(requests.compactMap(\.httpBody).map(\.count) == (probes ? [0, bytes.count, 0] : [
-            bytes.count,
-            bytes.count,
-        ]))
+        #expect(first.digest == video.first?.digest)
     }
 
     @Test func recoveryDelayDoesNotChangeTheExecutionEstimate() throws {

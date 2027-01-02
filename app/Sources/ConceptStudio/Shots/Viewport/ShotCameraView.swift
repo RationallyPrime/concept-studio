@@ -296,7 +296,6 @@ struct ShotCameraView: View {
 
                 ViewportKeyCaptureOverlay(
                     session: liveSession,
-                    selection: currentSelection,
                     claimFocusOnAppear: claimFocusOnAppear,
                     onClaimedFocus: onClaimedFocus,
                     onPointer: { phase, location in

@@ -67,11 +67,6 @@ actor DemoPodAgent: PodAgent {
         return watchdog
     }
 
-    func disarmWatchdog() -> PodWatchdogStatus {
-        watchdog = .disarmed
-        return watchdog
-    }
-
     func storageUsage() -> AgentStorageUsage {
         AgentStorageUsage(
             totalBytes: 100_000_000_000,

@@ -84,6 +84,5 @@ struct SampleEvaluationTests {
 
     @Test func attributionIsBundled() {
         #expect(PrevisCoreAttribution.notice().contains("Wasserman"))
-        #expect(PrevisCoreAttribution.license().contains("Apache License"))
     }
 }

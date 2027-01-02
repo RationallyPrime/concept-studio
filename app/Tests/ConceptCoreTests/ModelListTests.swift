@@ -6,7 +6,10 @@ import Testing
 struct ModelSelectionTests {
     private let list = ModelList.bundled
 
-    @Test(arguments: [ModelAccount.anthropic, .openai, .google, .meta, .xai, .openrouter, .vercel])
+    @Test(arguments: [
+        ModelAccount.anthropic, .openai, .google, ModelAccount(rawValue: "meta"), ModelAccount(rawValue: "xai"),
+        .openrouter, .vercel,
+    ])
     func tiersMoveOneStepAtTheSameLabAndStopAtTheEnds(account: ModelAccount) throws {
         for job in ModelJob.allCases where job.isChosenFromList {
             let picks = try ModelTier.allCases.map { tier in

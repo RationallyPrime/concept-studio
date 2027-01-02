@@ -33,7 +33,6 @@ final class H3CockpitRun {
     @ObservationIgnored private(set) var task: Task<Void, Never>?
     private var detached = false
     private let preferences: UserDefaults
-    private let graphURL: URL
     private let session: URLSession
     private static let serverKey = "ConceptStudio.cockpitServer"
 
@@ -51,7 +50,6 @@ final class H3CockpitRun {
         demo: Bool = false
     ) {
         self.demo = demo
-        self.graphURL = graphURL
         self.project = project
         self.preferences = preferences
         self.session = session
@@ -112,10 +110,6 @@ final class H3CockpitRun {
             guard ["mp4", "mov", "png", "webp", "jpg", "jpeg"].contains(ext) else { return nil }
             return movieURL(id: receipt.takeID, ext: ext, index: index)
         }
-    }
-
-    var movie: URL? {
-        outputs.first(where: { CockpitComfyClient.isMovie($0.lastPathComponent) })
     }
 
     var lastReport: String? {
@@ -569,12 +563,6 @@ extension H3CockpitRun {
             preferences.set(url.absoluteString, forKey: Self.serverKey)
             problem = ""
         } catch { connectedServer = nil; problem = error.localizedDescription }
-    }
-
-    func disconnectRemovedEndpoint(_ endpoint: URL) {
-        let address = endpoint.absoluteString
-        if connectedServer == address { connectedServer = nil }
-        if server == address, pendingServer != address { server = "" }
     }
 
     func upload(_ file: URL, for field: H3CockpitField) async {

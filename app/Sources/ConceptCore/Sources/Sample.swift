@@ -73,15 +73,12 @@ public enum Sources {
 }
 
 public protocol ImageSource: Sendable {
-    var name: String { get }
     func samples() -> AsyncThrowingStream<Sample, any Error>
     /// `samples()` with a hint: the caller wants only these ids (nil: every sample). A source
     /// that can skip the others without reading or downloading them implements this and yields
     /// only wanted samples; the default is `samples()` unchanged, so a caller filters the result
     /// by id itself whichever way the source answered (the runner does).
     func samples(only ids: Set<String>?) -> AsyncThrowingStream<Sample, any Error>
-    func count() async throws -> Int
-    func sampleIDs() async throws -> [String]
 }
 
 public extension ImageSource {
@@ -91,7 +88,6 @@ public extension ImageSource {
 }
 
 public protocol CaptionSink: Sendable {
-    var name: String { get }
     /// True if this sample already has a caption.
     func exists(_ sampleID: String) async throws -> Bool
     /// The stored response record for this sample, if any.

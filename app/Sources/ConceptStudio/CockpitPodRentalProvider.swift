@@ -73,26 +73,6 @@ struct CockpitPodInventory {
         let env: [String: String]?
         let image: String?
 
-        init(
-            name: String,
-            ports: [String],
-            disk: Int,
-            mounts: Mounts?,
-            entrypoint: [String]?,
-            cmd: [String]?,
-            env: [String: String]?,
-            image: String? = nil
-        ) {
-            self.name = name
-            self.ports = ports
-            self.disk = disk
-            self.mounts = mounts
-            self.entrypoint = entrypoint
-            self.cmd = cmd
-            self.env = env
-            self.image = image
-        }
-
         var protectedBootCommand: String? {
             guard entrypoint == ["/bin/bash", "-lc"], let cmd, cmd.count == 1,
                   cmd[0].contains("RationallyPrime/h3-pod-kit/resolve/main/kit/boot/boot-v2.sh"),

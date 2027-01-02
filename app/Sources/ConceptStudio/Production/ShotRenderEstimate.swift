@@ -100,17 +100,6 @@ struct ShotRenderEstimate {
         )
     }
 
-    static func coldBasis(rates: [Double], requestedCap: Double) -> String {
-        let price: String
-        if let low = rates.min(), let high = rates.max() {
-            let range = low == high ? StudioMoney.perHour(low) : StudioMoney.format(low) + "–" + StudioMoney
-                .perHour(high)
-            price = "Last available GPU quote " + range
-        } else { price = "Hourly price awaiting quote" }
-        return price + " · Requested ceiling " + StudioMoney.format(requestedCap)
-            + " · Render duration not measured · Startup and storage separate"
-    }
-
     var price: String {
         let low = StudioMoney.format(dollars.lowerBound), high = StudioMoney.format(dollars.upperBound)
         return low == high ? low : low + "–" + high

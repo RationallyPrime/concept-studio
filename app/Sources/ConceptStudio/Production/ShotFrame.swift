@@ -117,10 +117,6 @@ struct ShotFrame {
         return (try? ShotFrame(shot: shot, plan: plan).resolution()) == sent
     }
 
-    var choice: ShotFrameChoice {
-        ShotFrameChoice(canvas: canvas, aspect: aspect, megapixels: megapixels)
-    }
-
     /// One quarter of the requested area, using Setup's own rounding and the same saved aspect.
     var smallerScreenTest: (choice: ShotFrameChoice, pixels: ShotCanvas)? {
         let mp = megapixels / 4

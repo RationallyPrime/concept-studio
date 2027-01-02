@@ -78,16 +78,6 @@ import RealityKit
         }
     }
 
-    /// The PrevisEntity a RealityKit entity belongs to, if it is part of this tree.
-    public func entityID(of entity: Entity) -> EntityID? {
-        var node: Entity? = entity
-        while let current = node {
-            if let id = owners[ObjectIdentifier(current)] { return id }
-            node = current.parent
-        }
-        return nil
-    }
-
     /// The mapper's one camera entity, placed and lensed for `frame`.
     public func cameraEntity(for frame: CameraFrame) -> Entity {
         camera.transform = Transform(

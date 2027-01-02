@@ -488,16 +488,6 @@ public extension ModelClient {
             onPartialText: nil
         )
     }
-
-    /// Single-turn convenience: wraps `user` in one user message.
-    func request(
-        instructions: String,
-        user: [UserContent],
-        output: OutputRequest,
-        settings: RequestSettings
-    ) async throws -> ModelReply {
-        try await request(instructions: instructions, messages: [.user(user)], output: output, settings: settings)
-    }
 }
 
 // MARK: - Reply text

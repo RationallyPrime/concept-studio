@@ -8,7 +8,9 @@ public struct ChatGPTInferenceError: Error, LocalizedError, Sendable {
     public let status: Int?
     public let code: String?
     public let parameter: String?
+    // periphery:ignore - the developer trace writes the whole error, this included
     public let requestID: String?
+    // periphery:ignore - the developer trace writes the whole error, this included
     public let body: String
 
     public var errorDescription: String? {

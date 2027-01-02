@@ -4,7 +4,7 @@ import Testing
 
 struct ModelBriefTests {
     private func brief(_ facts: [ModelFact.Kind], limit: Int) -> ModelBrief {
-        ModelBrief(job: .checkWording, instructions: "Compare.", facts: facts, limit: limit)
+        ModelBrief(instructions: "Compare.", facts: facts, limit: limit)
     }
 
     private func fact(_ kind: ModelFact.Kind, _ name: String, characters: Int) -> ModelFact {

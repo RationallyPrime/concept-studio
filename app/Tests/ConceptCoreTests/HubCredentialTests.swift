@@ -78,8 +78,9 @@ struct HubCredentialTests {
         }
         let client = HubClient(tokenProvider: { try await credentials.resolve() }, transport: transport)
         await #expect(throws: TransferCredentialError.expired) {
-            try await client.uploadFile(
-                repo: RepoID(Hub.repo), path: "a.png", data: Data([1, 2, 3]), message: "No stale-token fallback"
+            try await client.commit(
+                repo: RepoID(Hub.repo), operations: [.add(path: "a.png", data: Data([1, 2, 3]))],
+                message: "No stale-token fallback"
             )
         }
         let requests = await transport.requests

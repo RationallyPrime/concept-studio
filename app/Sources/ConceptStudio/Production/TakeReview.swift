@@ -187,7 +187,7 @@ struct TakeReview: View {
                     session: session,
                     project: project, sceneID: scene.id, parent: current,
                     frames: retry?.repair?.frames ?? clock.marked,
-                    retry: retry, operation: $operation, attempts: refreshedTakes ?? takes,
+                    retry: retry, operation: $operation,
                     queued: { requestedChild = $0; refresh() }
                 )
             }
@@ -196,7 +196,6 @@ struct TakeReview: View {
             if blindPair == nil, clock.reels.map(\.id) != [aID, bID].compactMap(\.self) { rebuildPair() }
         }
         .modifier(TakeChoiceModifier(
-            session: session,
             project: project,
             sceneID: scene.id,
             shotID: shot.id,

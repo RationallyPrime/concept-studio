@@ -16,6 +16,7 @@ final class StudioTelemetry {
         history.map(\.body)
     }
 
+    // periphery:ignore - tests check nothing is queued with it
     var hasPendingUploads: Bool {
         !pending.isEmpty
     }

@@ -142,7 +142,6 @@ struct TakeExcerptTests {
             let copy = try project.replay(frozen)
             #expect(copy.inputs == frozen.inputs)
             try checkGuideSubmission(copy, export: visual && audible)
-            try checkAnchorSupport(copy)
             let graph = H3CockpitGraph.Draft(copy.request.graph)
             #expect(graph.input("71", "anchor_frame") == .int(96))
             #expect(graph.input("71", "anchor_frames") == .int(22))
@@ -242,22 +241,6 @@ struct TakeExcerptTests {
             scene: scene, shot: shot, plan: plan, catalog: .bundled()
         ) { _ in throw CancellationError() }
         try checkGuideSubmission(frozen)
-    }
-
-    private func checkAnchorSupport(_ take: TakeRecord) throws {
-        var info = JSONObject()
-        for (id, entry) in take.request.graph.pairs where id == "71" || id.hasPrefix("anchor-") {
-            let node = try #require(entry.objectValue)
-            let kind = try #require(node["class_type"]?.stringValue)
-            var fields = JSONObject()
-            for key in try #require(node["inputs"]?.objectValue).keys {
-                fields[key] = .array([.string("STRING")])
-            }
-            info[kind] = .object(["input": .object(["optional": .object(fields)])])
-        }
-        try ProductionGraphCapabilities.validate(take, info: info)
-        info["MMH3GenerateTakes"] = .object(["input": .object([:])])
-        #expect(throws: StudioError.self) { try ProductionGraphCapabilities.validate(take, info: info) }
     }
 
     @Test func aStillMovementAndSoundKeepTheExactFramesAndReopenAsSeparateAssets() async throws {

@@ -14,7 +14,6 @@ struct PreparedFaceReferences: Sendable {
 /// Native, on-device identity inference. Only the public model file is downloaded;
 /// photos and embeddings stay on this Mac.
 actor SFaceRecognizer {
-    static let modelName = "SFace 2021dec"
     static let modelRevision = "3d7082438a6e4551e840c9b2bb60b71e8da4b524"
     static let modelSHA256 = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
     static let modelBytes = 38_696_353

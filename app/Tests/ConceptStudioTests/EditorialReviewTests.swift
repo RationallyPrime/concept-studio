@@ -176,7 +176,7 @@ struct EditorialReviewTests {
             try? FileManager.default.removeItem(at: moved)
         }
         let engine = try await EditorialReviewEngine.open(project: f.project, scene: f.scene)
-        try engine.saveSession()
+        try await engine.replaceSession(engine.session)
         engine.tearDown()
 
         try FileManager.default.moveItem(at: f.root, to: moved)

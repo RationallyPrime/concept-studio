@@ -390,7 +390,7 @@ struct GPUWorkflowTests {
         let offer = GPUOffer(gpuID: "gpu-id", name: "GPU", memory: 80, price: 1, maxCount: 4)
         let pod = try await provider.create(PodCreation(
             name: PodNaming.name(project: "nora"), offer: offer, count: 2, templateID: "template",
-            minCudaVersion: GPUWorkspace.minimumCUDA(trainer),
+            minCudaVersion: ModelTable.shared.minimumCUDA(trainer),
             volume: GPUVolume(id: "volume", name: "Data", size: 100, dataCenter: "EU-IS-1"),
             env: [
                 "PODAGENT_TOKEN": PodSecrets.reference("conceptstudio_agent_test"),
@@ -416,7 +416,7 @@ struct GPUWorkflowTests {
         #expect(body?["env"]?.objectValue?["PODAGENT_TOKEN"]?.stringValue
             == "{{ RUNPOD_SECRET_conceptstudio_agent_test }}")
         #expect(provider.url(for: pod, port: PodPort.agent).absoluteString == "https://pod1-8800.proxy.runpod.net")
-        _ = try? await provider.offers(count: 1, minCudaVersion: GPUWorkspace.minimumCUDA(trainer))
+        _ = try? await provider.offers(count: 1, minCudaVersion: ModelTable.shared.minimumCUDA(trainer))
         let query = try #require(await transport.requests.last?.url?.query())
         #expect(query.contains("minCudaVersion=13.0"))
     }

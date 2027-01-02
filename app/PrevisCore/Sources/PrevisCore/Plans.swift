@@ -266,9 +266,9 @@ extension Gait {
     }
 }
 
-/// A position and yaw in a parent's frame.
+/// A position in a parent's frame.
 struct Offset: Sendable {
-    var x: Double, y: Double, z: Double, rotY: Double
+    var x: Double, y: Double, z: Double
 
     func apply(toParent position: Vec3, heading: Double) -> Vec3 {
         let c = cos(heading), s = sin(heading)

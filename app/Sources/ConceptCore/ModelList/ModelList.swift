@@ -110,11 +110,6 @@ public struct ModelList: Sendable {
             .compactMap { models[$0] }.filter { $0.id(on: account) != nil }
     }
 
-    /// Every model we would choose by ourselves for `job` on `account`, whatever the tier.
-    public func picks(for job: ModelJob, account: ModelAccount) -> Set<String> {
-        Set(ModelTier.allCases.compactMap { selection(for: job, account: account, tier: $0)?.model })
-    }
-
     /// What to tell someone whose size setting changes nothing, or something unexpected, on `account`.
     public func sizeNote(_ tier: ModelTier, on account: ModelAccount) -> String? {
         guard tier != .medium, let key = account.lab ?? gateways[account.rawValue], let lab = labs[key],

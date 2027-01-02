@@ -227,6 +227,17 @@ struct SceneFinishingTests {
         #expect(take.request.expectedFrameCount == 8)
     }
 
+    @Test func historySaysWhetherTheOutputCameFromTheCache() {
+        func cached(_ nodes: [String]) -> Bool? {
+            var execution = TakeExecution(attemptID: UUID())
+            execution.readHistory(["status": .object(["messages": .array([
+                .array([.string("execution_cached"), .object(["nodes": .array(nodes.map(JSONValue.string))])]),
+            ])])], outputNode: "71")
+            return execution.outputWasCached
+        }
+        #expect(cached([]) == false && cached(["12"]) == false && cached(["12", "71"]) == true)
+    }
+
     private func packets(_ movie: URL, type: AVMediaType) async throws -> [Data] {
         let asset = AVURLAsset(url: movie)
         let tracks = try await asset.loadTracks(withMediaType: type)
@@ -243,64 +254,6 @@ struct SceneFinishingTests {
         }
         try #require(reader.status == .completed)
         return samples
-    }
-
-    @Test func estimateUsesComparableCompletedFinishesOnTheQuotedLease() async throws {
-        let directory = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let f = try await Fixture(in: directory, trimmed: true)
-        _ = try await f.deliverFinish()
-        var take = try #require(try f.project.finishes(sceneID: f.scene.id).first)
-        let quote = ProductionOperationQuote(podID: "render", lease: UUID(), hourlyRate: 3.6, budget: 5)
-        take.execution.podID = quote.podID
-        take.execution.remoteStartedAt = Date(timeIntervalSince1970: 100)
-        take.execution.remoteFinishedAt = Date(timeIntervalSince1970: 110)
-        take.cost.operationQuote = quote
-        let unknownCache = take
-        let outputNode = take.request.stage.outputNodeID
-        take.execution.readHistory(["status": .object(["messages": .array([
-            .array([.string("execution_cached"), .object(["nodes": .array([])])]),
-        ])])], outputNode: outputNode)
-        var cached = take
-        cached.execution.readHistory(["status": .object(["messages": .array([
-            .array([.string("execution_cached"), .object(["nodes": .array([.string(outputNode)])])]),
-        ])])], outputNode: outputNode)
-        var slower = take
-        slower.execution.remoteFinishedAt = Date(timeIntervalSince1970: 120)
-        var pending = take
-        pending.execution.state = .collecting
-        var oldLease = take
-        oldLease.cost.operationQuote = ProductionOperationQuote(
-            podID: quote.podID,
-            lease: UUID(),
-            hourlyRate: 3.6,
-            budget: 5
-        )
-        let size = CGSize(width: 64, height: 32)
-        func estimate(
-            _ records: [TakeRecord],
-            frames: Int = 4,
-            source: CGSize? = nil,
-            settings: SceneFinish.Settings = .interpolate
-        ) -> ShotRenderEstimate? {
-            SceneFinish.estimate(
-                attempts: records,
-                quote: quote,
-                settings: settings,
-                sourceSize: source ?? size,
-                frames: frames
-            )
-        }
-        let value = try #require(estimate([oldLease, pending, unknownCache, cached, take, slower]))
-        #expect(value.seconds == 10 ... 20)
-        #expect(value.dollars == 0.01 ... 0.02)
-        #expect(value.samples == 2)
-        #expect(quote.description(estimate: value).contains("2 comparable finishes on this lease"))
-        #expect(quote.description(estimate: nil).contains("unmeasured"))
-        #expect(estimate([oldLease, pending, unknownCache, cached]) == nil)
-        #expect(estimate([take], frames: 5) == nil)
-        #expect(estimate([take], source: CGSize(width: 32, height: 32)) == nil)
-        #expect(estimate([take], settings: .upscale) == nil)
     }
 
     @Test func repeatedPlacementsGetIndependentInterpolationInputsAndUpscaleTargets() async throws {

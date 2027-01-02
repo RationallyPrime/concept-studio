@@ -64,7 +64,6 @@ public struct SavedCaption: Sendable, Equatable {
 }
 
 public struct SidecarSink: CaptionSink {
-    public let name = "sidecar"
     public let directory: URL
 
     /// Creates the directory (and its parents) when missing.

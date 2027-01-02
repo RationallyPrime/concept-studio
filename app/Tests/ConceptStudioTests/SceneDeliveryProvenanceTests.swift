@@ -3,7 +3,7 @@ import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
-import ShotsMedia
+@testable import ShotsMedia
 import Testing
 
 extension SceneEditResolutionTests {

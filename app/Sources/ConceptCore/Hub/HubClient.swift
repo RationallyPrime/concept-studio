@@ -111,13 +111,10 @@ public struct HubClient: Sendable {
     static let lfsMediaType = "application/vnd.git-lfs+json"
 
     public let endpoint: URL
-    /// The constant token supplied by the manual-token initializer. OAuth credentials are resolved per request.
-    public let token: String?
     public let transport: any HTTPTransport
     private let tokenProvider: @Sendable () async throws -> String?
 
     public init(token: String?, endpoint: URL = defaultEndpoint, transport: any HTTPTransport = URLSessionTransport()) {
-        self.token = token
         self.endpoint = endpoint
         self.transport = transport
         tokenProvider = { token }
@@ -128,7 +125,6 @@ public struct HubClient: Sendable {
         endpoint: URL = defaultEndpoint,
         transport: any HTTPTransport = URLSessionTransport()
     ) {
-        token = nil
         self.tokenProvider = tokenProvider
         self.endpoint = endpoint
         self.transport = transport
@@ -197,11 +193,6 @@ public struct HubClient: Sendable {
             ),
             onProgress: onProgress
         )
-    }
-
-    /// Single-file convenience (push_job parity; path "concept-captioner/job.yaml").
-    public func uploadFile(repo: RepoID, path: String, data: Data, message: String) async throws -> CommitResult {
-        try await commit(repo: repo, operations: [.add(path: path, data: data)], message: message)
     }
 
     // MARK: - Requests

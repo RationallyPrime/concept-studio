@@ -96,16 +96,6 @@ extension GPUWorkspace {
             .contains { text.contains($0) }
     }
 
-    /// What removing this computer to rent another would cost on its disk.
-    var removalLossExplanation: String {
-        guard currentVolumeID.hasPrefix("pod:") else {
-            return "Its files are on saved storage, which stays; rent the new cloud GPU on that storage."
-        }
-        let lost = undeliveredPodOutputs
-        return "Removing it deletes its disk: the uploaded dataset copies, downloaded models and checkpoints"
-            + (lost.isEmpty ? "." : ", including pending outputs for " + lost.joined(separator: ", ") + ".")
-    }
-
     var outputCustodyExplanation: String {
         if usesTemporaryStorage { return temporaryStorageExplanation }
         if currentVolumeID.hasPrefix("pod:") {

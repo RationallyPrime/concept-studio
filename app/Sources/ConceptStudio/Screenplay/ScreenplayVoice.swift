@@ -3,7 +3,6 @@ import SwiftUI
 
 /// Who a name in the script is in Cast & World, and what their approved performance says.
 struct ScreenplayVoice {
-    let speaker: String
     let character: ProductionAsset
     /// The whole film has one approved performance for each character. It may be of another line.
     let approved: VoiceAuditionRecord?
@@ -23,7 +22,7 @@ extension ProductionProject {
         let recorded = approved.map { Self.spoken($0.lines) } ?? ""
         let wanted = Self.spoken(words)
         return ScreenplayVoice(
-            speaker: speaker, character: character, approved: approved,
+            character: character, approved: approved,
             saysTheseWords: !wanted.isEmpty && " \(recorded) ".contains(" \(wanted) ")
         )
     }

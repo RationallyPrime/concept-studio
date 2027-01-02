@@ -55,14 +55,6 @@ import Testing
         #expect(ShotLivePrompt(job: job, podID: "original", server: url) == nil)
     }
 
-    @Test func coldQuoteDisclosesKnownHourlyRatesWithoutAssigningRenderTime() {
-        let quote = ShotRenderEstimate.coldBasis(rates: [2, 3], requestedCap: 10)
-        #expect(quote.contains(StudioMoney.format(2)) && quote.contains(StudioMoney.perHour(3)))
-        #expect(quote.contains("Requested ceiling " + StudioMoney.format(10)))
-        #expect(quote.contains("duration not measured"))
-        #expect(!ShotRenderEstimate.coldBasis(rates: [], requestedCap: 10).contains("/hour"))
-    }
-
     @Test(arguments: [false, true])
     func quoteUsesComparableRemoteIntervalsAndOmitsUnmeasuredTime(legacyLongTake: Bool) throws {
         let scene = PrevisScene.make(

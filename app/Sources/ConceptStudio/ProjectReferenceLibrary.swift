@@ -7,38 +7,6 @@ enum ProjectReferenceLibrary {
         ReferenceAssetCatalog.scan(in: ReferenceAssetPaths.rootFolder(in: project))
     }
 
-    static func owner(
-        of asset: ReferenceAssetRecord, in project: URL, built: [BuiltReferenceAsset]
-    ) -> BuiltReferenceAsset? {
-        let candidates = built.filter {
-            $0.slug == asset.slug && !$0.trigger.isEmpty
-        }.sorted { $0.createdAt > $1.createdAt }
-        if let exact = candidates.first(where: {
-            $0.directoryURL(in: project)?.path == asset.buildDirectory.path
-        }) {
-            return exact
-        }
-        let receipt = asset.receipt
-        guard receipt.trigger == nil, !candidates.isEmpty, !receipt.sources.isEmpty,
-              receipt.sources.allSatisfy({ !$0.sha256.isEmpty }) else { return nil }
-        // The former editor recorded a nil-trigger attachment at the owned build ID.
-        // Compare the recorded fingerprints to recover that lineage without reading media payloads.
-        return candidates.first { build in
-            guard build.receipt.trigger == build.trigger, build.directoryURL(in: project) != nil,
-                  let (sources, _) = ProjectReferenceSources.stored(
-                      slug: build.slug, buildID: build.buildID, in: project
-                  ), sources.trigger == nil,
-                  build.receipt.sources.count == receipt.sources.count,
-                  sources.media.count == receipt.sources.count else { return false }
-            return zip(zip(build.receipt.sources, receipt.sources), sources.media).allSatisfy { pair, media in
-                let (prior, detached) = pair
-                return prior.kind == detached.kind && detached.kind == media.kind
-                    && prior.originalName == detached.originalName && detached.originalName == media.name
-                    && prior.sha256 == detached.sha256
-            }
-        }
-    }
-
     static func writableRoot(in project: URL) throws -> URL {
         guard let folder = ReferenceAssetCatalog.safeRelativeURL(
             "\(ProjectAppState.folderName)/\(ReferenceAssetPaths.rootFolderName)", base: project
@@ -142,33 +110,6 @@ enum ProjectReferenceLibrary {
             > (current.receipt.createdAt ?? "", current.buildDirectory.lastPathComponent)
     }
 
-    static func remove(_ slug: String, in project: URL) throws {
-        let root = try writableRoot(in: project)
-        let manager = FileManager.default
-        let builds = ReferenceAssetCatalog.builds(in: root).filter { $0.slug == slug }
-        for build in builds {
-            let directory = build.buildDirectory
-            if directory.deletingLastPathComponent().path == root.resolvingSymlinksInPath().standardizedFileURL.path {
-                // A legacy flat receipt can share its directory with later builds.
-                let artifacts = build.receipt.artifacts.compactMap { build.artifactURL(for: $0.kind) }
-                let files = Set(artifacts + [build.previewURL].compactMap(\.self))
-                for file in files {
-                    try manager.trashItem(at: file, resultingItemURL: nil)
-                }
-                try manager.trashItem(at: directory.appendingPathComponent("receipt.json"), resultingItemURL: nil)
-            } else {
-                try manager.trashItem(at: directory, resultingItemURL: nil)
-            }
-        }
-        if let folder = ReferenceAssetCatalog.safeRelativeURL(
-               "\(ReferenceAssetPaths.sourcesFolderName)/\(slug)",
-               base: root
-           ),
-           manager.fileExists(atPath: folder.path) {
-            try manager.trashItem(at: folder, resultingItemURL: nil)
-        }
-    }
-
     private static func copyArtifact(
         _ artifact: ShotsMedia.ReferenceAssetArtifact, from source: URL, into staging: URL
     ) throws {
@@ -193,68 +134,6 @@ enum ProjectReferenceLibrary {
         try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try manager.copyItem(at: file, to: target)
         return target
-    }
-}
-
-struct ReferenceScreenLibrary: Sendable {
-    struct Row: Identifiable, Sendable {
-        var id: String {
-            entry.id
-        }
-
-        let entry: ReferenceLibraryEntry
-        let restoration: ReferenceSourceRestoration?
-        let legacyConcept: Concept?
-
-        init(
-            entry originalEntry: ReferenceLibraryEntry,
-            project: StudioProject,
-            state: ProjectAppState,
-            records: [ReferenceAssetRecord]
-        ) {
-            var entry = originalEntry
-            let owner = ProjectReferenceLibrary.owner(
-                of: entry.asset, in: project.directory, built: state.builtReferenceAssets
-            )
-            if let owner {
-                entry.rebuildRequest?.trigger = owner.trigger
-            }
-            self.entry = entry
-            guard entry.rebuildRequest == nil else {
-                restoration = nil
-                legacyConcept = nil
-                return
-            }
-
-            let config = owner.flatMap { state.referenceConfigs[$0.trigger] }
-            let defaults = ReferenceSourceRestoration(entry: entry, owner: owner, conceptConfig: config)
-            restoration = defaults
-            guard entry.savedSources == nil, let owner,
-                  let concept = project.job.concepts.first(where: { $0.trigger == owner.trigger }),
-                  let request = try? StudioSession.makeReferenceAssetBuildRequest(
-                      for: concept, config: defaults.config, in: project,
-                      built: state.builtReferenceAssets, records: records
-                  ),
-                  !entry.hasCompanionAudio || request.audioInput != nil,
-                  (try? GPUWorkspace.validateReferenceAssetRequest(request, in: project.directory)) != nil
-            else {
-                legacyConcept = nil
-                return
-            }
-            legacyConcept = concept
-        }
-    }
-
-    let entries: [Row]
-
-    init(project: StudioProject, state: ProjectAppState) {
-        let records = ProjectReferenceLibrary.records(in: project.directory)
-        entries = records.map { asset in
-            Row(
-                entry: ReferenceLibraryEntry(asset: asset, in: project.directory),
-                project: project, state: state, records: records
-            )
-        }
     }
 }
 

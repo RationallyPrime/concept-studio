@@ -334,13 +334,6 @@ struct StudioProject {
         }
     }
 
-    mutating func saveCaption(id: String, text: String, final: Bool) async throws {
-        try await Self.writeCaption(
-            id: id, text: text, final: final, imagesDirectory: imagesDirectory, skill: skillName, profile: job.profile
-        )
-        applySavedCaption(id: id, text: text, final: final)
-    }
-
     /// Write a caption sidecar and its response record without holding a copy of the project
     /// across the await, so a caption run's results that arrive meanwhile are not lost. Refused with
     /// `CaptionConflict` when a `version` is given and the saved caption is no longer that one.
@@ -527,11 +520,5 @@ enum StudioError: Error, LocalizedError {
         switch self {
         case let .message(message): message
         }
-    }
-}
-
-private extension String {
-    var withDot: String {
-        "." + self
     }
 }

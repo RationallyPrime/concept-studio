@@ -4,11 +4,9 @@
 import Foundation
 
 public struct HubFolderSource: ImageSource {
-    public let name = "hub"
     public let client: HubClient
     public let repo: RepoID
     public let revision: String
-    public let captionColumn: String
     /// Image and video targets, sorted by path.
     public let files: [HubFile]
     /// Existing metadata.jsonl rows ([] when absent).
@@ -18,14 +16,12 @@ public struct HubFolderSource: ImageSource {
         client: HubClient,
         repo: RepoID,
         revision: String,
-        captionColumn: String,
         files: [HubFile],
         rows: [MetadataRow]
     ) {
         self.client = client
         self.repo = repo
         self.revision = revision
-        self.captionColumn = captionColumn
         self.files = files
         self.rows = rows
     }
@@ -72,7 +68,6 @@ public struct HubFolderSource: ImageSource {
             client: client,
             repo: repo,
             revision: revision,
-            captionColumn: captionColumn,
             files: images,
             rows: rows
         )
@@ -80,10 +75,6 @@ public struct HubFolderSource: ImageSource {
 
     public func sampleIDs() async throws -> [String] {
         files.map(\.path)
-    }
-
-    public func count() async throws -> Int {
-        files.count
     }
 
     /// Downloads each target when the consumer asks for it (a pull stream, like the Python async

@@ -19,7 +19,6 @@ private struct SceneEditView: View {
     let project: ProductionProject
     let scene: PrevisScene
     @State private var edit: SceneEdit?
-    @State private var finishes: [TakeRecord] = []
     @State private var cut: SceneCut?
     @State private var player = AVPlayer()
     @State private var time = CMTime.zero
@@ -307,8 +306,7 @@ private struct SceneEditView: View {
                     scene: scene,
                     edit: edit,
                     item: item,
-                    placement: placement,
-                    finishes: finishes
+                    placement: placement
                 ) { settings in
                     save("Change finishing") { updated in
                         guard let index = updated.placements.firstIndex(where: { $0.placementID == item.id })
@@ -391,7 +389,6 @@ private struct SceneEditView: View {
             }
             cut = resolved
             self.edit = edit
-            finishes = records
             var numbers: [UUID: Int] = [:]
             var counts: [ShotID: Int] = [:]
             for (shotID, placements) in Dictionary(grouping: edit.placements, by: \.shotID) {

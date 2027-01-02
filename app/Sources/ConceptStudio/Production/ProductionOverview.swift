@@ -9,7 +9,6 @@ struct AdapterDisplaySummary {
         triggers.first
     }
 
-    let kind: String?
     let count: Int
     let finalCount: Int
     let thumbnail: URL?
@@ -31,7 +30,6 @@ struct AdapterDisplaySummary {
             if try await sink.record(file.lastPathComponent)?.isHumanFinal == true { finals += 1 }
         }
         triggers = job.concepts.map(\.trigger)
-        kind = job.concepts.first?.classNoun
         count = source.files.count
         finalCount = finals
         thumbnail = source.files.first { !LocalFile.isPlaceholder($0) }

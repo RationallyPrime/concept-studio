@@ -134,7 +134,6 @@ protocol PodAgent: Sendable {
     func health() async throws -> AgentHealth
     func watchdogStatus() async throws -> PodWatchdogStatus
     func configureWatchdog(_ request: PodWatchdogRequest) async throws -> PodWatchdogStatus
-    func disarmWatchdog() async throws -> PodWatchdogStatus
     func gpus() async throws -> [AgentGPU]
     func upload(name: String, fileName: String, from file: URL, size: Int64) async throws
     func plan() async throws -> TrainingPlan
@@ -196,10 +195,6 @@ extension PodAgent {
     }
 
     func configureWatchdog(_: PodWatchdogRequest) async throws -> PodWatchdogStatus {
-        throw StudioError.message("This cloud GPU image does not support the cloud-side watchdog.")
-    }
-
-    func disarmWatchdog() async throws -> PodWatchdogStatus {
         throw StudioError.message("This cloud GPU image does not support the cloud-side watchdog.")
     }
 
@@ -297,10 +292,6 @@ struct PodAgentClient: PodAgent {
             throw Self.failure(reply.status, body: reply.body)
         }
         return try JSONDecoder().decode(PodWatchdogStatus.self, from: reply.body)
-    }
-
-    func disarmWatchdog() async throws -> PodWatchdogStatus {
-        try await JSONDecoder().decode(PodWatchdogStatus.self, from: call("watchdog", method: "DELETE"))
     }
 
     func gpus() async throws -> [AgentGPU] {

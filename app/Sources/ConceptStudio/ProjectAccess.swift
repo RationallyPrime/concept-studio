@@ -221,13 +221,6 @@ struct RecentProjects {
         write([entry] + current.filter { $0.path != folder.path })
     }
 
-    func forgetScene(_ sceneID: String, in path: String) {
-        var current = entries
-        guard let index = current.firstIndex(where: { $0.path == path }) else { return }
-        current[index].sceneVisits?.removeValue(forKey: sceneID)
-        write(current)
-    }
-
     func forget(_ path: String) {
         write(entries.filter { $0.path != path })
     }

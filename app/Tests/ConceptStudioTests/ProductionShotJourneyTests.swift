@@ -57,12 +57,10 @@ extension CockpitComfyClientTests {
                 jobs: jobs,
                 session: wire
             )
-            try await renderer.submit(take, rental: nil, approve: {})
-            let posted = try #require(CockpitComfyTestProtocol.script.withLock { $0.requests.first?.httpBody })
+            try await renderer.resume(
+                jobs.recordSubmission(of: take, as: "p", at: endpoint, in: project, sceneID: scene.id)
+            )
             let receipt = try project.take(sceneID: scene.id, shotID: shot.id, id: take.id)
-            let body = try Data(contentsOf: directory.appendingPathComponent(#require(receipt.request.submittedPath)))
-            #expect(posted == body)
-            #expect(try JSONValue(parsing: body).objectValue?["client_id"]?.stringValue == take.id.uuidString)
             #expect(receipt.playableOutput?.media?.frameCount == shot.frameCount)
             if take.id == queued[0].id {
                 plan.fixedSeed = 2062
@@ -90,7 +88,7 @@ extension CockpitComfyClientTests {
         "outputs":{"71":{"images":[{"filename":"clip.mp4","type":"output","subfolder":"shot"}]}}}}
         """
         return CockpitComfyTestProtocol.session(replies: [
-            .init(#"{"prompt_id":"p"}"#), .init(history),
+            .init(history),
             .init(status: 200, headers: ["Content-Type": "video/mp4"], body: movie),
         ])
     }

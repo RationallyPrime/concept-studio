@@ -16,16 +16,6 @@ final class CockpitPodRental {
     var idleMinutes = GPUWorkspace.defaultIdleMinutes
     var rentalProfile: CockpitRentalProfile = .h3Only
     var ltxTemplate: CockpitPodInventory.ApprovedLTXTemplate? = CockpitPodInventory.acceptedLTXTemplate
-    var includeLTX: Bool {
-        get { rentalProfile.includesLTX }
-        set {
-            if newValue {
-                if rentalProfile == .h3Only { rentalProfile = .h3AndLTX }
-            } else {
-                rentalProfile = .h3Only
-            }
-        }
-    }
 
     private(set) var lastGuardStatus: CockpitPodGuardStatus? {
         didSet {

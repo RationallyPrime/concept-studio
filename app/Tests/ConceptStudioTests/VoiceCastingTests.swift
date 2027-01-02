@@ -244,11 +244,11 @@ struct VoiceCastingTests {
         try target.storeAsset(targetRole)
 
         // Import audio with auto-discovered sidecar JSON.
-        let importedSingle = try await VoiceCastingTransfer.importLocalAudio(
+        let importedSingle = try #require(await VoiceCastingTransfer.importLocalAudio(
             audioURL: exportedPair.audioURL,
             into: &target,
             assetID: targetRole.id
-        )
+        ).first)
         #expect(importedSingle.provider == .gemini)
         #expect(importedSingle.voiceID == "Orus")
         #expect(importedSingle.requestedModel == "gemini-3.8-flash-tts")
@@ -261,6 +261,7 @@ struct VoiceCastingTests {
         // Import role bundle JSON.
         let importedBundle = try await VoiceCastingTransfer.importJSON(
             jsonURL: bundleURL,
+            roleName: targetRole.name,
             into: &target,
             assetID: targetRole.id
         )

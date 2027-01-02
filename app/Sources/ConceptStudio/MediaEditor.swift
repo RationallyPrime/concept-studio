@@ -63,7 +63,6 @@ struct VideoTrainingFormat: Hashable, Identifiable, Sendable {
     }
 
     static let ltx = named("ltx-2.3")
-    static let h3 = named("minimax-h3")
 
     private static func named(_ id: String) -> VideoTrainingFormat {
         guard let row = ModelTable.shared.row(id: id), let format = VideoTrainingFormat(row: row) else {

@@ -78,7 +78,9 @@ struct PublishingPolicyTests {
         if video {
             session.approveVideoSegment(id: oldID, startFrame: 2, frameCount: 22, longEdge: 512, format: .h3)
         } else {
-            session.approveCrop(id: oldID, rectangle: CGRect(x: 0, y: 0, width: 0.8, height: 0.8))
+            session.approvePhotoEdits(
+                id: oldID, adjustments: PhotoAdjustments(crop: CGRect(x: 0, y: 0, width: 0.8, height: 0.8))
+            )
         }
         await session.task?.value
         #expect(session.errorMessage == nil)

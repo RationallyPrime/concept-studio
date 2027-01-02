@@ -18,7 +18,6 @@ public struct RegularizationCaptioner: Sendable {
             skill: skill, profile: profile, profileText: profileText, classNouns: classNouns
         )
         stage = StructuredStage(
-            name: "regularization captioner",
             endpoint: captioner,
             schemaName: Caption.schemaName,
             schema: Caption.jsonSchema

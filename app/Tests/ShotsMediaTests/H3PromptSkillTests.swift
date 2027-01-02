@@ -21,7 +21,9 @@ struct H3PromptSkillTests {
             isDirectory: true
         )
         #expect(!FileManager.default.fileExists(atPath: forbiddenDuplicate.path))
-        for relative in H3PromptSkill.relativeFiles {
+        for relative in [
+            "SKILL.md", "references/base-en.txt", "references/ref-en.txt", "references/pipe-timeline-en.txt",
+        ] {
             let canonical = try Data(contentsOf: canonicalRoot.appendingPathComponent(relative))
             let bundled = try H3PromptSkill.resourceURL(for: relative)
             let kind = try bundled.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])

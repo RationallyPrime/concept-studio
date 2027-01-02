@@ -9,7 +9,6 @@ struct SceneFinishControls: View {
     let edit: SceneEdit
     let item: SceneCut.Placement
     let placement: SceneEdit.Placement
-    let finishes: [TakeRecord]
     let select: (SceneEdit.FinishOverride) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

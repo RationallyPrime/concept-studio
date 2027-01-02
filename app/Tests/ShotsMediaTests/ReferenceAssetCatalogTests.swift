@@ -103,36 +103,6 @@ struct ReferenceAssetCatalogTests {
         #expect(scanned.first?.totalTokensRefPack == 1187)
     }
 
-    @Test func catalogScansOptionalReferenceSetBundles() throws {
-        let root = try ReferenceAssetFixtures.makeScratchFolder()
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let bundlesDir = root.appendingPathComponent("bundles", isDirectory: true)
-        try FileManager.default.createDirectory(at: bundlesDir, withIntermediateDirectories: true)
-        let bundleMeta: [String: Any] = [
-            "format": "bexplains.references",
-            "version": 1,
-            "name": "parapet-cast",
-            "references": [
-                "target": "h3_video",
-                "groups": [[
-                    "name": "violet", "role": "character", "role_id": 1, "subject_id": 1,
-                    "entries": [["kind": "image"], ["kind": "image"]],
-                ]],
-            ],
-        ]
-        let metaString = try String(bytes: JSONSerialization.data(withJSONObject: bundleMeta), encoding: .utf8) ?? "{}"
-        try ReferenceAssetFixtures.writeValidSafetensors(
-            to: bundlesDir.appendingPathComponent("parapet-cast.references.safetensors"),
-            metadata: ["bexplains_references": metaString]
-        )
-
-        let bundles = ReferenceAssetCatalog.scanBundles(in: root)
-        #expect(bundles.map(\.slug) == ["parapet-cast"])
-        #expect(bundles.first?.groups.first?.subjectID == 1)
-        #expect(bundles.first?.groups.first?.entryKinds == [.image, .image])
-    }
-
     @Test func postMergeMapDeduplicatesSharesSubjectNamespaceAndOrdersByPresentationKind() throws {
         let root = try ReferenceAssetFixtures.makeScratchFolder()
         defer { try? FileManager.default.removeItem(at: root) }

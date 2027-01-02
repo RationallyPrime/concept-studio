@@ -13,10 +13,6 @@ final class HuggingFaceConnection {
         status.isConnected
     }
 
-    var usesOAuth: Bool {
-        status.usesOAuth
-    }
-
     var username: String? {
         status.username
     }

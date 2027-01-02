@@ -1,11 +1,6 @@
-import ConceptCore
 import Foundation
 
 extension CockpitPodRental {
-    static func hasSavedRental(_ preferences: UserDefaults) -> Bool {
-        preferences.data(forKey: storageKey) != nil
-    }
-
     var uncollectedOutputs: [String] {
         guard let id = receipt?.id else { return [] }
         return compute?.jobs.uncollectedOutputs(on: id) ?? []

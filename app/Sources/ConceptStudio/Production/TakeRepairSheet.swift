@@ -10,7 +10,6 @@ struct TakeRepairSheet: View {
     let frames: Range<Int>
     let retry: TakeRecord?
     @Binding var operation: TakeRepair.Operation
-    let attempts: [TakeRecord]
     let queued: (UUID) -> Void
     /// Confirms the source is still the one the caller proposed this repair for.
     var checkSource: () throws -> Void = {}

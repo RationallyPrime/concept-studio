@@ -96,35 +96,6 @@ struct ViewportHandleGizmoGeometry: Sendable, Equatable {
     var axisZTipWorld: Vec3 {
         Vec3(pivot.x, pivot.y, pivot.z + worldRadius)
     }
-
-    func ringPointWorld(angle: Double) -> Vec3 {
-        Vec3(
-            pivot.x - worldRadius * sin(angle),
-            pivot.y,
-            pivot.z - worldRadius * cos(angle)
-        )
-    }
-
-    func tiltArcPointWorld(tiltAngle: Double) -> Vec3 {
-        Vec3(
-            pivot.x - worldRadius * cos(tiltAngle) * sin(heading),
-            pivot.y + worldRadius * sin(tiltAngle),
-            pivot.z - worldRadius * cos(tiltAngle) * cos(heading)
-        )
-    }
-
-    func projectedScreenRadius(camera: EditorCamera, size: PixelSize) -> Double? {
-        guard let center = camera.project(pivot, size: size) else { return nil }
-        let viewMat = camera.cameraFrame(for: size).viewMatrix()
-        let right = Vec3(viewMat.m[0], viewMat.m[4], viewMat.m[8])
-        let edgeWorld = Vec3(
-            pivot.x + right.x * worldRadius,
-            pivot.y + right.y * worldRadius,
-            pivot.z + right.z * worldRadius
-        )
-        guard let edge = camera.project(edgeWorld, size: size) else { return nil }
-        return hypot(edge.x - center.x, edge.y - center.y)
-    }
 }
 
 /// Active handle drag state tracking the baseline committed target and latest preview command.

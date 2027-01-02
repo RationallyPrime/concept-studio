@@ -26,8 +26,6 @@ struct CameraMoveContext {
 
 struct CameraStart {
     var position: Vec3
-    var pan: Double
-    var tilt: Double
     var focalLength: Double
 }
 

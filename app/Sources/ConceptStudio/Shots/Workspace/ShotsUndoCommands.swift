@@ -64,7 +64,7 @@ final class ShotsUndoCommandState: NSObject, ObservableObject {
         ] {
             NotificationCenter.default.addObserver(
                 self,
-                selector: #selector(nativeHistoryChanged(_:)),
+                selector: #selector(nativeHistoryChanged),
                 name: name,
                 object: nil
             )
@@ -116,7 +116,7 @@ final class ShotsUndoCommandState: NSObject, ObservableObject {
         refresh()
     }
 
-    @objc private func nativeHistoryChanged(_ notification: Notification) {
+    @objc private func nativeHistoryChanged() {
         refresh()
     }
 

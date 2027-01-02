@@ -249,7 +249,6 @@ extension H3VideoVariant {
         "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:studio-h3-2323a0be27d8"
             + "@sha256:2323a0be27d8c96218a644c271d70c1cdf07054926c3d6276d5012782fec3261"
     static let repo = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
-    static let modelPageURL = URL(string: "https://huggingface.co/" + repo)!
     static let tokenSettingsURL = URL(string: "https://huggingface.co/settings/tokens")!
     static let pool = "BLACKWELL_96"
     static let timeout: TimeInterval = 900

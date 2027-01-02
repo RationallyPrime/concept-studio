@@ -60,6 +60,7 @@ final class SceneBoardPlayback {
         }
     }
 
+    // periphery:ignore - tests wait for the drawing with it
     /// Returns when nothing is left to draw.
     func settle() async {
         await drawing?.value

@@ -267,65 +267,18 @@ struct CockpitRentalProtectionTests {
             #expect(model.mayBeBilling == (choice != .confirm))
         }
     }
-}
 
-@MainActor
-extension CockpitComfyClientTests {
-    @Test func manualServerSelectionWinsDuringAnAutomaticRetry() async throws {
+    @Test func choosingAnotherServerKeepsTheNewRentalFromTakingOver() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
         let rental = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
         await rental.refreshOffers()
         try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
-        let session = CockpitComfyTestProtocol.session(replies: [.init("starting", status: 503)])
-        defer { session.invalidateAndCancel() }
+        #expect(rental.receipt?.connectOnReady == true)
         let project = temporaryTestDirectory("cockpit-select-server")
         defer { try? FileManager.default.removeItem(at: project) }
-        let run = H3CockpitRun(
-            project: project,
-            preferences: prefs,
-            session: session,
-            graphURL: project.appending(path: "absent")
-        )
-        let attaching = Task { await rental.connectWhenReady(run, retryAfter: .milliseconds(200)) }
-        while run.problem.isEmpty {
-            await Task.yield()
-        }
+        let run = H3CockpitRun(project: project, preferences: prefs, graphURL: project.appending(path: "absent"))
         rental.selectExistingServer("https://other.invalid", for: run)
-        attaching.cancel()
-        await attaching.value
-        let reopened = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
-        await reopened.refresh()
-        await reopened.connectWhenReady(run, retryAfter: .milliseconds(1))
         #expect(run.server == "https://other.invalid" && rental.receipt?.connectOnReady == false)
-        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.count } == 1)
-    }
-
-    @Test func automaticallyReconnectsWhenInventoryWasTemporarilyUnavailable() async throws {
-        let (prefs, suite) = try temporaryPreferences()
-        defer { prefs.removePersistentDomain(forName: suite) }
-        let rental = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
-        await rental.refreshOffers()
-        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
-        let info = #"{"MMH3Models":{"input":{"required":{"unet_name":[["pod.safetensors"]]}}}}"#
-        let session = CockpitComfyTestProtocol.session(replies: [
-            .init("starting", status: 503),
-            .init(info),
-            .init("[]"),
-        ])
-        defer { session.invalidateAndCancel() }
-        let project = temporaryTestDirectory("cockpit-auto-connect")
-        defer { try? FileManager.default.removeItem(at: project) }
-        let run = H3CockpitRun(
-            project: project,
-            preferences: prefs,
-            session: session,
-            graphURL: project.appending(path: "absent")
-        )
-        await rental.connectWhenReady(run, retryAfter: .milliseconds(1))
-        #expect(run.connectedServer == rental.readyURL?.absoluteString)
-        #expect(rental.receipt?.connectOnReady == false)
-        let paths = CockpitComfyTestProtocol.script.withLock { $0.requests.map { $0.url?.lastPathComponent } }
-        #expect(paths == ["object_info", "object_info", "loras"])
     }
 }

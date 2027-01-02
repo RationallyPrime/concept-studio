@@ -92,7 +92,6 @@ private func nonblankItems(_ items: [String]) throws -> [String] {
 
 /// What one trigger stands for, and where its boundary lies.
 public struct Concept: Sendable, Equatable {
-    public static let defaultTraitsToLearn = ["distinctive facial identity"]
     public static let defaultAttributesToDescribe = [
         "clothing and removable accessories",
         "state of dress or undress",
@@ -301,12 +300,6 @@ public struct Job: Sendable, Equatable {
     /// compared without touching this; where the job was loaded from (`directory`) does not count.
     public static func == (lhs: Job, rhs: Job) -> Bool {
         lhs.jsonValue == rhs.jsonValue
-    }
-
-    /// A path from the job file as a file URL: `~` expanded, an absolute path as is, a relative
-    /// one against `directory` (the working directory when `directory` is nil).
-    public func resolvedURL(for path: String, isDirectory: Bool = false) -> URL {
-        Skills.resolve(path, relativeTo: directory, isDirectory: isDirectory)
     }
 
     public var triggers: [String] {

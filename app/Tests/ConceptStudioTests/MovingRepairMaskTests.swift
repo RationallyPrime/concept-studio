@@ -45,7 +45,6 @@ extension TakeRepairTests {
         #expect(draft.input("20", "mask_sha256") == .string(approval.digest))
         #expect(draft.input("11", "channel") == .string("red"))
         #expect(draft.input("71", "source") == .array([.string("10"), .int(1)]))
-        try verifyMaskWorker(child)
         let input = try #require(child.inputs.first { $0.role == "mask" })
         let url = root.appendingPathComponent(input.retainedPath)
         try verifyMaskFrames(at: url, mask: mask, frames: frames)
@@ -94,16 +93,5 @@ extension TakeRepairTests {
             #expect(red.contains { $0 > 0 && $0 < 255 })
             #expect(red[6 * 32 + 9] == 0)
         }
-    }
-
-    private func verifyMaskWorker(_ child: TakeRecord) throws {
-        var inventory = JSONObject()
-        for (_, node) in child.request.graph.pairs {
-            let kind = try #require(node.objectValue?["class_type"]?.stringValue)
-            let keys = try #require(node.objectValue?["inputs"]?.objectValue?.keys)
-            let fields = JSONObject(keys.filter { $0 != "mask_sha256" }.map { ($0, .array([.string("*")])) })
-            inventory[kind] = .object(["input": .object(["required": .object(fields)])])
-        }
-        #expect(throws: StudioError.self) { try ProductionGraphCapabilities.validate(child, info: inventory) }
     }
 }

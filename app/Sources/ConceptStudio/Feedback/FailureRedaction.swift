@@ -1,4 +1,3 @@
-import ConceptCore
 import Foundation
 
 /// What a failure's text may carry to a model: the error, without keys, tokens, paths, addresses or the person's own

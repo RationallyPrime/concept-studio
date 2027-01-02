@@ -24,7 +24,7 @@ public enum ShotBlockingWriter {
             throw ShotsMediaError("The scene's names couldn't be written as JSON.")
         }
         let stage = StructuredStage<BlockingBrief>(
-            name: "blocking brief", endpoint: endpoint, schemaName: "BlockingBrief", schema: schema
+            endpoint: endpoint, schemaName: "BlockingBrief", schema: schema
         )
         let pieces = Set(facts.setPieces)
         let run = try await stage.run(

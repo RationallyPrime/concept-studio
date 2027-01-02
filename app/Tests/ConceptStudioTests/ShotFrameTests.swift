@@ -300,9 +300,10 @@ struct ShotFrameTests {
         let scene = try project.createScene(named: "Hall"), shot = scene.shots[0]
         let store = try project.sceneStore(for: scene)
         var plan = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
-        func frame() throws -> ShotFrame {
+        func frame() throws -> ShotFrameChoice {
             let shot = try #require(store.currentShot)
-            return try ShotFrame(shot: shot, plan: project.plan(sceneID: scene.id, shot: shot))
+            let frame = try ShotFrame(shot: shot, plan: project.plan(sceneID: scene.id, shot: shot))
+            return ShotFrameChoice(canvas: shot.canvas, aspect: frame.aspect, megapixels: frame.megapixels)
         }
         func set(aspect: ShotAspect? = nil, megapixels: Double? = nil) throws {
             let base = plan, shot = try #require(store.currentShot)
@@ -310,16 +311,16 @@ struct ShotFrameTests {
                 try project.savePlan(updated, replacing: base, for: shot, in: scene)
             }
         }
-        let start = try frame().choice
+        let start = try frame()
         try set(megapixels: 1)
-        let larger = try frame().choice
+        let larger = try frame()
         #expect(larger.megapixels == 1 && larger.canvas != start.canvas)
         try set(aspect: .cinema)
         store.undo()
-        #expect(try frame().choice == larger)
+        #expect(try frame() == larger)
         store.undo()
-        #expect(try frame().choice == start)
+        #expect(try frame() == start)
         store.redo()
-        #expect(try frame().choice == larger)
+        #expect(try frame() == larger)
     }
 }

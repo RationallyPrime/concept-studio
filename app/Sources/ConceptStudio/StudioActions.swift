@@ -166,12 +166,6 @@ extension StudioSession {
         return summary
     }
 
-    func importHub(_ input: String, subfolder: String = "") {
-        do {
-            try importHub(HubDatasetLocation(input, subfolder: subfolder))
-        } catch { errorMessage = Self.describe(error) }
-    }
-
     func importHub(_ location: HubDatasetLocation) {
         perform("Downloading dataset images and clips…") {
             try await self.downloadHub(location)
@@ -386,11 +380,6 @@ extension StudioSession {
         perform("Requesting concept assignments…") {
             try await self.requestMappingSuggestions()
         }
-    }
-
-    /// An empty entry records a completed comparison with no confident suggestion; job mappings stay human-owned.
-    func receiveMappingSuggestions(_ proposals: [String: Job.Mapping], sampleIDs: [String]) {
-        mappingProposals = Dictionary(uniqueKeysWithValues: sampleIDs.map { ($0, proposals[$0] ?? [:]) })
     }
 
     /// `note` is what the person asked for when re-captioning. A caption they edited by hand is only replaced when

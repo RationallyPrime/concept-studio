@@ -19,7 +19,8 @@ struct ViewportEditorCameraTests {
         let size = PixelSize(width: 960, height: 540)
         let startFrame = initial.cameraFrame(for: size)
 
-        let singleStep = initial.orbiting(deltaYaw: 2 * .pi, deltaPitch: 0)
+        var singleStep = initial
+        singleStep.orbit(deltaYaw: 2 * .pi, deltaPitch: 0)
         #expect(abs(singleStep.yaw - initial.yaw) < 1e-12)
         #expect(abs(singleStep.pitch - initial.pitch) < 1e-12)
         #expect(distance(singleStep.position, initial.position) < 1e-12)
@@ -58,7 +59,8 @@ struct ViewportEditorCameraTests {
         let aboveMax = EditorCamera(target: .zero, distance: 999.0)
         #expect(aboveMax.distance == 200.0)
 
-        let mid = belowMin.dollying(delta: 4.5)
+        var mid = belowMin
+        mid.dolly(delta: 4.5)
         #expect(abs(mid.distance - 5.0) < 1e-12)
     }
 

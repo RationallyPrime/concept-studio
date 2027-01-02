@@ -60,8 +60,8 @@ struct HubLFSVerifyTests {
     @Test func verificationFailureStopsBeforeCommit() async throws {
         let transport = transport(verifyStatus: 422)
         let error = await #expect(throws: HubError.self) {
-            try await HubClient(token: "hf_test", transport: transport).uploadFile(
-                repo: RepoID("test/images"), path: "a.png", data: Data([1]), message: "image"
+            try await HubClient(token: "hf_test", transport: transport).commit(
+                repo: RepoID("test/images"), operations: [.add(path: "a.png", data: Data([1]))], message: "image"
             )
         }
         guard case let .http(status, _) = error else { Issue.record("expected HTTP error"); return }

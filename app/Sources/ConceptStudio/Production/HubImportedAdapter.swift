@@ -1,6 +1,5 @@
 import ConceptCore
 import Foundation
-import PrevisCore
 import ShotsMedia
 
 enum H3VideoVariant: String, Codable, CaseIterable, Identifiable {
@@ -106,10 +105,6 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
 
     func isCompatible(with model: AdapterModel) -> Bool {
         variant.renderModel == model
-    }
-
-    static func inspect(_ file: URL, metadata: [JSONValue]) throws -> HubAdapterVariant? {
-        try inspectAdapter(file, metadata: metadata, sourceRepo: nil, sourcePath: nil).variant
     }
 
     static func inspectAdapter(

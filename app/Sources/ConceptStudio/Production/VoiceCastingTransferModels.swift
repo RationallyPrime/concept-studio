@@ -127,5 +127,4 @@ struct PreparedVoiceImport: Sendable {
 struct AppliedVoiceImport: Sendable {
     let recordings: [VoiceAuditionRecord]
     let chosenVoice: VoiceChoice?
-    let approvedRecordingID: UUID?
 }
