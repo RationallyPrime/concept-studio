@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.19
 # Use the screened artifacts, including the pinned tokenizer and DeCo objects.
+# The caller passes the repository root as the build context named source.
 # Only the final COPY stages ship. Deleting files on top of the old image
 # would still download and unpack every byte.
 FROM ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit@sha256:907a6bbe783d320e5cb45c04c6badb3a6980db33eda6198d4a71f1abcaca3d99 AS split
@@ -38,9 +39,20 @@ RUN --network=none --mount=type=bind,source=check.py,target=/check.py python3.12
 FROM runtime AS renderer
 ENV H3_ROLE=renderer
 COPY --from=split /opt/native/ ./
+# This checkout's worker code replaces the copies inside the screened images.
+COPY --from=source pod/render/h3_*.py pod/render/native_h3.py pod/render/singularity.py \
+    pod/render/h3_int8_weights.json ./pod/render/
+COPY --from=source pod/scripts/render_serverless.py ./pod/scripts/
+COPY --from=source app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json \
+    ./app/Sources/ConceptStudio/Resources/Cockpit/
 RUN --network=none --mount=type=bind,source=check.py,target=/check.py python3.12 -B /check.py
 
 FROM runtime AS combined
 ENV H3_ROLE=combined
 COPY --from=standalone /opt/native/ ./
+COPY --from=source pod/render/h3_*.py pod/render/native_h3.py pod/render/singularity.py \
+    pod/render/h3_int8_weights.json ./pod/render/
+COPY --from=source pod/scripts/render_serverless.py ./pod/scripts/
+COPY --from=source app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json \
+    ./app/Sources/ConceptStudio/Resources/Cockpit/
 RUN --network=none --mount=type=bind,source=check.py,target=/check.py python3.12 -B /check.py

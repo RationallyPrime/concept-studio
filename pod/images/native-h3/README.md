@@ -1,6 +1,6 @@
 # Native H3 runtime size
 
-The three [build targets](Dockerfile) repackage the screened Linux amd64 workers without downloading models. Each role has its own [production image pin](../../../app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift). The three workers share the system and Python layers. Changing the final role does not rebuild those files.
+The three [build targets](Dockerfile) repackage the screened Linux amd64 workers without downloading models. Each role has its own [production image pin](../../../app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift). The three workers share the system and Python layers. The two 5090 roles take their worker code from this checkout, passed as the `source` build context. Changing the final role does not rebuild those files.
 
 ## Original layers
 
@@ -44,7 +44,7 @@ Compare each printed SHA-256 to the corresponding manifest digest. File bytes co
 Use a Linux amd64 Buildx builder with OCI export support. The [PR check](../../../.github/workflows/native-h3-image.yml) builds all three targets and sums the sizes in each exported manifest. To exercise one target locally with no model mount, run the following from this directory.
 
 ```bash
-docker buildx build --platform linux/amd64 --target encoder --progress plain --load -t native-h3:encoder .
+docker buildx build --platform linux/amd64 --target encoder --build-context source=../../.. --progress plain --load -t native-h3:encoder .
 ```
 
 Each build [checks](check.py) the role’s files, imports the packaged handler and SDK, verifies the tokenizer and exercises FFmpeg and ffprobe with networking disabled. The input images remain necessary on the build host. A clean final stage keeps removed files out of the deployment.

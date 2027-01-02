@@ -4,6 +4,8 @@ import base64
 import hashlib
 import json
 import os
+import re
+import shutil
 import tempfile
 import threading
 import time
@@ -139,10 +141,40 @@ def prepare(payload, root, tokenizer, *, role="combined"):
     return state, clip
 
 
+# RunPod hands each streamed piece over once, so one dropped reply loses it. Keep the last takes to send again.
+KEPT = Path(tempfile.gettempdir()) / "native-h3-delivered"
+KEEP = 3
+
+
+def keep(job_id, movie, latent, notes):
+    """Move a finished take out of the job's folder. Returns its new paths."""
+    folder = KEPT / job_id
+    shutil.rmtree(folder, ignore_errors=True)  # RunPod can retry a job on the same worker.
+    folder.mkdir(parents=True)
+    files = [Path(shutil.move(path, folder)) if path else None for path in (movie, latent)]
+    (folder / "notes.json").write_text(json.dumps(notes))
+    for old in sorted(KEPT.iterdir(), key=lambda p: p.stat().st_mtime)[:-KEEP]:
+        shutil.rmtree(old)
+    return files
+
+
+def resend(job_id):
+    folder = KEPT / job_id
+    if not re.fullmatch(r"[\w-]+", job_id) or not folder.is_dir():
+        raise ValueError("This worker no longer has that take")
+    latent = folder / "source.h3latent"
+    yield from transport.stream(next(folder.glob("*.mp4")), latent if latent.exists() else None)
+    yield from json.loads((folder / "notes.json").read_text())
+
+
 def handler(job, worker, card):
     start = time.monotonic()
     payload = job["input"]
+    if "resend" in payload:
+        yield from resend(payload["resend"])
+        return
     yield {"phase": "staging"}
+    notes = []
     with tempfile.TemporaryDirectory(prefix="native-h3-") as tmp:
         root = Path(tmp)
         role = worker.role
@@ -183,7 +215,7 @@ def handler(job, worker, card):
                 directory,
                 progress=progress,
                 cancelled=lambda: time.monotonic() > deadline,
-                reuse=payload.get("reuse"),
+                reuse=payload.get("reuse", False),
             )
         finally:
             done.set()
@@ -206,13 +238,15 @@ def handler(job, worker, card):
                 except (RuntimeError, ValueError, OSError):
                     yield {"conditioning_unavailable": True}
                 else:
-                    yield {"uploaded": receipt}
+                    notes.append({"uploaded": receipt})
+                    yield notes[0]
             movie = directory / clip["video"]
             latent = (
                 transport.retain_latent(movie, payload["graph"])
                 if payload.get("retain_latent")
                 else None
             )
+            movie, latent = keep(job["id"], movie, latent, notes)
             yield from transport.stream(movie, latent)
         fields = (
             "frames",
@@ -232,8 +266,9 @@ def handler(job, worker, card):
             "residency",
             "reuse",
             "cache_hits",
+            "host_memory",
         )
-        yield {
+        stats = {
             "stats": {
                 "stage_s": staged - start,
                 "render_s": rendered - staged,
@@ -248,6 +283,9 @@ def handler(job, worker, card):
                 ),
             }
         }
+        if role != "encoder":
+            (KEPT / job["id"] / "notes.json").write_text(json.dumps([*notes, stats]))
+        yield stats
 
 
 def main():

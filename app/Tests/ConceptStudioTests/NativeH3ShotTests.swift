@@ -38,6 +38,21 @@ struct NativeH3ShotTests {
     }
 
     /// Real takes on the card decide what fits, so a change to the rule has to agree with them.
+    /// RTX 5090 Serverless, 1 January 2027, no RefPacks. Seconds from a warm start, then the slowest take of that size.
+    @Test func expectedTimeFollowsMeasuredTakes() throws {
+        let speed = try #require(NativeH3Speed(plan: ShotPlan(writtenShot: "A boat crosses the harbor.")))
+        let wide = ShotCanvas(width: 1344, height: 768), half = ShotCanvas(width: 960, height: 544)
+        let sizes = [(wide, 124), (wide, 243), (wide, 362), (half, 124), (half, 243)]
+        let seconds = [(88.0, 277.0), (257, 325), (464, 630), (50, 61), (97, 214)]
+        for ((canvas, frames), (warm, slowest)) in zip(sizes, seconds) {
+            let shot = try #require(NativeH3Shot(
+                canvas: canvas, frames: frames, references: 0, referenceTokens: 0, visionRows: 0, speed: speed
+            ))
+            #expect(abs(Double(shot.referenceSeconds) - warm) <= max(15, warm * 0.1))
+            #expect(shot.limit > slowest)
+        }
+    }
+
     @Test func memoryDecidesWhatFits() {
         func load(
             _ width: Int, _ height: Int, _ frames: Int, references: Int = 0, adapter: Bool = false
@@ -111,10 +126,11 @@ struct NativeH3ShotTests {
         let seconds = native.referenceSeconds
         let estimate = StudioMoney.format(Double(seconds) * 2 / 3600)
         try await sheet.requireText(
-            "Expect about \(seconds) seconds on a warm worker, or \(estimate) at the rate limit. "
-                + "A first render can take several extra minutes."
+            "About \(estimate) · \(seconds) seconds"
         )
-        try await check(.nativeH3, title: "RTX 5090 · Singularity V2 INT8 · " + speed.title, rate: 2, seconds: 1800)
+        try await check(
+            .nativeH3, title: "RTX 5090 · Singularity V2 INT8 · " + speed.title, rate: 2, seconds: Int(native.limit)
+        )
         try await sheet.press("Keep the latent for later refinement")
         try await check(.ref2va, title: "RTX PRO 6000 · Singularity V2 BF16", rate: 4, seconds: 900)
         try await sheet.requireText("Only the RTX PRO 6000 can refine a kept latent.")
@@ -209,6 +225,7 @@ struct NativeH3ShotTests {
             key: "fixture", transport: ServerlessLifecycleWire(streams: []), render: .nativeH3
         )
         _ = try worker.submission(["graph": .object(take.request.graph)])
+        #expect(try take.prepareHubTake(files: [:], directory: root)["reuse"] == nil)
         #expect(try plan.speedAdvice(in: ShotPlan.graph(), native: true) == nil)
 
         plan.setSource(.blockout, for: .first)
@@ -263,6 +280,7 @@ struct NativeH3ShotTests {
             ))
         })
         let payload = try take.prepareHubTake(files: pins, directory: project.directory)
+        #expect(payload["reuse"] == .bool(true))
         let wire = ServerlessLifecycleWire(streams: [])
         let worker = RunPodServerless(key: "fixture", transport: wire, render: .nativeH3)
         #expect(try worker.submission(payload)["input"] == .object(payload))

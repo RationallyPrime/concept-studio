@@ -8,6 +8,8 @@ import sys
 import tempfile
 import time
 import wave
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -292,21 +294,30 @@ def save_latents(path, state):
     )
 
 
-def save_movie(directory, state, clip):
-    frames = state.videos[0].movedim(1, -1).mul_(255).round_().byte().contiguous().cpu().numpy()
-    audio = state.audio[0]
-    if frames.shape != (clip["frames"], clip["height"], clip["width"], 3) or audio.shape[0] != 2:
-        raise ValueError("Unexpected decoded video or audio shape")
-    samples = round(len(frames) * state.sampling_rate / clip["fps"])
-    if abs(audio.shape[1] - samples) > state.sampling_rate // clip["fps"]:
-        raise ValueError("Decoded sound and picture durations disagree")
-    with tempfile.TemporaryDirectory(dir=directory) as temp:
-        wav = Path(temp) / "audio.wav"
+def _pixels(frames):
+    return frames.mul(255).round_().byte()
+
+
+class MovieWriter:
+    """Encode while later frames are still decoding. Takes finished 8-bit RGB frames in order."""
+
+    def __init__(self, directory, clip, audio, rate):
+        self.directory, self.clip = directory, clip
+        self.size = (clip["height"], clip["width"], 3)
+        self.frames = 0
+        self.last = None
+        if audio.shape[0] != 2:
+            raise ValueError("Unexpected decoded audio shape")
+        samples = round(clip["frames"] * rate / clip["fps"])
+        if abs(audio.shape[1] - samples) > rate // clip["fps"]:
+            raise ValueError("Decoded sound and picture durations disagree")
+        self.temp = tempfile.TemporaryDirectory(dir=directory)
+        wav = Path(self.temp.name) / "audio.wav"
         with wave.open(str(wav), "wb") as out:
-            out.setparams((2, 2, state.sampling_rate, 0, "NONE", ""))
+            out.setparams((2, 2, rate, 0, "NONE", ""))
             out.writeframes(audio.T.clamp(-1, 1).mul(32767).round().short().cpu().numpy().tobytes())
-        movie = Path(temp) / clip["video"]
-        cmd = [
+        self.movie = Path(self.temp.name) / clip["video"]
+        self.command = [
             "ffmpeg",
             "-v",
             "error",
@@ -334,15 +345,53 @@ def save_movie(directory, state, clip):
             "192k",
             "-af",
             f"apad=whole_len={samples},atrim=end_sample={samples}",
-            str(movie),
+            str(self.movie),
         ]
-        with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
-            proc.stdin.write(memoryview(frames).cast("B"))
-            proc.stdin.close()
-            if proc.wait():
-                raise subprocess.CalledProcessError(proc.returncode, cmd)
-        Image.fromarray(frames[-1]).save(directory / clip["last_frame"])
-        movie.rename(directory / clip["video"])
+        self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE)
+        # One writer thread, so a slow encoder never holds up the GPU.
+        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.pending = []
+
+    def write(self, frames):
+        if frames.shape[1:] != self.size:
+            raise ValueError("Unexpected decoded video shape")
+        self.frames += len(frames)
+        self.last = frames[-1]
+        data = memoryview(frames).cast("B")
+        self.pending.append(self.pool.submit(self.process.stdin.write, data))
+
+    def finish(self):
+        for part in self.pending:
+            part.result()
+        self.process.stdin.close()
+        if self.process.wait():
+            raise subprocess.CalledProcessError(self.process.returncode, self.command)
+        if self.frames != self.clip["frames"]:
+            raise ValueError("Unexpected decoded video length")
+        Image.fromarray(self.last).save(self.directory / self.clip["last_frame"])
+        self.movie.rename(self.directory / self.clip["video"])
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+        self.pool.shutdown(wait=True, cancel_futures=True)
+        self.temp.cleanup()
+
+
+@contextmanager
+def movie_writer(directory, clip, audio, rate):
+    writer = MovieWriter(directory, clip, audio, rate)
+    try:
+        yield writer
+        writer.finish()
+    finally:
+        writer.close()
+
+
+def save_movie(directory, state, clip):
+    with movie_writer(directory, clip, state.audio[0], state.sampling_rate) as writer:
+        writer.write(_pixels(state.videos[0].movedim(1, -1)).contiguous().cpu().numpy())
 
 
 BACKENDS = {
