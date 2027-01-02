@@ -268,13 +268,22 @@ struct ShotStepNavigationTests {
 
     func write(_ text: String, in label: String) async throws {
         try await requireText(label)
+        let target = try #require(editor(label), "Missing editor for \(label)")
+        #expect(target.isEditable)
+        target.insertText(text, replacementRange: target.selectedRange())
+    }
+
+    /// What a text editor holds.
+    func words(in label: String) -> String? {
+        editor(label)?.string
+    }
+
+    private func editor(_ label: String) -> NSTextView? {
         func editor(in view: NSView) -> NSTextView? {
             if let textView = view as? NSTextView, textView.accessibilityLabel() == label { return textView }
             return view.subviews.lazy.compactMap { editor(in: $0) }.first
         }
-        let target = try #require(editor(in: host), "Missing editor for \(label)")
-        #expect(target.isEditable)
-        target.insertText(text, replacementRange: target.selectedRange())
+        return editor(in: host)
     }
 
     func containsText(_ text: String) -> Bool {
