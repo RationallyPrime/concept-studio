@@ -112,13 +112,14 @@ extension StudioSession {
                 setup = [
                     .addShot(sceneID, id: shot, name: draft.name, cameraMarkID: store.newID("camera")),
                     .setCanvas(shot, project.defaultShape.startingCanvas),
-                    .setRenderModel(shot, store.defaultRenderModel),
+                    .setRenderModel(shot, project.defaultRenderModel),
                     .setShotReferenceAssets(shot, project.sceneCast(sceneID).map(\.slug)),
                 ]
             }
             // One step, so one Undo takes the whole shot away again.
+            let model = project.defaultRenderModel
             try store.together(named: "Add shot from script", shot: shot) {
-                try store.perform(setup + commands(for: draft, shot: shot, in: scene, model: store.defaultRenderModel))
+                try store.perform(setup + commands(for: draft, shot: shot, in: scene, model: model))
                 let target = ScreenplayLinks.Target(sceneID: sceneID, shotID: shot)
                 editScreenplay { $0.change(selection, adding: [target], removing: []) }
             }

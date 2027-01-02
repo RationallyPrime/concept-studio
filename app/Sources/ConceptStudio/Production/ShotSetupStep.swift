@@ -442,12 +442,7 @@ private extension ShotSetupStep {
         Picker("New shots", selection: Binding(
             get: { project.defaultRenderModel },
             set: { model in
-                do {
-                    try session.production?.saveDefaultRenderModel(model)
-                    for open in session.sceneStores.values {
-                        open.defaultRenderModel = model
-                    }
-                } catch { session.show(error) }
+                do { try session.production?.saveDefaultRenderModel(model) } catch { session.show(error) }
             }
         )) {
             ForEach(ShotRenderModel.allCases, id: \.self) { Text($0.title).tag($0) }

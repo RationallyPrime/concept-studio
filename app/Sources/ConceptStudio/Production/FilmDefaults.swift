@@ -56,13 +56,7 @@ extension ProductionProject {
 
 extension StudioSession {
     func saveFilmDefaults(shape: ShotAspect? = nil, style: ShotStyle? = nil) {
-        do {
-            try production?.saveDefaults(shape: shape, style: style)
-            guard let production else { return }
-            for open in sceneStores.values {
-                open.defaultCanvas = production.defaultShape.startingCanvas
-            }
-        } catch { show(error) }
+        do { try production?.saveDefaults(shape: shape, style: style) } catch { show(error) }
     }
 }
 

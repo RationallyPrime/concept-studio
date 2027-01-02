@@ -22,9 +22,14 @@ enum ShotsEditingError: Error, LocalizedError {
 
 @MainActor @Observable
 final class ShotsStore: StudioUndoTarget {
-    var defaultRenderModel: ShotRenderModel = .h3
-    /// The film's shape for new shots. Nil outside a production.
-    var defaultCanvas: ShotCanvas?
+    /// What a new shot starts with. The film is asked each time, so its latest choice counts, also after Undo.
+    struct NewShot {
+        var model = ShotRenderModel.h3
+        /// The film's shape. Nil outside a production.
+        var canvas: ShotCanvas?
+    }
+
+    @ObservationIgnored var newShot: @MainActor () -> NewShot = { NewShot() }
     let catalog: ContentCatalog
     private(set) var document: ShotsDocument
     let isReadOnly: Bool

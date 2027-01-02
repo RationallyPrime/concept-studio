@@ -128,13 +128,15 @@ extension StudioSession {
             if sceneStores[id] == nil {
                 let store = try production.sceneStore(for: scene)
                 store.onError = { [weak self] in self?.show($0) }
+                store.newShot = { [weak self] in
+                    guard let film = self?.production else { return .init() }
+                    return .init(model: film.defaultRenderModel, canvas: film.defaultShape.startingCanvas)
+                }
                 sceneStores[id] = store
             }
             editingBlockout = false
             shotStep = .setup
             sceneShots = sceneStores[id]
-            sceneShots?.defaultRenderModel = production.defaultRenderModel
-            sceneShots?.defaultCanvas = production.defaultShape.startingCanvas
             if let shotID { sceneShots?.selectShot(shotID) }
             workspace = edit ? .sceneEdit(production.id, id) : .sceneShots(production.id, id)
             recents.rememberScene(id, in: production.directory)
