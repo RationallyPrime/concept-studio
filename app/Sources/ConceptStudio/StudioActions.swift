@@ -251,40 +251,6 @@ extension StudioSession {
         }
     }
 
-    func datasetCritique() {
-        perform("Reviewing the training data…") {
-            guard let project = self.project else { return }
-            let assistant = try StudioAssistant(endpoint: self.endpoint(for: .datasetAdvice), demo: self.demoMode)
-            self.datasetAdvice = try await assistant.critique(project, warnings: self.analyses) { done, _ in
-                self.message = StudioAssistant.critiqueProgress(done: done, total: project.images.count)
-            }
-            self.message = "Dataset advice ready. Review it before spending on training."
-        }
-    }
-
-    func draftBoundary(
-        description: String,
-        apply: @escaping @MainActor (BoundaryDraft) -> Bool,
-        onFailure: (@MainActor (String) -> Void)? = nil
-    ) {
-        perform("Drafting your learning boundary…") {
-            do {
-                let assistant = try StudioAssistant(endpoint: self.endpoint(for: .draftBoundary), demo: self.demoMode)
-                let draft = try await assistant.draftBoundary(description)
-                self.message = apply(draft) ? "Draft ready. Check what should be learned, then save your decision." : ""
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                if let onFailure {
-                    onFailure(Self.describe(error))
-                    self.message = ""
-                } else {
-                    throw error
-                }
-            }
-        }
-    }
-
     func saveConcept(_ concept: Concept, replacing oldTrigger: String?) throws {
         guard var project else { return }
         let oldConcept = oldTrigger.flatMap { project.job.concept(for: $0) }
@@ -427,14 +393,21 @@ extension StudioSession {
         mappingProposals = Dictionary(uniqueKeysWithValues: sampleIDs.map { ($0, proposals[$0] ?? [:]) })
     }
 
-    func caption(only: Set<String>? = nil, overwrite: Bool = false, keepUndo: Bool = false) {
+    /// `note` is what the person asked for when re-captioning. A caption they edited by hand is only replaced when
+    /// `replacingEdited` says they chose that.
+    func caption(
+        only: Set<String>? = nil, overwrite: Bool = false, keepUndo: Bool = false, note: String = "",
+        replacingEdited: Bool = false
+    ) {
         guard let currentProject = project else { return }
         guard !currentProject.job.concepts.isEmpty else {
             errorMessage = "Add a concept before writing captions."
             step = .concepts
             return
         }
-        let pending = (only ?? Set(project?.images.map(\.id) ?? [])).subtracting(projectState.notSure.keys)
+        let kept = overwrite && !replacingEdited ? currentProject.mediaState.editedCaptions : []
+        let pending = (only ?? Set(project?.images.map(\.id) ?? []))
+            .subtracting(projectState.notSure.keys).subtracting(kept)
         let started = perform("Writing captions…", reporting: .captioning) {
             defer { self.runPendingIDs = []; self.partialCaptions = [:] }
             guard var project = self.project else { return }
@@ -451,7 +424,7 @@ extension StudioSession {
                 thinking: self.criticThinking,
                 baseURL: self.criticTargetURL
             ) : nil
-            let runner = try Runner(
+            var runner = try Runner(
                 job: self.applyingTrainingAudioPolicy(to: project.job),
                 captioner: resolved,
                 critic: critic,
@@ -459,6 +432,7 @@ extension StudioSession {
                 concurrency: self.concurrency,
                 overwrite: overwrite
             )
+            runner.note = note
             let source = try LocalFolderSource(directory: project.imagesDirectory)
             let sink = try SidecarSink(directory: project.imagesDirectory)
             let provider = self.demoMode ? nil : Provider(rawValue: self.endpointKind)

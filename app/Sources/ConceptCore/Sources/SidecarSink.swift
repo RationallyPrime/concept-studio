@@ -131,6 +131,10 @@ public struct SidecarSink: CaptionSink {
         saved(sampleID).version
     }
 
+    public func caption(_ sampleID: String) async throws -> String? {
+        saved(sampleID).text
+    }
+
     public func write(
         _ sampleID: String, caption: String?, record: ResponseRecord, over version: String?
     ) async throws -> Bool {

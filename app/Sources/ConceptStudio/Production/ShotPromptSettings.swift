@@ -49,18 +49,31 @@ extension StudioSession {
     }
 
     /// The model that does `job`. For a film, this is also where Studio asks before its first trip to a lab, after the
-    /// account turned out to work.
+    /// account turned out to work. A training set and a help question are not a film.
     func promptEndpoint(
         for job: ModelJob,
         film: ProductionProject? = nil,
         transport: any HTTPStreamingTransport = URLSessionTransport()
     ) async throws -> ResolvedEndpoint {
+        guard job.readsFilms else { return try await studioEndpoint(for: job, transport: transport) }
         // Another film can be opened while the account answers. Permission is for the one whose material is being sent.
         let film = film ?? filmInHand
         let account = model(for: job).account
         let endpoint = try await resolvePromptEndpoint(for: job, transport: transport)
         try await requireFilmMayGo(to: account, film: film)
         return endpoint
+    }
+
+    /// Asked the way captioning is, so the caption server on a rented GPU answers it too.
+    private func studioEndpoint(
+        for job: ModelJob,
+        transport: any HTTPStreamingTransport
+    ) async throws -> ResolvedEndpoint {
+        if !demoMode, model(for: job).account == .chatgpt {
+            await loadShotPromptChatGPTModels()
+            try Task.checkCancellation()
+        }
+        return try endpoint(for: job, transport: transport)
     }
 
     private func resolvePromptEndpoint(

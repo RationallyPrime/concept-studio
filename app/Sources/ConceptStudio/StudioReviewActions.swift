@@ -83,10 +83,21 @@ extension StudioSession {
         !image.isFinal && !hasUnsavedCaption(for: image)
     }
 
-    func recaptionSample(_ id: String) {
-        guard !editing, let image = project?.images.first(where: { $0.id == id }),
-              canRecaption(image) else { return }
-        caption(only: [id], overwrite: true, keepUndo: true)
+    /// Those of `ids` whose saved caption the person wrote or changed themselves.
+    func handEdited(among ids: Set<String>) -> Set<String> {
+        ids.intersection(project?.mediaState.editedCaptions ?? [])
+    }
+
+    /// Writes new captions for `ids`, with what the person asked for. Final captions and unsaved edits are never
+    /// touched, and hand-edited ones only when the person chose to replace them. Each keeps its old words for Undo.
+    func recaption(_ ids: Set<String>, note: String = "", replacingEdited: Bool = false) {
+        let eligible = Set((project?.images ?? []).filter { ids.contains($0.id) && canRecaption($0) }.map(\.id))
+        let chosen = replacingEdited ? eligible : eligible.subtracting(handEdited(among: eligible))
+        guard !editing, !chosen.isEmpty else { return }
+        caption(
+            only: chosen, overwrite: true, keepUndo: true,
+            note: note.trimmingCharacters(in: .whitespacesAndNewlines), replacingEdited: replacingEdited
+        )
     }
 
     func undoRecaption(for id: String) {

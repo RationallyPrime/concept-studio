@@ -571,3 +571,24 @@ struct RunnerConcurrencyTests {
         #expect(await captioner.maxInFlight == 2)
     }
 }
+
+@Suite("a re-caption note")
+struct RunnerNoteTests {
+    @Test func theNoteAndTheCaptionItAnswersReachTheCaptioner() async throws {
+        let workspace = try Workspace()
+        let first = slowCaptioner(.zero)
+        var plain = try runner(captioner: first)
+        _ = try await plain.run(source: workspace.source, sink: workspace.sink)
+        let was = try workspace.text("solo.txt")
+
+        let second = slowCaptioner(.zero)
+        plain = try runner(captioner: second)
+        plain.note = "Stop mentioning the earring."
+        plain.overwrite = true
+        _ = try await plain.run(source: workspace.source, sink: workspace.sink, only: ["solo.png"])
+
+        let request = try #require(await second.requests.first)
+        #expect(request.instructions.contains("Stop mentioning the earring."))
+        #expect(request.lastText.contains(was.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+}
