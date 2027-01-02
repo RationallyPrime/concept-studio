@@ -238,12 +238,8 @@ extension FilmReading {
         )
     }
 
-    /// Where the film and the user's files are on this Mac stays on this Mac.
     private func withoutPaths(_ text: String) -> String {
-        // The film's folder first, because its name can have spaces in it. Any other path keeps only its last part.
-        [project.directory.resolvingSymlinksInPath().path, project.directory.path]
-            .reduce(text) { $0.replacingOccurrences(of: $1, with: "the film’s folder") }
-            .replacingOccurrences(of: #"(?<![\w/:.])/(?:[^/\s"']+/)+"#, with: "", options: .regularExpression)
+        AgentWords.withoutPaths(text, film: project.directory)
     }
 
     func cut(_ scene: SceneID) async throws -> Cut {

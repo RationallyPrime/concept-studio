@@ -1290,7 +1290,7 @@ Ask a compatible AI app to read your film, rewrite a shot or a Cast & World desc
 
 An AI app can start paid work in the film that is open in Studio: a take, a RefPack, a picture, a voice line or a training run. It first asks you for an amount to spend on one task. The request appears at the top of the Studio window. Nothing is spent until you choose **Approve**, and no AI app can approve or raise an amount.
 
-Before each job, Studio holds back the most that job could cost. When the job ends, its estimated cost takes the place of that amount. A job that no longer fits is refused. Retries come out of the same amount. Open the budget at the top of the window to see each job and what it cost, or to choose **End budget**. Ending a budget starts no more jobs. To stop one that is running, use **Compute**.
+Before each job, Studio holds back the most that job could cost. When the job ends, its estimated cost takes the place of that amount. A job that no longer fits is refused. Retries come out of the same amount. If a job needs RefPacks that exist only on this Mac, Studio first uploads them to your private Hugging Face dataset, as it does when you render. Open the budget at the top of the window to see each job and what it cost, or to choose **End budget**. Ending a budget starts no more jobs. To stop one that is running, use **Compute**.
 
 You still accept licences, sign in to accounts and decide whether a film may go to a lab. If a job needs one of these, it stops and Studio shows you the question. To train, have the training set open in Studio. Studio then rents the GPU with the held amount as its spending limit, and the budget is settled once RunPod confirms that the GPU has stopped.
 

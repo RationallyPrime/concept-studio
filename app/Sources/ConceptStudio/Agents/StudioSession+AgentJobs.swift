@@ -27,7 +27,7 @@ import ShotsMedia
         guard let budget else {
             return try ProductionInspection.json(AgentQuoteReport(
                 job: work.kind, title: prepared.job.title, mostUSD: prepared.job.most.dollars, needs: prepared.needs,
-                gpus: prepared.gpus
+                gpus: prepared.gpus, uploads: prepared.uploads
             ))
         }
         // Checking took a moment, and the person may have opened another film in it.
@@ -70,7 +70,8 @@ import ShotsMedia
         let job = AgentJob(id: id, kind: .render, title: title, most: MostItCanCost(serverless: offer.prices))
         if quoteOnly {
             return await PreparedAgentJob(
-                job: job, needs: wanted.needs(offer), gpus: takeGPUs(wanted, offer: offer, film: film), run: { nil }
+                job: job, needs: wanted.needs(offer), gpus: takeGPUs(wanted, offer: offer, film: film),
+                uploads: Self.uploads(offer.pending), run: { nil }
             )
         }
         _ = try requireServerlessComputeReady()
@@ -112,6 +113,13 @@ import ShotsMedia
         )
     }
 
+    /// The render sheet names these files to the person. An AI app's job has no sheet.
+    private static func uploads(_ pending: [RefPackPublishing.Upload]) -> String? {
+        let names = pending.flatMap(\.files).map { ($0.path as NSString).lastPathComponent }
+        return names.isEmpty ? nil : "RefPack files that exist only on this Mac go to the director’s private Hugging "
+            + "Face dataset first: \(names.joined(separator: ", "))."
+    }
+
     private func offer(_ take: AgentTake, film: ProductionProject, store: ShotsStore) throws -> RenderOffer {
         try renderOffer(
             take.shot, plan: take.plan, scene: take.scene, project: film, edit: film.edit(for: take.scene.id),
@@ -147,7 +155,7 @@ import ShotsMedia
             )
             return PreparedAgentJob(
                 job: job(UUID()), needs: "\(draft.width) × \(draft.height) pictures from H3 Image, in one job.",
-                gpus: [card], run: { nil }
+                gpus: [card], uploads: Self.uploads(film.refPacksPendingPublication(for: draft.routes)), run: { nil }
             )
         }
         _ = try requireServerlessComputeReady()
@@ -237,12 +245,21 @@ extension ServerlessRenderRoute {
         func save(_ plan: ShotPlan) throws {
             _ = try project.savePlan(plan, replacing: before.plan, for: before.shot, in: scene, by: .agent)
         }
-        if let megapixels {
-            var edited = plan
-            try edited.setFrame(for: before.shot, megapixels: megapixels, in: store, persist: save)
-            try store.flush()
-        } else {
-            try save(plan)
+        guard let megapixels else { return try save(plan) }
+        // The size is the scene's and the rest is the plan's. One step holds both, in the app's name.
+        try store.flush()
+        let change = FilmChange(
+            name: "Change shot setup", author: .agent,
+            place: project.place(scene.id, shot: shot.id)
+        )
+        do {
+            try project.history.save(change) { _ in
+                var edited = plan
+                try edited.setFrame(for: before.shot, megapixels: megapixels, in: store, persist: save)
+            }
+        } catch {
+            store.reload()
+            throw error
         }
     }
 

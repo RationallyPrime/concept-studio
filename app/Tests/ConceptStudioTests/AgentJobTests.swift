@@ -185,6 +185,8 @@ import Testing
         #expect(started.error == nil)
         try #require(await eventually { !studio.session.busy })
         #expect(try setup() != before)
+        let step = try #require(studio.session.filmUndo?.next.undo)
+        #expect(step.author == .agent && step.app == "Test agent")
         _ = try studio.session.production?.history.undo()
         studio.session.followFilm()
         #expect(try setup() == before)

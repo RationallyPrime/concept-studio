@@ -4,8 +4,8 @@ import MCP
 
 /// Lets an AI app on this Mac work on saved films and training sets over the Model Context Protocol. The app starts
 /// `ConceptStudio mcp` and talks to it through standard input and output. Changes are saved with the functions the
-/// window uses, so an agent meets the same checks. Money is the open window's business: see `WindowRequest`. Nothing in this process renders or
-/// spends.
+/// window uses, so an agent meets the same checks. Money is the open window's business: see `WindowRequest`. Nothing in
+/// this process renders or spends.
 @MainActor struct StudioConnector {
     let recents: RecentProjects
     var window = WindowLink.standardPath

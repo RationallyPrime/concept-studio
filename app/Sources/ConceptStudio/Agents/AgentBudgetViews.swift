@@ -133,7 +133,8 @@ private struct AgentBudgetRow: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("It asks to spend up to \(amount).").font(.title3.weight(.semibold))
             Text("Before each job Studio holds back the most it could cost, and refuses it when that no longer fits. "
-                + "Retries come out of the same \(amount). You can end the budget at any time.")
+                + "Retries come out of the same \(amount). RefPacks a job needs that exist only on this Mac go to "
+                + "your private Hugging Face dataset first. You can end the budget at any time.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()

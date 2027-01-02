@@ -62,6 +62,8 @@ struct PreparedAgentJob {
     /// What the work asks of a GPU, in words.
     var needs: String?
     var gpus: [JobGPU] = []
+    /// What goes to Hugging Face first, in words.
+    var uploads: String?
     /// Whether it runs on the rented GPU, whose idle stop then waits for it.
     var usesPod = false
     let run: @MainActor () async throws -> Double?
@@ -89,6 +91,8 @@ struct AgentQuoteReport: Encodable {
     let mostUSD: Double
     let needs: String?
     let gpus: [JobGPU]
+    /// What the job would put in the director's private Hugging Face dataset before it runs.
+    let uploads: String?
     let next = "Nothing was started and nothing is held back. Call start_job again with a budget to start it."
 }
 

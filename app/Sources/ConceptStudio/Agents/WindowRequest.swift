@@ -49,7 +49,9 @@ extension StudioSession {
               let request = try? JSONDecoder().decode(WindowRequest.self, from: data) else {
             return .refused(WindowLink.Failure.otherVersion.localizedDescription)
         }
-        do { return try await .done(carryOut(request)) } catch { return .refused(Self.describe(error)) }
+        do { return try await .done(carryOut(request)) } catch {
+            return .refused(AgentWords.withoutPaths(Self.describe(error), film: production?.directory))
+        }
     }
 
     private func carryOut(_ request: WindowRequest) async throws -> String {
@@ -58,17 +60,19 @@ extension StudioSession {
             let film = try requireOpenFilm(request.film)
             return try AgentBudgetReport(agentBudgets.ask(
                 film: request.film, named: film.name, app: request.app, task: task, dollars: dollars
-            ), windowIsBusy: Self.windowIsBusy).json()
+            ), in: film.directory, windowIsBusy: Self.windowIsBusy).json()
         case let .reportBudget(id):
             if let problem = agentBudgets.problem { throw StudioError.message(problem) }
             guard let budget = agentBudgets.all.first(where: { $0.id == id && $0.film == request.film }) else {
                 throw StudioError.message("This film has no such budget. Ask for one with a task and an amount.")
             }
-            return try AgentBudgetReport(budget, windowIsBusy: Self.windowIsBusy).json()
+            return try AgentBudgetReport(budget, in: production?.directory, windowIsBusy: Self.windowIsBusy).json()
         case .reportSelection:
             return try ProductionInspection.json(selectionReport(for: request.film))
         case let .startJob(work, budget):
-            return try await startJob(work, budget: budget, in: request.film)
+            return try await FilmChange.$app.withValue(request.app) {
+                try await startJob(work, budget: budget, in: request.film)
+            }
         }
     }
 
@@ -109,7 +113,7 @@ struct AgentBudgetReport: Encodable {
         let problem: String?
     }
 
-    init(_ budget: AgentBudget, windowIsBusy: Bool) {
+    init(_ budget: AgentBudget, in film: URL?, windowIsBusy: Bool) {
         self.budget = budget.id
         task = budget.task
         state = budget.state
@@ -120,7 +124,7 @@ struct AgentBudgetReport: Encodable {
         jobs = budget.spending.map {
             Job(
                 job: $0.id, title: $0.title, hasEnded: $0.cost != nil, costUSD: Self.cents($0.cost ?? $0.most, .up),
-                problem: $0.problem
+                problem: $0.problem.map { AgentWords.withoutPaths($0, film: film) }
             )
         }
         next = switch budget.state {
