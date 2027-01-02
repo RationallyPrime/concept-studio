@@ -77,12 +77,6 @@ WRITTEN_MAX = 64
 # take: the rest of it is about pipes, durations and node settings, which the cockpit handles. The parts every run
 # shares come first, so a kept server's prefix cache can reuse them.
 SKILL_DIR = Path(__file__).parent / "skills" / "h3-prompt-writing"
-SKILL_FILES = [
-    "SKILL.md",
-    "references/base-en.txt",
-    "references/ref-en.txt",
-    "references/pipe-timeline-en.txt",
-]
 HANDOFF_SECTION = (
     "## 6a. ",
     "## 7. ",
@@ -794,19 +788,6 @@ def model_roots():
         folder_paths.get_folder_paths("LLM") if "LLM" in folder_paths.folder_names_and_paths else []
     )
     return [Path(root) for root in roots] or [Path(folder_paths.models_dir) / "LLM"]
-
-
-def local_models():
-    names = set()
-    for root in model_roots():
-        # Qwen-VL/<repo> from QwenVL-Mod, Qwen-VL/<owner>/<repo> from download_repo.
-        for config in [
-            *root.glob("*/config.json"),
-            *root.glob("*/*/config.json"),
-            *root.glob("*/*/*/config.json"),
-        ]:
-            names.add(config.parent.relative_to(root).as_posix())
-    return sorted(names)
 
 
 def catalogue_name(repo):

@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient
 from podagent import __version__
 from podagent.__main__ import main as podagent_main
 from podagent.app import MAX_BODY_BYTES, MAX_STOP_TIMEOUT_S, create_app
-from podagent.catalog import CATALOG, SERVICE_NAMES
+from podagent.catalog import CATALOG
 from podagent.checkpoint_spool import checkpoint_queue
 from podagent.gpus import InventoryUnavailable
 from podagent.settings import Settings
@@ -287,7 +287,7 @@ def test_every_error_uses_the_one_envelope(client: TestClient, settings: Setting
     assert in_use(client) == ["vllm", None]
     states = {s["name"]: s["state"] for s in client.get("/services").json()["services"]}
     assert states == {
-        name: "running" if name in {"vllm", "tensorboard"} else "idle" for name in SERVICE_NAMES
+        name: "running" if name in {"vllm", "tensorboard"} else "idle" for name in CATALOG
     }
 
 

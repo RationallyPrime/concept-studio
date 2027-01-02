@@ -2,7 +2,7 @@
 
 Two readers produce the same ``EventsSummary``:
 
-* ``read_events_minimal``: the package's own tfrecord + protobuf decoder. It understands only
+* ``_absorb_file``: the package's own tfrecord + protobuf decoder. It understands only
   the parts of ``Event`` / ``Summary`` / ``TensorProto`` that carry scalars, verifies no CRCs,
   and treats a truncated or corrupt trailing record (a file still being written) as the end of
   that file. It is always present, so the agent venv does not need TensorFlow-sized
@@ -296,13 +296,6 @@ def _absorb_file(state: dict[str, _TagState], path: Path) -> None:
             break
         for tag, value in scalars:
             _absorb(state, tag, step, value, wall_time)
-
-
-def read_events_minimal(path: Path) -> dict[str, ScalarPoint]:
-    """Latest scalar per tag from one event file, with the package's own reader."""
-    state: dict[str, _TagState] = {}
-    _absorb_file(state, path)
-    return _finish(state)
 
 
 # --- run summary ------------------------------------------------------------------------------

@@ -246,11 +246,6 @@ class Watchdog:
                 "spending cap reached; disarm or raise budget above current spend before starting services"
             )
 
-    def clear_secrets(self) -> None:
-        with self._lock:
-            self._client_api_key = None
-            self._pod_env_key = None
-
     async def shutdown(self) -> None:
         with self._lock:
             self._generation += 1
