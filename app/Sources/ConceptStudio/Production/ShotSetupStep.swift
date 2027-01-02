@@ -565,7 +565,7 @@ extension ShotSetupStep {
             )
             let prompt = try await ShotPromptWriter.writeLTX(
                 facts,
-                using: { try await session.promptEndpoint(for: .writeShotPrompt, transport: transport) },
+                using: { try await session.promptEndpoint(for: .writeShotPrompt, film: project, transport: transport) },
                 waitForDeadline: waitForDeadline ?? { [filmSharing = session.filmSharing] in
                     try await filmSharing.wait(until: $0)
                 }

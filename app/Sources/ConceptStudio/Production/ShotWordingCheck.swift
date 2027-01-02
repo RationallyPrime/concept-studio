@@ -60,11 +60,12 @@ struct ShotWordingCheck {
     }
 
     @MainActor func conflicts(
-        using session: StudioSession, transport: any HTTPStreamingTransport = URLSessionTransport()
+        using session: StudioSession, film: ProductionProject? = nil,
+        transport: any HTTPStreamingTransport = URLSessionTransport()
     ) async throws -> [Conflict] {
         try await session.ask(
             .checkWording, about: [.text("The shot to check: \(name)\n\n\(shot)")], knowing: facts, for: form,
-            transport: transport
+            film: film, transport: transport
         ).output.conflicts
     }
 }
@@ -114,7 +115,7 @@ struct ShotWordingCheckView: View {
             await gather()
             guard let check, !check.facts.sent.isEmpty, problem == nil else { return }
             do {
-                conflicts = try await check.conflicts(using: session, transport: transport)
+                conflicts = try await check.conflicts(using: session, film: film.project, transport: transport)
             } catch {
                 if !Task.isCancelled { problem = StudioSession.describePromptError(error) }
             }

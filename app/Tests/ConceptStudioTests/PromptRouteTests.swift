@@ -90,7 +90,7 @@ struct PromptRouteTests {
         try ShotsStore(catalog: ContentCatalog.bundled(), document: ShotsSamples.plateStaging(), saveURL: nil)
     }
 
-    private func makeChatGPT(
+    func makeChatGPT(
         preferences: UserDefaults,
         signedIn: Bool,
         transport: any HTTPStreamingTransport

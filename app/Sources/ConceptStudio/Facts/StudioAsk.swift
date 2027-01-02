@@ -20,14 +20,15 @@ import Foundation
     /// - Parameters:
     ///   - subject: What the job is about, such as the shot to check. Always sent whole.
     ///   - adding: Instructions only this request needs, after the job's own.
+    ///   - film: The film the material is from. Without it, the one in the window now.
     func ask<Reply>(
         _ job: ModelJob, about subject: [UserContent], knowing facts: ModelFacts = ModelFacts(),
-        adding: String = "", for form: AnswerForm<Reply>,
+        adding: String = "", for form: AnswerForm<Reply>, film: ProductionProject? = nil,
         transport: any HTTPStreamingTransport = URLSessionTransport()
     ) async throws -> StageRun<Reply> {
         var brief = try brief(for: job)
         if !adding.isBlank { brief.instructions += "\n\n" + adding }
-        let endpoint = try await promptEndpoint(for: job, transport: transport)
+        let endpoint = try await promptEndpoint(for: job, film: film, transport: transport)
         try Task.checkCancellation()
         return try await brief.ask(subject, knowing: facts, for: form, from: endpoint)
     }

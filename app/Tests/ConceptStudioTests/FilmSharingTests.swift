@@ -103,6 +103,39 @@ import Testing
         }
     }
 
+    /// Someone opens another workspace while the plan's models are being listed.
+    private struct LeavingTheFilm: HTTPStreamingTransport {
+        let session: @MainActor @Sendable () -> StudioSession?
+
+        func send(_: URLRequest) async throws -> HTTPResponse {
+            await MainActor.run { session()?.workspace = .training }
+            let models = #"{"models":[{"slug":"plan-first","display_name":"Plan First","visibility":"list"}]}"#
+            return HTTPResponse(status: 200, body: Data(models.utf8))
+        }
+
+        func stream(_: URLRequest) async throws -> HTTPStreamResponse {
+            throw URLError(.badServerResponse)
+        }
+    }
+
+    @Test func permissionIsForTheFilmTheRequestStartedIn() async throws {
+        let defaults = IsolatedDefaults(), root = temporaryTestDirectory()
+        defer { defaults.remove(); try? FileManager.default.removeItem(at: root) }
+        let film = try ProductionProject.create(at: root.appendingPathComponent("Harbour"), name: "Harbour")
+        nonisolated(unsafe) weak var open: StudioSession?
+        let chatGPT = try PromptRouteTests().makeChatGPT(
+            preferences: defaults.defaults, signedIn: true, transport: LeavingTheFilm { open }
+        )
+        let session = makeTestSession(preferences: defaults.defaults, chatGPT: chatGPT)
+        open = session
+        session.choosePromptModel(.chatgpt)
+        session.production = film
+        session.workspace = .production(film.id)
+        session.filmSharing[film.id] = false
+        await #expect(throws: FilmNotSent.declined) { _ = try await session.promptEndpoint(for: .reviewCut) }
+        #expect(session.workspace == .training)
+    }
+
     @Test func readingTheQuestionDoesNotUseUpTheModelsTime() async throws {
         let sharing = FilmSharing(preferences: isolatedPreferences()), film = UUID()
         let gate = AsyncStream<Void>.makeStream()

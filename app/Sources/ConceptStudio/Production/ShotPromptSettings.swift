@@ -55,8 +55,11 @@ extension StudioSession {
         film: ProductionProject? = nil,
         transport: any HTTPStreamingTransport = URLSessionTransport()
     ) async throws -> ResolvedEndpoint {
+        // Another film can be opened while the account answers. Permission is for the one whose material is being sent.
+        let film = film ?? filmInHand
+        let account = model(for: job).account
         let endpoint = try await resolvePromptEndpoint(for: job, transport: transport)
-        try await requireFilmMayGo(to: model(for: job).account, film: film)
+        try await requireFilmMayGo(to: account, film: film)
         return endpoint
     }
 
