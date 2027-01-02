@@ -3,24 +3,6 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-public enum PictureModel: String, Codable, CaseIterable, Sendable {
-    case sunburst = "gpt-image-2.6-sunburst"
-    case flare = "gpt-image-2.6-flare"
-    case banana = "gemini-nano-banana-3"
-
-    public var provider: Provider {
-        self == .banana ? .google : .openai
-    }
-
-    public var title: String {
-        switch self {
-        case .sunburst: "Sunburst"
-        case .flare: "Flare"
-        case .banana: "Nano Banana 3"
-        }
-    }
-}
-
 public struct PictureRecipe: Sendable, Codable, Equatable {
     public enum Shape: String, CaseIterable, Codable, Sendable {
         case square = "1:1", portrait = "2:3", landscape = "3:2", vertical = "9:16", wide = "16:9"
@@ -62,11 +44,12 @@ public struct PictureRecipe: Sendable, Codable, Equatable {
     }
 
     public enum Resolution: String, Codable, CaseIterable, Sendable {
-        case one = "1K", two = "2K", four = "4K", eight = "8K"
+        case one = "1K", oneAndHalf = "1.5K", two = "2K", four = "4K", eight = "8K"
+        /// Nano Banana's output tokens. It has no 1.5K.
         var tokens: Double {
             switch self {
             case .one: 1120
-            case .two: 1680
+            case .oneAndHalf, .two: 1680
             case .four: 3780
             case .eight: 11340
             }
@@ -83,9 +66,30 @@ public struct PictureRecipe: Sendable, Codable, Equatable {
         self.model = model
     }
 
+    /// Moves a setting the model doesn't have to one it does.
+    public mutating func fitModel() {
+        let traits = model.traits
+        if !traits.transparent { transparent = false }
+        if !traits.qualities.isEmpty, !traits.qualities.contains(quality) { quality = .medium }
+        if !traits.resolutions.isEmpty, !traits.resolutions.contains(resolution) { resolution = .two }
+    }
+
+    /// The lab's list price for one result, without what it adds for the pictures sent.
     public var outputUSD: Double {
-        let tokens = model == .banana ? resolution.tokens : quality.tokens(shape)
-        return tokens * 30 / 1_000_000
+        switch model {
+        case .sunburst, .flare: return quality.tokens(shape) * 30 / 1_000_000
+        case .banana: return resolution.tokens * 30 / 1_000_000
+        case .imagine:
+            // https://docs.grok.com/developers/pricing: by size at low quality, and 2 cents more at medium.
+            let low = resolution == .one ? 0.04 : resolution == .oneAndHalf ? 0.05 : 0.06
+            return low + (quality == .medium ? 0.02 : 0)
+        // https://dev.meta.ai/docs/pricing-rate-limits
+        case .muse: return 0.01
+        }
+    }
+
+    public func usd(sending pictures: Int) -> Double {
+        outputUSD + Double(pictures) * model.traits.usdPerPictureSent
     }
 }
 
@@ -150,10 +154,9 @@ public struct ImageModelClient: Sendable {
     }
 
     public func availableModels() throws -> [PictureModel] {
-        let providers = try [Provider.openai, .google].filter {
-            try keys.apiKey(for: $0)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        try PictureModel.allCases.filter {
+            try keys.apiKey(for: $0.provider)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         }
-        return PictureModel.allCases.filter { providers.contains($0.provider) }
     }
 
     public func generate(
@@ -169,8 +172,12 @@ public struct ImageModelClient: Sendable {
         guard !recipe.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ConfigurationError("Describe the picture you want.")
         }
-        guard inputs.count <= (provider == .google ? 14 : 16) else {
-            throw ConfigurationError("Too many pictures for \(recipe.model.title). Remove some references.")
+        let traits = recipe.model.traits
+        guard inputs.count <= traits.maxPictures else {
+            throw ConfigurationError("Too many pictures for \(traits.title). Remove some references.")
+        }
+        guard traits.transparent || !recipe.transparent, traits.marksAreas || markup == nil else {
+            throw ConfigurationError(traits.limits)
         }
         let sizes = try inputs.map { try Self.dimensions($0.png) }
         if let markup {
@@ -183,14 +190,11 @@ public struct ImageModelClient: Sendable {
         }
         let start = Date()
         let stream = preview != nil && transport is any HTTPStreamingTransport
-        let request: URLRequest
-        if provider == .openai {
-            request = try Self.openAI(recipe, inputs, markup, key, stream)
-        } else {
-            guard !recipe.transparent, markup == nil else {
-                throw ConfigurationError("Nano Banana requires an opaque output and no markup.")
-            }
-            request = try Self.google(recipe, inputs, key)
+        let request = switch provider {
+        case .google: try Self.google(recipe, inputs, key)
+        case .xai: try Self.grok(recipe, inputs, key)
+        case .meta: try Self.muse(recipe, inputs, key)
+        default: try Self.openAI(recipe, inputs, markup, key, stream)
         }
         try Task.checkCancellation()
         let reply = try await receive(request, preview: provider == .openai ? preview : nil)
@@ -244,6 +248,55 @@ public struct ImageModelClient: Sendable {
             ],
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        return request
+    }
+
+    private static func grok(_ recipe: PictureRecipe, _ inputs: [PictureInput], _ key: String) throws -> URLRequest {
+        var fields: [String: Any] = [
+            "model": recipe.model.rawValue,
+            "prompt": recipe.prompt,
+            "aspect_ratio": recipe.shape.rawValue,
+            "resolution": recipe.resolution.rawValue.lowercased(),
+            "quality": recipe.quality.rawValue,
+            "response_format": "b64_json",
+            "n": 1,
+        ]
+        let pictures = inputs.map { ["type": "image_url", "url": dataURL($0)] }
+        // xAI takes one picture as `image` and several as `images`.
+        if pictures.count == 1 { fields["image"] = pictures[0] }
+        if pictures.count > 1 { fields["images"] = pictures }
+        return try json(OpenAIResponsesClient.xAIBaseURL, inputs, fields, key)
+    }
+
+    private static func muse(_ recipe: PictureRecipe, _ inputs: [PictureInput], _ key: String) throws -> URLRequest {
+        let (width, height) = recipe.shape.pixels
+        var fields: [String: Any] = [
+            "model": recipe.model.rawValue,
+            "prompt": recipe.prompt,
+            "size": "\(width)x\(height)",
+            "output_format": "png",
+            "response_format": "b64_json",
+            "n": 1,
+        ]
+        if !inputs.isEmpty { fields["images"] = inputs.map { ["image_url": dataURL($0)] } }
+        return try json(OpenAICompatibleClient.metaBaseURL, inputs, fields, key)
+    }
+
+    private static func dataURL(_ input: PictureInput) -> String {
+        "data:image/png;base64," + input.png.base64EncodedString()
+    }
+
+    /// The Images paths, with pictures inside the JSON rather than as a form.
+    private static func json(
+        _ base: URL, _ inputs: [PictureInput], _ fields: [String: Any], _ key: String
+    ) throws -> URLRequest {
+        var request = URLRequest(url: base.appendingPathComponent(
+            inputs.isEmpty ? "images/generations" : "images/edits"
+        ))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: fields)
         return request
     }
 

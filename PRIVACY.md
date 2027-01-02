@@ -56,7 +56,8 @@ under its own terms, in your account.
     the cast. Cut review also sends the sound of the cut to a model that can hear.
   - *Reading training samples* sends sample pictures, or the first frame of sample clips, with the
     prompts that made them.
-  - *Voice auditions* send the line and your voice direction to Gemini or OpenAI.
+  - *Voice auditions* send the line and your voice direction to Gemini or OpenAI, whichever
+    voice you chose. A Grok voice sends the line and its language to xAI, without the direction.
   - *Make or edit with AI* sends your direction, selected pictures and any markup to the
     image provider you choose. Keeping a result saves a receipt beside the picture in your
     project, including the prompt, input names and hashes, settings, markup and usage.

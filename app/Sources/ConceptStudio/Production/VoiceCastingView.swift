@@ -13,7 +13,7 @@ struct VoiceCastingView: View {
     @State private var selectedVoice: VoiceCatalogEntry = VoiceCatalog.builtIn[0]
     @State private var selectedRecordingID: UUID?
     @State private var searchText = ""
-    @State private var providerFilter: VoiceProviderFilter = .all
+    @State private var providerFilter: VoiceCastingProvider?
     @State private var shortlistedOnly = false
     @State private var recordedOnly = false
     @State private var autoplay = false
@@ -53,7 +53,7 @@ struct VoiceCastingView: View {
     private var visibleVoices: [VoiceCatalogEntry] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return allVoices.filter { entry in
-            guard providerFilter.matches(entry.provider) else { return false }
+            if let providerFilter, entry.provider != providerFilter { return false }
             if shortlistedOnly, !casting.isShortlisted(provider: entry.provider, voiceID: entry.voiceID) {
                 return false
             }

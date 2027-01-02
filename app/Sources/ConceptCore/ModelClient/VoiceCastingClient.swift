@@ -52,6 +52,7 @@ public struct VoiceCastingClient: Sendable {
         switch normalized.provider {
         case .openAI: return try await auditionOpenAI(normalized)
         case .gemini: return try await auditionGemini(normalized)
+        case .grok: return try await auditionGrok(normalized)
         case .local:
             throw ConfigurationError("Local voices are imported from disk and do not call a remote provider.")
         }
@@ -220,7 +221,7 @@ public struct VoiceCastingClient: Sendable {
                     [
                         "type": "message",
                         "role": "user",
-                        "content": [["type": "input_text", "text": request.lines.joined(separator: "\n\n")]],
+                        "content": [["type": "input_text", "text": request.spokenText]],
                     ],
                 ],
             ],
@@ -243,19 +244,7 @@ public struct VoiceCastingClient: Sendable {
         urlRequest.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: Self.geminiPayload(request))
 
-        let response: HTTPResponse
-        do {
-            response = try await transport.refusingRedirects().send(urlRequest)
-        } catch let error as ModelError {
-            throw error
-        } catch {
-            if Task.isCancelled { throw CancellationError() }
-            throw ModelError.transport(Self.sanitize(ProviderHTTP.describe(error), key: key))
-        }
-        guard (200 ..< 300).contains(response.status) else {
-            let body = Self.sanitize(ProviderHTTP.truncatedText(response.body), key: key)
-            throw ModelError.http(status: response.status, body: String(body.prefix(320)))
-        }
+        let response = try await send(urlRequest, key: key)
         let root = try parseJSONDictionary(response.body, context: "Gemini Interactions TTS response")
         let returnedModel = root["model"] as? String
         try Self.validateGeminiReturnedModel(returnedModel)
@@ -301,7 +290,7 @@ public struct VoiceCastingClient: Sendable {
     private static func geminiPayload(_ request: VoiceAuditionRequest) -> [String: Any] {
         var textPart: [String: Any] = [
             "type": "text",
-            "text": request.lines.joined(separator: "\n\n"),
+            "text": request.spokenText,
         ]
         if !request.direction.isEmpty {
             textPart["annotations"] = [
@@ -337,7 +326,61 @@ public struct VoiceCastingClient: Sendable {
         return decoded.prefix(4) == Data("RIFF".utf8)
     }
 
+    // MARK: - Grok text to speech
+
+    private func auditionGrok(_ request: VoiceAuditionRequest) async throws -> VoiceAuditionResult {
+        guard let key = try keys.apiKey(for: .xai)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !key.isEmpty else {
+            throw ModelError.missingKey(.xai)
+        }
+        var urlRequest = URLRequest(url: OpenAIResponsesClient.xAIBaseURL.appendingPathComponent("tts"))
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        urlRequest.httpBody = try JSONSerialization.data(withJSONObject: [
+            "text": request.spokenText,
+            "voice_id": request.voiceID,
+            "language": request.language,
+            // Without this the answer is an MP3.
+            "output_format": ["codec": "wav", "sample_rate": 24000],
+        ])
+
+        let response = try await send(urlRequest, key: key)
+        let format = try VoiceWAV.inspect(response.body)
+        let provenance = VoiceAuditionProvenance(
+            requestedModel: request.requestedModel,
+            apiVersion: "v1",
+            endpoint: "tts",
+            requestID: response.headers["x-request-id"]
+        )
+        return VoiceAuditionResult(
+            audioData: response.body,
+            sha256: Self.sha256Hex(response.body),
+            request: request,
+            provenance: provenance,
+            recordedAt: now(),
+            audioFormat: format
+        )
+    }
+
     // MARK: - Helpers
+
+    private func send(_ request: URLRequest, key: String) async throws -> HTTPResponse {
+        let response: HTTPResponse
+        do {
+            response = try await transport.refusingRedirects().send(request)
+        } catch let error as ModelError {
+            throw error
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw ModelError.transport(Self.sanitize(ProviderHTTP.describe(error), key: key))
+        }
+        guard (200 ..< 300).contains(response.status) else {
+            let body = Self.sanitize(ProviderHTTP.truncatedText(response.body), key: key)
+            throw ModelError.http(status: response.status, body: String(body.prefix(320)))
+        }
+        return response
+    }
 
     private func parseJSONDictionary(_ text: String, context: String) throws -> [String: Any] {
         try parseJSONDictionary(Data(text.utf8), context: context)

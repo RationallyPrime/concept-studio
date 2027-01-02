@@ -59,11 +59,7 @@ struct VoiceCastingClientTests {
         return data
     }
 
-    @Test func builtInCatalogHasFortyNamedVoicesAcrossBothProviders() throws {
-        #expect(VoiceCatalog.openAIVoices.count == 10)
-        #expect(VoiceCatalog.geminiVoices.count == 30)
-        #expect(VoiceCatalog.builtIn.count == 40)
-        #expect(Set(VoiceCatalog.builtIn.map(\.id)).count == 40)
+    @Test func onlyLabsWithASavedKeyCanSpeak() throws {
         let keys = StaticKeyStore([.openai: "  ", .google: "gemini-key"])
         let client = VoiceCastingClient(keys: keys)
         #expect(try client.availableProviders() == [.gemini])
@@ -227,5 +223,38 @@ struct VoiceCastingClientTests {
             #expect(!error.localizedDescription.contains("gem-secret-key"))
             #expect(error.localizedDescription.contains("[private]"))
         }
+    }
+
+    @Test func grokIsSentTheWordsWithoutADirectionAndChargesForThemAlone() async throws {
+        let wav = VoiceWAV.encodePCM16Mono(Self.sinePCM16())
+        let sent = Mutex<URLRequest?>(nil)
+        let client = VoiceCastingClient(
+            keys: StaticKeyStore([.xai: "xai-secret-key"]),
+            transport: StubHTTPTransport { request in
+                sent.withLock { $0 = request }
+                return HTTPResponse(status: 200, headers: ["x-request-id": "req_9"], body: wav)
+            }
+        )
+        let request = VoiceAuditionRequest(
+            provider: .grok, voiceID: "eve", lines: ["Stay close. ", "[pause] Go."], direction: "Quiet.",
+            language: "en"
+        )
+        let result = try await client.audition(request)
+
+        let wire = try #require(sent.withLock { $0 })
+        #expect(wire.url?.absoluteString == "https://api.grok.com/v1/tts")
+        #expect(wire.value(forHTTPHeaderField: "Authorization") == "Bearer xai-secret-key")
+        let sentBody = try #require(wire.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: sentBody) as? [String: Any])
+        #expect(Set(body.keys) == ["text", "voice_id", "language", "output_format"])
+        #expect(body["text"] as? String == "Stay close.\n\n[pause] Go.")
+        #expect(body["voice_id"] as? String == "eve")
+        #expect((body["output_format"] as? [String: Any])?["codec"] as? String == "wav")
+        #expect(result.audioData == wav)
+        #expect(result.provenance.requestID == "req_9")
+        // Fifteen dollars for a million characters of the words, whatever the recording's length.
+        let characters = Double("Stay close.\n\n[pause] Go.".count)
+        #expect(request.mostUSD == characters * 15 / 1_000_000)
+        #expect(request.estimatedUSD(seconds: 60) == request.mostUSD)
     }
 }
