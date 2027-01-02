@@ -16,6 +16,15 @@ extension ReferenceAssetPaths {
         return url
     }
 
+    /// A place in the project's `results` folder, which need not exist yet. `problem` is the error when a link
+    /// leads it out of the project.
+    static func resultsURL(_ path: String, in project: URL, problem: String) throws -> URL {
+        guard let url = confinedURL(relativePath: "results/" + path, in: project, requireExisting: false) else {
+            throw StudioError.message(problem)
+        }
+        return url
+    }
+
     static func isConfined(_ url: URL, in rootDirectory: URL) -> Bool {
         guard url.isFileURL else { return false }
         let standardized = url.standardizedFileURL.path

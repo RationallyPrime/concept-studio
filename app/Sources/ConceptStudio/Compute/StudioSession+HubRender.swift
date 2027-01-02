@@ -409,11 +409,21 @@ extension StudioSession {
 
     /// The take receipt is saved first. Recover its acknowledged ID if the app quit between saves.
     func savedHubJob(_ take: TakeRecord) throws -> (RunPodServerless.Endpoint, String) {
-        guard let endpoint = take.execution.renderEndpoint, let job = take.execution.promptID,
-              let row = compute.jobs.records.first(where: { $0.id == take.id }),
-              row.externalEndpoint == endpoint.queueURL, take.execution.server == endpoint.queueURL,
+        try savedServerlessJob(
+            take.id, endpoint: take.execution.renderEndpoint, job: take.execution.promptID,
+            server: take.execution.server,
+            problem: "Check this submission on the original RunPod account before trying again."
+        )
+    }
+
+    /// The endpoint and job ID a receipt names, once Compute's record of the job agrees with it.
+    func savedServerlessJob(
+        _ id: UUID, endpoint: RunPodServerless.Endpoint?, job: String?, server: URL?, problem: String
+    ) throws -> (RunPodServerless.Endpoint, String) {
+        guard let endpoint, let job, let row = compute.jobs.records.first(where: { $0.id == id }),
+              row.externalEndpoint == endpoint.queueURL, server == endpoint.queueURL,
               !job.isEmpty, row.remoteID == job || (row.remoteID == nil && row.state == .unknown) else {
-            throw StudioError.message("Check this submission on the original RunPod account before trying again.")
+            throw StudioError.message(problem)
         }
         if row.remoteID == nil {
             try compute.jobs.update(row.id, state: .submitted, remoteID: job, detail: "Reconnected to the saved job.")

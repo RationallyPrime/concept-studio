@@ -491,7 +491,7 @@ private extension FittingExam {
     static func assignBlindCodes(
         transfers: [Transfer], examDigest: String, blindSeed: UInt64
     ) -> ([BlindPair], [Transfer]) {
-        var rng = SeededSplitMix64(state: blindSeed ^ fnv1a64(examDigest))
+        var rng = BlindShuffle(state: blindSeed ^ fnv1a64(examDigest))
         let prefix = String(
             SHA256.hash(data: Data("\(examDigest):\(blindSeed)".utf8))
                 .map { String(format: "%02x", $0) }.joined().prefix(12)
@@ -542,25 +542,5 @@ private extension FittingExam {
             hash &*= 1_099_511_628_211
         }
         return hash
-    }
-}
-
-private struct SeededSplitMix64 {
-    var state: UInt64
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
-
-    mutating func shuffle(_ array: inout [some Any]) {
-        guard array.count > 1 else { return }
-        for index in stride(from: array.count - 1, through: 1, by: -1) {
-            let swapIndex = Int(next() % UInt64(index + 1))
-            if index != swapIndex { array.swapAt(index, swapIndex) }
-        }
     }
 }

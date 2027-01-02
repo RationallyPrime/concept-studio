@@ -252,6 +252,21 @@ struct TableObject {
         ModelTableError("\(path).\(key) must be \(expected)")
     }
 
+    private func optional<Value>(_ key: String, _ expected: String, _ read: (JSONValue) -> Value?) throws -> Value? {
+        let value = try raw(key)
+        if value == .null { return nil }
+        guard let found = read(value) else { throw fail(key, expected) }
+        return found
+    }
+
+    private func list<Item>(_ key: String, _ expected: String, _ read: (JSONValue) -> Item?) throws -> [Item] {
+        guard let values = try raw(key).arrayValue else { throw fail(key, expected) }
+        return try values.map { value in
+            guard let item = read(value) else { throw fail(key, expected) }
+            return item
+        }
+    }
+
     func raw(_ key: String) throws -> JSONValue {
         guard let value = object[key] else { throw ModelTableError("\(path).\(key) is missing") }
         return value
@@ -263,10 +278,7 @@ struct TableObject {
     }
 
     func optionalString(_ key: String) throws -> String? {
-        let value = try raw(key)
-        if value == .null { return nil }
-        guard let text = value.stringValue else { throw fail(key, "a string or null") }
-        return text
+        try optional(key, "a string or null", \.stringValue)
     }
 
     func int(_ key: String) throws -> Int {
@@ -285,31 +297,19 @@ struct TableObject {
     }
 
     func optionalBool(_ key: String) throws -> Bool? {
-        let value = try raw(key)
-        if value == .null { return nil }
-        guard let flag = value.boolValue else { throw fail(key, "true, false or null") }
-        return flag
+        try optional(key, "true, false or null", \.boolValue)
     }
 
     func optionalDouble(_ key: String) throws -> Double? {
-        let value = try raw(key)
-        if value == .null { return nil }
-        guard let number = value.doubleValue else { throw fail(key, "a number or null") }
-        return number
+        try optional(key, "a number or null", \.doubleValue)
     }
 
     func optionalInt(_ key: String) throws -> Int? {
-        let value = try raw(key)
-        if value == .null { return nil }
-        guard let number = value.intValue else { throw fail(key, "an integer or null") }
-        return number
+        try optional(key, "an integer or null", \.intValue)
     }
 
     func ints(_ key: String) throws -> [Int] {
-        guard let items = try raw(key).arrayValue else { throw fail(key, "a list of integers") }
-        let numbers = items.compactMap(\.intValue)
-        guard numbers.count == items.count else { throw fail(key, "a list of integers") }
-        return numbers
+        try list(key, "a list of integers", \.intValue)
     }
 
     func optionalInts(_ key: String) throws -> [Int]? {
@@ -317,10 +317,7 @@ struct TableObject {
     }
 
     func strings(_ key: String) throws -> [String] {
-        guard let items = try raw(key).arrayValue else { throw fail(key, "a list of strings") }
-        let texts = items.compactMap(\.stringValue)
-        guard texts.count == items.count else { throw fail(key, "a list of strings") }
-        return texts
+        try list(key, "a list of strings", \.stringValue)
     }
 
     /// A field that may be absent but, when present, is a non-empty string.

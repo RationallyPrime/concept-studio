@@ -285,13 +285,10 @@ struct FittingExam: Codable, Equatable, Identifiable, Sendable {
     }
 
     func storageDirectory(in projectFolder: URL) throws -> URL {
-        let relative = "results/\(Self.folderName)/\(id.uuidString)"
-        guard let dir = ReferenceAssetPaths.confinedURL(
-            relativePath: relative, in: projectFolder, requireExisting: false
-        ) else {
-            throw StudioError.message("Invalid fitting exam storage path.")
-        }
-        return dir
+        try ReferenceAssetPaths.resultsURL(
+            "\(Self.folderName)/\(id.uuidString)", in: projectFolder,
+            problem: "Invalid fitting exam storage path."
+        )
     }
 
     func save(in projectFolder: URL) throws {

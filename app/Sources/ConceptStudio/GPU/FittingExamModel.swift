@@ -62,9 +62,7 @@ final class FittingExamModel {
     }
 
     var parsedSeeds: [Int] {
-        seedText.split(separator: ",")
-            .compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            .filter { $0 >= 0 }
+        FittingExam.seeds(in: seedText)
     }
 
     var plannedBillableTakes: Int {

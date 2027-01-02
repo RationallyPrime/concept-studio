@@ -304,17 +304,10 @@ extension StudioSession {
     }
 
     private func savedHubStillJob(_ batch: StillBatch) throws -> (RunPodServerless.Endpoint, String) {
-        guard let endpoint = batch.renderEndpoint, let job = batch.promptID,
-              let row = compute.jobs.records.first(where: { $0.id == batch.id }),
-              row.externalEndpoint == endpoint.queueURL, batch.server == endpoint.queueURL,
-              !job.isEmpty, row.remoteID == job || (row.remoteID == nil && row.state == .unknown) else {
-            throw StudioError
-                .message("Check this H3 Image submission on the original RunPod account before trying again.")
-        }
-        if row.remoteID == nil {
-            try compute.jobs.update(row.id, state: .submitted, remoteID: job, detail: "Reconnected to the saved job.")
-        }
-        return (endpoint, job)
+        try savedServerlessJob(
+            batch.id, endpoint: batch.renderEndpoint, job: batch.promptID, server: batch.server,
+            problem: "Check this H3 Image submission on the original RunPod account before trying again."
+        )
     }
 
     private func settleMissingStillID(_ original: StillBatch, in project: ProductionProject) throws -> Bool {
