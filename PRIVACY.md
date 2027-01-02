@@ -14,7 +14,12 @@ Your projects: pictures, clips, captions, adapters, renders and their settings. 
 Apple Photos brings the pictures you pick into your project; it sends nothing anywhere.
 
 Your keys and sign-ins are stored in your Mac's Keychain. If you tell Studio which AI plans you
-pay for, the answer stays on your Mac.
+pay for, the answer stays on your Mac. So does your answer to whether a film may go to AI labs.
+
+Each film's folder keeps an Undo history with earlier versions of what you wrote, so it goes with
+the folder if you copy it or give it to someone. The budgets you give AI apps are recorded on your
+Mac: the film's name, the app's name, the task it described, the amounts and what each job cost or
+why it failed. Searching a film reads its files on your Mac and saves nothing.
 
 Mac notifications about finished work are made on your Mac. Their wording is fixed: they never
 name a film, project or file, and hold no caption or prompt.
@@ -26,7 +31,9 @@ shows GitHub those versions.
 ## 2. What goes to services you choose
 
 ConceptStudio sends your material only to services you connect yourself. Each receives it
-under its own terms, in your account.
+under its own terms, in your account. Before anything from a film first goes to an AI lab, Studio
+asks you, once for each film. A server of your own isn't a lab. This question does not cover an AI
+app you connect, which reads as described below.
 
 - **The AI provider you choose** (Google, Anthropic, OpenAI, xAI, Meta, OpenRouter, Vercel AI
   Gateway, Pydantic AI Gateway or a server of your own) receives the material needed for the
@@ -80,7 +87,9 @@ under its own terms, in your account.
   descriptions; details of takes and the cut, including your verdicts and reasons, failures and the
   words sent to a model; cost estimates; what you have selected in Studio; still frames from takes,
   blocking and Cast & World pictures; and a training set's captions, pictures and stills from its
-  clips.
+  clips. When it helps with setup it also learns which steps are done, and what went wrong with an
+  account check, never a key. A job it starts within a budget you approved sends what the same
+  button in Studio would send.
 - **RunPod** receives requests made with your RunPod key to rent, check and stop computers,
   including the time by which each rented computer must stop. If you connect by email, your
   address and then the six-digit code go straight from your Mac to RunPod, which returns a key

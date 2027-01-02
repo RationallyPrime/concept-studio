@@ -328,6 +328,8 @@ def assemble(text, screens, target, glossary_dir=GLOSSARY):
     page = (MANUAL / "page.html").read_text().replace("@VERSION@", version).replace("@BODY@", body)
     check_built_html(page, target, text)
     (target / "index.html").write_text(page)
+    # The same words as text, for AI apps that read the published pages.
+    (target / "Manual.md").write_text(text)
 
 
 if __name__ == "__main__":
