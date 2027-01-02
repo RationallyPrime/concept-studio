@@ -90,7 +90,7 @@ struct FilmHistoryTests {
         #expect(late?.localizedDescription.contains("Ava opens the red door.") == true)
         // The refusal has all it takes to try again.
         let version = try #require(late?.current.version)
-        #expect(version == (try film.reopened.read(.shotText(film.scene.id, film.shot.id)).version))
+        #expect(try version == (film.reopened.read(.shotText(film.scene.id, film.shot.id)).version))
 
         // The window still shows its own first words. What is typed over them is refused, and both texts are kept.
         var shown = onScreen

@@ -235,7 +235,8 @@ extension ShotPlan {
     ) throws {
         let megapixels = Double(canvas.width * canvas.height) / 1_000_000
         try write(
-            ShotFrameChoice(canvas: canvas, aspect: nil, megapixels: megapixels), shot: shot, in: store, persist: persist
+            ShotFrameChoice(canvas: canvas, aspect: nil, megapixels: megapixels), shot: shot, in: store,
+            persist: persist
         )
     }
 

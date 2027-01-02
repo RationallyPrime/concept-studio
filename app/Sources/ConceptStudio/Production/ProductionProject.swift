@@ -234,7 +234,8 @@ struct ProductionProject: Identifiable {
         try save(updated, as: undoable ? change : nil)
     }
 
-    /// `basis` is the description the new one was written over, which can be older than this project: a person types for
+    /// `basis` is the description the new one was written over, which can be older than this project: a person types
+    /// for
     /// a while before saving. Refused when a different one is saved by now.
     mutating func saveDescription(_ text: String, replacing basis: String, of id: UUID) throws {
         try requireWritable()
@@ -272,7 +273,8 @@ struct ProductionProject: Identifiable {
         try saveWorld(entries: entries, materials: materials, pin: pin, style: record.defaultStyle)
     }
 
-    /// Without a change to name it isn't a step of Undo. What another copy of Studio saved since this film was read stays, and
+    /// Without a change to name it isn't a step of Undo. What another copy of Studio saved since this film was read
+    /// stays, and
     /// is here afterwards.
     private mutating func save(
         _ updated: ProductionRecord, replacing original: ProductionRecord? = nil, as change: FilmChange?

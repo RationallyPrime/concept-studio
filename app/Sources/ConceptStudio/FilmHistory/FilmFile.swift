@@ -69,13 +69,13 @@ enum FilmFile: Hashable {
 
     private static func sorted(_ value: JSONValue) -> JSONValue {
         switch value {
-        case let .array(items): return .array(items.map(sorted))
+        case let .array(items): .array(items.map(sorted))
         case let .object(object):
-            return .object(JSONObject(object.pairs.map { key, value in
+            .object(JSONObject(object.pairs.map { key, value in
                 let names = sets.contains(key) ? value.arrayValue?.compactMap(\.stringValue) : nil
                 return (key, names.map { .array($0.sorted().map(JSONValue.string)) } ?? sorted(value))
             }))
-        default: return value
+        default: value
         }
     }
 

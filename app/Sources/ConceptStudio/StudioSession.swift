@@ -253,7 +253,7 @@ final class StudioSession {
     var comparison = ""
     var captionDrafts: [String: CaptionDraft] = [:]
     /// The version of the saved caption that each draft was written over.
-    @ObservationIgnored private var captionBases: [String: String] = [:]
+    @ObservationIgnored var captionBases: [String: String] = [:]
     var recaptionBackups: [String: CaptionDraft] = [:]
     var usingPodCaptioner = false
     var startupRestored = false
@@ -380,28 +380,6 @@ final class StudioSession {
         if draft != saved { recaptionBackups[id] = nil }
         if captionDrafts[id] == nil { captionBases[id] = image.savedCaption.version }
         captionDrafts[id] = draft == saved ? nil : draft
-    }
-
-    func captionBasis(for id: String) -> String? {
-        captionDrafts[id].flatMap { _ in captionBases[id] }
-    }
-
-    /// The saved caption is newer than the draft was written over. The draft stays until the person has chosen.
-    func show(_ refused: CaptionConflict, draft: CaptionDraft) {
-        let id = refused.id, saved = refused.current
-        project?.applySavedCaption(id: id, text: saved.text, final: saved.isFinal)
-        captionBases[id] = saved.version
-        guard draft.text != saved.text else {
-            captionDrafts[id] = nil
-            if draft.isFinal != saved.isFinal { saveCaption(id: id, text: draft.text, final: draft.isFinal) }
-            return
-        }
-        captionDrafts[id] = draft
-        conflict = WordsConflict(
-            title: id, saved: saved.text, mine: draft.text,
-            keepSaved: { [weak self] in self?.captionDrafts[id] = nil },
-            keepMine: { [weak self] in self?.saveCaption(id: id, text: draft.text, final: draft.isFinal) }
-        )
     }
 
     func discardCaptionDraft(for image: ProjectImage) {

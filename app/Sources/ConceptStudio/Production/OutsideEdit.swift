@@ -2,7 +2,8 @@ import ConceptCore
 import CryptoKit
 import Foundation
 
-/// A film or a caption saved by another process running this app: a Terminal command, or a connected AI app. Studio's own window
+/// A film or a caption saved by another process running this app: a Terminal command, or a connected AI app. Studio's
+/// own window
 /// keeps what it has on screen, so it has to be told.
 enum OutsideEdit {
     static let saved = Notification.Name("is.conceptstudio.cut-saved")

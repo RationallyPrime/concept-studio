@@ -52,7 +52,8 @@ extension ProductionProject {
     }
 
     private func screenplayLinks() throws -> ScreenplayLinks {
-        if FileManager.default.fileExists(atPath: screenplayRecordURL.path) { try requireOnThisMac(screenplayRecordURL) }
+        if FileManager.default
+            .fileExists(atPath: screenplayRecordURL.path) { try requireOnThisMac(screenplayRecordURL) }
         struct Version: Decodable { let version: Int }
         let newer = StudioError.message("This film’s screenplay links need a newer ConceptStudio.")
         let version: Version?

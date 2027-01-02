@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Film screens share the film's Undo, and a loose Blockout has its own. Other workspaces and windows keep the standard Edit commands.
+/// Film screens share the film's Undo, and a loose Blockout has its own. Other workspaces and windows keep the standard
+/// Edit commands.
 struct ShotsUndoCommands: Commands {
     let session: StudioSession
     @StateObject private var native = ShotsUndoCommandState()

@@ -114,7 +114,8 @@ struct FilmHistory {
     private func joining(
         _ change: FilmChange, edits: [Edit], entries: [Entry]
     ) -> (last: Entry, parts: [FilmStep.Part])? {
-        guard let joining = change.joining, joining.continues, let last = entries.last, last.state == .done, let step = read(last),
+        guard let joining = change.joining, joining.continues, let last = entries.last, last.state == .done,
+              let step = read(last),
               step.joinKey == joining.key, step.author == change.author,
               abs(step.date.timeIntervalSinceNow) <= joining.within else { return nil }
         var values = Dictionary(uniqueKeysWithValues: edits.map { ($0.file.path, $0.value) })
@@ -190,7 +191,8 @@ struct FilmHistory {
         let outcome = try FolderLock.hold(film) {
             finishInterrupted()
             while let entry = next(takingBack: takingBack) {
-                guard let step = read(entry), let (edits, conflicts) = try edits(step.parts, takingBack: takingBack) else {
+                guard let step = read(entry),
+                      let (edits, conflicts) = try edits(step.parts, takingBack: takingBack) else {
                     try FileManager.default.removeItem(at: entry.url)
                     continue
                 }
@@ -244,7 +246,8 @@ struct FilmHistory {
         try FileManager.default.removeItem(at: entry.url)
         let state: State = takingBack ? .done : .undone
         for other in entries() where other.state == state {
-            guard let step = read(other), let clash = try edits(step.parts, takingBack: takingBack)?.conflicts else { continue }
+            guard let step = read(other),
+                  let clash = try edits(step.parts, takingBack: takingBack)?.conflicts else { continue }
             let same = clash.contains { path, changes in
                 changes.contains { change in conflicts[path]?.contains { $0.overlaps(change) } == true }
             }
@@ -256,7 +259,8 @@ struct FilmHistory {
 
     /// Finishes what another run of the app had begun. Costs one look at the folder when nothing was.
     func recover() {
-        guard FilmTransaction.open?.film != film, entries().contains(where: { ![.done, .undone].contains($0.state) }) else { return }
+        guard FilmTransaction.open?.film != film,
+              entries().contains(where: { ![.done, .undone].contains($0.state) }) else { return }
         try? FolderLock.hold(film) { finishInterrupted() }
     }
 

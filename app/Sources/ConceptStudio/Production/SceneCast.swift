@@ -154,7 +154,11 @@ extension ProductionProject {
         let place = place(scene)
         try apply(recasts, in: current, store: store, named: "Change scene cast") { film in
             guard try film.read([SceneCastMember].self, from: .cast(scene)) == saved else {
-                throw try FilmConflict(.cast(scene), now: .init(FilmFile.json(sceneCast(scene)).pythonDumps()), at: place)
+                throw try FilmConflict(
+                    .cast(scene),
+                    now: .init(FilmFile.json(sceneCast(scene)).pythonDumps()),
+                    at: place
+                )
             }
             try film.write(FilmFile.json(new), to: .cast(scene))
         }
