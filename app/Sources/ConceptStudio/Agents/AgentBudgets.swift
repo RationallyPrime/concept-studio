@@ -38,6 +38,14 @@ final class AgentBudgets {
         all.filter { $0.state == .waiting }
     }
 
+    /// What a list that already shows `shown` shows next. Rows keep their place, also once they are answered, and a
+    /// request that arrives goes last. Otherwise an app could put its Approve button under a click meant for another.
+    func listed(after shown: [UUID]) -> [AgentBudget] {
+        let new = all.filter { $0.isOpen && !shown.contains($0.id) }
+        return shown.compactMap { id in all.first { $0.id == id } }
+            + new.filter { $0.state == .waiting } + new.filter { $0.state != .waiting }
+    }
+
     /// What the approved budgets still have, or nil when there are none.
     var left: Double? {
         let approved = all.filter { $0.state == .approved }

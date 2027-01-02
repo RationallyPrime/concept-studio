@@ -37,36 +37,48 @@ struct AgentBudgetsSheet: View {
     let budgets: AgentBudgets
     @Environment(\.dismiss) private var dismiss
     @State private var failure: String?
+    /// The rows on screen, in their order since the sheet opened.
+    @State private var shown: [UUID] = []
 
     var body: some View {
-        let open = budgets.all.filter(\.isOpen).reversed().sorted { $0.state == .waiting && $1.state != .waiting }
+        let rows = budgets.listed(after: shown)
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Budgets for AI apps").font(.title2)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            if let problem = failure ?? budgets.problem { StudioNotice(problem, symbol: "exclamationmark.triangle") }
-            if open.isEmpty {
-                Text("An AI app you connect to Studio can ask for an amount to spend on one task in the open film. "
-                    + "The request appears here, and nothing is spent until you approve it.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        ForEach(open) { budget in
-                            AgentBudgetRow(budget: budget, attempt: attempt, budgets: budgets)
-                            if budget.id != open.last?.id { Divider() }
-                        }
-                    }
+            // One height whatever it holds: a sheet that grew would move its buttons while someone clicks.
+            VStack(alignment: .leading, spacing: 14) {
+                if rows.isEmpty { explanation } else { list(rows) }
+                if let problem = failure ?? budgets.problem {
+                    StudioNotice(problem, symbol: "exclamationmark.triangle")
                 }
-                .frame(maxHeight: 460)
-                Text("These are estimates. RunPod bills each queue by the hour, not each job, and starting a GPU and "
-                    + "its idle time before it stops cost extra. Jobs you start yourself never use a budget.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            .frame(height: 460, alignment: .top)
+            Text("These are estimates. RunPod bills each queue by the hour, not each job, and starting a GPU and "
+                + "its idle time before it stops cost extra. Jobs you start yourself never use a budget.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(24).frame(width: 560)
+        .onChange(of: budgets.all, initial: true) { shown = budgets.listed(after: shown).map(\.id) }
+    }
+
+    private var explanation: some View {
+        Text("An AI app you connect to Studio can ask for an amount to spend on one task in the open film. "
+            + "The request appears here, and nothing is spent until you approve it.")
+            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func list(_ rows: [AgentBudget]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                ForEach(rows) { budget in
+                    AgentBudgetRow(budget: budget, attempt: attempt, budgets: budgets)
+                    if budget.id != rows.last?.id { Divider() }
+                }
+            }
+        }
     }
 
     private func attempt(_ action: () throws -> Void) {
@@ -106,6 +118,7 @@ private struct AgentBudgetRow: View {
             }
             switch budget.state {
             case .waiting: request
+            case .declined: Text("Declined").font(.title3.weight(.semibold))
             default: account
             }
         }
@@ -138,13 +151,11 @@ private struct AgentBudgetRow: View {
                 Text(budget.state == .ended ? "Ended"
                     : "\(StudioMoney.format(max(0, budget.left))) left of \(amount)").font(.title3.weight(.semibold))
                 Text("Spent about \(StudioMoney.format(budget.spent))"
-                    + (budget.held > 0 ? " · \(StudioMoney.format(budget.held)) held back for jobs without a known cost"
-                        : ""))
+                    + (budget.held > 0 ? " · \(StudioMoney.format(budget.held)) held back for jobs" : ""))
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                // Always there, so a job that starts or ends doesn't move the rows below.
+                Text("Ending the budget starts no more jobs. To stop one that runs, use Compute.")
                     .font(.callout).foregroundStyle(.secondary)
-                if budget.held > 0 {
-                    Text("Ending the budget starts no more jobs. To stop one that runs, use Compute.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
             }
             Spacer()
             if budget.state == .approved {

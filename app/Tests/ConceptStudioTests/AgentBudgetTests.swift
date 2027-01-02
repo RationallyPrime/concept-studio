@@ -138,6 +138,29 @@ import Testing
         #expect(budgets.all.first?.state == .ended)
     }
 
+    @Test func aRequestThatArrivesNeverMovesOneOnScreen() throws {
+        let budgets = open()
+        func ask(_ dollars: Double) throws -> UUID {
+            try budgets.ask(film: film, named: "Film", app: nil, task: "Fix the coat", dollars: dollars).id
+        }
+        var shown: [UUID] = []
+        func look() -> [UUID] {
+            shown = budgets.listed(after: shown).map(\.id)
+            return shown
+        }
+        let paying = try approved(1, in: budgets), small = try ask(5), other = try ask(6)
+        #expect(look() == [small, other, paying])
+        let large = try ask(500)
+        #expect(look() == [small, other, paying, large])
+        // An answered row stays, so a double click can't reach the next request.
+        try budgets.approve(small)
+        try budgets.decline(other)
+        try budgets.end(paying)
+        #expect(look() == [small, other, paying, large])
+        // Opened again, it starts with what waits.
+        #expect(budgets.listed(after: []).map(\.id) == [large, small])
+    }
+
     @Test func aDamagedLedgerOrASecondCopyOfStudioPaysForNothing() throws {
         let first = open()
         _ = try approved(5, in: first)
