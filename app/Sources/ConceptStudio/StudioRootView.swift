@@ -162,6 +162,7 @@ struct StudioRootView: View {
                     }
                     .padding(.trailing, 6)
             }
+            FilmSearchButton(session: session) { mediaViewer = nil }.foregroundStyle(InstantPrint.frameItem)
             ScreenHelpButton(screen: session.screenHelp).foregroundStyle(InstantPrint.frameItem)
             if session.demoMode { DemoBadge() }
         }

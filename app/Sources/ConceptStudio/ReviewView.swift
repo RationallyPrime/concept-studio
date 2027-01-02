@@ -114,6 +114,14 @@ struct ReviewView: View {
             if sideA.kind.isEmpty { sideA = ComparisonChoice(kind: session.endpointKind, model: session.modelName) }
             if sideB.kind.isEmpty { sideB = ComparisonChoice(kind: session.endpointKind, model: "") }
         }
+        .onChange(of: session.shown.captionToShow, initial: true) { _, id in
+            guard let id else { return }
+            session.shown.captionToShow = nil
+            guard media.contains(where: { $0.id == id }) else { return }
+            filter = .all
+            session.reviewSelection = [id]
+            selectionAnchor = id
+        }
         .onChange(of: session.reviewSelection) { _, ids in
             if ids.count == 1, let id = ids.first, images.contains(where: { $0.id == id }) {
                 session.selectedImageID = id

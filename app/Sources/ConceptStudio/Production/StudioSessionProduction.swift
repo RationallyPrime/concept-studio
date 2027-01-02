@@ -17,12 +17,15 @@ extension StudioSession {
         }
     }
 
-    func openAdapter(_ id: UUID, comparingCheckpoints: Bool = false) {
+    func openAdapter(
+        _ id: UUID, comparingCheckpoints: Bool = false, then: (@MainActor () -> Void)? = nil
+    ) {
         let selectComparison: @MainActor () -> Void = {
             if comparingCheckpoints {
                 self.monitorTab = .results
                 self.showTraining(.monitor)
             }
+            then?()
         }
         if adapterID == id, project != nil {
             showTraining()
