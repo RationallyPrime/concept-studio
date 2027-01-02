@@ -78,6 +78,12 @@ recognisable people or voices in them, stay in the private dataset
 worker needs read access to that dataset. It checks the exact commit, size
 and digest before opening each file. These operations use the FL2VA queue.
 
+RunPod hands each streamed piece over once. A test that cut one reply lost 10 of
+24 pieces. The RTX 5090 workers keep their last three takes, and when pieces are
+missing Studio asks for that take again, up to three times. This renders nothing
+and lasts only as long as the worker does. The other render workers cannot do it
+yet, so a lost reply there still loses the movie.
+
 Collection saves each consumed stream page locally. After a disconnect, check
 the original job in Compute. Recovery never submits a second job. A complete
 stream with a missing part, wrong checksum or wrong timing fails without
@@ -215,7 +221,7 @@ changes and does not reserve a card.
 Set flex workers to min 0, max 1, one job per worker, idle timeout 5 s and an
 execution timeout long enough for startup, staging, generation and transfer.
 The H3 and Cockpit queues on the 96 GB card allow three hours. Each job states its own shorter limit: 15 minutes, or more when a long or large shot needs it ([the rule](../Sources/ConceptStudio/GPU/H3RenderLimit.swift)). A Cockpit graph may run until its budget is spent. The other 96 GB queues keep their fixed limits.
-The native 5090 queues allow 1,800 seconds for execution and 1,730 for rendering. Studio raises the limit on an idle queue made by an earlier build. That build then refuses the queue until it is updated.
+The native 5090 queues allow 1,800 seconds for execution and 1,730 for rendering. Each job states a shorter limit, one and a half times its [expected time](../Sources/ConceptStudio/Production/NativeH3Capacity.swift) plus four minutes for a worker that still has to load the models. Studio raises the limit on an idle queue made by an earlier build. That build then refuses the queue until it is updated.
 A queue that was just made or woken answers 409 for up to a minute. Studio sends the job again every five seconds for 90 seconds, then stops with nothing sent.
 The request lifetime adds 15 minutes for the queue and one minute for delivery
 to the selected execution limit.

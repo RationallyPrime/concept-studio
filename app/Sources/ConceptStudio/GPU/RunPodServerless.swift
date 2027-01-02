@@ -121,8 +121,11 @@ struct RunPodServerless {
         }
     }
 
+    private static let nativeImages = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-"
+
     /// Another Mac may already have provisioned the account. Never take ownership of a namesake
-    /// unless its private template and cached revision are the exact production pins.
+    /// unless its template is private, runs one of Studio's native images and caches the exact model revision.
+    /// A queue on an earlier image moves to this one.
     private func existingNativeQueue(_ route: ServerlessRenderRoute, image: String) async throws -> Endpoint? {
         let query = """
         query { myself { endpoints { id name templateId modelReferences template { id imageName isPublic } } } }
@@ -138,7 +141,9 @@ struct RunPodServerless {
         guard matches.count == 1, let id = row["id"]?.stringValue, !id.isEmpty,
               let templateID = row["templateId"]?.stringValue, !templateID.isEmpty,
               let template = row["template"]?.objectValue, template["id"] == .string(templateID),
-              template["imageName"] == .string(image), template["isPublic"] == .bool(false),
+              let current = template["imageName"]?.stringValue,
+              current.split(separator: "@").first?.hasPrefix(Self.nativeImages) == true,
+              template["isPublic"] == .bool(false),
               row["modelReferences"] == .array([.string(route.reference)]) else {
             throw StudioError.message("Check the existing \(route.title) queue and cached model on RunPod.")
         }
@@ -146,7 +151,9 @@ struct RunPodServerless {
         if let config = try await configuration(of: id) {
             try await wake(id, config)
             try await raiseTimeLimit(id, config)
-            try await updateTemplate(templateID, environmentChange(id, config))
+            var changes = await environmentChange(id, config)
+            if current != image { changes["image"] = .string(image) }
+            try await updateTemplate(templateID, changes)
         }
         try await verifyRenderEndpoint(endpoint, route: route)
         return endpoint
@@ -365,6 +372,13 @@ struct RunPodServerless {
             throw StudioError.message("RunPod returned no job ID. Check the queue before submitting again.")
         }
         return id
+    }
+
+    /// Asks a native worker for a finished take once more. It renders nothing.
+    func requestResend(of job: String, on endpoint: Endpoint) async throws -> String {
+        var client = self
+        client.jobLimit = 120
+        return try await client.submit(["resend": .string(job)], to: endpoint)
     }
 
     func status(of job: String, on endpoint: Endpoint, expiry: Date? = nil) async throws -> Job {

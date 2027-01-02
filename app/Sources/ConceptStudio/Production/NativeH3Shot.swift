@@ -26,7 +26,11 @@ struct NativeH3Shot: Equatable {
 
     /// Expected seconds on a warm worker. Excludes queue time.
     var referenceSeconds: Int {
-        load.seconds(steps: speed.steps)
+        load.seconds(speed)
+    }
+
+    var limit: TimeInterval {
+        load.limit(speed)
     }
 
     init?(

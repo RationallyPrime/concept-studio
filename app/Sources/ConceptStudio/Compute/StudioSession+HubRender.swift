@@ -220,6 +220,10 @@ extension StudioSession {
         endpoint: RunPodServerless.Endpoint, payload: JSONObject, preparingAfter previous: UUID? = nil
     ) async throws -> TakeRecord {
         var take = prepared
+        var runpod = runpod
+        if [.nativeH3, .h3Renderer].contains(runpod.render) {
+            runpod.jobLimit = NativeH3Load.limit(for: take.request)
+        }
         let jobs = compute.jobs
         if take.finish?.upstreamFinishID != nil {
             try Task.checkCancellation()
@@ -477,7 +481,7 @@ extension StudioSession {
         do {
             if let client {
                 pages = try await collectServerlessMovie(
-                    client, job: job, endpoint: endpoint, takeID: original.id, output: output
+                    client, job: job, endpoint: endpoint, takeID: original.id, output: output, take: original
                 )
             }
             let collected = try await pages.collect(original, in: project, output: output)
@@ -492,8 +496,9 @@ extension StudioSession {
                     take.execution.warning = "The movie is saved. The next take will need fresh preparation."
                 }
             }
-            let status = try? await client?.status(of: job, on: endpoint)
-            take.cost.recordServerlessExecution(status)
+            await take.cost.recordServerlessExecution(
+                renderStatus(of: job, resends: pages.resends, with: client, on: endpoint)
+            )
             take.execution.failure = nil
             take.execution.state = .done
             take.execution.deliveredAt = Date()
@@ -506,17 +511,15 @@ extension StudioSession {
             try? FileManager.default.removeItem(at: output.appendingPathComponent(".stream"))
         } catch {
             if delivered { throw error }
-            if Task.isCancelled, !compute.leaveServerlessRendering,
-               compute.jobs.records.first(where: { $0.id == original.id })?.canRequestHubStop == true {
-                do {
-                    try await Task { @MainActor in try await self.requestHubStop(original.id) }.value
-                } catch { errorMessage = "RunPod did not confirm the stop. Check Compute. " + Self.describe(error) }
+            let resends = pages.resends
+            if Task.isCancelled, !compute.leaveServerlessRendering {
+                await stopRender(original.id, resend: resends.last, with: client, on: endpoint)
             }
             take.outputs = []
             take.execution.deliveredAt = nil
             let expiry = compute.jobs.records.first { $0.id == original.id }?.serverlessExpiry
             let state = await Task { @MainActor in
-                try? await client?.status(of: job, on: endpoint, expiry: expiry)
+                await self.renderStatus(of: job, resends: resends, with: client, on: endpoint, expiry: expiry)
             }.value
             take.cost.recordServerlessExecution(state)
             if pages.drained || (state?.state == .completed && !(error is StoppedRender)) {
@@ -541,47 +544,6 @@ extension StudioSession {
                 executionCost: take.cost.gpuCost
             )
             throw error
-        }
-    }
-
-    /// Stream reads consume items. Save each page locally so reconnecting never resubmits a paid job.
-    func collectServerlessMovie(
-        _ client: RunPodServerless, job: String, endpoint: RunPodServerless.Endpoint, takeID: UUID, output: URL
-    ) async throws -> ServerlessMovie {
-        var pages = try ServerlessMovie(output: output)
-        if pages.drained { return pages }
-        var completed = false
-        while true {
-            try Task.checkCancellation()
-            let read = try await client.stream(of: job, on: endpoint)
-            try pages.save(read.items)
-            switch read.state {
-            case .completed:
-                if completed, read.items.isEmpty {
-                    try pages.finish()
-                    return pages
-                }
-                completed = true
-            case .queued, .running, .unknown:
-                if read.state == .unknown {
-                    message = "Waiting for RunPod to confirm the job status…"
-                } else if pages.collecting {
-                    message = "Receiving the movie…"
-                } else if read.state == .queued {
-                    message = "Waiting for the \(client.render?.title ?? "render") worker…"
-                } else {
-                    message = pages.stage == "staging" ? "Verifying Hub inputs…" : "Rendering on RunPod…"
-                }
-                let state: ComputeJob.State = if read.state == .unknown {
-                    .unknown
-                } else {
-                    pages.collecting ? .collecting : .running
-                }
-                try compute.jobs.update(takeID, state: state, detail: message)
-                if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
-            case .failed, .timedOut, .cancelled:
-                throw StoppedRender(status: read.state)
-            }
         }
     }
 }

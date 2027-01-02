@@ -316,10 +316,14 @@ struct NativeH3SequenceTests {
         #expect(try NativeH3Cache.path(reroll.prepareHubTake(files: pins, directory: root)) == path)
     }
 
-    @Test func discoversExistingPrivateWorkerBeforeCreatingAnother() async throws {
+    @Test(arguments: [false, true])
+    func discoversExistingPrivateWorkerBeforeCreatingAnother(onEarlierImage: Bool) async throws {
         let route = ServerlessRenderRoute.h3Encoder
         let image = try route.image()
-        let template: JSONObject = ["id": .string("tpl"), "isPublic": .bool(false), "imageName": .string(image)]
+        let earlier = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:native-h3-encoder-0@sha256:0"
+        let template: JSONObject = [
+            "id": .string("tpl"), "isPublic": .bool(false), "imageName": .string(onEarlierImage ? earlier : image),
+        ]
         let queue: JSONObject = [
             "id": .string("existing"), "name": .string(route.name), "template": .object(template),
             "templateId": .string("tpl"), "modelReferences": .array([.string(route.reference)]),
@@ -335,10 +339,12 @@ struct NativeH3SequenceTests {
         let wire = RunPodWire([
             "POST api.runpod.io/graphql": (200, response.pythonDumps()),
             "GET api.runpod.io/v2/serverless/existing": (200, config.pythonDumps()),
+            "PATCH api.runpod.io/v2/templates/tpl": (200, "{}"),
         ])
         let client = RunPodServerless(key: "fixture", transport: wire, render: route)
         let endpoint = try await client.ensureEndpoint(nil, image: image)
         #expect(endpoint.endpointID == "existing")
-        #expect(await wire.requests.allSatisfy { $0.method == "GET" || $0.path.hasSuffix("/graphql") })
+        let changes = await wire.requests.filter { $0.method != "GET" && !$0.path.hasSuffix("/graphql") }
+        #expect(changes.map(\.method) == (onEarlierImage ? ["PATCH"] : []))
     }
 }

@@ -185,10 +185,11 @@ def test_compressed_refpack_validation(payload, tmp_path, failure):
 
 
 @pytest.mark.parametrize("retain", [False, True])
-def test_stream_native_take(payload, monkeypatch, retain):
+def test_stream_native_take(payload, monkeypatch, tmp_path, retain):
+    monkeypatch.setattr(server, "KEPT", tmp_path / "kept")
     graph = payload["graph"]
     if retain:
-        payload.update(retain_latent=True, reuse=dict(mode="measure", threshold=0.1))
+        payload.update(retain_latent=True, reuse=True)
         graph["50"]["inputs"]["profile.attention_head_chunks"] = 8
     else:
         graph["192"]["inputs"]["item_1"] = "(none)"
@@ -214,19 +215,27 @@ def test_stream_native_take(payload, monkeypatch, retain):
         def run(self, state, clip, directory, *, progress, cancelled, reuse):
             assert len(state.audio_condition_latents) == len(state.condition_latents) == int(retain)
             assert clip["source_profile"]["profile.attention_head_chunks"] == (8 if retain else 1)
-            assert reuse == payload.get("reuse") and not cancelled()
+            assert reuse is retain and not cancelled()
             progress("sample", 1)
             sampled.clear()
             assert sampled.wait(2)
             clip.update(video="shot_0001.mp4", latent="shot_0001.safetensors", attention=["deco"])
             if reuse:
-                clip["reuse"] = dict(reuse, actual_hits=0)
+                clip["reuse"] = {"live_blocks": 6}
             directory.mkdir()
             (directory / clip["video"]).write_bytes(movie)
             (directory / clip["latent"]).write_bytes(b"joint latents")
             (directory / "manifest.json").write_text(json.dumps({"clips": {"1": clip}}))
 
-    events = list(server.handler({"input": payload}, FakeWorker(), {"card": "fake"}))
+    def ask(job):
+        return list(server.handler(job, FakeWorker(), {"card": "fake"}))
+
+    ask({"id": "take-1", "input": dict(payload)})
+    events = ask({"id": "take-1", "input": payload})
+    # A lost reply costs another delivery. Nothing renders again.
+    assert ask({"id": "take-2", "input": {"resend": "take-1"}}) == events[2:]
+    with pytest.raises(ValueError, match="no longer has"):
+        ask({"id": "take-3", "input": {"resend": "../take-1"}})
     assert events[:2] == [{"phase": "staging"}, {"phase": "rendering", "bundles": []}]
     native = events[-1]["stats"]["native"]
     assert native["revision"] == server.REVISION and native["attention"] == ["deco"]
@@ -243,7 +252,7 @@ def test_stream_native_take(payload, monkeypatch, retain):
         assert hashlib.sha256(files[name]).hexdigest() == receipt["sha256"]
     assert files.pop("shot_0001.mp4") == movie
     if retain:
-        assert native["reuse"]["actual_hits"] == 0
+        assert native["reuse"] == {"live_blocks": 6}
         with zipfile.ZipFile(io.BytesIO(files.pop("source.h3latent"))) as archive:
             assert archive.read("shot_0001.safetensors") == b"joint latents"
             source = json.loads(archive.read("receipt.json"))["source"]

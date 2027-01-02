@@ -28,6 +28,12 @@ struct NativeH3Speed: Equatable {
         }
     }
 
+    /// On twelve of these 30 steps the worker reuses what the middle of the model added on the last complete step.
+    /// Shorter schedules and the speed adapter calculate everything.
+    var reusesMiddleBlocks: Bool {
+        preset != .pika && steps == 30 && sampling == "ER SDE / SGM Uniform"
+    }
+
     /// Start from the same Cockpit preset as the worker, then apply what the director set.
     init?(plan: ShotPlan) {
         let prefix = "49.preset."
