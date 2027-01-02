@@ -25,7 +25,7 @@ import ShotsMedia
         case let .blocking(scene, shot):
             return try await blocking(shot, in: scene, show: show)
         case let .references(scene, shot):
-            return try pictures(facts.worldPictures(FactPlace(scene: scene, shot: shot)), show: show)
+            return try pictures(facts.listWorldPictures(FactPlace(scene: scene, shot: shot)), show: show)
         case let .worldItem(id):
             return try pictures(worldPictures(of: id), show: show)
         default:
@@ -69,15 +69,15 @@ import ShotsMedia
     }
 
     /// Every picture of the entry or appearance at this address.
-    private func worldPictures(of id: UUID) throws -> [ModelFact] {
+    private func worldPictures(of id: UUID) throws -> [FilmFacts.WorldPicture] {
         let appearances = project.entries.first { $0.id == id }?.appearances.map(\.id) ?? [id]
         guard project.assets.contains(where: { appearances.contains($0.id) }) else {
             throw StudioError.message("Cast & World has nothing at this address.")
         }
-        return try appearances.flatMap { try facts.worldPictures(FactPlace(asset: $0)) }
+        return try appearances.flatMap { try facts.listWorldPictures(FactPlace(asset: $0)) }
     }
 
-    private func pictures(_ found: [ModelFact], show: [Int]?) throws -> [ContentBlock] {
+    private func pictures(_ found: [FilmFacts.WorldPicture], show: [Int]?) throws -> [ContentBlock] {
         guard !found.isEmpty else { throw StudioError.message("There are no pictures here yet.") }
         let numbers = show ?? Array(found.indices.prefix(TakeStills.limit))
         guard numbers.count <= TakeStills.limit, numbers.allSatisfy(found.indices.contains) else {
@@ -87,7 +87,7 @@ import ShotsMedia
         }
         let shown = numbers.map(String.init).joined(separator: ", ")
         let count = "\(found.count) pictures, numbered from 0. Showing \(shown)."
-        return [.text(count)] + Self.blocks(numbers.map { found[$0] })
+        return try [.text(count)] + Self.blocks(numbers.map { try facts.load(found[$0]) })
     }
 
     /// Each picture under its name and where it came from.

@@ -155,21 +155,32 @@ struct FactPlace: Equatable {
 
     /// The first picture of everything the shot uses, or every picture of one appearance.
     func worldPictures(_ place: FactPlace) throws -> [ModelFact] {
+        try listWorldPictures(place).map(load)
+    }
+
+    /// A picture in Cast & World that has not been opened yet.
+    struct WorldPicture {
+        let asset: ProductionAsset
+        let picture: ProductionPicture
+    }
+
+    /// The pictures `worldPictures` loads, so that someone who wants a few never opens the others.
+    func listWorldPictures(_ place: FactPlace) throws -> [WorldPicture] {
         if let id = place.asset {
             guard let asset = project.assets.first(where: { $0.id == id }) else { return [] }
-            return try asset.pictures.map { try picture($0, of: asset) }
+            return asset.pictures.map { WorldPicture(asset: asset, picture: $0) }
         }
         guard let (scene, shot) = find(place) else { return [] }
         return try plan(shot, in: scene).routes.compactMap { route in
             guard let asset = asset(route.slug), let first = asset.pictures.first else { return nil }
-            return try picture(first, of: asset)
+            return WorldPicture(asset: asset, picture: first)
         }
     }
 
-    private func picture(_ picture: ProductionPicture, of asset: ProductionAsset) throws -> ModelFact {
+    func load(_ found: WorldPicture) throws -> ModelFact {
         try ModelFact(
-            .worldPictures, name: asset.title, source: "Cast & World: \(picture.name)",
-            content: StudioAssistant.thumbnail(picture.source(in: project.directory))
+            .worldPictures, name: found.asset.title, source: "Cast & World: \(found.picture.name)",
+            content: StudioAssistant.thumbnail(found.picture.source(in: project.directory))
         )
     }
 
