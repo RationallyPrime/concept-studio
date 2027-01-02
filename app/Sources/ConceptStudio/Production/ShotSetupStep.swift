@@ -552,9 +552,7 @@ extension ShotSetupStep {
         session: StudioSession,
         adapterTriggers: [UUID: [String]] = [:],
         transport: any HTTPStreamingTransport = URLSessionTransport(),
-        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
-            try await Task.sleep(until: deadline, clock: .continuous)
-        },
+        waitForDeadline: (@Sendable (ContinuousClock.Instant) async throws -> Void)? = nil,
         currentShotID: (@MainActor () -> ShotID?)? = nil,
         currentWrittenShot: (@MainActor () -> String?)? = nil,
         persist: ((ShotPlan) throws -> Void)? = nil
@@ -568,7 +566,9 @@ extension ShotSetupStep {
             let prompt = try await ShotPromptWriter.writeLTX(
                 facts,
                 using: { try await session.promptEndpoint(for: .writeShotPrompt, transport: transport) },
-                waitForDeadline: waitForDeadline
+                waitForDeadline: waitForDeadline ?? { [filmSharing = session.filmSharing] in
+                    try await filmSharing.wait(until: $0)
+                }
             )
             try Task.checkCancellation()
             if let currentShotID, currentShotID() != shot.id { return false }

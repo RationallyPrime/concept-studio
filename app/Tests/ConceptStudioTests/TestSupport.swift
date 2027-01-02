@@ -69,7 +69,7 @@ func isolatedPreferences() -> UserDefaults {
 }
 
 /// A session with in-memory secrets, its own preferences suite and temporary demo, adapter and compute
-/// locations. Tests that inspect or seed preferences pass an `IsolatedDefaults`.
+/// locations, whose user sends every film to a lab. Tests that inspect or seed preferences pass an `IsolatedDefaults`.
 @MainActor
 func makeTestSession(
     preferences: UserDefaults = isolatedPreferences(),
@@ -80,7 +80,7 @@ func makeTestSession(
     computeURL: URL? = nil,
     telemetry: StudioTelemetry = .shared
 ) -> StudioSession {
-    StudioSession(
+    let session = StudioSession(
         preferences: preferences,
         chatGPT: chatGPT,
         openRouter: openRouter,
@@ -91,6 +91,8 @@ func makeTestSession(
         computeURL: computeURL ?? temporaryTestDirectory().appendingPathComponent("compute.json"),
         telemetry: telemetry
     )
+    session.filmSharing.present = { _ in true }
+    return session
 }
 
 /// A workspace with in-memory secrets and its own preferences suite.

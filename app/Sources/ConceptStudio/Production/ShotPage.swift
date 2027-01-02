@@ -513,13 +513,14 @@ extension ShotPage {
                 if let prepared {
                     frozen = try prepared.reviewedTake(shot: shot, scene: scene, plan: draft)
                     if frozen.runName == "" {
-                        frozen.runName = await session.takeRunNamer()?.name(for: frozen.request.reviewedPrompt) ?? ""
+                        frozen.runName = await session.takeRunNamer(film: project)?
+                            .name(for: frozen.request.reviewedPrompt) ?? ""
                     }
                 } else {
                     frozen = try await project.freezeTake(
                         scene: scene, shot: shot, plan: draft, catalog: store.catalog,
-                        runNamer: session.takeRunNamer(),
-                        writePrompts: session.shotPromptWriter(for: draft.recipe(for: shot)),
+                        runNamer: session.takeRunNamer(film: project),
+                        writePrompts: session.shotPromptWriter(for: draft.recipe(for: shot), film: project),
                         adapterFolder: session.adapterLibrary.resolve
                     )
                 }

@@ -410,6 +410,7 @@ struct PictureSheet: View {
 
     private func generate() {
         run("Making a picture with \(recipe.model.title)…") {
+            try await session.requireFilmMayGo(to: recipe.model.provider)
             let files = sources
             let inputs = try await Task.detached(priority: .userInitiated) { try files.map { try $0.input() }}.value
             session.preferences.set(recipe.model.rawValue, forKey: purpose.preference)
