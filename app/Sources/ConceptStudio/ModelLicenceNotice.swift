@@ -61,10 +61,10 @@ struct ModelLicenceNotice: View {
     @MainActor static func reviewRefPackEndpoint() async -> Bool {
         let alert = NSAlert()
         alert.messageText = "Build on your RunPod account"
-        alert.informativeText = "ConceptStudio will create an endpoint on your RunPod account to build this RefPack. "
+        alert.informativeText = "ConceptStudio builds RefPacks on an endpoint it creates on your RunPod account. "
             + ComputePresentation.refPackBilling
             + " GPU charges stop at zero workers. You can remove the endpoint in Compute."
-        alert.addButton(withTitle: "Create and Build")
+        alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         return await accepted(alert)
     }
@@ -108,12 +108,23 @@ extension GPUWorkspace {
         return await reviewLicence(for: .training, model: selectedLicenceRow) && baseModel == selected
     }
 
+    private func licenceKey(_ use: ModelUse, _ licence: ModelRow.License) -> String {
+        "ConceptStudio.modelNotice.\(use.rawValue).\(licence.id)"
+    }
+
+    /// The licence the person still has to accept, if any.
+    func unacceptedLicence(for use: ModelUse, model: ModelRow?) -> ModelRow.License? {
+        guard let licence = model?.firstUseLicence, !preferences.bool(forKey: licenceKey(use, licence)) else {
+            return nil
+        }
+        return licence
+    }
+
     func reviewLicence(for use: ModelUse, model: ModelRow?) async -> Bool {
-        guard let licence = model?.firstUseLicence, let present = compute?.presentLicenceNotice else { return true }
-        let key = "ConceptStudio.modelNotice.\(use.rawValue).\(licence.id)"
-        if preferences.bool(forKey: key) { return true }
+        guard let present = compute?.presentLicenceNotice,
+              let licence = unacceptedLicence(for: use, model: model) else { return true }
         guard await present(licence), !Task.isCancelled else { return false }
-        preferences.set(true, forKey: key)
+        preferences.set(true, forKey: licenceKey(use, licence))
         return true
     }
 }

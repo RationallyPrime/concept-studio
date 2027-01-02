@@ -1509,7 +1509,7 @@
       "Model Context Protocol"
     ],
     "plain_language": "Model Context Protocol, the connection between Studio and a compatible AI app.",
-    "good_stuff": "The app can inspect films, edit and export. It cannot start a paid render through this connection.",
+    "good_stuff": "The app can inspect films, edit and export. It can start paid work only within an amount you approved in Studio.",
     "related_terms": [],
     "source_ids": [],
     "definition_scope": "concept_studio",

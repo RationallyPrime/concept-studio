@@ -10,7 +10,7 @@ extension GPUWorkspace {
     // MARK: Before renting
 
     /// The next run's length on the GPU that is rented or selected.
-    func nextRunEstimate(items: Int) -> TrainingTimeEstimate? {
+    func nextRunEstimate(items: Int, on offer: GPUOffer? = nil) -> TrainingTimeEstimate? {
         let row = effectiveModelRow
         guard row.recipe.lengthUnit == .steps || items > 0 else { return nil }
         let media = nextTrainingMedia
@@ -21,7 +21,7 @@ extension GPUWorkspace {
                 inputFacts: (profile, triggerWords, media.containsVideo),
                 items: items
             ),
-            media: media, gpuID: hasRunningPod ? pod?.gpu.id : selectedOffer?.gpuID
+            media: media, gpuID: offer?.gpuID ?? (hasRunningPod ? pod?.gpu.id : selectedOffer?.gpuID)
         )
     }
 
@@ -34,6 +34,16 @@ extension GPUWorkspace {
         if keepsRunningWhenIdle { return .untilSpendingLimit }
         guard !rentsCaptionServer, let estimate = nextRunEstimate(items: datasetItemCount) else { return .attended }
         return .training(estimate.needed, measured: false)
+    }
+
+    /// The stop time of a rental for the next run alone, when no spending limit ends it first.
+    func trainingStopTime(on offer: GPUOffer) -> RentalStopTime? {
+        nextRunEstimate(items: datasetItemCount, on: offer).map {
+            RentalStopTime(
+                need: .training($0.needed, measured: false), now: billingDate(), spendingLeft: .infinity,
+                hourlyRate: offer.price * Double(gpuCount)
+            )
+        }
     }
 
     /// The stop time to rent with, shown before renting and sent in the same request.

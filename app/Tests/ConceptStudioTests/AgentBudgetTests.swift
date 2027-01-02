@@ -5,14 +5,17 @@ import Testing
 /// The ledger with stand-in jobs: nothing here is sent anywhere.
 @MainActor struct AgentBudgetTests {
     /// Compute's rows, which the ledger reads the end of a job from.
-    private final class Rows {
+    @MainActor private final class Rows {
         var all: [UUID: ComputeJob] = [:]
+        /// Compute tells the ledger of every change at once.
+        var changed: @MainActor () -> Void = {}
 
         func set(_ id: UUID, _ state: ComputeJob.State, cost: Double? = nil, sent: Bool = true) {
             var row = ComputeJob(id: id, kind: .render, origin: URL(fileURLWithPath: "/film"), state: state)
             row.cost = cost
             if sent { (row.startedAt, row.remoteID) = (Date(), "job") }
             all[id] = row
+            changed()
         }
     }
 
@@ -23,6 +26,7 @@ import Testing
     private func open() -> AgentBudgets {
         let budgets = AgentBudgets(url: url) { [rows] in rows.all[$0] }
         budgets.open(computeReadable: true)
+        rows.changed = { [weak budgets] in budgets?.settleFinished() }
         return budgets
     }
 
@@ -98,7 +102,7 @@ import Testing
             rows.set(unknown.id, .unknown)
             throw Lost()
         } == -1)
-        // It ended, but nobody measured it.
+        // It ended, but nobody measured it, so it counts as the most it could cost.
         let unmeasured = job(1)
         #expect(try await left(after: unmeasured) {
             rows.set(unmeasured.id, .failed)
@@ -117,7 +121,31 @@ import Testing
         } == -1)
         rows.set(unknown.id, .done, cost: 0.25)
         budgets.settleFinished()
-        #expect(budgets.all.first?.spent == 0.25)
+        #expect(budgets.all.first?.spent == 3.25)
+        #expect(budgets.all.first?.held == 0)
+    }
+
+    /// Studio quit while each of these ran.
+    @Test func afterAQuitAJobCountsAsWhatItMayHaveCost() throws {
+        let first = open(), id = try approved(10, in: first)
+        let rented = job(1, .training), unrented = job(2, .training), spoken = job(3, .voice)
+        for one in [rented, unrented, spoken] {
+            try first.start(one, from: id, film: film) { try await Task.sleep(for: .seconds(60)); return nil }
+        }
+        var gpu = AgentRental.mayBill
+        let copy = url.deletingLastPathComponent().appendingPathComponent("reopened.json")
+        try FileManager.default.copyItem(at: url, to: copy)
+        let budgets = AgentBudgets(url: copy, rental: { $0 == rented.id ? gpu : .never }, computeRow: { _ in nil })
+        budgets.open(computeReadable: true)
+        func cost(_ one: AgentJob) -> Double? {
+            budgets.all.first?.spending.first { $0.id == one.id }?.cost
+        }
+        #expect(cost(rented) == nil)
+        #expect(cost(unrented) == 0)
+        #expect(cost(spoken) == 3)
+        gpu = .stopped(cost: 0.5)
+        budgets.settleFinished()
+        #expect(cost(rented) == 0.5)
     }
 
     @Test func onlyAnApprovedBudgetOfThisFilmPaysAndEachJobOnce() throws {

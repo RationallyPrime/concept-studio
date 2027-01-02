@@ -1284,7 +1284,17 @@ MCP means Model Context Protocol. It gives an AI app a way to ask Studio for inf
 
 ### Edit with an AI app
 
-Ask a compatible AI app to read your film, rewrite a shot or a Cast & World description, link screenplay lines to shots, choose a take, trim the cut or export. It can also read and rewrite the captions of a training set. It works on films and training sets you have opened in Studio. It can’t start a render or spend money.
+Ask a compatible AI app to read your film, rewrite a shot or a Cast & World description, link screenplay lines to shots, choose a take, trim the cut or export. It can also read and rewrite the captions of a training set. It works on films and training sets you have opened in Studio.
+
+### Let an AI app spend money
+
+An AI app can start paid work in the film that is open in Studio: a take, a RefPack, a picture, a voice line or a training run. It first asks you for an amount to spend on one task. The request appears at the top of the Studio window. Nothing is spent until you choose **Approve**, and no AI app can approve or raise an amount.
+
+Before each job, Studio holds back the most that job could cost. When the job ends, its estimated cost takes the place of that amount. A job that no longer fits is refused. Retries come out of the same amount. Open the budget at the top of the window to see each job and what it cost, or to choose **End budget**. Ending a budget starts no more jobs. To stop one that is running, use **Compute**.
+
+You still accept licences, sign in to accounts and decide whether a film may go to a lab. If a job needs one of these, it stops and Studio shows you the question. To train, have the training set open in Studio. Studio then rents the GPU with the held amount as its spending limit, and the budget is settled once RunPod confirms that the GPU has stopped.
+
+The costs are estimates. RunPod bills by the hour, and starting a GPU and its idle time cost extra. Words written by a language model, such as a take’s name, go to the account you chose for them and are not counted.
 
 ### Set up a local connection
 
@@ -1507,7 +1517,7 @@ Choose **Definitions** on a shot or training screen for terms used there. For mo
 
 **Mask**  A map of the part of the picture you want to keep or change. A moving mask follows the subject from frame to frame.
 
-**MCP**  Model Context Protocol, the connection between Studio and a compatible AI app. The app can inspect films, edit and export. It cannot start a paid render through this connection.
+**MCP**  Model Context Protocol, the connection between Studio and a compatible AI app. The app can inspect films, edit and export. It can start paid work only within an amount you approved in Studio.
 
 **Megapixel**  One million pixels. Studio uses the megapixel setting and aspect ratio together to choose a render size.
 

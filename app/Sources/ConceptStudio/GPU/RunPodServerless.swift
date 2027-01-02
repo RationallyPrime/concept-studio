@@ -271,35 +271,6 @@ struct RunPodServerless {
         )
     }
 
-    private func serverlessGPUs() async throws -> [JSONObject] {
-        var url = control.appendingPathComponent("catalog/gpus")
-        url.append(queryItems: [
-            URLQueryItem(name: "include", value: "AVAILABILITY"),
-            URLQueryItem(name: "product", value: "SERVERLESS"),
-            URLQueryItem(name: "minCudaVersion", value: Self.minCudaVersion),
-        ])
-        let reply = try await call(url)
-        let rows = try JSONValue(parsing: reply.body).objectValue?["gpus"]?.arrayValue ?? []
-        return rows.compactMap(\.objectValue)
-    }
-
-    /// RefPack workers can use several differently priced pools. Never guess the one that ran.
-    func buildRate(device: String) async throws -> Double? {
-        try await serverlessGPUs().first { $0["id"]?.stringValue == device }?["price"]?.objectValue?["serverless"]?
-            .doubleValue
-    }
-
-    func renderRate() async throws -> Double {
-        guard let render else { throw StudioError.message("Choose the render worker before pricing the take.") }
-        let prices = try await serverlessGPUs().filter {
-            $0["pool"]?.stringValue == render.pool
-        }.compactMap { $0["price"]?.objectValue?["serverless"]?.doubleValue }
-        guard let price = prices.max(), price > 0, price <= render.maximumRate else {
-            throw StudioError.message("Cannot confirm the \(render.title) rate within the approved price.")
-        }
-        return price
-    }
-
     struct SubmissionRejected: LocalizedError {
         let detail: String
         var errorDescription: String? {
@@ -456,5 +427,67 @@ struct RunPodServerless {
             throw StudioError.message("Runpod serverless: \(detail)")
         }
         return response
+    }
+}
+
+/// What RunPod's graphics cards cost and how many are free.
+extension RunPodServerless {
+    /// A card RunPod rents by the job, as its price list has it now.
+    struct GPU {
+        let id: String
+        let pool: String?
+        let memory: Int?
+        let price: Double?
+        /// Nil when RunPod did not say.
+        let stock: GPUStock?
+
+        init(_ row: JSONObject) {
+            id = row["id"]?.stringValue ?? ""
+            pool = row["pool"]?.stringValue
+            memory = row["memory"]?.intValue
+            price = row["price"]?.objectValue?["serverless"]?.doubleValue
+            stock = row["dataCenters"]?.arrayValue.map { places in
+                places.map { GPUStock($0.objectValue?["availability"]?.stringValue) }.min() ?? .none
+            }
+        }
+    }
+
+    func gpus() async throws -> [GPU] {
+        var url = control.appendingPathComponent("catalog/gpus")
+        url.append(queryItems: [
+            URLQueryItem(name: "include", value: "AVAILABILITY"),
+            URLQueryItem(name: "product", value: "SERVERLESS"),
+            URLQueryItem(name: "minCudaVersion", value: Self.minCudaVersion),
+        ])
+        let reply = try await call(url)
+        let rows = try JSONValue(parsing: reply.body).objectValue?["gpus"]?.arrayValue ?? []
+        return rows.compactMap(\.objectValue).map(GPU.init)
+    }
+
+    /// RefPack workers can use several differently priced pools. Never guess the one that ran.
+    func buildRate(device: String) async throws -> Double? {
+        try await gpus().first { $0.id == device }?.price
+    }
+
+    /// The most one build can cost: the dearest card it may get, for as long as it may run.
+    func buildPrice(account: String) async throws -> ServerlessPost.Price {
+        let names = Self.gpuPools.split(separator: ",").map(String.init)
+        let barred = names.filter { $0.hasPrefix("-") }.map { String($0.dropFirst()) }
+        let rates = try await gpus().filter { gpu in
+            gpu.pool.map(names.contains) == true && !barred.contains(gpu.id)
+        }.compactMap(\.price)
+        guard let rate = rates.max(), rate > 0 else {
+            throw StudioError.message("RunPod’s price for building a RefPack could not be read. Try again.")
+        }
+        return .init(hourlyRate: rate, seconds: Self.executionTimeout, account: account)
+    }
+
+    func renderRate() async throws -> Double {
+        guard let render else { throw StudioError.message("Choose the render worker before pricing the take.") }
+        let prices = try await gpus().filter { $0.pool == render.pool }.compactMap(\.price)
+        guard let price = prices.max(), price > 0, price <= render.maximumRate else {
+            throw StudioError.message("Cannot confirm the \(render.title) rate within the approved price.")
+        }
+        return price
     }
 }

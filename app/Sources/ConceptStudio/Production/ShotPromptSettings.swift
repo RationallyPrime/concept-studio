@@ -76,9 +76,10 @@ extension StudioSession {
         return try endpoint(for: job, transport: transport)
     }
 
-    private func resolvePromptEndpoint(
+    /// The model a job would reach, without asking about the film. Nothing of the film goes with it.
+    func resolvePromptEndpoint(
         for job: ModelJob,
-        transport: any HTTPStreamingTransport
+        transport: any HTTPStreamingTransport = URLSessionTransport()
     ) async throws -> ResolvedEndpoint {
         if demoMode { throw ShotPromptWriter.Failure.demoMode }
         let choice = model(for: job)

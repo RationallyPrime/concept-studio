@@ -49,6 +49,8 @@ struct SavedPod: Codable {
     var result: TrainingResult?
     var run: TrainingRun?
     var generation: GeneratedComparison?
+    /// The AI app's training job this GPU was rented for. Its budget is settled when RunPod confirms the stop.
+    var agentJob: UUID?
 }
 
 extension SavedPod {
@@ -99,6 +101,7 @@ extension SavedPod {
         result = try values.decodeIfPresent(TrainingResult.self, forKey: .result)
         run = try values.decodeIfPresent(TrainingRun.self, forKey: .run)
         generation = try values.decodeIfPresent(GeneratedComparison.self, forKey: .generation)
+        agentJob = try values.decodeIfPresent(UUID.self, forKey: .agentJob)
         if !runID.isEmpty, !RunArtifacts.validRunID(runID) { runID = "" }
         if let result, !RunArtifacts.validRunID(result.runID) { self.result = nil }
         if let run, !RunArtifacts.validRunID(run.runID) { self.run = nil }

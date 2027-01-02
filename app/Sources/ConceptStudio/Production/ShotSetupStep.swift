@@ -321,7 +321,7 @@ struct ShotSetupStep: View {
     }
 
     @ViewBuilder private var speed: some View {
-        let address = H3CockpitFieldAddress(node: "49", input: "preset")
+        let address = ShotPlan.speed
         if let graph = ShotAdvancedControls.graph,
            let field = ShotPlan.catalog?.fields.first(where: { $0.address == address }) {
             let current = plan.value(for: field, graph: graph)?.stringValue ?? ""
@@ -338,7 +338,7 @@ struct ShotSetupStep: View {
                         ShotSpeedSettings(plan: $plan, custom: current == "Custom", readOnly: store.isReadOnly)
                     }
                 }
-                let options = (field.options ?? []).filter { session.advancedUser || $0 != "Custom" }
+                let options = session.advancedUser ? field.options ?? [] : ShotPlan.speeds
                 dropdown(
                     "Speed",
                     current: current == "Custom" && !session.advancedUser ? "Saved speed" : current,

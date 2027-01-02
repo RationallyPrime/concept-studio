@@ -125,23 +125,28 @@ extension StudioSession {
     func openScene(_ id: String, shotID: String? = nil, edit: Bool = false) {
         guard flushShots(), let production, let scene = production.scenes.first(where: { $0.id == id }) else { return }
         do {
-            if sceneStores[id] == nil {
-                let store = try production.sceneStore(for: scene)
-                store.onError = { [weak self] in self?.show($0) }
-                store.newShot = { [weak self] in
-                    guard let film = self?.production else { return .init() }
-                    return .init(model: film.defaultRenderModel, canvas: film.defaultShape.startingCanvas)
-                }
-                sceneStores[id] = store
-            }
+            let store = try editor(for: scene, in: production)
             editingBlockout = false
             shotStep = .setup
-            sceneShots = sceneStores[id]
+            sceneShots = store
             if let shotID { sceneShots?.selectShot(shotID) }
             workspace = edit ? .sceneEdit(production.id, id) : .sceneShots(production.id, id)
             recents.rememberScene(id, in: production.directory)
             message = ""
         } catch { show(error) }
+    }
+
+    /// The window keeps one editor for each scene it has opened, on screen or not.
+    func editor(for scene: PrevisScene, in film: ProductionProject) throws -> ShotsStore {
+        if let store = sceneStores[scene.id] { return store }
+        let store = try film.sceneStore(for: scene)
+        store.onError = { [weak self] in self?.show($0) }
+        store.newShot = { [weak self] in
+            guard let film = self?.production else { return .init() }
+            return .init(model: film.defaultRenderModel, canvas: film.defaultShape.startingCanvas)
+        }
+        sceneStores[scene.id] = store
+        return store
     }
 }
 

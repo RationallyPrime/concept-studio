@@ -79,6 +79,26 @@ struct ComputeRecords: Codable {
     var jobs = [ComputeJob]()
 }
 
+extension ComputeRecords {
+    /// The GPU of each AI app's training job, or nil while RunPod has not confirmed that it rented one.
+    var agentRentals: [UUID: SavedPod?] {
+        var found: [UUID: SavedPod?] = [:]
+        if let job = pending?.agentJob { found[job] = .some(nil) }
+        for saved in [training].compactMap(\.self) + disks {
+            if let job = saved.agentJob { found[job] = saved }
+        }
+        return found
+    }
+}
+
+extension SavedPod {
+    /// What a stopped GPU cost, or nil when Studio never saw it run.
+    var agentCost: Double? {
+        let cost = max(accruedGPUCostUSD, lastObservedGPUCostUSD ?? 0)
+        return cost > 0 ? cost : nil
+    }
+}
+
 struct RecoveredLease: Codable, Identifiable {
     let account: String
     var pod: RentedPod
@@ -107,6 +127,7 @@ struct PendingTrainingRental: Codable {
     let templateID: String
     let trainer: String
     let volumeID: String?
+    var agentJob: UUID?
 }
 
 @MainActor @Observable
@@ -114,6 +135,8 @@ final class ComputeStore {
     private(set) var records = ComputeRecords()
     private(set) var failure: String?
     let url: URL
+    /// Told of an AI app's rental, and what it cost if that is known, when its record goes away.
+    @ObservationIgnored var forgotAgentRental: @MainActor (UUID, Double?) -> Void = { _, _ in }
 
     init(preferences: UserDefaults, url: URL) {
         self.url = url
@@ -137,9 +160,14 @@ final class ComputeStore {
         if let failure { throw StudioError.message(failure) }
         var next = records
         change(&next)
+        let rentals = records.agentRentals
         do { try write(next) } catch {
             failure = "Compute could not save the rental record. " + error.localizedDescription
             throw error
+        }
+        for (job, rental) in rentals where records.agentRentals[job] == nil {
+            // A request RunPod knows nothing of rented nothing.
+            forgotAgentRental(job, rental.map(\.agentCost) ?? 0)
         }
     }
 

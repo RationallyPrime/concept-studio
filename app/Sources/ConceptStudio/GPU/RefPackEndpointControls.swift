@@ -16,6 +16,21 @@ extension GPUWorkspace {
     }
 }
 
+/// What a build costs, beside each button that starts one.
+struct RefPackBuildSummary: View {
+    let gpu: GPUWorkspace
+    @State private var price: ServerlessPost.Price?
+
+    var body: some View {
+        if let summary = gpu.refPackBuildSummary {
+            Text(summary + (price.map {
+                " One build costs up to \(StudioMoney.format($0.maximumExecutionCost)), usually far less."
+            } ?? ""))
+                .task(id: gpu.runpodKeyFingerprint) { price = try? await gpu.refPackBuildPrice() }
+        }
+    }
+}
+
 /// Shows the saved Runpod serverless RefPack build endpoint and lets the user delete it cleanly.
 struct RefPackServerlessEndpointSection: View {
     @Bindable var session: StudioSession

@@ -67,11 +67,36 @@ extension GPUWorkspace {
             .flatMap { try? JSONDecoder().decode(RunPodServerless.Endpoint.self, from: $0) }
     }
 
+    /// The person's yes to creating the endpoint, kept until it is removed.
+    private var refPackEndpointAcceptedKey: String {
+        refPackEndpointKey + ".accepted"
+    }
+
+    var mayUseRefPackEndpoint: Bool {
+        savedRefPackEndpoint != nil || preferences.bool(forKey: refPackEndpointAcceptedKey)
+    }
+
+    /// Asks once for each RunPod account.
+    func reviewRefPackEndpoint() async -> Bool {
+        guard !mayUseRefPackEndpoint, let present = compute?.presentRefPackEndpointNotice else { return true }
+        guard await present(), !Task.isCancelled else { return false }
+        preferences.set(true, forKey: refPackEndpointAcceptedKey)
+        return true
+    }
+
+    /// The most one build can cost. The build buttons show it, and an AI app's build is held at it.
+    func refPackBuildPrice() async throws -> ServerlessPost.Price? {
+        guard canBuildReferenceServerless, let runpod = provider as? RunPodProvider else { return nil }
+        return try await RunPodServerless(key: runpod.key, transport: runpod.transport)
+            .buildPrice(account: runpodKeyFingerprint)
+    }
+
     /// Deletes the build endpoint and its template from the user's Runpod account.
     func removeRefPackEndpoint() async throws {
         guard let endpoint = savedRefPackEndpoint, let runpod = provider as? RunPodProvider else { return }
         try await RunPodServerless(key: runpod.key, transport: runpod.transport).remove(endpoint)
         preferences.removeObject(forKey: refPackEndpointKey)
+        preferences.removeObject(forKey: refPackEndpointAcceptedKey)
     }
 
     func buildReferenceAssetServerless(
@@ -111,9 +136,7 @@ extension GPUWorkspace {
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> [IncrementalRefPackBuild.Output] {
         let saved = savedRefPackEndpoint
-        if saved == nil, let present = compute?.presentRefPackEndpointNotice {
-            guard await present(), !Task.isCancelled else { throw CancellationError() }
-        }
+        guard await reviewRefPackEndpoint() else { throw CancellationError() }
         let client = RunPodServerless(key: runpod.key, transport: runpod.transport)
         let key = refPackEndpointKey
         guard let compute, !compute.buildingServerless else {

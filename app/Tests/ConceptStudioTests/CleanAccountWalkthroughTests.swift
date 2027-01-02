@@ -232,7 +232,7 @@ struct CleanAccountWalkthroughTests {
                 renderRepos: .constant(""),
                 transport: FilmAccountFixture(),
                 onCancel: {},
-                onSubmit: { token, _, _ in submitted.append(token) }
+                onSubmit: { _, token in submitted.append(token) }
             )
             .environment(\.openURL, OpenURLAction { url in
                 opened.append(url)
@@ -260,7 +260,7 @@ struct CleanAccountWalkthroughTests {
                 renderRepos: .constant(""),
                 transport: FilmAccountFixture(),
                 onCancel: {},
-                onSubmit: { token, _, _ in submitted.append(token) }
+                onSubmit: { _, token in submitted.append(token) }
             ),
             size: CGSize(width: 580, height: 680)
         )
@@ -301,7 +301,7 @@ struct CleanAccountWalkthroughTests {
                 renderRepos: .constant(""),
                 transport: FilmAccountFixture(),
                 onCancel: {},
-                onSubmit: { token, retain, _ in submitted.append((token, retain)) }
+                onSubmit: { offer, token in submitted.append((token, offer.retainLatent)) }
             ),
             size: CGSize(width: 580, height: 680)
         )
@@ -522,7 +522,7 @@ extension CleanAccountWalkthroughTests {
         let sheet = ShotControls(
             content: ServerlessRenderSheet(
                 session: session, project: project, draft: draft, renderRepos: .constant(""),
-                transport: FilmAccountFixture(), onCancel: {}, onSubmit: { _, _, _ in }
+                transport: FilmAccountFixture(), onCancel: {}, onSubmit: { _, _ in }
             ),
             size: CGSize(width: 580, height: 680)
         )

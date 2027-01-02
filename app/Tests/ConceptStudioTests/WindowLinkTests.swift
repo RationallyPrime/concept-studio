@@ -141,7 +141,8 @@ import Testing
         await #expect { try await WindowLink.ask(Data("start".utf8), at: path) } throws: {
             if case WindowLink.Failure.cutOff = $0 { true } else { false }
         }
-        let answer = makeTestSession().answer(Data(#"{"version":2,"film":"f","action":{"approveBudget":{}}}"#.utf8))
+        let unknown = Data(#"{"version":2,"film":"f","action":{"approveBudget":{}}}"#.utf8)
+        let answer = await makeTestSession().answer(unknown)
         guard case let .refused(reason) = answer else { return #expect(Bool(false), "An unknown request was accepted") }
         #expect(reason.contains("not the same version"))
     }

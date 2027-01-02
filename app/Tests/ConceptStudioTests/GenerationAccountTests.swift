@@ -56,7 +56,7 @@ struct GenerationAccountTests {
             content: ServerlessRenderSheet(
                 session: session, project: ProductionProject.create(at: root), draft: nil,
                 renderRepos: .constant(""), transport: FilmAccountFixture(),
-                onCancel: {}, onSubmit: { token, _, _ in submitted.append(token) }
+                onCancel: {}, onSubmit: { _, token in submitted.append(token) }
             ),
             size: CGSize(width: 580, height: 680)
         )

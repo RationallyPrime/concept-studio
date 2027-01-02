@@ -197,7 +197,14 @@ struct ShotPlan: Codable, Equatable {
     }
 
     static let megapixels = H3CockpitFieldAddress(node: "18", input: "aspect_ratio.megapixels")
+    static let speed = H3CockpitFieldAddress(node: "49", input: "preset")
     static let steps = H3CockpitFieldAddress(node: "49", input: "preset.steps")
+
+    /// Setup's speeds. Custom belongs to Advanced, where its steps are typed.
+    static var speeds: [String] {
+        (catalog?.fields.first { $0.address == speed }?.options ?? []).filter { $0 != "Custom" }
+    }
+
     static let sampler = H3CockpitFieldAddress(node: "49", input: "preset.sampler")
     static let refineDenoise = H3CockpitFieldAddress(node: "49", input: "preset.refine_denoise")
 
@@ -386,11 +393,13 @@ extension ProductionProject {
     /// a field changed on both sides is refused. Returns the plan as it is now.
     @discardableResult
     func savePlan(
-        _ plan: ShotPlan, replacing base: ShotPlan, for shot: Shot, in scene: PrevisScene, as name: String? = nil
+        _ plan: ShotPlan, replacing base: ShotPlan, for shot: Shot, in scene: PrevisScene, as name: String? = nil,
+        by author: FilmChange.Author = .person
     ) throws -> ShotPlan {
         let file = FilmFile.plan(scene.id, shot.id), place = place(scene.id, shot: shot.id)
         var change = try FilmChange(plan: base, to: plan, shot: shot.id, at: place)
         if let name { change.name = name }
+        change.author = author
         return try history.save(change) { film in
             let current = try resolved(storedPlan(file), sceneID: scene.id, shot: shot, scene: scene)
             return try film.merge(plan, replacing: base, over: current, in: file, at: place)

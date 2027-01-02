@@ -19,6 +19,8 @@ final class FilmAccounts {
     }
 
     private(set) var promptKey: String?
+    /// Reaches Hugging Face and the voice labs for work no screen started. Tests put a stand-in here.
+    @ObservationIgnored var web: any HTTPTransport = URLSessionTransport(timeout: 95)
 
     func readLocalKeys(_ session: StudioSession) {
         guard !session.demoMode else { return }

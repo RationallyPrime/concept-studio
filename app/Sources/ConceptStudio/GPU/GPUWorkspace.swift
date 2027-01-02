@@ -29,6 +29,8 @@ final class GPUWorkspace {
     static let defaultIdleMinutes = 15
     var budget = GPUWorkspace.defaultRentalBudget
     var runBudget = 10.0
+    /// The AI app's job the next rental is for.
+    @ObservationIgnored var agentJob: UUID?
     var idleMinutes = GPUWorkspace.defaultIdleMinutes {
         didSet {
             let normalized = Self.normalizedIdleMinutes(idleMinutes)
@@ -495,6 +497,7 @@ extension GPUWorkspace {
                 do {
                     try compute.store.update { $0.training = saved }
                     compute.refreshAwake()
+                    if !pod.mayBeBilling, saved.agentJob != nil { compute.jobsChanged() }
                     if pod.status == "EXITED" {
                         try compute.jobs.confirmStopped(podID: pod.id, temporaryOutputs: usesTemporaryStorage)
                     }

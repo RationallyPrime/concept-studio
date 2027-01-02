@@ -14,9 +14,16 @@ final class AgentBudgets {
     @ObservationIgnored private let url: URL
     @ObservationIgnored private var lock: FileLock?
     @ObservationIgnored private let computeRow: @MainActor (UUID) -> ComputeJob?
+    @ObservationIgnored private let rental: @MainActor (UUID) -> AgentRental
+    /// Jobs whose `work` has not returned yet.
+    @ObservationIgnored private var starting: Set<UUID> = []
 
-    init(url: URL, computeRow: @escaping @MainActor (UUID) -> ComputeJob?) {
+    init(
+        url: URL, rental: @escaping @MainActor (UUID) -> AgentRental = { _ in .mayBill },
+        computeRow: @escaping @MainActor (UUID) -> ComputeJob?
+    ) {
         self.url = url
+        self.rental = rental
         self.computeRow = computeRow
     }
 
@@ -29,9 +36,14 @@ final class AgentBudgets {
     convenience init(for compute: ComputeService) {
         self.init(
             url: compute.store.url.deletingLastPathComponent().appendingPathComponent("agent-budgets.json"),
+            rental: { [weak compute] id in compute?.agentRental(id) ?? .mayBill },
             computeRow: { [weak compute] id in compute?.jobs.records.first { $0.id == id } }
         )
         compute.jobsChanged = { [weak self] in self?.settleFinished() }
+        compute.store.forgotAgentRental = { [weak self] id, cost in
+            guard let self, let job = running.first(where: { $0.id == id }) else { return }
+            try? settle(id, cost: cost ?? job.most)
+        }
     }
 
     var waiting: [AgentBudget] {
@@ -73,9 +85,21 @@ final class AgentBudgets {
         }
         guard computeReadable else { return }
         settleFinished()
-        // Studio stopped between holding the money and Compute's row, which comes before anything is sent.
-        for job in running where job.kind.hasComputeRow && computeRow(job.id) == nil {
-            try? settle(job.id, cost: 0)
+        let quit = "ConceptStudio quit before this job was sent."
+        for job in running {
+            if job.kind.hasComputeRow {
+                // The row comes before anything is sent.
+                if computeRow(job.id) == nil { try? settle(job.id, cost: 0, problem: quit) }
+            } else if job.kind.isRental {
+                if case .never = rental(job.id) { try? settle(job.id, cost: 0, problem: quit) }
+            } else {
+                try? settle(
+                    job.id,
+                    cost: job.most,
+                    problem: "ConceptStudio quit before this job ended. It may have "
+                        + "been charged, so it counts as the most it could cost."
+                )
+            }
         }
     }
 
@@ -129,40 +153,66 @@ final class AgentBudgets {
     /// starts nothing. Then runs `work` and puts the estimated cost in place of the hold when the job ends.
     ///
     /// `work` submits the job under `job.id` and returns what it cost, or nil to take the cost from its Compute row.
-    /// A job whose cost or fate isn't known stays held. Compute settles it if it finds out, also after a restart.
-    /// Voices and training have no such row: if Studio quits while one runs, call `settle` once its fate is known.
+    /// A job that may still run stays held, and is settled when Compute learns its end, also after a restart. One that
+    /// ended without a known cost counts as the most it could cost.
     @discardableResult
     func start(
         _ job: AgentJob, from id: UUID, film: String, work: @escaping @MainActor () async throws -> Double?
     ) throws -> Task<Void, any Error> {
         try hold(job, from: id, film: film)
+        starting.insert(job.id)
         return Task {
             do {
-                if let cost = try await work() { try settle(job.id, cost: cost) } else { settleFinished() }
-            } catch {
+                let cost = try await work()
+                starting.remove(job.id)
+                if let cost { return try settle(job.id, cost: cost) }
+                // It had nothing to send.
+                if job.kind.hasComputeRow, computeRow(job.id) == nil { return try settle(job.id, cost: 0) }
                 settleFinished()
-                if neverSent(job, error) { try? settle(job.id, cost: 0) }
+            } catch {
+                starting.remove(job.id)
+                let problem = StudioSession.describe(error)
+                // First, because a row that ended is settled as the most it could cost.
+                if let cost = knownCost(job, error) { try? settle(job.id, cost: cost, problem: problem) }
+                try? record(problem, of: job.id)
+                settleFinished()
                 throw error
             }
         }
     }
 
     /// Replaces a hold with the estimated cost. The first cost stands.
-    func settle(_ job: UUID, cost: Double) throws {
+    private func settle(_ job: UUID, cost: Double, problem: String? = nil) throws {
         guard cost.isFinite, cost >= 0 else { return }
         var next = all
         for index in next.indices {
             guard let row = next[index].spending.firstIndex(where: { $0.id == job && $0.cost == nil }) else { continue }
             next[index].spending[row].cost = cost
+            if let problem { next[index].spending[row].problem = problem }
             return try save(next)
         }
     }
 
+    private func record(_ problem: String, of job: UUID) throws {
+        var next = all
+        for index in next.indices {
+            guard let row = next[index].spending.firstIndex(where: { $0.id == job }) else { continue }
+            next[index].spending[row].problem = problem
+        }
+        if next != all { try save(next) }
+    }
+
     /// Settles the jobs Compute knows the end of.
     func settleFinished() {
-        for job in running where job.kind.hasComputeRow {
-            guard let cost = computeRow(job.id)?.settledCost else { continue }
-            try? settle(job.id, cost: cost)
+        for job in running {
+            if job.kind.hasComputeRow, let row = computeRow(job.id), row.state == .done || row.state == .failed {
+                let problem = row.state == .failed && !row.detail.isEmpty ? row.detail : nil
+                // A refused job's row ends before `start` hears the refusal, which says that it cost nothing.
+                guard row.settledCost != nil || !starting.contains(job.id) else { continue }
+                try? settle(job.id, cost: row.settledCost ?? job.most, problem: problem)
+            } else if job.kind.isRental, case let .stopped(cost) = rental(job.id) {
+                try? settle(job.id, cost: cost ?? job.most)
+            }
         }
     }
 
@@ -170,13 +220,21 @@ final class AgentBudgets {
         all.flatMap(\.spending).filter { $0.cost == nil }
     }
 
-    private func hold(_ job: AgentJob, from id: UUID, film: String) throws {
-        var next = all
-        guard let index = next.firstIndex(where: { $0.id == id && $0.film == film }) else {
+    /// Checked before a job's questions are put to the person: an app without money has no business asking them.
+    @discardableResult
+    func requireApproved(_ id: UUID, film: String) throws -> Int {
+        if let problem { throw StudioError.message(problem) }
+        guard let index = all.firstIndex(where: { $0.id == id && $0.film == film }) else {
             throw StudioError.message("This film has no such budget. Ask for one first.")
         }
+        guard all[index].state == .approved else { throw StudioError.message(all[index].state.refusal) }
+        return index
+    }
+
+    private func hold(_ job: AgentJob, from id: UUID, film: String) throws {
+        let index = try requireApproved(id, film: film)
+        var next = all
         let budget = next[index], most = job.most.dollars
-        guard budget.state == .approved else { throw StudioError.message(budget.state.refusal) }
         guard most.isFinite, most > 0 else {
             throw StudioError.message("Studio can’t tell what this job could cost, so it did not start.")
         }
@@ -197,12 +255,18 @@ final class AgentBudgets {
         try save(next)
     }
 
-    /// Whether a job that failed certainly cost nothing.
-    private func neverSent(_ job: AgentJob, _ error: any Error) -> Bool {
-        guard job.kind.hasComputeRow else { return false }
-        if computeRow(job.id) == nil { return true }
+    /// What a job that failed cost, or nil when only Compute can find out.
+    private func knownCost(_ job: AgentJob, _ error: any Error) -> Double? {
+        if let failure = error as? AgentJobFailure { return failure.cost }
+        if job.kind.isRental {
+            if case .never = rental(job.id) { return 0 }
+            return nil
+        }
+        // Nothing else will ever say what a voice line cost.
+        guard job.kind.hasComputeRow else { return job.most.dollars }
+        if computeRow(job.id) == nil { return 0 }
         // RunPod refused it. In a job of two stages, the first has already run.
-        return error is RunPodServerless.SubmissionRejected && job.most.stages == 1
+        return error is RunPodServerless.SubmissionRejected && job.most.stages == 1 ? 0 : nil
     }
 
     private func save(_ next: [AgentBudget]) throws {
