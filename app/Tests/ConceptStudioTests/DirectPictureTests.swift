@@ -26,7 +26,9 @@ private struct PictureFixture: HTTPStreamingTransport {
 
 @Suite("Direct pictures", .serialized)
 struct DirectPictureTests {
-    private let keys = StaticKeyStore([.openai: "open-key", .google: "google-key"])
+    private let keys = StaticKeyStore([
+        .openai: "open-key", .google: "google-key", .xai: "grok-key", .meta: "muse-key",
+    ])
     private func tile(_ width: Int = 64) throws -> Data {
         let ctx = try #require(CGContext(
             data: nil,
@@ -62,6 +64,8 @@ struct DirectPictureTests {
         let client = ImageModelClient(keys: keys, transport: transport)
         #expect(try client.availableModels() == PictureModel.allCases)
         #expect(try ImageModelClient(keys: StaticKeyStore([.google: "k"])).availableModels() == [.banana])
+        #expect(try ImageModelClient(keys: StaticKeyStore([.xai: "k"])).availableModels() == [.imagine])
+        #expect(try ImageModelClient(keys: StaticKeyStore([.meta: "k"])).availableModels() == [.muse])
         #expect(try ImageModelClient(keys: StaticKeyStore([.openai: "k"])).availableModels() == [.sunburst, .flare])
         #expect(try ImageModelClient(keys: StaticKeyStore([.openai: " "])).availableModels().isEmpty)
         var recipe = PictureRecipe(model: .banana)
@@ -120,6 +124,76 @@ struct DirectPictureTests {
         #expect(result.receipt.requestID == "abc")
         #expect(result.receipt.width == 33)
         #expect(result.receipt.estimatedUSD == 0.02472)
+    }
+
+    private static func body(_ request: URLRequest) throws -> [String: Any] {
+        let data = try #require(request.httpBody)
+        return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    @Test func grokEditSendsItsSettingsAndKeepsAJPEGAnswerAsPNGAtTheChargedPrice() async throws {
+        let first = try tile(), second = try tile(22)
+        let jpeg = try Images.providerImage(tile(33), suffix: ".jpg").data
+        let transport = PictureFixture { request in
+            #expect(request.url?.absoluteString == "https://api.grok.com/v1/images/edits")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer grok-key")
+            let body = try Self.body(request)
+            #expect(body["model"] as? String == "grok-imagine-image-2.0")
+            #expect(body["aspect_ratio"] as? String == "16:9")
+            #expect(body["resolution"] as? String == "2k")
+            #expect(body["quality"] as? String == "medium")
+            #expect(body["image"] == nil)
+            let pictures = try #require(body["images"] as? [[String: String]])
+            #expect(pictures.map { $0["url"] } == [first, second].map {
+                "data:image/png;base64," + $0.base64EncodedString()
+            })
+            return try HTTPResponse(status: 200, body: JSONSerialization.data(withJSONObject: [
+                "data": [["b64_json": jpeg.base64EncodedString(), "mime_type": "image/jpeg"]],
+                "usage": ["cost_in_usd_ticks": 1_000_000_000],
+            ]))
+        }
+        var recipe = PictureRecipe(model: .sunburst)
+        recipe.quality = .max
+        recipe.model = .imagine
+        recipe.fitModel()
+        recipe.shape = .wide
+        recipe.prompt = "The coat from <IMAGE_1> on <IMAGE_0>"
+        // Two cents over the 2K price for medium, and a cent for each picture sent.
+        #expect(abs(recipe.usd(sending: 2) - 0.10) < 0.000001)
+        let inputs = [PictureInput(name: "base", png: first), PictureInput(name: "coat", png: second)]
+        let result = try await ImageModelClient(keys: keys, transport: transport).generate(recipe, inputs: inputs)
+        #expect(result.png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        #expect(result.receipt.width == 33)
+        #expect(result.receipt.estimatedUSD == 0.1)
+    }
+
+    @Test func museAsksForTheFrameInPixelsAndPaysForOnePicture() async throws {
+        let png = try tile()
+        let transport = PictureFixture { request in
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer muse-key")
+            let body = try Self.body(request)
+            #expect(body["size"] as? String == "2048x1152")
+            #expect(body["output_format"] as? String == "png")
+            let editing = body["images"] != nil
+            #expect(request.url?.absoluteString
+                == "https://api.meta.ai/v1/images/" + (editing ? "edits" : "generations"))
+            if editing {
+                let pictures = try #require(body["images"] as? [[String: String]])
+                #expect(pictures == [["image_url": "data:image/png;base64," + png.base64EncodedString()]])
+            }
+            // Meta counts tokens for reference but charges by the picture.
+            return try HTTPResponse(status: 200, body: JSONSerialization.data(withJSONObject: [
+                "data": [["b64_json": png.base64EncodedString()]], "usage": ["output_tokens": 90000],
+            ]))
+        }
+        let client = ImageModelClient(keys: keys, transport: transport)
+        var recipe = PictureRecipe(model: .muse)
+        recipe.shape = .wide
+        recipe.prompt = "A pier at dusk"
+        for inputs in [[], [PictureInput(name: "pier", png: png)]] {
+            let result = try await client.generate(recipe, inputs: inputs)
+            #expect(result.receipt.estimatedUSD == 0.01)
+        }
     }
 
     @Test func partialAndTruncatedRepliesAreNeverKept() async throws {

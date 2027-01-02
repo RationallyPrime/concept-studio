@@ -249,7 +249,7 @@ After upgrading from 1.3 or earlier, open **Models** before you send any work. M
 
 **Write prompts with AI** drafts shot descriptions. You’ve already written this one.
 
-**Make and edit pictures** connects OpenAI or Gemini for still images.
+**Make and edit pictures** connects Gemini, GPT, Grok or Muse for still images.
 
 **Hugging Face · Publish local assets** lets you upload reference material. Check the destination first.
 

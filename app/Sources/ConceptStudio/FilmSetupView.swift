@@ -263,8 +263,7 @@ struct FilmSetupView: View {
         AIPlansView(preferences: session.preferences) { plansAnswered = $0 }
         if voice == nil {
             Picker("Image provider", selection: $imageProvider) {
-                Text("OpenAI").tag("openai")
-                Text("Gemini").tag("google")
+                ForEach(PictureModel.labs, id: \.provider) { Text($0.lab).tag($0.provider.rawValue) }
             }.pickerStyle(.segmented)
         }
         if !offersPaidKey(setup, .picture) {
@@ -286,6 +285,9 @@ struct FilmSetupView: View {
     @ViewBuilder private func key(_ account: String, _ label: String) -> some View {
         if let url = ProviderChoices.keyURL(for: account) {
             Link("Create a key", destination: url)
+        }
+        if let note = ProviderChoices.planNote(for: account) {
+            Text(note).font(.callout).foregroundStyle(.secondary)
         }
         FilmKeyField(session: session, account: account, label: label, transport: transport) {
             revision += 1
