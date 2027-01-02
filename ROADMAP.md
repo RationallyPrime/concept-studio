@@ -97,6 +97,10 @@ The [manual](app/docs/manual/Manual.md) and [privacy notice](PRIVACY.md) now des
 7. Watch a first-time user go from download to a first take on a clean Mac.
 8. Once the version number is decided, replace **What's new in 1.3** in the manual with this release and link to the new headings.
 
+## Film and agents release
+
+- **What a button tells a model** ([#PR](https://github.com/RationallyPrime/concept-studio/pull/PR)). In a pull request. Review by 2027-01-09. **Check shot wording** now compares a shot with the shots on either side, its cast, the scene's wardrobe and the linked script passages, so a coat that changes between two shots is reported with both texts quoted and the other shot named. It works without references. The [model list](app/Sources/ConceptCore/Resources/ModelList.json) says which facts it reads and how much fits, 40,000 characters, and the screen names anything left out. Studio asks once for each film before any of it goes to an AI lab, keeps the answer on that Mac, and lets you change it under **Settings → Models**. Checked: offline tests with a stand-in lab. Remaining: one check with a live model, the question and the button seen in a signed build, and the seven other film buttons, which pass the question but still gather their own facts.
+
 ## City Lights manual and sample files
 
 Status for 2026-12-31. The [1.3 manual](https://github.com/RationallyPrime/concept-studio/releases/download/v1.3.0/ConceptStudio-1.3-User-Manual.pdf), four City Lights checkpoints, Nora’s source pictures and the [notarised companion disk image](https://github.com/RationallyPrime/concept-studio/releases/download/v1.3.0/ConceptStudio-1.3-City-Lights.dmg) are release assets. The original app and update feed are unchanged. [Lanternfall](https://huggingface.co/datasets/RationallyPrime/Lanternfall-World) is a separate World.
