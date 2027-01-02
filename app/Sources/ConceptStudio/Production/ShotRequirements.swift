@@ -149,7 +149,7 @@ struct ShotAccountSummary: View {
     let shot: Shot
     let plan: ShotPlan
     var details = false
-    @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
+    @AppStorage(RenderOffer.repositoriesKey) private var renderRepos = ""
 
     var body: some View {
         let route = NativeH3Shot(shot: shot, plan: plan, project: project) == nil

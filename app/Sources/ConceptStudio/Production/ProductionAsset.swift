@@ -81,6 +81,12 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
+    /// What a new RefPack is made from: the pictures as they are now, or the clip.
+    func buildInputs(in directory: URL) throws -> [ReferenceAssetBuildInput] {
+        if role.defaultMediaKind == .image { return currentPictureBuildInputs(in: directory) }
+        return try clip.map { try [$0.buildInput(in: directory)] } ?? []
+    }
+
     /// Rebuilds a prior request using the asset's live pictures (after edits, crops, reorders, or re-cuts)
     /// while preserving prior build options and companion audio.
     func rebuiltRequest(

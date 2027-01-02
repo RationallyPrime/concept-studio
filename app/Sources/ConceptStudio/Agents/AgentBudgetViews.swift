@@ -133,7 +133,8 @@ private struct AgentBudgetRow: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("It asks to spend up to \(amount).").font(.title3.weight(.semibold))
             Text("Before each job Studio holds back the most it could cost, and refuses it when that no longer fits. "
-                + "Retries come out of the same \(amount). You can end the budget at any time.")
+                + "Retries come out of the same \(amount). RefPacks a job needs that exist only on this Mac go to "
+                + "your private Hugging Face dataset first. You can end the budget at any time.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
@@ -146,6 +147,36 @@ private struct AgentBudgetRow: View {
     }
 
     private var account: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            balance
+            jobs
+        }
+        .monospacedDigit()
+    }
+
+    /// One height however many there are, so a job that starts doesn't move the rows below.
+    private var jobs: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                if budget.spending.isEmpty { Text("No jobs yet.").foregroundStyle(.secondary) }
+                ForEach(budget.spending.reversed()) { job in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(job.title).lineLimit(1)
+                        Spacer()
+                        Text(job.cost.map { "About " + StudioMoney.format($0) }
+                            ?? "Up to \(StudioMoney.format(job.most))").foregroundStyle(.secondary)
+                    }
+                    if let problem = job.problem {
+                        Text(problem).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: 84)
+    }
+
+    private var balance: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(budget.state == .ended ? "Ended"
@@ -162,6 +193,5 @@ private struct AgentBudgetRow: View {
                 Button("End budget") { attempt { try budgets.end(budget.id) } }
             }
         }
-        .monospacedDigit()
     }
 }

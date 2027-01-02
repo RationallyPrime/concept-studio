@@ -1,6 +1,16 @@
 import Foundation
 
 extension ComputeService {
+    /// What became of the GPU an AI app's training run rents. The running workspace knows more than the saved record.
+    func agentRental(_ job: UUID) -> AgentRental {
+        let live = ([gpu.saved].compactMap(\.self) + gpu.keptPods).first { $0.agentJob == job }
+        guard let found = live ?? store.records.agentRentals[job] ?? nil else {
+            return store.records.agentRentals[job] == nil ? .never : .mayBill
+        }
+        let bills = found.pod.mayBeBilling || found.stopAwaitingReadback == true
+        return bills ? .mayBill : .stopped(cost: found.agentCost)
+    }
+
     /// Preserve every separately billing ID during upgrade, including a create whose HTTP reply was lost.
     func recover(_ owned: [RentedPod], account: String) throws -> [RentedPod] {
         if !isStarting, let pending = store.records.pending, pending.account == account {
@@ -22,6 +32,7 @@ extension ComputeService {
                     cloud: current.resolvedCloud,
                     adoptedPendingWatchdogReconcile: true
                 )
+                saved.agentJob = tracked?.agentJob ?? pending.agentJob
                 if tracked == nil { saved.temporaryStorage = pending.volumeID == nil && current.keepsNoFiles != false }
                 try store.update { $0.training = saved; $0.pending = nil; $0.replacementSpendFloor = nil }
                 gpu.saved = saved

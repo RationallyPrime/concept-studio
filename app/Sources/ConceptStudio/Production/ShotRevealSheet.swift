@@ -20,7 +20,7 @@ struct ShotRevealSheet: View {
     @State private var rehearsal: ShotReveal?
     @State private var selected = Set<Int>()
     @State private var frame = 0
-    @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
+    @AppStorage(RenderOffer.repositoriesKey) private var renderRepos = ""
     @State private var review: ShotReveal.Review?
     @State private var busy: String?
     @State private var problem: String?

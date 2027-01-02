@@ -11,7 +11,8 @@ struct ConnectorSettings: View {
         StudioSection(
             title: "Connect an AI app",
             subtitle: "Let Claude, ChatGPT or another app on this Mac read and rewrite your films and captions, choose "
-                + "takes, trim the cut and export. It can’t start a render or spend money."
+                + "takes, trim the cut and export. It can start paid work only within an amount you approve here for "
+                + "one task."
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(

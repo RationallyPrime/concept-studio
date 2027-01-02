@@ -174,9 +174,6 @@ extension StudioSession {
             onFailure("Open a project before building a reference asset.")
             return nil
         }
-        let initialAssetDescription = production?.directory == destination
-            ? production?.assets.first(where: { $0.slug == request.slug })?.description
-            : nil
         let started = perform(
             "Building reference asset for \(request.name)…",
             usesPod: !gpu.canBuildReferenceServerless
@@ -184,32 +181,8 @@ extension StudioSession {
             var settled = false
             defer { if !settled { onCancelled() } }
             do {
-                let prepared = try await self.prepareRefPackRequest(
-                    request, approvedCuts: approvedCuts,
-                    film: self.production?.directory == destination ? self.production : nil, onProgress: onProgress
-                )
-                let buildID = GPUWorkspace.referenceBuildID()
-                let folder = try ProjectReferenceSources.folder(for: prepared.slug, buildID: buildID, in: destination)
-                var completed = false
-                defer {
-                    let queued = self.compute.jobs.records.contains { $0.remoteID == buildID && $0.state == .waiting }
-                    if !completed, !queued { try? FileManager.default.removeItem(at: folder) }
-                }
-                let staged = try await self.stageReferenceSources(
-                    prepared, approvedCuts: approvedCuts, priorAssetDescription: initialAssetDescription, in: folder
-                )
-                var recorded: BuiltReferenceAsset?
-                let outcome = try await self.gpu.buildReferenceAsset(
-                    staged, in: destination, runID: buildID,
-                    record: {
-                        recorded = self.recordBuiltReferenceAsset($0, request: staged, in: destination)
-                    },
-                    progress: { self.message = $0; onProgress($0) }
-                )
-                completed = true
-                let built = recorded ?? BuiltReferenceAsset(
-                    buildID: outcome.buildID, slug: outcome.slug, trigger: prepared.trigger ?? "",
-                    relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
+                let built = try await self.makeReferenceAsset(
+                    request, in: destination, approvedCuts: approvedCuts, onProgress: onProgress
                 )
                 settled = true
                 self.message = "Built RefPack \(built.slug)."
@@ -231,6 +204,39 @@ extension StudioSession {
             return nil
         }
         return task
+    }
+
+    /// Builds a RefPack and keeps it in the film or training set. `job` is its name in Compute.
+    func makeReferenceAsset(
+        _ request: ReferenceAssetBuildRequest, in destination: URL, job: UUID = UUID(),
+        approvedCuts: ApprovedCharacterCuts? = nil, onProgress: @escaping @MainActor (String) -> Void = { _ in }
+    ) async throws -> BuiltReferenceAsset {
+        let film = production?.directory == destination ? production : nil
+        let initialAssetDescription = film?.assets.first { $0.slug == request.slug }?.description
+        let prepared = try await prepareRefPackRequest(
+            request, approvedCuts: approvedCuts, film: film, onProgress: onProgress
+        )
+        let buildID = GPUWorkspace.referenceBuildID()
+        let folder = try ProjectReferenceSources.folder(for: prepared.slug, buildID: buildID, in: destination)
+        var completed = false
+        defer {
+            let queued = compute.jobs.records.contains { $0.remoteID == buildID && $0.state == .waiting }
+            if !completed, !queued { try? FileManager.default.removeItem(at: folder) }
+        }
+        let staged = try await stageReferenceSources(
+            prepared, approvedCuts: approvedCuts, priorAssetDescription: initialAssetDescription, in: folder
+        )
+        var recorded: BuiltReferenceAsset?
+        let outcome = try await gpu.buildReferenceAsset(
+            staged, in: destination, runID: buildID, job: job,
+            record: { recorded = self.recordBuiltReferenceAsset($0, request: staged, in: destination) },
+            progress: { self.message = $0; onProgress($0) }
+        )
+        completed = true
+        return recorded ?? BuiltReferenceAsset(
+            buildID: outcome.buildID, slug: outcome.slug, trigger: prepared.trigger ?? "",
+            relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
+        )
     }
 
     /// Text that is already there goes into the pack exactly as it stands. Only an empty description is written here.

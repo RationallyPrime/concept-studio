@@ -70,7 +70,6 @@ import Testing
         session.project = project
         session.gpu.projectFolder = project.directory
         session.gpu.trainingModelChosen = true
-        let view = GPUJourneyView(session: session, step: .training)
         let jobs = session.compute.jobs
         var shot = ComputeJob(kind: .render, origin: root, state: .running)
         shot.request = .productionTake(sceneID: "scene", shotID: "one")
@@ -98,9 +97,9 @@ import Testing
             }
         }
         defer { next.continuation.finish() }
-        #expect(session.busy && view.canStartTraining)
+        #expect(session.busy && session.canStartTraining)
         switch start {
-        case .button: await view.startTraining()
+        case .button: await session.startTraining()
         case .manual, .automatic:
             let waiting = try #require(jobs.records.first { $0.kind == .training && $0.state == .waiting })
             #expect(session.canStartWaitingJob(waiting))

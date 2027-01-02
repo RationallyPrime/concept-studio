@@ -9,6 +9,8 @@ struct WindowRequest: Codable {
         case reportBudget(UUID)
         /// What the director has in front of them, so “this shot” means something.
         case reportSelection
+        /// Without a budget it only says what the job would cost.
+        case startJob(AgentWork, budget: UUID?)
     }
 
     /// Raise this when a request or an answer changes shape.
@@ -35,36 +37,42 @@ extension StudioSession {
         guard agentBudgets.ownsLedger else { return }
         do {
             try WindowLink.listen(at: path) { [weak self] request in
-                let answer = self?.answer(request) ?? .refused(WindowLink.Failure.closed.localizedDescription)
+                let answer = await self?.answer(request) ?? .refused(WindowLink.Failure.closed.localizedDescription)
                 return (try? JSONEncoder().encode(answer)) ?? Data()
             }
         } catch { message = "AI apps can’t reach this window. " + Self.describe(error) }
     }
 
-    func answer(_ data: Data) -> WindowAnswer {
+    func answer(_ data: Data) async -> WindowAnswer {
         struct Version: Decodable { let version: Int }
         guard (try? JSONDecoder().decode(Version.self, from: data))?.version == WindowRequest.currentVersion,
               let request = try? JSONDecoder().decode(WindowRequest.self, from: data) else {
             return .refused(WindowLink.Failure.otherVersion.localizedDescription)
         }
-        do { return try .done(carryOut(request)) } catch { return .refused(Self.describe(error)) }
+        do { return try await .done(carryOut(request)) } catch {
+            return .refused(AgentWords.withoutPaths(Self.describe(error), film: production?.directory))
+        }
     }
 
-    private func carryOut(_ request: WindowRequest) throws -> String {
+    private func carryOut(_ request: WindowRequest) async throws -> String {
         switch request.action {
         case let .askForBudget(task, dollars):
             let film = try requireOpenFilm(request.film)
             return try AgentBudgetReport(agentBudgets.ask(
                 film: request.film, named: film.name, app: request.app, task: task, dollars: dollars
-            ), windowIsBusy: Self.windowIsBusy).json()
+            ), in: film.directory, windowIsBusy: Self.windowIsBusy).json()
         case let .reportBudget(id):
             if let problem = agentBudgets.problem { throw StudioError.message(problem) }
             guard let budget = agentBudgets.all.first(where: { $0.id == id && $0.film == request.film }) else {
                 throw StudioError.message("This film has no such budget. Ask for one with a task and an amount.")
             }
-            return try AgentBudgetReport(budget, windowIsBusy: Self.windowIsBusy).json()
+            return try AgentBudgetReport(budget, in: production?.directory, windowIsBusy: Self.windowIsBusy).json()
         case .reportSelection:
             return try ProductionInspection.json(selectionReport(for: request.film))
+        case let .startJob(work, budget):
+            return try await FilmChange.$app.withValue(request.app) {
+                try await startJob(work, budget: budget, in: request.film)
+            }
         }
     }
 
@@ -92,9 +100,20 @@ struct AgentBudgetReport: Encodable {
     let task: String
     let state: AgentBudget.State
     let amountUSD, spentUSD, heldBackUSD, leftUSD: Double
+    let jobs: [Job]
     let next: String
 
-    init(_ budget: AgentBudget, windowIsBusy: Bool) {
+    /// A job this budget paid for, or holds money back for while it runs.
+    struct Job: Encodable {
+        let job: UUID
+        let title: String
+        let hasEnded: Bool
+        /// Estimated, once it has ended. Until then, the most it can cost.
+        let costUSD: Double
+        let problem: String?
+    }
+
+    init(_ budget: AgentBudget, in film: URL?, windowIsBusy: Bool) {
         self.budget = budget.id
         task = budget.task
         state = budget.state
@@ -102,6 +121,12 @@ struct AgentBudgetReport: Encodable {
         spentUSD = Self.cents(budget.spent, .up)
         heldBackUSD = Self.cents(budget.held, .up)
         leftUSD = budget.state == .approved ? Self.cents(max(0, budget.left), .down) : 0
+        jobs = budget.spending.map {
+            Job(
+                job: $0.id, title: $0.title, hasEnded: $0.cost != nil, costUSD: Self.cents($0.cost ?? $0.most, .up),
+                problem: $0.problem.map { AgentWords.withoutPaths($0, film: film) }
+            )
+        }
         next = switch budget.state {
         case .waiting:
             (windowIsBusy ? "The director has a dialog open in ConceptStudio and may see this after closing it. " : "")

@@ -51,12 +51,9 @@ struct ProjectReferenceEditor: View {
         _name = State(initialValue: productionAsset?.name ?? entry?.asset.name ?? "")
         let initialConfig = Self.initialConfig(productionAsset: productionAsset, restoration: restoration)
         var pictures: [ReferenceAssetBuildInput] = []
-        if let productionAsset, let directory, entry == nil, productionAsset.role.defaultMediaKind == .image {
-            pictures = productionAsset.currentPictureBuildInputs(in: directory)
-            _media = State(initialValue: pictures.map(\.fileURL))
-        } else if let clip = productionAsset?.clip, let directory, entry == nil {
+        if let productionAsset, let directory, entry == nil {
             do {
-                pictures = try [clip.buildInput(in: directory)]
+                pictures = try productionAsset.buildInputs(in: directory)
                 _media = State(initialValue: pictures.map(\.fileURL))
             } catch { _errorText = State(initialValue: StudioSession.describe(error)) }
         }
@@ -238,9 +235,8 @@ struct ProjectReferenceEditor: View {
                 if !session.demoMode, !session.gpu.hasProvider {
                     FilmSetupButton(session: session, operation: .refPack(needsWorker: true))
                 }
-            } else if asset == nil, let summary = session.gpu.refPackBuildSummary {
-                Text(summary)
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            } else if asset == nil {
+                RefPackBuildSummary(gpu: session.gpu).font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             if !building, let missing = missingInput {
                 Text(missing).font(.callout).foregroundStyle(StudioStyle.supportingText)

@@ -57,6 +57,17 @@ enum SolarMode: String, Codable, CaseIterable {
     }
 }
 
+extension SolarMode {
+    var measuredSpeed: String {
+        switch self {
+        case .economy:
+            "158 frames at 1344 × 768 took 170 seconds warm. The first run took 200 plus 282 in queue."
+        case .faster:
+            "158 frames at 1344 × 768 took 124–131 seconds warm. Startup can add several minutes."
+        }
+    }
+}
+
 extension ServerlessRenderRoute {
     var solarMode: SolarMode? {
         if case let .solar(mode) = self { return mode }
