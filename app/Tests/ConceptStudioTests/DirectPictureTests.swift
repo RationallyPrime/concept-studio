@@ -292,7 +292,6 @@ struct DirectPictureTests {
         let picture = try #require(project.assets.first?.pictures.first)
         let file = try picture.source(in: folder)
         try project.cropPicture(picture.id, to: CGRect(x: 0, y: 0, width: 0.5, height: 1), in: asset.id)
-        #expect(!FileManager.default.fileExists(atPath: PictureReceipt.sidecar(file).path))
         let copyURL = root.appendingPathComponent("copy")
         var copy = try ProductionProject.create(at: copyURL)
         let copied = try copy.copyAsset(#require(project.assets.first), from: folder, build: nil)

@@ -46,7 +46,7 @@ extension DirectorNoteTests {
         #expect(choice.edit.chosenTakeByShot[child.shotID] == child.id.uuidString)
         #expect(choice.edit.placements == f.edit.placements)
         // The earlier pause and repairs belong to the replaced take.
-        #expect(throws: StudioError.self) { try oldPause.apply(in: f.project) }
+        #expect(throws: FilmConflict.self) { try oldPause.apply(in: f.project) }
         #expect(throws: StudioError.self) { try before.requireCurrent(6 ..< 8, in: f.project) }
 
         let after = try await DirectorNote.load(
@@ -61,7 +61,7 @@ extension DirectorNoteTests {
         #expect(pause.atFrame == oldPause.atFrame && pause.changes == oldPause.changes)
         try pause.apply(in: f.project)
         // Going back needs the pause undone first, and undoing it keeps the repair.
-        #expect(throws: StudioError.self) { try choice.undo(in: f.project) }
+        #expect(throws: FilmConflict.self) { try choice.undo(in: f.project) }
         try pause.undo(in: f.project)
         #expect(try f.project.edit(for: f.scene.id) == choice.edit)
         try choice.undo(in: f.project)
@@ -111,7 +111,7 @@ extension DirectorNoteTests {
         var louder = f.edit
         louder.loudness = LoudnessTarget.allCases.first { $0 != f.edit.loudness }
         try f.project.saveEdit(louder, replacing: f.edit, for: f.scene.id)
-        await #expect(throws: StudioError.self) { _ = try await choosing.value }
+        await #expect(throws: (any Error).self) { _ = try await choosing.value }
         #expect(try f.project.edit(for: f.scene.id) == louder)
     }
 

@@ -123,6 +123,7 @@ extension ProductionProject {
     }
 
     func addToScene(shotID: ShotID, sceneID: SceneID) throws {
+        try requireNotBroken(sceneID)
         let scene = try requireShot(shotID, in: sceneID)
         let original = try edit(for: sceneID)
         var edit = original

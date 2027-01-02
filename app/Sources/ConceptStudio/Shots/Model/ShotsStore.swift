@@ -155,28 +155,29 @@ final class ShotsStore: StudioUndoTarget {
         _ command: ShotsCommand, coalescing: Bool = false, named name: String? = nil,
         alongside: (() throws -> Void)? = nil
     ) throws {
-        try perform([command], joining: coalescing ? command.coalescingKey : nil, named: name, alongside: alongside)
+        try perform([command], key: command.coalescingKey, joins: coalescing, named: name, alongside: alongside)
     }
 
     func perform(_ commands: [ShotsCommand], named name: String? = nil, alongside: (() throws -> Void)? = nil) throws {
-        try perform(commands, joining: nil, named: name, alongside: alongside)
+        try perform(commands, key: nil, joins: false, named: name, alongside: alongside)
     }
 
+    /// `joins` when the edit goes on from the last one with the same key, as a drag or a held key does.
     private func perform(
-        _ commands: [ShotsCommand], joining key: ShotsCoalescingKey?, named name: String?,
+        _ commands: [ShotsCommand], key: ShotsCoalescingKey?, joins: Bool, named name: String?,
         alongside: (() throws -> Void)?
     ) throws {
         guard !isReadOnly else { throw ShotsEditingError.readOnly }
         // A different edit ends the gesture before it, which then is a step of its own.
-        if let waiting, waiting.key != key || alongside != nil { try flush() }
+        if let waiting, !joins || waiting.key != key || alongside != nil { try flush() }
         let before = document
         let candidate = try edited(by: commands)
         guard candidate != before || alongside != nil else { preview = []; return }
         if film != nil {
-            try saveToFilm(candidate, commands, joining: key, named: name, alongside: alongside)
+            try saveToFilm(candidate, commands, key: key, joins: joins, named: name, alongside: alongside)
         } else {
             try alongside?()
-            remember(before, joining: key)
+            remember(before, key: key, joins: joins)
         }
         document = candidate
         preview = []
@@ -190,34 +191,41 @@ final class ShotsStore: StudioUndoTarget {
         named name: String, shot: ShotID, repeats: Bool = false, _ body: () throws -> Void
     ) throws {
         try flush()
-        guard var change = film?.change([.renameShot(shot, name: "")], named: name, from: document, to: document)
-        else { return try body() }
+        guard let film else { return try body() }
+        var change = film.change([.renameShot(shot, name: "")], named: name, from: document, to: document)
         if repeats { change.joining = .init(key: "\(name) \(shot)", within: FilmChange.gesture) }
-        do { try film?.history.save(change) { _ in try body() } } catch {
+        do { try film.history.save(change) { _ in try body() } } catch {
             reload()
             throw error
         }
     }
 
     private func saveToFilm(
-        _ candidate: ShotsDocument, _ commands: [ShotsCommand], joining key: ShotsCoalescingKey?, named name: String?,
-        alongside: (() throws -> Void)?
+        _ candidate: ShotsDocument, _ commands: [ShotsCommand], key: ShotsCoalescingKey?, joins: Bool,
+        named name: String?, alongside: (() throws -> Void)?
     ) throws {
-        guard var change = film?.change(commands, named: name, from: document, to: candidate) else { return }
+        // A copy, because what `alongside` saves may look at this store while it runs.
+        guard var film else { return }
+        var change = film.change(commands, named: name, from: document, to: candidate)
         if let key, alongside == nil {
-            change.joining = .init(key: "blockout \(key)", within: FilmChange.gesture)
-            waiting = .init(key: key, change: change)
-            return
+            change.joining = .init(key: "blockout \(key)", within: FilmChange.gesture, continues: joins)
+            if joins {
+                waiting = .init(key: key, change: change)
+                return
+            }
         }
-        do { try film?.save(candidate, as: change, alongside: alongside ?? {}) } catch {
+        do {
+            try film.save(candidate, as: change, alongside: alongside ?? {})
+            self.film = film
+        } catch {
             if error is FilmConflict { reload() }
             throw error
         }
     }
 
-    private func remember(_ before: ShotsDocument, joining key: ShotsCoalescingKey?) {
+    private func remember(_ before: ShotsDocument, key: ShotsCoalescingKey?, joins: Bool) {
         let now = ContinuousClock.now
-        let joinsPrevious = key != nil && lastEdit?.key == key
+        let joinsPrevious = joins && key != nil && lastEdit?.key == key
             && lastEdit.map { $0.time.duration(to: now) <= .milliseconds(800) } == true
         if !joinsPrevious {
             undoDocuments.append(before)

@@ -764,7 +764,7 @@ For your own footage, pause on a frame and open **Director’s note**. A note ca
 
 ### Try an alternative safely
 
-Press Command-Z or choose **Undo**. **Redo** restores the change. The undo history lasts while the production is open.
+Press Command-Z or choose **Undo**. **Redo** restores the change. A film has one Undo for all its screens, and it is still there after you quit. The menu names the change, and a message says where it was.
 
 For a finished movie, choose a delivered take for every placement.
 
@@ -1296,7 +1296,7 @@ Ask a compatible AI app to look through your takes, choose one, trim the cut or 
 
 Unpack a fresh copy of [03 · Edit](City%20Lights.zip) in a separate folder and open it in Studio. The timing below assumes the original, untrimmed scene. Ask “List the films you can open. In City Lights, compare the pictures from Takes 1 and 3 of Arrival. Leave the cut untouched.” If several copies appear, check the last-opened time before asking for changes.
 
-Then ask “Preview a trim of 24 frames from the end of Arrival. Tell me the new duration without saving.” The preview should take the original cut from 372 to 348 frames. Ask the app to save only after checking its answer. With **Edit** open, the cut changes while you watch, and **Undo** takes it back. Undo is offered only while **Edit** is showing that scene, so ask for a dry run first when it isn’t.
+Then ask “Preview a trim of 24 frames from the end of Arrival. Tell me the new duration without saving.” The preview should take the original cut from 372 to 348 frames. Ask the app to save only after checking its answer. With **Edit** open, the cut changes while you watch, and **Undo** takes it back. The Edit menu names the change first, and it works from any screen of the film.
 
 The AI app sees still frames without sound. Watch a take yourself before trusting its opinion of a movement or a line. It can also find a line in the screenplay and tell you which shots cover it, but only you can link them. The names, frames and lines it reads are sent to the company behind that app.
 

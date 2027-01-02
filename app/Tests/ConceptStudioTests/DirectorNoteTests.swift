@@ -134,11 +134,11 @@ struct DirectorNoteTests {
         }
         let pause = try #require(try await f.note().pause)
         try f.project.saveEdit(short, replacing: f.edit, for: f.scene.id)
-        #expect(throws: StudioError.self) { try pause.apply(in: f.project) }
+        #expect(throws: FilmConflict.self) { try pause.apply(in: f.project) }
         try f.project.saveEdit(f.edit, replacing: short, for: f.scene.id)
         try pause.apply(in: f.project)
         try f.project.saveEdit(finished, replacing: pause.proposed, for: f.scene.id)
-        #expect(throws: StudioError.self) { try pause.undo(in: f.project) }
+        #expect(throws: FilmConflict.self) { try pause.undo(in: f.project) }
         #expect(try f.project.edit(for: f.scene.id) == finished)
     }
 
@@ -232,7 +232,7 @@ struct DirectorNoteTests {
         try await controls.requireText("Review hand and price…")
         try await controls.press("Undo pause")
         #expect(try f.project.edit(for: f.scene.id) == f.edit)
-        #expect(!undo.canUndo && undo.redoName == "Add pause")
+        #expect(undo.redoName == "Add pause")
         #expect(session.compute.jobs.records.isEmpty)
         #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.scene.shots[1].id).count == 1)
     }

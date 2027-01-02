@@ -114,7 +114,7 @@ struct FilmHistory {
     private func joining(
         _ change: FilmChange, edits: [Edit], entries: [Entry]
     ) -> (last: Entry, parts: [FilmStep.Part])? {
-        guard let joining = change.joining, let last = entries.last, last.state == .done, let step = read(last),
+        guard let joining = change.joining, joining.continues, let last = entries.last, last.state == .done, let step = read(last),
               step.joinKey == joining.key, step.author == change.author,
               abs(step.date.timeIntervalSinceNow) <= joining.within else { return nil }
         var values = Dictionary(uniqueKeysWithValues: edits.map { ($0.file.path, $0.value) })

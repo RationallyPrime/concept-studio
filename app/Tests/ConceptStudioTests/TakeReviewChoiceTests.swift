@@ -31,7 +31,7 @@ struct TakeReviewChoiceTests {
         #expect(try ProductionProject.open(at: root).edit(for: scene.id) == trimmed)
 
         try reopened.addToScene(shotID: shot.id, sceneID: scene.id)
-        #expect(throws: StudioError.self) { try reopened.commitChoice(preview) }
+        #expect(throws: FilmConflict.self) { try reopened.commitChoice(preview) }
         let fresh = try await reopened.prepareChoice(sceneID: scene.id, shotID: shot.id, takeID: later.id)
         try reopened.commitChoice(fresh)
         let result = try ProductionProject.open(at: root).edit(for: scene.id)

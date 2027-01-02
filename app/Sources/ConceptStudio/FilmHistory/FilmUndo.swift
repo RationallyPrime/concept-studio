@@ -35,9 +35,12 @@ final class FilmUndo: StudioUndoTarget {
         self.session = session
         history = FilmHistory(film: film)
         next = history.latest()
+        let path = history.film.path
+        // The center tells objects apart by identity, and every path is a new string.
         observer = NotificationCenter.default.addObserver(
-            forName: FilmHistory.changed, object: history.film.path, queue: nil
-        ) { [weak self] _ in
+            forName: FilmHistory.changed, object: nil, queue: nil
+        ) { [weak self] notification in
+            guard notification.object as? String == path else { return }
             if Thread.isMainThread { MainActor.assumeIsolated { self?.refresh() } } else {
                 Task { @MainActor in self?.refresh() }
             }

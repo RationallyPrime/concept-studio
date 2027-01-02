@@ -19,6 +19,8 @@ struct FilmChange {
     struct Joining: Equatable {
         let key: String
         let within: TimeInterval
+        /// False for an edit that starts a step others can join, like the first of several key presses.
+        var continues = true
     }
 
     /// Follows “Undo” in the menu, as in “Choose take”.

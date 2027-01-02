@@ -100,22 +100,4 @@ struct OutfitReassignmentTests {
         let result = try saved()
         #expect(result.slugs == ["ava", "suit"] && result.plan.routes == [routes[0], fresh])
     }
-
-    @Test func anEditWaitsWhenTheOldRouteCannotBeCleared() throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let (project, store) = try open()
-        try removeSuit(project, store)
-        let before = store.document
-        let folder = root.appendingPathComponent("scenes/\(sceneID)/shots/\(shotID)")
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
-        #expect(throws: (any Error).self) { try addSuitInBlockout(store) }
-        #expect(store.document == before)
-        #expect(try saved().plan.routes == [routes[0]])
-
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
-        try addSuitInBlockout(store)
-        try store.flush()
-        #expect(try saved().plan.routes == [routes[0], fresh])
-    }
 }

@@ -8,6 +8,14 @@ extension ProductionProject {
         try history.save(nil) { film in try film.write(FilmFile.json(plan), to: .plan(sceneID, shotID)) }
     }
 
+    /// A change to a shot as its page saves it, with a step in the film's Undo.
+    func editPlan(_ shot: Shot, in scene: PrevisScene, _ change: (inout ShotPlan) -> Void) throws {
+        let base = try plan(sceneID: scene.id, shot: shot)
+        var updated = base
+        change(&updated)
+        try savePlan(updated, replacing: base, for: shot, in: scene)
+    }
+
     func updatePlacements(for sceneID: SceneID, edit: SceneEdit, placements: [SceneEdit.Placement]) throws {
         var updated = edit
         updated.placements = placements
