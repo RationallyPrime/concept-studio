@@ -74,8 +74,8 @@ extension StudioSession {
             throw StudioError.message("The Compute account, rental or queue changed during preparation.")
         }
 
-        // This queue drops a job long before its links expire.
-        let (input, _) = try await runpod.linked(payload, hub: hub, on: endpoint)
+        // RunPod drops this job before its links expire.
+        let (input, _) = try await runpod.linked(payload, hub: hub, on: endpoint, watched: false)
         try Task.checkCancellation()
         let submitted = try await startHubStillJob(
             batch, in: project, runpod: runpod, endpoint: endpoint, payload: input

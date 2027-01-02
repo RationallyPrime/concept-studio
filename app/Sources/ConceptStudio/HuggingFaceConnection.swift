@@ -89,7 +89,7 @@ final class HuggingFaceConnection {
         await run {
             self.message = "Approve ConceptStudio in your browser to connect Hugging Face."
             try await self.session.signIn()
-            self.message = self.grant.leavesThisMac ? "Approved. This access can only read."
+            self.message = self.grant.forWorkers ? "Approved. This access can only read."
                 : "Connected to Hugging Face."
         }
     }
@@ -123,7 +123,7 @@ final class HuggingFaceConnection {
     }
 
     /// nil means genuinely disconnected. An OAuth account needing renewal always throws.
-    func optionalAccessToken(lasting: TimeInterval = 60) async throws -> String? {
+    func optionalAccessToken(lasting: TimeInterval? = nil) async throws -> String? {
         do {
             let token = try await session.optionalAccessToken(lasting: lasting)
             status = await session.cachedStatus()

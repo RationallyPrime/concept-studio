@@ -151,18 +151,18 @@ actor HuggingFaceSession {
         oauth = nil; loaded = true; blocked = false
     }
 
-    /// `lasting` is how long the token has to stay valid, as far as Hugging Face allows.
-    func optionalAccessToken(lasting: TimeInterval = 60) async throws -> String? {
+    /// `lasting` is for a token that leaves this Mac, where nothing can renew it. One that would end sooner is refused.
+    func optionalAccessToken(lasting: TimeInterval? = nil) async throws -> String? {
         try Task.checkCancellation()
         try loadSaved()
         guard !blocked else { throw signInRequired() }
         guard let oauth else { return manualToken }
         guard let tokens = oauth.tokens else { throw signInRequired() }
-        if tokens.expiresAt == nil || tokens.expiresAt! > now().addingTimeInterval(lasting) {
+        if tokens.expiresAt == nil || tokens.expiresAt! > now().addingTimeInterval(lasting ?? 60) {
             return tokens.accessToken
         }
         guard tokens.refreshToken != nil else {
-            if tokens.expiresAt! > now() { return tokens.accessToken }
+            if lasting == nil, tokens.expiresAt! > now() { return tokens.accessToken }
             throw signInRequired()
         }
         let version = generation
@@ -177,6 +177,12 @@ actor HuggingFaceSession {
             if refreshing?.id == pending.id { refreshing = nil }
             try check(version)
             guard !blocked else { throw signInRequired() }
+            if let lasting, let end = self.oauth?.tokens?.expiresAt, end <= now().addingTimeInterval(lasting) {
+                throw StudioError.message(
+                    "Hugging Face gave Studio an approval that ends before a render could. Nothing was sent. "
+                        + "Paste a read token in Set up filmmaking instead."
+                )
+            }
             return token
         } catch {
             if refreshing?.id == pending.id { refreshing = nil }

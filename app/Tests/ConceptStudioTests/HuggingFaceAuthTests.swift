@@ -80,8 +80,10 @@ struct HuggingFaceAuthTests {
         await fixture.configure(scope: "openid profile gated-repos")
         await session.approveModelReading()
         #expect(session.modelReader.isConnected && !session.huggingFace.isConnected)
-        #expect(session.pastedReadToken.isEmpty)
-        #expect(session.modelReader.message.contains("removed the read token you pasted"))
+        // The token keeps working until the person removes it.
+        #expect(session.pastedReadToken == "hf_pasted")
+        try session.removePastedReadToken()
+        #expect(session.pastedReadToken.isEmpty && session.modelReader.isConnected)
     }
 
     @Test(arguments: ["denied", "state", "scopes", "redirect", "profile"])

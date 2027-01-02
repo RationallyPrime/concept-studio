@@ -1,8 +1,9 @@
 import ConceptCore
 import Foundation
 
-/// Private files reach a worker as links that Hugging Face signs and that expire, so the sign-in that can write
-/// stays on this Mac. Links belong in the request to RunPod only. Saved takes and receipts keep the pinned file.
+/// Private files reach a render worker as links that Hugging Face signs and that expire, so the worker never needs
+/// the sign-in that can write. Links belong in the request to RunPod only. Saved takes and receipts keep the pinned
+/// file.
 struct RenderLinks {
     let payload: JSONObject
     /// The one storage address these links point at. The worker refuses any other.
@@ -15,13 +16,16 @@ struct RenderLinks {
     static let margin: TimeInterval = 2 * 60
 
     enum Problem: LocalizedError, Equatable {
-        case unavailable, needsToken
+        case unavailable, twoPlaces, needsToken
 
         var errorDescription: String? {
             switch self {
             case .unavailable:
                 "Hugging Face did not give Studio a link to one of this take’s private files. Nothing was sent. "
                     + "Try again. If it happens again, paste a read token in Set up filmmaking."
+            case .twoPlaces:
+                "Hugging Face keeps this take’s private files in two places, and a render worker opens links to one. "
+                    + "Nothing was sent. Paste a read token in Set up filmmaking to render this take."
             case .needsToken:
                 "This model’s worker can read a private adapter only with a read token. Nothing was sent. "
                     + "Paste one in Set up filmmaking."
@@ -38,17 +42,24 @@ struct RenderLinks {
 }
 
 extension RenderHub {
-    /// Nil when the worker can open every file itself.
-    func links(in payload: JSONObject, now: Date = Date()) async throws -> RenderLinks? {
+    /// Nil when the worker can open every file itself. `lasting` is how long the links must still work.
+    func links(
+        in payload: JSONObject, lasting: TimeInterval = RenderLinks.shortestUse, now: Date = Date()
+    ) async throws -> RenderLinks? {
         guard account != nil else { return nil }
         var files = Set<String>(), fixed = Set<String>()
         for (key, value) in payload.pairs {
-            // The worker takes a link for these. Anything else has to be a pinned file on Hugging Face.
-            if ["assets", "conditioning"].contains(key) { files.formUnion(value.hubFiles) } else {
+            // The worker takes a link for these. "run" is the saved run that a Cockpit job continues.
+            // Anything else, such as an LTX adapter, has to be a pinned file on Hugging Face.
+            if ["assets", "conditioning", "run"].contains(key) { files.formUnion(value.hubFiles) } else {
                 fixed.formUnion(value.hubFiles)
             }
         }
         for file in fixed where try await !workerOpens(file) {
+            // An add-on of the model, which its maker shares under terms of its own.
+            if payload["ic_adapter"]?.hubFiles.contains(file) == true, let path = URL(string: file)?.pathComponents {
+                throw RenderModelGated(repo: path.dropFirst().prefix(2).joined(separator: "/"))
+            }
             throw RenderLinks.Problem.needsToken
         }
         var found = [String: (url: URL, expires: Date)]()
@@ -57,8 +68,8 @@ extension RenderHub {
         }
         guard let first = found.values.first, let host = first.url.host() else { return nil }
         let expires = found.values.reduce(first.expires) { min($0, $1.expires) }
-        guard found.values.allSatisfy({ $0.url.host() == host }),
-              expires > now.addingTimeInterval(RenderLinks.shortestUse) else { throw RenderLinks.Problem.unavailable }
+        guard found.values.allSatisfy({ $0.url.host() == host }) else { throw RenderLinks.Problem.twoPlaces }
+        guard expires > now.addingTimeInterval(lasting) else { throw RenderLinks.Problem.unavailable }
         let linked = JSONValue.object(payload).replacingURLs(found.mapValues(\.url.absoluteString))
         return RenderLinks(payload: linked.objectValue ?? payload, host: host, expires: expires)
     }
@@ -134,9 +145,13 @@ private extension JSONValue {
 extension RunPodServerless {
     static let linkHost = "RENDER_ASSET_HOST"
 
-    /// The last step before a job is sent, so the links are as fresh as they can be.
-    func linked(_ payload: JSONObject, hub: RenderHub, on endpoint: Endpoint) async throws -> (JSONObject, Date?) {
-        guard let links = try await hub.links(in: payload) else { return (payload, nil) }
+    /// The last step before a job is sent, so the links are as fresh as they can be. Studio takes a `watched` job out
+    /// of the queue before its links expire. For any other, they have to outlast the time RunPod may keep it.
+    func linked(
+        _ payload: JSONObject, hub: RenderHub, on endpoint: Endpoint, watched: Bool
+    ) async throws -> (JSONObject, Date?) {
+        let lasting = watched ? RenderLinks.shortestUse : max(RenderLinks.shortestUse, lifetime)
+        guard let links = try await hub.links(in: payload, lasting: lasting) else { return (payload, nil) }
         let reply = try await call(control.appendingPathComponent("serverless/\(endpoint.endpointID)"))
         guard var saved = try JSONValue(parsing: reply.body).objectValue?["env"]?.objectValue else {
             throw StudioError.message("RunPod did not return the settings of this queue. Nothing was sent. Try again.")

@@ -6,7 +6,7 @@ import Foundation
 @MainActor extension StudioSession {
     /// Shows `question` unless something else is on screen, and returns why the AI app's job did not start.
     private func putToDirector(_ reason: String, _ question: @escaping @MainActor () async -> Void) -> StudioError {
-        let busy = Self.windowIsBusy
+        let busy = windowIsBusy()
         if !busy { Task { await question() } }
         return .message(reason + (busy
                 ? " They have a dialog open in ConceptStudio, so ask them to close it first."

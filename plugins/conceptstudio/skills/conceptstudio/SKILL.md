@@ -92,7 +92,7 @@ Setup is finished when everything under `forAFirstTake` is `done`, apart from th
 
 ## Optional: AI credit they already pay for
 
-Studio's own writing and checking buttons, and takes longer than 15 seconds, need a language model account in Studio. You don't need one to work through the connector. Some plans include API credit: ask which they have, open the page, and let them accept. ChatGPT Pro or Business: https://chatgpt.com/settings/billing. Claude Max or Ultra: https://claude.ai/settings/billing. Google AI Pro or Ultra: https://aistudio.google.com/prompts/new_chat?dialog=gdp-claim-credits. Grok and Muse plans include none. They make the key and paste it under **Settings** → **Connect a model account**.
+Studio's own writing and checking buttons, and takes longer than 15 seconds, need a language model account in Studio. You don't need one to work through the connector. Some plans include API credit: ask which they have, open the page, and let them accept. ChatGPT Pro or Business: https://chatgpt.com/settings/billing. Claude Max or Ultra: https://claude.ai/settings/billing. Google AI Pro or Ultra: https://aistudio.google.com/prompts/new_chat?dialog=gdp-claim-credits. A Grok or Muse Code plan doesn't pay for Studio's own buttons. They make the key and paste it under **Settings** → **Connect a model account**.
 
 ## Work on a film
 

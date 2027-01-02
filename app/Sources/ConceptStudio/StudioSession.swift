@@ -111,6 +111,8 @@ final class StudioSession {
     }
 
     var demoMode = false
+    /// Tests share one app, where another test's sheet would count as this window's.
+    @ObservationIgnored var windowIsBusy: @MainActor () -> Bool = StudioSession.somethingIsInFront
     var workspace = StudioWorkspace.training
     let compute: ComputeService
     let agentBudgets: AgentBudgets

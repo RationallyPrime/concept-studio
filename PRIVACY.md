@@ -1,6 +1,6 @@
 # ConceptStudio and your data
 
-*Version 3, 31 December 2026.*
+*Version 3, 2 January 2027.*
 
 In short: your projects stay on your Mac and in accounts that are yours. The only thing we
 receive is a small set of usage and crash reports, and only while you leave sharing switched

@@ -228,6 +228,9 @@ struct FilmSetupView: View {
             key("runpod", "RunPod API key")
         case .readToken:
             ModelReadingApproval(session: session)
+            if !session.pastedReadToken.isEmpty {
+                PastedReadToken(session: session) { revision += 1 }
+            }
             DisclosureGroup("Paste a read token instead") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Use this if the approval doesn’t work, or to use a private adapter with LTX-2.5. "
@@ -254,11 +257,10 @@ struct FilmSetupView: View {
         case .publishing:
             if forTraining {
                 Text("Secure Cloud uses this account for training downloads and publishing. "
-                    + "Community Cloud receives no token. Render workers never get this sign-in.")
+                    + "Community Cloud receives no token.")
             } else {
                 Text("Needed for takes that use your RefPacks, adapters or large clips, and to publish. Studio keeps "
-                    + "those files in your private storage and gives the worker links that expire. "
-                    + "This sign-in stays on this Mac.")
+                    + "those files in your private storage and gives the render worker links that expire.")
                 Link("Sign up for Hugging Face", destination: HuggingFaceAuthorization.signUpURL)
             }
             HuggingFaceAccountView(session: session)
@@ -367,6 +369,23 @@ private struct ModelReadingApproval: View {
         } else if !reader.message.isEmpty {
             Text(reader.message).foregroundStyle(.secondary)
         }
+    }
+}
+
+private struct PastedReadToken: View {
+    let session: StudioSession
+    let removed: () -> Void
+    @State private var error: String?
+
+    var body: some View {
+        Text("Studio uses the read token you pasted for every render. Remove it to use your sign-ins instead.")
+        Button("Remove pasted token") {
+            do {
+                try session.removePastedReadToken()
+                removed()
+            } catch { self.error = StudioSession.describe(error) }
+        }.disabled(session.busy || session.demoMode)
+        if let error { FailureNotice(error) }
     }
 }
 

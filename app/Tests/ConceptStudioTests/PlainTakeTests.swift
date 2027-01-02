@@ -142,13 +142,15 @@ struct PlainTakeTests {
         )
     }
 
-    private func signedIn(approved: Bool = false) async throws -> StudioSession {
+    private func signedIn(approved: Bool = false, hours: Double = 8) async throws -> StudioSession {
         let store = try HuggingFaceTestSecrets([HuggingFaceGrant.person.account: huggingFaceSavedRecord()])
         if approved {
             try store.save(huggingFaceSavedRecord(), account: HuggingFaceGrant.modelReader.account)
         }
         let fixture = HuggingFaceAuthFixture(), reading = HuggingFaceAuthFixture()
-        await reading.configure(scope: HuggingFaceGrant.modelReader.scopes.joined(separator: " "))
+        await reading.configure(
+            scope: HuggingFaceGrant.modelReader.scopes.joined(separator: " "), expiresIn: hours * 3600
+        )
         let session = StudioSession(
             preferences: isolatedPreferences(), huggingFace: huggingFaceTestConnection(store, fixture),
             modelReader: huggingFaceTestConnection(store, reading, grant: .modelReader),
@@ -195,6 +197,58 @@ struct PlainTakeTests {
         #expect(saved?.execution.failure?.contains("Nothing was sent") == true)
     }
 
+    @Test func anApprovalThatEndsBeforeARenderCouldIsNotSent() async throws {
+        let wire = PlainTakeWire(gated: true, acceptedToken: "fresh-access")
+        let session = try await signedIn(approved: true, hours: 1)
+        await #expect(throws: StudioError.self) { try await submit(wire, in: session) }
+        #expect(await wire.posts.isEmpty)
+    }
+
+    /// Nobody takes a picture job out of the queue, and RunPod may start it 26 minutes after it was sent.
+    @Test func aLinkMustOutlastTheWaitOfAJobNobodyWatches() async throws {
+        let wire = PlainTakeWire(link: PlainTakeWire.signed(minutes: 24))
+        let hub = try await signedIn().renderHub(token: "", transport: wire)
+        let payload: JSONObject = ["assets": .array([.object(["url": .string(PlainTakeWire.pin)])])]
+        let route = ServerlessRenderRoute.h3Image
+        let queue = try RunPodServerless.Endpoint(
+            endpointID: "queue", templateID: "template", image: route.image()
+        )
+        let client = RunPodServerless(key: "rpa_test", transport: wire, render: route)
+        await #expect(throws: RenderLinks.Problem.unavailable) {
+            _ = try await client.linked(payload, hub: hub, on: queue, watched: false)
+        }
+        #expect(try await hub.links(in: payload) != nil)
+    }
+
+    /// A saved Cockpit run too big to send inline is a private file of its own, beside the other inputs.
+    @Test func aContinuedCockpitRunTravelsAsALink() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func request(_ action: String) throws -> CockpitServerlessRequest {
+            let graph = try H3CockpitGraph.bundled().prompt(
+                for: .init(scene: "", seconds: 2, shotCount: 1, seed: 4),
+                stage: .generateOnly, branches: [.manualPrompts],
+                overrides: [
+                    .init(node: "71", input: "action"): .string(action),
+                    .init(node: "35", input: "shots_json"): .string(#"[{"text":"An empty pier.","seconds":2}]"#),
+                ]
+            )
+            return try CockpitServerlessRequest(graph: graph, stage: .generateOnly, project: root)
+        }
+        let run = try CockpitServerlessRequest.stateURL(in: root, key: request("generate").stateKey)
+        try AtomicFile.write(Data(count: RunPodServerless.maxRequestBytes), to: run)
+        let next = try request("reroll last")
+        let file = try #require(next.files.first { $0.name == "run" && $0.upload }).source
+        let payload = try next.payload(pins: [
+            file.sha256: RenderHubFile(url: PlainTakeWire.pin, sha256: file.sha256, bytes: file.bytes),
+        ])
+        let link = PlainTakeWire.signed(minutes: 60)
+        let hub = try await signedIn().renderHub(token: "", transport: PlainTakeWire(link: link))
+        let sent = try #require(try await hub.links(in: payload)).payload
+        #expect(sent["run"]?.objectValue?["url"] == .string(link))
+        #expect(sent["run"]?.objectValue?["sha256"] == .string(file.sha256))
+    }
+
     /// The approval opens the model. It cannot open the person's own adapter, and this worker takes no links for one.
     @Test func aGatedModelGetsTheReadingApprovalOnly() async throws {
         let wire = PlainTakeWire(gated: true, acceptedToken: "fresh-access", link: PlainTakeWire.signed(minutes: 60))
@@ -208,6 +262,11 @@ struct PlainTakeTests {
         await #expect(throws: RenderLinks.Problem.needsToken) {
             _ = try await hub.links(in: ["adapter": .object(["url": .string(PlainTakeWire.pin)])])
         }
+        // An add-on with terms of its own names the page where they are accepted.
+        let error = await #expect(throws: RenderModelGated.self) {
+            _ = try await hub.links(in: ["ic_adapter": .object(["url": .string(PlainTakeWire.pin)])])
+        }
+        #expect(PlainTakeWire.pin.hasPrefix("https://huggingface.co/" + (error?.repo ?? "none") + "/resolve/"))
     }
 
     @Test func anOpenModelRendersWithoutATokenAnywhere() async throws {

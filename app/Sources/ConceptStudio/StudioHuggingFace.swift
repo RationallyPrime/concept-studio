@@ -18,7 +18,6 @@ extension StudioSession {
         guard !demoMode, !busy else { return }
         let connected = await huggingFace.signIn()
         guard !demoMode, !Task.isCancelled else { return }
-        if connected { dropPastedToken(from: huggingFace) }
         providerCredentialsDidChange()
         if connected { await fillDefaultTrainingOutput() }
     }

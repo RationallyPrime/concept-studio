@@ -335,7 +335,7 @@ struct RenderHubFile: Codable, Equatable, Sendable {
 struct RenderHub: Sendable {
     /// The person's own sign-ins, for a job without a pasted token.
     struct Account: Sendable {
-        /// Opens the person's files. It can also write, so it never leaves this Mac.
+        /// Opens the person's files. It can also write, so no render worker gets it.
         let token: @Sendable () async throws -> String?
         /// Opens models that ask for an account, for at least the given time. A worker may hold it.
         let modelToken: @Sendable (_ lasting: TimeInterval) async throws -> String?
@@ -450,7 +450,7 @@ struct RenderHub: Sendable {
         guard role == "read" || (role == "fineGrained" && (opensModels || !permissions.isEmpty) &&
             permissions.allSatisfy { $0.stringValue?.hasSuffix(".read") == true }) else {
             throw StudioError
-                .message("Use a separate Hugging Face read token. Publishing credentials stay on this Mac.")
+                .message("Use a separate Hugging Face read token. A render worker never gets one that can write.")
         }
     }
 

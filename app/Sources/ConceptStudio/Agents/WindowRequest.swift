@@ -62,13 +62,13 @@ extension StudioSession {
             let film = try requireOpenFilm(request.film)
             return try AgentBudgetReport(agentBudgets.ask(
                 film: request.film, named: film.name, app: request.app, task: task, dollars: dollars
-            ), in: film.directory, windowIsBusy: Self.windowIsBusy).json()
+            ), in: film.directory, windowIsBusy: windowIsBusy()).json()
         case let .reportBudget(id):
             if let problem = agentBudgets.problem { throw StudioError.message(problem) }
             guard let budget = agentBudgets.all.first(where: { $0.id == id && $0.film == request.film }) else {
                 throw StudioError.message("This film has no such budget. Ask for one with a task and an amount.")
             }
-            return try AgentBudgetReport(budget, in: production?.directory, windowIsBusy: Self.windowIsBusy).json()
+            return try AgentBudgetReport(budget, in: production?.directory, windowIsBusy: windowIsBusy()).json()
         case .reportSelection:
             return try ProductionInspection.json(selectionReport(for: request.film))
         case .reportSetup:
@@ -92,7 +92,7 @@ extension StudioSession {
 
     /// The person is in the middle of something: a sheet, an alert or a file panel. Work that needs the window's own
     /// questions must wait, because a second question would cancel the first.
-    static var windowIsBusy: Bool {
+    static func somethingIsInFront() -> Bool {
         guard let app = NSApp else { return false }
         return app.modalWindow != nil || app.windows.contains { $0.attachedSheet != nil }
     }

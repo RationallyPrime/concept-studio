@@ -44,6 +44,7 @@ import Testing
     /// A film with one shot of the pier, rendered on the large card because that needs no Hugging Face account.
     private func open(acceptingLicence: Bool = true) async throws -> Studio {
         let session = makeTestSession()
+        session.windowIsBusy = { false }
         session.compute.presentLicenceNotice = { _ in acceptingLicence }
         _ = await session.gpu.reviewLicence(for: .fl2va)
         session.rewriteShortShotPrompts = false

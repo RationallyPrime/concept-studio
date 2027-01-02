@@ -264,7 +264,7 @@ After upgrading from 1.3 or earlier, open **Models** before you send any work. M
 
 **Write prompts with AI** drafts shot descriptions. You’ve already written this one.
 
-**Make and edit pictures** connects Gemini, GPT, Grok or Muse for still images.
+**Make and edit pictures** connects Google (Gemini), Meta (Muse), OpenAI (GPT) or xAI (Grok) for still images.
 
 **Hugging Face · Sign in for your own files** also lets you publish reference material. Check the destination first.
 
@@ -280,7 +280,7 @@ Most films need one Hugging Face sign-in. A model that asks for an account needs
 
 Studio saves credentials in macOS Keychain. When a render needs the read approval, Studio also stores that one as a secret on your RunPod account. When you rent a computer on Secure Cloud, it stores your sign-in, or the write token you pasted, there too. That copy stays after the computer is removed, until you delete it in RunPod.
 
-If the approval doesn’t work, open **Paste a read token instead** in the same row. **Create a read token** opens Hugging Face with the right permissions filled in. Create the token there and paste it in Studio. You also need this to use a private adapter with LTX-2.5, because its worker can’t use links for adapters. A token you pasted in an earlier version keeps working until you sign in or approve read access. Studio then removes it from this Mac. You can delete it on Hugging Face too.
+If the approval doesn’t work, open **Paste a read token instead** in the same row. **Create a read token** opens Hugging Face with the right permissions filled in. Create the token there and paste it in Studio. You also need this to use a private adapter with LTX-2.5, because its worker can’t use links for adapters. Studio uses a pasted token for every render until you choose **Remove pasted token** in the same row. Your sign-ins take over after that. You can then delete the token on Hugging Face too.
 
 The links to your private files last about an hour. If RunPod’s queue is so slow that they are about to expire, Studio takes the job out before it starts. Nothing is rendered, and you can render again.
 
