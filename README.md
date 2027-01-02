@@ -64,6 +64,19 @@ APP="/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio"
 "$APP" caption --help
 ```
 
+## Coming after 1.3
+
+This is on `main` and not in the installer yet. [Build from source](#build-from-source) to try it. The [manual](app/docs/manual/Manual.md#whats-new-since-13) describes it, and the [roadmap](ROADMAP.md#film-and-agents-release) says what still needs a live check.
+
+- Connect RunPod with a code sent to your email. Choose the language models for every job from one list, including Grok and Muse.
+- Undo works across the whole film and is still there after you quit.
+- One search box finds words in shots, takes, notes, the script, Cast & World and captions.
+- The buttons that ask a model read more of your film. **Director’s note…** takes any remark about a take and drafts a fix for you to accept.
+- An AI app can set Studio up with you, work on a film and start renders within an amount you approve.
+- Private RefPacks reach the render worker as links that expire, so you no longer paste a Hugging Face token.
+- Make pictures with Grok Imagine or Muse Image, and audition Grok’s voices.
+- Full H3 takes render faster on the RTX 5090, still at 30 steps.
+
 ## What’s new in 1.3
 
 This version includes a fix for opening projects from Finder and smaller native H3 worker images.
@@ -72,7 +85,7 @@ This version includes a fix for opening projects from Finder and smaller native 
 - Gemini captioning defaults to Helium for new setups. Studio keeps saved model choices.
 - Turning on Adult content starts both training destinations as private. [Check their visibility](app/docs/manual/Manual.md#run-the-training-job) before publishing.
 - Start a scene or a shot from a [Fountain screenplay](app/docs/manual/Manual.md#follow-the-script-through-the-cut). See which passages the cut covers and follow a line to its approved performance.
-- [Connect an AI app](app/docs/manual/Manual.md#connect-an-ai-app) to read and edit saved films and training captions. The connector can see your script, pictures and selected frames. It starts paid work only within an amount you approved in Studio.
+- [Connect an AI app](app/docs/manual/Manual.md#connect-an-ai-app) to read and edit saved films and training captions. The connector can see your script, pictures and selected frames. In 1.3 it can’t render or spend money.
 - Use Serverless for H3 Image, timed guides, Ingredients, Pixel 2× and Cockpit. [Full scene](app/docs/SOLAR-RENDERER.md) follows a Blockout rehearsal. Add sound locally, rebuild a detail with ReFrame or animate a speaker from a recorded line.
 
 ## Build from source
