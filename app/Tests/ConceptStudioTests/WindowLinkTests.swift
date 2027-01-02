@@ -6,9 +6,11 @@ import Testing
 /// A connector and an open window over a real socket, in one process.
 @MainActor struct WindowLinkTests {
     private let path = NSTemporaryDirectory() + "link-" + UUID().uuidString.prefix(8)
+    /// The window answers on the main actor, which every other suite in the run uses too.
+    private let patience: TimeInterval = 300
 
     private func connect(_ recents: RecentProjects) async throws -> Client {
-        let server = await StudioConnector(recents: recents, window: path).makeServer()
+        let server = await StudioConnector(recents: recents, window: path, patience: patience).makeServer()
         let client = Client(name: "Test agent", version: "1")
         let (clientSide, serverSide) = InMemoryTransport.makePair()
         try await server.start(transport: serverSide)
@@ -110,7 +112,8 @@ import Testing
         while other.isRunning {
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(try await WindowLink.ask(Data("wanted".utf8), at: path) == Data("wanted".utf8))
+        let answer = try await WindowLink.ask(Data("wanted".utf8), at: path, patience: patience)
+        #expect(answer == Data("wanted".utf8))
         #expect(heard == [Data("wanted".utf8)])
     }
 
