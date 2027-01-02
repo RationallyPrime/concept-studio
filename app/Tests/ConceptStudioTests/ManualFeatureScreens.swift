@@ -337,9 +337,9 @@ extension PreviewRenderTests {
             ForEach([2, 0], id: \.self) { selection in
                 ServerlessRenderSheet(
                     session: session, project: project, draft: plan, priorTakes: [finished],
-                    nativeShot: sequence[0].fit, sequence: sequence, submitNative: { _, _ in },
+                    nativeShot: sequence[0].fit, sequence: sequence,
                     selection: selection, renderRepos: .constant(""), transport: FilmAccountFixture(), onCancel: {},
-                    onSubmit: { _, _, _ in }
+                    onSubmit: { _, _ in }
                 )
             }
         }, width: 1080, height: 760)

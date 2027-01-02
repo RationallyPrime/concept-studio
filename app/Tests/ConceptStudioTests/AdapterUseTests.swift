@@ -23,7 +23,7 @@ struct AdapterUseTests {
         }
         let gpu = session.gpu
         #expect(gpu.needsTrainingModel && gpu.adapterUse == nil)
-        #expect(!GPUJourneyView(session: session, step: .training).canStartTraining)
+        #expect(!session.canStartTraining)
         let film = try #require(gpu.modelTable.uses.first { $0.id == "film" })
         session.chooseAdapterUse(film)
         #expect(!gpu.needsTrainingModel && gpu.adapterUse == film)

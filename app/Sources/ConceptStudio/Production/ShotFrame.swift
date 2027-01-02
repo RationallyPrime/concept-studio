@@ -170,6 +170,15 @@ struct ShotFrame {
         return size
     }
 
+    /// What Setup's size menus would save. A shape that is no longer offered stays as it is.
+    func edited(aspect: ShotAspect? = nil, megapixels: Double? = nil) throws -> ShotFrameChoice {
+        let mp = megapixels ?? self.megapixels
+        let choice = (aspect ?? self.aspect).flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
+        return try ShotFrameChoice(
+            canvas: editedCanvas(aspect: choice, megapixels: mp), aspect: choice, megapixels: mp
+        )
+    }
+
     fileprivate func editedCanvas(aspect choice: ShotAspect?, megapixels: Double) throws -> ShotCanvas {
         guard Self.validMegapixels.contains(megapixels) else { throw StudioError.message("Choose a valid resolution.") }
         if let choice { return Self.documentCanvas(for: choice, megapixels: megapixels) }
@@ -219,13 +228,8 @@ extension ShotPlan {
         for shot: Shot, aspect: ShotAspect? = nil, megapixels: Double? = nil, in store: ShotsStore,
         persist: @escaping (ShotPlan) throws -> Void = { _ in }
     ) throws {
-        let frame = ShotFrame(shot: shot, plan: self)
-        let mp = megapixels ?? frame.megapixels
-        let choice = (aspect ?? frame.aspect).flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
-        let canvas = try frame.editedCanvas(aspect: choice, megapixels: mp)
-        try write(
-            ShotFrameChoice(canvas: canvas, aspect: choice, megapixels: mp), shot: shot, in: store, persist: persist
-        )
+        let choice = try ShotFrame(shot: shot, plan: self).edited(aspect: aspect, megapixels: megapixels)
+        try write(choice, shot: shot, in: store, persist: persist)
     }
 
     /// An exact size, for a worker that only renders certain ones.

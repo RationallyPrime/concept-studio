@@ -6,6 +6,7 @@ import ShotsMedia
 extension ProductionProject {
     @MainActor
     func freezeTake(
+        id: UUID = UUID(),
         scene: PrevisScene,
         shot: Shot,
         plan: ShotPlan,
@@ -31,7 +32,7 @@ extension ProductionProject {
         let cast = try castDigest(scene: scene, plan: plan, references: context.references)
         let renderScene = try sceneForGuides(context.scene, shot: shot)
         let guides = try await freezeGuides(scene: renderScene, shot: shot, plan: plan, catalog: catalog)
-        let id = UUID(), seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
+        let seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
         let request: TakeRequest
         let namingText: String
         var revisions: [String: String]?
@@ -223,11 +224,10 @@ extension ProductionProject {
 
     /// Retains the original computation and verifies referenced bytes without consulting current
     /// cast, library or plan records. Runtime compatibility is checked before dispatch.
-    func replay(_ original: TakeRecord) throws -> TakeRecord {
+    func replay(_ original: TakeRecord, id: UUID = UUID()) throws -> TakeRecord {
         guard !original.isRefinement else {
             throw StudioError.message("Choose the original take and review its serverless refinement again.")
         }
-        let id = UUID()
         var inputs = original.inputs
         for index in inputs.indices {
             guard let file = ReferenceAssetPaths.confinedURL(relativePath: inputs[index].retainedPath, in: directory),

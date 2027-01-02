@@ -107,7 +107,7 @@ struct NativeH3ShotTests {
         let sheet = try ShotControls(content: ServerlessRenderSheet(
             session: session, project: ProductionProject.create(at: root), draft: draft, nativeShot: native,
             renderRepos: .constant("me/item"), transport: FilmAccountFixture(),
-            onCancel: {}, onSubmit: { _, keep, _ in retained.append(keep) }
+            onCancel: {}, onSubmit: { offer, _ in retained.append(offer.retainLatent) }
         ))
         defer { sheet.close() }
         func check(_ route: ServerlessRenderRoute, title: String, rate: Double, seconds: Int) async throws {

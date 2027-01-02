@@ -308,10 +308,7 @@ struct CastAssetPage: View {
             if !session.demoMode, !session.gpu.hasProvider, !session.gpu.hasRunningPod {
                 FilmSetupButton(session: session, operation: .refPack(needsWorker: true))
             }
-            if let summary = session.gpu.refPackBuildSummary {
-                Text(summary)
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            RefPackBuildSummary(gpu: session.gpu).font(.caption).foregroundStyle(.secondary)
         }
     }
 

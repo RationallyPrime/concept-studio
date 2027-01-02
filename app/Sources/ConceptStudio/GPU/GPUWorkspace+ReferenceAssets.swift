@@ -165,6 +165,7 @@ extension GPUWorkspace {
         _ request: ReferenceAssetBuildRequest,
         in projectDirectory: URL,
         runID proposedRunID: String = GPUWorkspace.referenceBuildID(),
+        job newJob: UUID = UUID(),
         record: @MainActor (ReferenceAssetBuildOutcome) throws -> Void = { _ in },
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> ReferenceAssetBuildOutcome {
@@ -176,7 +177,7 @@ extension GPUWorkspace {
             let queued = computeJobs?.records.first {
                 $0.kind == .referenceBuild && $0.state == .waiting && $0.remoteID == proposedRunID
             }
-            var build = queued ?? ComputeJob(kind: .referenceBuild, origin: projectDirectory)
+            var build = queued ?? ComputeJob(id: newJob, kind: .referenceBuild, origin: projectDirectory)
             let outcome: ReferenceAssetBuildOutcome
             do {
                 outcome = try await buildReferenceAssetServerless(
