@@ -73,7 +73,7 @@ The hand checks of Cmd+Z and the narrow window are in the [release list](#before
 
 ## Unused and copied code
 
-On a branch, not merged. Review by 2027-01-08. [CI checks](.github/scripts/code-checks.sh) fail on Python and Swift code that nothing but tests uses, and on functions copied from another. Checked on one Mac: each check reports an added example and passes when its tool finds nothing. Today they find 274 Swift and 16 Python places and 48 copied pairs, so they stay red until the clean-up. Still to do: that clean-up, and a first run on GitHub with the Xcode version CI uses.
+In a pull request. Review by 2027-01-08. [CI checks](.github/scripts/code-checks.sh) fail on Python and Swift code that nothing but tests uses, and on functions copied from another. The clean-up that lets them pass removed the 285 unused Swift places and 16 Python ones, and merged the copied functions or listed a reason in [afford-dry.toml](.github/afford-dry.toml). The app keeps its behaviour, except that asking a provider for its models no longer follows a redirect with the key, a delivery with a damaged or repeated file entry fails as soon as its list is read, and **Director's note…** opens even when another take's file can't be read. Checked: about 2,500 offline tests and all three checks on one Mac. Remaining: a first run on GitHub with the Xcode version CI uses. The Python changes reach workers with their next images.
 
 ## Setup and models release
 
