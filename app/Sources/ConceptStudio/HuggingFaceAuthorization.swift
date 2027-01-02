@@ -165,7 +165,11 @@ struct HuggingFaceTokenResponse: Decodable {
         case expiresIn = "expires_in", scope
     }
 
-    func tokens(for grant: HuggingFaceGrant, previous: HuggingFaceTokens? = nil, now: Date) throws -> HuggingFaceTokens {
+    func tokens(
+        for grant: HuggingFaceGrant,
+        previous: HuggingFaceTokens? = nil,
+        now: Date
+    ) throws -> HuggingFaceTokens {
         guard tokenType.lowercased() == "bearer", !accessToken.isEmpty,
               refreshToken == nil || refreshToken?.isEmpty == false,
               expiresIn == nil || (expiresIn!.isFinite && expiresIn! > 0) else {

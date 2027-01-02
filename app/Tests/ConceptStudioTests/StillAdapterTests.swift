@@ -291,7 +291,7 @@ extension H3StillServerlessTests {
         try await controls.press("Review inputs and price…")
         await f.session.editTask?.value
         try await controls.requireText("Nora’s adapter at strength \(0.7.formatted())")
-        try await controls.requireText("The worker reads adapters from Hugging Face with your read token.")
+        try await controls.requireText("The worker downloads adapters from Hugging Face.")
         try #require(await eventually { controls.isEnabled("Make one picture") })
         #expect(sent.isEmpty)
         try await controls.press("Make one picture")

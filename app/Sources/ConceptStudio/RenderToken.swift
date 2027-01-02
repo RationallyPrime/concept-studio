@@ -49,6 +49,12 @@ extension StudioSession {
         providerCredentialsDidChange()
     }
 
+    func removeModelReading() async {
+        guard !demoMode, !busy else { return }
+        await modelReader.signOut()
+        if !demoMode, !Task.isCancelled { providerCredentialsDidChange() }
+    }
+
     /// A sign-in takes over from a token typed into an earlier version.
     func dropPastedToken(from connection: HuggingFaceConnection) {
         guard !pastedReadToken.isEmpty else { return }

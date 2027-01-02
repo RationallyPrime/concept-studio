@@ -164,7 +164,7 @@ struct PlainTakeTests {
         let wire = PlainTakeWire(link: link)
         var saved: TakeRecord?
         let error = await #expect(throws: (any Error).self) {
-            try await submit(wire, adapter: true, in: await signedIn()) { saved = $0 }
+            try await submit(wire, adapter: true, in: signedIn()) { saved = $0 }
         }
         #expect(error is RunPodServerless.SubmissionRejected, "\(String(describing: error))")
         let posts = await wire.posts
@@ -178,7 +178,7 @@ struct PlainTakeTests {
         #expect(await wire.workerEnvironment["HF_TOKEN"] == nil)
         let take = try #require(saved)
         #expect(take.execution.hubFiles?[PlainTakeWire.digest]?.url == PlainTakeWire.pin)
-        #expect(try !String(decoding: JSONEncoder().encode(take), as: UTF8.self).contains("Signature"))
+        #expect(try JSONEncoder().encode(take).range(of: Data("Signature".utf8)) == nil)
     }
 
     @Test(arguments: [
@@ -189,7 +189,7 @@ struct PlainTakeTests {
         let wire = PlainTakeWire(link: link)
         var saved: TakeRecord?
         await #expect(throws: RenderLinks.Problem.unavailable) {
-            try await submit(wire, adapter: true, in: await signedIn()) { saved = $0 }
+            try await submit(wire, adapter: true, in: signedIn()) { saved = $0 }
         }
         #expect(await wire.ranJobs == 0)
         #expect(saved?.execution.failure?.contains("Nothing was sent") == true)

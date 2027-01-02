@@ -211,8 +211,8 @@ Planning, Blockout, comparing the supplied takes, cutting and exporting cost not
 ### Set up a serverless take
 
 1. **RunPod · Render and build RefPacks**. Serverless means RunPod provides a computer for the job and handles shutdown. Type your email address and choose **Email me a code**. Type the six digits from RunPod’s email and choose **Connect**. This works for a new or an existing account. Studio receives an **API key**, the private code that connects it to your account, and keeps it in your Mac’s Keychain. RunPod charges against money you add first, so use **Add money at RunPod** once you’re connected. You can close setup to read your email and come back. New to RunPod? You can instead choose **Sign up for RunPod** and sign up with Google. RunPod then adds bonus credit once you load $10. An account made with an email code does not get that bonus.
-2. **Hugging Face · Give the worker read access**. Studio asks for this only when the render model needs an account, or when a take uses RefPacks, adapters or other private or large files, including sequences and rerolls. A plain H3 take asks for no token once its model is open to everyone. The worker is the computer that renders the shot. Create a *read-only token* on Hugging Face so it can download files without changing them. Enter the token and choose **Check and save**.
-3. **Access to the render model**. If Studio says the model is open, there is nothing to do. Otherwise open its page from setup. Sign in with the same Hugging Face account and check that you can download the files.
+2. **Hugging Face · Sign in for your own files**. Studio lists this only when a take uses RefPacks, adapters or other private or large files, including sequences and rerolls. Choose **Sign in with Hugging Face** and approve in your browser. Studio keeps those files in your private storage and gives the worker a link to each one. The worker is the computer that renders the shot. The links expire, and your sign-in stays on this Mac. A plain H3 take needs no Hugging Face account once its model is open to everyone.
+3. **Access to the render model**. If Studio says the model is open, there is nothing to do. Otherwise open its page from setup, sign in with the same Hugging Face account and accept the terms there. Studio then also lists **Hugging Face · Give the worker read access**. Choose **Approve read access** there. This second approval can only read, because the worker holds it while it downloads the model. LTX-2.5 needs this.
 4. Return to Studio and choose **Check again**. Expand any outstanding row. When every listed row shows **Connected**, choose **Done**.
 
 ![Set up filmmaking lists RunPod, worker read access and render model access under For your serverless take. Check again and Continue later appear below.](Images/accounts.png)
@@ -225,7 +225,7 @@ After a wrong code, Studio says how many tries you have left. If the email doesn
 
 To paste a key, open [RunPod Credentials](https://docs.runpod.io/get-started/credentials) and choose *API Keys → Create API Key*. Name the key and choose *Restricted*. Studio needs read/write access to set up the worker (templates, endpoints and secrets) and to submit, check and cancel Serverless jobs. A read-only key cannot start a take. Copy the key into a password manager when you create it. In setup, enter it under **RunPod API key** and choose **Check and save**.
 
-After an email sign-in, Studio reads what the new key can open and names anything it can’t. It can’t try making a queue without changing your account, so only your first render shows that. **Check key again** repeats the check. If you change the key later, Studio keeps your Hugging Face token and, for the same account, the queues it made. Studio won’t connect a new key by email or in setup while work is running on RunPod. **Settings** asks first, because a missing key or one for another account can’t stop that work.
+After an email sign-in, Studio reads what the new key can open and names anything it can’t. It can’t try making a queue without changing your account, so only your first render shows that. **Check key again** repeats the check. If you change the key later, Studio keeps your Hugging Face sign-in and, for the same account, the queues it made. Studio won’t connect a new key by email or in setup while work is running on RunPod. **Settings** asks first, because a missing key or one for another account can’t stop that work.
 
 ### Choose a model for each job
 
@@ -251,19 +251,23 @@ After upgrading from 1.3 or earlier, open **Models** before you send any work. M
 
 **Make and edit pictures** connects OpenAI or Gemini for still images.
 
-**Hugging Face · Publish local assets** lets you upload reference material. Check the destination first.
+**Hugging Face · Sign in for your own files** also lets you publish reference material. Check the destination first.
 
 ### Know which key does what
 
-Hugging Face has two separate jobs in Studio, so it has two separate connections.
+Most films need one Hugging Face sign-in. A model that asks for an account needs a second approval, because that one goes to the worker and must not be able to change your files.
 
 | Connection | What it can do | What it needs |
 |---|---|---|
 | **RunPod API key** | Starts and stops the computers you pay for. | The key from your email sign-in, or one you paste. |
-| **Hugging Face read token** | Lets the worker download the render model and your private reference files. A plain take from an open model needs none. | Read access only. If you limit the token to certain repositories, include the render model, **conceptstudio-refpacks**, **conceptstudio-h3-cache**, `conceptstudio-takes` and the repository of any private adapter you use. [Sequences and rerolls](#render-several-shots-or-reroll-one) need two more models. |
-| **Hugging Face · Publish local assets** | Uploads files from your Mac and creates the private datasets. | Your own sign-in, with permission to write. |
+| **Hugging Face · Sign in for your own files** | Uploads files from your Mac, creates the private datasets, makes the links a worker downloads from, and publishes. | One sign-in in your browser. It can write, so render workers never get it. |
+| **Hugging Face · Give the worker read access** | Lets the worker download a model that asks for an account, such as LTX-2.5. | A second approval in your browser. It can only read, and it can’t open your private files. |
 
-Studio saves credentials in macOS Keychain. The worker needs the read token too, so when you render, Studio also stores that one as a secret on your RunPod account. If you revoke the token on Hugging Face, create a new read-only token. Enter the replacement in Studio before rendering again.
+Studio saves credentials in macOS Keychain. When a render needs the read approval, Studio also stores that one as a secret on your RunPod account.
+
+If the approval doesn’t work, open **Paste a read token instead** in the same row. **Create a read token** opens Hugging Face with the right permissions filled in. Create the token there and paste it in Studio. You also need this to use a private adapter with LTX-2.5, because its worker can’t use links for adapters. A token you pasted in an earlier version keeps working until you sign in or approve read access. Studio then removes it from this Mac. You can delete it on Hugging Face too.
+
+The links to your private files last about an hour. If RunPod’s queue is so slow that they are about to expire, Studio takes the job out before it starts. Nothing is rendered, and you can render again.
 
 Collaborators connect their own accounts.
 
@@ -574,7 +578,7 @@ Sign in to Hugging Face in **Settings**. In a supported H3 shot, set **Serverles
 
 *A sequence on the left, a reroll on the right. The time estimate is for a computer that is already running. Worker startup, idle time and storage cost extra.*
 
-If the render review shows **Allow access to the sequence and reroll model**, follow it before your first sequence or reroll. Accept the model terms with the Hugging Face account that owns your read token. If the token is restricted to selected repositories, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8), the [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4) and your private **conceptstudio-h3-cache** dataset.
+If the render review shows **Allow access to the sequence and reroll model**, follow it before your first sequence or reroll. Accept the model terms with the Hugging Face account you use in Studio. If you pasted a read token that is restricted to selected repositories, add the [renderer](https://huggingface.co/RationallyPrime/h3-native-ref2va-v2-renderer-int8), the [encoder](https://huggingface.co/RationallyPrime/h3-native-qwen-encoder-nvfp4) and your private **conceptstudio-h3-cache** dataset.
 
 Studio keeps the prepared words and pictures in that dataset, so a reroll can skip that step. [Where your work goes](#where-your-work-goes) explains what it holds.
 
@@ -922,7 +926,7 @@ You can render while an adapter trains on its own rented GPU. You can also choos
 
 A **pod** is a rented cloud computer. Studio uses one for adapter training. **Render…** and **Retry…** use Serverless even if a rental is open. Each has its own charges. A render does not extend the training computer’s idle timer. In **Compute**, check any older rental for unfinished work and stop it when your files are safe.
 
-Small pictures and clips can go directly to the worker. For local adapters and larger files, Studio shows what it needs to put in your private Hugging Face dataset. You can cancel before uploading. Files stay there for reuse. The worker needs read access to that dataset and to the selected model. A timed guide uses the frames and sound you chose in Staging.
+Small pictures and clips can go directly to the worker. For local adapters and larger files, Studio shows what it needs to put in your private Hugging Face dataset. You can cancel before uploading. Files stay there for reuse. The worker gets a link to each file it needs. A timed guide uses the frames and sound you chose in Staging.
 
 For **Direct a reveal**, choose **Review two takes on Serverless…**. Check the frame where each version first shows the actor and the price for both. Studio checks the first movie before requesting the second. If Studio closes, it can collect the job you already sent. Review any remaining take before spending more.
 
@@ -976,7 +980,7 @@ Your film lives on your Mac. Studio can use four places on Hugging Face, and eac
 | `conceptstudio-takes`, private | Local adapters and large inputs you agree to upload for a render, repair or finish. | Wait for the jobs to finish. Keep the files for retries or when you need to use the same inputs again. |
 | A World you publish | The characters, places and artifacts you chose to share, with pictures, RefPacks and chosen voices. | Only if nobody else uses it. Films keep their own copies. |
 
-The render review names the dataset before anything is uploaded. Your worker’s read token needs access to the private datasets that the take uses.
+The render review names the dataset before anything is uploaded. Your Hugging Face sign-in needs access to the private datasets that the take uses.
 
 ### Before stopping a rental
 

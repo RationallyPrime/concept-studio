@@ -49,6 +49,9 @@ final class FilmAccounts {
         transport: any HTTPTransport = URLSessionTransport(timeout: 15), recheck: Bool = false
     ) async {
         guard !session.demoMode, !Task.isCancelled else { return }
+        // First, because everything after this has to describe one moment.
+        if session.pastedReadToken.isEmpty, !session.modelReader.isConnected { await session.modelReader.load() }
+        guard !session.demoMode, !Task.isCancelled else { return }
         if session.gpu.provider == nil { session.configureGPU() }
         let provider = session.gpu.provider as? RunPodProvider
         let fingerprint = session.gpu.runpodKeyFingerprint
@@ -57,7 +60,6 @@ final class FilmAccounts {
         do {
             token = try (session.secrets.read(session.gpu.renderTokenKey) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if token.isEmpty { await session.modelReader.load() }
             initial.states[.readToken] = !token.isEmpty ? .checking : session.modelReader.isConnected ? .met : .missing
         } catch {
             token = ""
@@ -113,16 +115,28 @@ final class FilmAccounts {
         guard valid() else { return }
         await checkGate(route, transport: transport, valid: valid)
         guard valid() else { return }
+        if !token.isEmpty { return await checkPastedToken(token, session, route, transport: transport, valid: valid) }
+        // An open model needs no approval, so a stale one is left alone.
+        guard checks[route]?.modelGate == .gated else { return }
         do {
-            var reading = token
-            if token.isEmpty {
-                // An open model needs no approval, so a stale one is left alone.
-                guard checks[route]?.modelGate == .gated,
-                      let approved = try await session.modelReader.optionalAccessToken() else { return }
-                reading = approved
-            }
-            let hub = RenderHub(token: reading, transport: transport)
-            if !token.isEmpty { try await hub.checkReadToken() }
+            guard let approved = try await session.modelReader.optionalAccessToken() else { return }
+            try await RenderHub(token: approved, transport: transport).checkModels(route)
+            guard valid() else { return }
+            checks[route]?.states[.modelAccess] = .met
+        } catch {
+            guard valid() else { return }
+            let reason = FilmSetup.State.unknown(StudioSession.describe(error))
+            checks[route]?.states[error is HuggingFaceAuthError ? .readToken : .modelAccess] = reason
+        }
+    }
+
+    private func checkPastedToken(
+        _ token: String, _ session: StudioSession, _ route: ServerlessRenderRoute, transport: any HTTPTransport,
+        valid: () -> Bool
+    ) async {
+        let hub = RenderHub(token: token, transport: transport)
+        do {
+            try await hub.checkReadToken()
             guard valid() else { return }
             checks[route]?.states[.readToken] = .met
             guard checks[route]?.modelGate != .open else { return }
@@ -157,7 +171,9 @@ final class FilmAccounts {
         } catch is RenderModelGated {
             guard valid() else { return }
             checks[route]?.modelGate = .gated
-            if checks[route]?.states[.readToken] == .missing { checks[route]?.states[.modelAccess] = .unknown("Approve read access first.") }
+            if checks[route]?
+                .states[.readToken] ==
+                .missing { checks[route]?.states[.modelAccess] = .unknown("Approve read access first.") }
         } catch {
             guard valid() else { return }
             checks[route]?.states[.modelAccess] = .unknown(StudioSession.describe(error))
@@ -269,8 +285,8 @@ extension StudioSession {
     func checkedRenderToken(for route: ServerlessRenderRoute, privateInputs: Bool) -> String? {
         let setup = filmAccounts.setup(for: route)
         guard !demoMode, filmAccounts.account == gpu.runpodKeyFingerprint,
-              setup.states[.modelAccess] == .met else { return nil }
-        guard FilmAccounts.reader(self) == filmAccounts.tokenID else { return nil }
+              setup.states[.modelAccess] == .met,
+              FilmAccounts.reader(self) == filmAccounts.tokenID else { return nil }
         let pasted = pastedReadToken, open = setup.modelGate == .open
         let readable = setup.states[.readToken] == .met
         // Submission checks a pasted token again, and goes on without it when nothing needs it.

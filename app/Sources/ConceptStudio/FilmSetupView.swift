@@ -354,6 +354,9 @@ private struct ModelReadingApproval: View {
             if reader.isBusy {
                 ProgressView().controlSize(.small)
                 Button("Cancel") { reader.cancel() }
+            } else if reader.isConnected {
+                Button("Remove from this Mac") { Task { await session.removeModelReading() } }
+                    .disabled(session.busy || session.demoMode)
             }
             Link("Sign up for Hugging Face", destination: HuggingFaceAuthorization.signUpURL)
         }

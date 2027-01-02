@@ -48,9 +48,13 @@ extension RenderHub {
                 fixed.formUnion(value.hubFiles)
             }
         }
-        for file in fixed where try await !workerOpens(file) { throw RenderLinks.Problem.needsToken }
+        for file in fixed where try await !workerOpens(file) {
+            throw RenderLinks.Problem.needsToken
+        }
         var found = [String: (url: URL, expires: Date)]()
-        for file in files where try await !workerOpens(file) { found[file] = try await link(to: file) }
+        for file in files where try await !workerOpens(file) {
+            found[file] = try await link(to: file)
+        }
         guard let first = found.values.first, let host = first.url.host() else { return nil }
         let expires = found.values.reduce(first.expires) { min($0, $1.expires) }
         guard found.values.allSatisfy({ $0.url.host() == host }),
@@ -91,8 +95,11 @@ extension RenderHub {
         }
         if let seconds = value("Expires").flatMap(TimeInterval.init) { return Date(timeIntervalSince1970: seconds) }
         guard let signed = value("X-Amz-Date"), let life = value("X-Amz-Expires").flatMap(TimeInterval.init),
-              let start = try? Date(signed, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: false)
-                  .dateSeparator(.omitted).timeSeparator(.omitted)) else { return nil }
+              let start = try? Date(
+                  signed,
+                  strategy: .iso8601.year().month().day().time(includingFractionalSeconds: false)
+                      .dateSeparator(.omitted).timeSeparator(.omitted)
+              ) else { return nil }
         return start.addingTimeInterval(life)
     }
 }

@@ -401,7 +401,6 @@ extension ServerlessRecoveryAndConcurrencyTests {
         let f = try await makeEncoderAndRendererSession(wire: wire, connectPublisher: true)
         defer { f.cleanup() }
         let owner = try #require(f.session.huggingFace.username)
-
         let hub = RenderHub(token: "read-only", transport: wire)
         let cache = try NativeH3Cache(
             repo: RepoID("\(owner)/" + NativeH3Cache.name),
@@ -457,13 +456,12 @@ extension ServerlessRecoveryAndConcurrencyTests {
         #expect(row.remoteID == "rp-run-1" && row.state.occupiesGPU)
         await wire.finishEncoder(receiptSent: receiptSent)
         let reopened = StudioSession(
-            preferences: f.session.preferences,
-            huggingFace: huggingFaceTestConnection(HuggingFaceTestSecrets(), HuggingFaceAuthFixture()),
+            preferences: f.session.preferences, huggingFace: huggingFaceTestConnection(.init(), .init()),
             secrets: f.session.secrets, computeURL: project.directory.appendingPathComponent("compute.json")
         )
         reopened.gpu.provider = RunPodProvider(key: "rp_handoff_key", transport: wire)
         reopened.compute.jobs.resolveBookmark = f.session.compute.jobs.resolveBookmark
-        // A missing sign-in must leave the consumed receipt available to the next collection.
+        // Without a sign-in the consumed receipt waits for the next collection.
         await reopened.collectFinishedServerlessRenders()
         let waiting = try project.take(sceneID: f.sceneID, shotID: f.shotID, id: row.id)
         #expect(waiting.execution.pendingEncoding?.receipt != nil)
