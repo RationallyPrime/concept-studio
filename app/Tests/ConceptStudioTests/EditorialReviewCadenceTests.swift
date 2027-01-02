@@ -51,6 +51,18 @@ private struct FastTakeFixture {
 @MainActor
 @Suite("Editorial review on takes that are not 24 fps", .serialized)
 struct EditorialReviewCadenceTests {
+    @Test func aShorterEndIsComparedWhereTheCutChanges() async throws {
+        let f = try await FastTakeFixture.make()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let edit = try f.project.edit(for: f.scene.id)
+        let cut = try await f.project.resolveCut(scene: f.scene, edit: edit)
+        let trim = try #require(try await DirectorCutChange.prepare(
+            .trim(0 ... 3), for: f.placementID, in: f.project, scene: f.scene, edit: edit, cut: cut
+        ))
+        // Four of the take's frames play in two frames of the cut.
+        #expect(trim.atFrame == 2)
+    }
+
     @Test func aCropOnPartOfAPlacementIsRefusedWhereSplittingWouldChangeTheSceneLength() async throws {
         let f = try await FastTakeFixture.make()
         defer { try? FileManager.default.removeItem(at: f.root) }
@@ -95,8 +107,8 @@ struct EditorialReviewCadenceTests {
         // Edit frames 1–2 of the placement show source frames 2–5 of the 48 fps take.
         let review = try await EditorialReviewAssistant.reviewCut(
             project: f.project, scene: f.scene, edit: edit, cut: cut,
-            using: ResolvedEndpoint(client: MiddleOfPlacementReviewStub())
-        )
+            using: StudioSession.withLab(film: f.project), transport: middleOfPlacement
+        ).session
         let note = try #require(review.notes.first)
         #expect(note.timelineRange == 1 ..< 3)
         #expect(note.sourceRange == 2 ..< 6)
@@ -189,26 +201,20 @@ struct EditorialReviewReanchorTests {
     }
 }
 
-private struct MiddleOfPlacementReviewStub: ModelClient {
-    let requestedModel = "editorial-review-fixture"
-
-    func request(
-        instructions _: String, messages _: [ChatMessage], output _: OutputRequest, settings _: RequestSettings,
-        onPartialText _: (@Sendable (String) async -> Void)?
-    ) async throws -> ModelReply {
-        ModelReply(text: """
-        {
-          "summary": "One moment in the middle of the placement.",
-          "notes": [{
-            "placementIndex": 0, "title": "Hand slips", "body": "Repair the middle of the placement.",
-            "startOffsetFrames": 1, "endOffsetFrames": 3,
-            "alternatives": [{
-              "kind": "repair", "label": "Steady the hand", "takeID": null, "inFrame": null,
-              "outFrameExclusive": null, "cropX": null, "cropY": null, "cropWidth": null, "cropHeight": null,
-              "repairOperation": "region", "repairChange": "Keep the hand steady."
-            }]
-          }]
-        }
-        """, servedModel: requestedModel)
+/// A note on edit frames 1–2 of the first placement.
+private let middleOfPlacement = StandInLab { _ in
+    """
+    {
+      "summary": "One moment in the middle of the placement.",
+      "notes": [{
+        "placementIndex": 0, "title": "Hand slips", "body": "Repair the middle of the placement.",
+        "startOffsetFrames": 1, "endOffsetFrames": 3,
+        "alternatives": [{
+          "kind": "repair", "label": "Steady the hand", "takeID": null, "inFrame": null,
+          "outFrameExclusive": null, "cropX": null, "cropY": null, "cropWidth": null, "cropHeight": null,
+          "repairOperation": "region", "repairChange": "Keep the hand steady."
+        }]
+      }]
     }
+    """
 }

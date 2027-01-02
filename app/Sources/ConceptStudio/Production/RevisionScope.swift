@@ -113,6 +113,36 @@ struct RevisionScope: Equatable {
             part: .length, verdict: .changed, detail: "The scene runs half a second longer. Everything after it moves."
         ),
     ])
+
+    /// `playing` and `now` count frames.
+    static func trim(playing frames: Int, now: Int) -> Self {
+        .init(rows: [
+            .init(part: .picture, verdict: .kept, detail: "Nothing is generated. The take stays whole."),
+            .init(part: .performance, verdict: .kept, detail: "The same performance, starting or ending elsewhere."),
+            .init(part: .sound, verdict: .changed, detail: "The shot’s sound starts and ends with its picture."),
+            frames == now ? .init(part: .length, verdict: .kept, detail: "Still \(now) frames.") : .init(
+                part: .length, verdict: .changed,
+                detail: "The shot plays \(frames) frames instead of \(now). Everything after it moves."
+            ),
+        ])
+    }
+
+    static let crop = Self(rows: [
+        .init(
+            part: .picture, verdict: .changed,
+            detail: "The cut shows part of the picture, enlarged to fill the frame. The take stays whole."
+        ),
+        .init(part: .performance, verdict: .kept, detail: "The same performance, closer."),
+        .init(part: .sound, verdict: .kept, detail: "The sound is the same."),
+        .init(part: .length, verdict: .kept, detail: "The shot is as long as before."),
+    ])
+
+    static let newTake = Self(rows: [
+        .init(part: .picture, verdict: .changed, detail: "Everything is generated again."),
+        .init(part: .performance, verdict: .changed, detail: "Acting, movement and camera are new."),
+        .init(part: .sound, verdict: .changed, detail: "Voices, music and effects are new."),
+        .init(part: .length, verdict: .kept, detail: "The shot keeps its length setting."),
+    ])
 }
 
 struct RevisionScopeView: View {
@@ -167,19 +197,29 @@ struct RepairRegionOutline: View {
 extension TakeRepair {
     static let priceBasis = "Review files and the maximum execution cost before sending a repair to RunPod Serverless."
 
-    /// Why this take cannot have a region repair at these marks, checked by the repair itself.
-    @MainActor static func regionIssue(_ take: TakeRecord, frames: Range<Int>) -> String? {
-        guard take.request.renderModel != .ltx25 else {
-            return "Hand and coat repairs require an H3 take. The local pause preview works with LTX-2.5."
-        }
+    /// Why this model's takes can't have the repair.
+    static func modelIssue(_ operation: Operation, _ model: ShotRenderModel?) -> String? {
+        guard model == .ltx25, operation != .performance else { return nil }
+        return "This repair needs an H3 take. Perform line works on LTX-2.5 takes too."
+    }
+
+    /// Why this take can't have the repair at these marks, checked by the repair itself. The box comes later.
+    @MainActor static func issue(_ operation: Operation, of take: TakeRecord, frames: Range<Int>) -> String? {
+        if let issue = modelIssue(operation, take.request.renderModel) { return issue }
         guard let output = take.completedMovie, let media = output.media else {
             return "Choose a delivered take to repair."
         }
-        let picture = RepairRegion(
-            sourceWidth: media.width, sourceHeight: media.height, x: 0, y: 0, width: media.width, height: media.height
+        // A mouth has room for the eyes above it.
+        let top = operation == .performance ? media.height / 2 : 0
+        let box = RepairRegion(
+            sourceWidth: media.width, sourceHeight: media.height, x: 0, y: top,
+            width: media.width, height: media.height - top
         )
         do {
-            _ = try TakeRepair(operation: .region, frames: frames, output: output, change: "Check", region: picture)
+            _ = try TakeRepair(
+                operation: operation, frames: frames, output: output, change: "Check",
+                region: operation.needsBox ? box : nil
+            )
             return nil
         } catch { return StudioSession.describe(error) }
     }

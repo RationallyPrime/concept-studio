@@ -205,8 +205,19 @@ struct ShotsShotInspector: View {
                     return try promptFacts(for: scene, shot: target, catalog: catalog, store: store, session: session)
                 },
                 writer: { facts in
-                    let endpoint = try await session.promptEndpoint(for: .writeShotPrompt, transport: transport)
-                    return try await ShotPromptCompiler.write(facts, endpoint: endpoint)
+                    // Blockout in an adapter project has no film around it.
+                    guard store === session.sceneShots, let project = session.production,
+                          let scene = store.currentScene,
+                          let shot = store.currentShot else {
+                        return try await session.writeShotPrompt(facts, transport: transport)
+                    }
+                    let around = try await session.shotPromptFacts(
+                        about: FactPlace(scene: scene.id, shot: shot.id),
+                        in: FilmFacts(project: project, openScene: scene)
+                    )
+                    return try await session.writeShotPrompt(
+                        facts, knowing: around, film: project, transport: transport
+                    )
                 }
             )
             return true

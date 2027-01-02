@@ -1,23 +1,15 @@
-import AVFoundation
 import Foundation
 import PrevisCore
 import ShotsMedia
 
-/// Reveal unused source footage around the cut into the answer. Both sides retain their original mix.
-struct DirectorPause {
-    static let frames = FrameGrid.fps / 2
-    let sceneID: SceneID
-    let original: SceneEdit
-    let proposed: SceneEdit
-    let atFrame: Int
-    let changes: [String]
-    let preview: SceneCut
+/// Half a second more before the answer, from unused footage around the cut into it. Both sides keep their sound.
+extension DirectorCutChange {
+    static let pauseFrames = FrameGrid.fps / 2
 
-    static func prepare(
-        project: ProductionProject, scene: PrevisScene, edit: SceneEdit, cut: SceneCut, index: Int
-    ) async throws -> Self? {
-        guard edit.placements.map(\.placementID) == cut.placements.map(\.id),
-              cut.placements.indices.contains(index) else { return nil }
+    /// The edit with the pause, or nil when the trims leave no frames for it.
+    static func pause(
+        before index: Int, in project: ProductionProject, scene: PrevisScene, edit: SceneEdit, cut: SceneCut
+    ) throws -> Draft? {
         let answer = cut.placements[index]
         let preceding = index > 0 ? cut.placements[index - 1] : nil
         // A shot can return after several intervening cuts. Never replay those frames or their dialogue.
@@ -48,11 +40,11 @@ struct DirectorPause {
         var changes: [String] = []
         var head = 0
         if try answer.inFrame > 0 && available(index) {
-            while head < min(frames, answer.inFrame), unused(answer.inFrame - head - 1, for: index) {
+            while head < min(pauseFrames, answer.inFrame), unused(answer.inFrame - head - 1, for: index) {
                 head += 1
             }
         }
-        let tail = frames - head
+        let tail = pauseFrames - head
         if tail > 0 {
             guard let preceding, preceding.frameCount - preceding.outFrameExclusive >= tail,
                   (try? available(index - 1)) == true else { return nil }
@@ -71,45 +63,6 @@ struct DirectorPause {
             try updated.trim(answer.id, first: start, last: answer.outFrameExclusive - 1, frameCount: answer.frameCount)
             changes.append("\(answer.name) · restore frames \(start)–\(answer.inFrame - 1) at the start")
         }
-        let preview = try await project.resolveCut(scene: scene, edit: updated).withCanvas(cut.size)
-        guard preview.duration - cut.duration == TakeReviewTiming.shotTime(frames),
-              preview.frameDuration == cut.frameDuration,
-              zip(cut.placements, preview.placements).allSatisfy({ $0.url == $1.url && $0.issue == $1.issue }) else {
-            return nil
-        }
-        return Self(
-            sceneID: scene.id, original: edit, proposed: updated,
-            atFrame: Int(answer.offset.convertScale(Int32(FrameGrid.fps), method: .roundHalfAwayFromZero).value),
-            changes: changes, preview: preview
-        )
-    }
-
-    @MainActor func apply(in project: ProductionProject) throws {
-        try project.requireWritableScene(sceneID)
-        try project.saveEdit(proposed, replacing: original, for: sceneID, as: "Add pause")
-    }
-
-    @MainActor func undo(in project: ProductionProject) throws {
-        try project.takeBack(proposed, to: original, for: sceneID, as: "Remove pause")
-    }
-
-    /// Use the same two-reel clock as take comparison and the same compositions as export.
-    @MainActor func compare(with before: SceneCut, clock: TakeReviewClock) async throws {
-        var pair: [TakeReviewClock.Reel] = []
-        for cut in [before, preview] {
-            let count = Int(cut.duration.convertScale(Int32(FrameGrid.fps), method: .roundHalfAwayFromZero).value)
-            let times = (0 ..< count).map(TakeReviewTiming.shotTime)
-            let timeline = VideoTimeline(times: times, end: cut.duration)
-            guard let timing = TakeReviewTiming(shotStart: .zero, timeline: timeline) else {
-                throw StudioError.message("This edit has no playable frames.")
-            }
-            let item = try await SceneMovie.playerItem(cut)
-            let tracks = try await item.asset.loadTracks(withMediaType: .audio)
-            pair.append(.init(id: UUID(), item: item, timing: timing, audioTracks: tracks.count))
-        }
-        try Task.checkCancellation()
-        clock.configure(pair, plannedFrames: 1)
-        clock.scrub(to: max(0, atFrame - FrameGrid.fps))
-        if let last = pair.last, last.audioTracks > 0 { clock.listen(to: .init(reel: last.id, index: nil)) }
+        return Draft(edit: updated, changes: changes)
     }
 }

@@ -229,7 +229,7 @@ extension ShotPlan {
         persist: @escaping (ShotPlan) throws -> Void = { _ in }
     ) throws {
         let choice = try ShotFrame(shot: shot, plan: self).edited(aspect: aspect, megapixels: megapixels)
-        try write(choice, shot: shot, in: store, persist: persist)
+        try setFrame(for: shot, to: choice, in: store, persist: persist)
     }
 
     /// An exact size, for a worker that only renders certain ones.
@@ -238,15 +238,13 @@ extension ShotPlan {
         for shot: Shot, exactly canvas: ShotCanvas, in store: ShotsStore, persist: @escaping (ShotPlan) throws -> Void
     ) throws {
         let megapixels = Double(canvas.width * canvas.height) / 1_000_000
-        try write(
-            ShotFrameChoice(canvas: canvas, aspect: nil, megapixels: megapixels), shot: shot, in: store,
-            persist: persist
-        )
+        let choice = ShotFrameChoice(canvas: canvas, aspect: nil, megapixels: megapixels)
+        try setFrame(for: shot, to: choice, in: store, persist: persist)
     }
 
     @MainActor
-    private mutating func write(
-        _ edited: ShotFrameChoice, shot: Shot, in store: ShotsStore,
+    mutating func setFrame(
+        for shot: Shot, to edited: ShotFrameChoice, in store: ShotsStore,
         persist: @escaping (ShotPlan) throws -> Void
     ) throws {
         var updated = self

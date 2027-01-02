@@ -164,7 +164,7 @@ struct ShotRevealSheet: View {
                 + ComputePresentation.serverlessExtras)
             Text("Both takes use the same words and seed. The second starts after the first movie is verified. "
                 + (token?.isEmpty == false ? "RunPod stores your Hugging Face read token as a secret." : ""))
-            if session.shotPromptWriter(for: proposal.plan.recipe(for: shot)) != nil {
+            if session.rewritesPrompts(for: proposal.plan.recipe(for: shot)) {
                 Text("The prompt model will write once for both takes. Provider charges may apply.")
             }
             if let publication {

@@ -430,7 +430,7 @@ struct DatasetAdviceTests {
         let advice = try await session.datasetAdvice(about: project, warnings: [:], transport: lab)
 
         // 50 photos: 48 chosen evenly in batches of 12, then one merge of their words.
-        let pictures = await lab.pictures
+        let pictures = await lab.asked.map { $0.media.map(\.data) }
         #expect(pictures.map(\.count) == [12, 12, 12, 12, 0])
         for data in pictures.flatMap(\.self) {
             let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
@@ -458,7 +458,7 @@ struct DatasetAdviceTests {
 
         _ = try await session.datasetAdvice(about: project, warnings: [:], transport: lab)
 
-        #expect(await lab.instructions.first?.contains("There is no concept configured yet") == true)
+        #expect(await lab.asked.first?.instructions.contains("There is no concept configured yet") == true)
     }
 
     @Test func largeSetsAreSampledEvenly() {

@@ -17,6 +17,8 @@ public struct ModelFact: Sendable, Equatable {
         case takeFrames
         /// Pictures from Cast & World.
         case worldPictures
+        /// The sound of a whole cut, mixed as it plays.
+        case cutSound
         /// The captions in a training set.
         case captions
         /// Parts of the manual that ships in the app.
@@ -33,6 +35,7 @@ public struct ModelFact: Sendable, Equatable {
             case .rejections: "Rejected takes"
             case .takeFrames: "Frames from the take"
             case .worldPictures: "Cast & World pictures"
+            case .cutSound: "Sound of the cut"
             case .captions: "Captions"
             case .manual: "User manual"
             }

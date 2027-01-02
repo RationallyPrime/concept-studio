@@ -143,7 +143,11 @@ extension StudioSession {
         }
         var take = try await project.freezeTake(
             id: id, scene: scene, shot: item.shot, plan: plan, catalog: store.catalog,
-            runNamer: takeRunNamer(film: project), writePrompts: shotPromptWriter(for: .clip, film: project),
+            runNamer: takeRunNamer(film: project),
+            writePrompts: shotPromptWriter(
+                for: .clip, about: FactPlace(scene: scene.id, shot: item.shot.id),
+                in: FilmFacts(project: project, openScene: scene)
+            ),
             adapterFolder: adapterLibrary.resolve
         )
         try item.fit.prepare(&take)

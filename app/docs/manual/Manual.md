@@ -756,11 +756,11 @@ If the film has a screenplay, **Script coverage** shows how much of the scene’
 
 *What the scene still needs, passage by passage.*
 
-For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends opening frames, trims, prompts and the list of unused takes to the model shown for **Review your cut** under **Models** in **Settings**. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
+For a second opinion, choose **Ask assistant to review cut…**. Try *Does the cut to the railing come too soon?* **Prepare review notes** sends the first, middle and last frame of each shot to the model shown for **Review your cut** under **Models** in **Settings**. The trims, shot text, linked script, unused takes and your reasons for rejecting takes go along. A model that can hear also gets the sound of a cut up to five minutes long. Your provider can charge for the review. You decide which changes to make. For a suggested repair, choose **Review repair & price…** to inspect the area and cost before rendering.
 
 ### Give a note at the cut
 
-For your own footage, pause on a frame and open **Director’s note**. A note can ask for three things: a hand redrawn, a coat matched to an earlier scene, or a half-second pause before the answer. Describe what you want and select **Propose changes**. For anything else, repair the take in **Take review**. If you request a repair and a pause, review the repair first.
+For your own footage, pause on a frame and open **Director’s note**. Write any remark about the take and select **Propose changes**. Studio answers each part of it with a trim, a half-second pause, a tighter framing, a repair or drafted text for a new take. When it can’t do something, it says why. Trims, pauses and framings are free, and you compare both cuts before you apply one. A repair shows its price first. Text for a new take opens on the shot page, where **Render…** shows the price. If a note needs two repairs, use the first one, and the note goes on with the rest.
 
 ### Try an alternative safely
 

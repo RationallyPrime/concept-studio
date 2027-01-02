@@ -48,6 +48,10 @@ import Foundation
         let takes = models.traits(for: choice.model, on: choice.account).takes
         var notes: [String] = []
         if job.sendsPictures, let takes, !takes.contains(.pictures) { notes.append("\(name) can’t look at pictures.") }
+        if job.sendsSound, takes?.contains(.sound) != true {
+            notes.append(takes == nil ? "Studio doesn’t know whether \(name) can hear, so it won’t get the sound."
+                : "\(name) can’t hear the sound.")
+        }
         if job.sendsClips {
             if models.seesFrames(choice.model, on: choice.account) {
                 notes.append("\(name) sees still frames from a clip and won't hear it.")
@@ -56,6 +60,14 @@ import Foundation
             }
         }
         return notes
+    }
+}
+
+extension [ModelFacts.LeftOut] {
+    /// A few of them by name, and how many more there are.
+    var summary: String {
+        let named = prefix(3).map(\.sentence).joined(separator: " ")
+        return count > 3 ? named + " And \(count - 3) more." : named
     }
 }
 

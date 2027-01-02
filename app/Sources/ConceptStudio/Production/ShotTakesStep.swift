@@ -106,6 +106,10 @@ struct ShotTakesStep: View {
                     Text("The prompt rewrite did not happen. This take used your shot text.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                if let leftOut = take.request.promptLeftOut {
+                    Text("The prompt writer did not get everything. " + leftOut.joined(separator: " "))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 if let warning = take.execution.warning {
                     Label(warning, systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(InstantPrint.attentionText)

@@ -215,7 +215,10 @@ extension StudioSession {
             take = try await project.freezeTake(
                 id: id, scene: scene, shot: shot, plan: plan, catalog: store.catalog,
                 runNamer: takeRunNamer(film: project),
-                writePrompts: shotPromptWriter(for: plan.recipe(for: shot), film: project),
+                writePrompts: shotPromptWriter(
+                    for: plan.recipe(for: shot), about: FactPlace(scene: scene.id, shot: shot.id),
+                    in: FilmFacts(project: project, openScene: scene)
+                ),
                 adapterFolder: adapterLibrary.resolve
             )
         }

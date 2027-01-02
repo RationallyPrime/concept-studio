@@ -92,7 +92,12 @@ struct ShotsInspectorBoundaryTests {
         let revision = try #require(store.currentScene?.revision)
         let client = InspectorPromptClient()
         try await ShotsPromptAction.write(store: store) { facts in
-            try await ShotPromptCompiler.write(facts, endpoint: ResolvedEndpoint(client: client))
+            let request = try ShotPromptCompiler.request(for: facts)
+            let brief = try #require(ModelList.bundled.brief(for: .writeShotPrompt))
+            let run = try await brief.ask(
+                [.text(request.message)], for: request.form, from: ResolvedEndpoint(client: client)
+            )
+            return request.prompt(from: run, model: client.requestedModel)
         }
         let prompt = try #require(store.currentShot?.prompt)
         let received = try #require(await client.receivedFacts)
