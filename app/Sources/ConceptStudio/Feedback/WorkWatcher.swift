@@ -7,6 +7,7 @@ final class WorkWatcher {
     private let notifications: StudioNotifications
     private var ledger = JobLedger()
     private var captioning: Set<String> = []
+    private var budgetRequests: Set<UUID>?
     private var warned: Set<String> = []
     private var timer: Task<Void, Never>?
 
@@ -35,12 +36,20 @@ final class WorkWatcher {
         guard let session else { return }
         let jobs = session.compute.jobs.records
         let pending = session.runPendingIDs
+        announceBudgetRequests(Set(session.agentBudgets.waiting.map(\.id)))
         guard !session.demoMode else { return }
         if jobs.contains(where: \.state.occupiesGPU) || !pending.isEmpty { notifications.workStarted() }
         let waiting = Set(jobs.filter { session.compute.needsCollecting($0) }.map(\.id))
         ledger.events(from: jobs, waiting: waiting).forEach(notifications.post)
         if !captioning.isEmpty, pending.isEmpty { finishedCaptioning(captioning, in: session) }
         captioning = pending.isEmpty ? [] : captioning.union(pending)
+    }
+
+    private func announceBudgetRequests(_ waiting: Set<UUID>) {
+        // The first look finds what was already waiting when Studio opened.
+        let new = waiting.subtracting(budgetRequests ?? waiting)
+        budgetRequests = waiting
+        if !new.isEmpty { notifications.postAskingFirst(WorkEvent(kind: .budgetRequest, target: .agentBudgets)) }
     }
 
     private func finishedCaptioning(_ ids: Set<String>, in session: StudioSession) {
@@ -90,6 +99,7 @@ extension StudioSession {
     func open(_ target: NotificationTarget) {
         switch target {
         case .compute: workspace = .compute
+        case .agentBudgets: agentBudgets.isPresented = true
         case let .captions(folder):
             guard folder?.standardizedFileURL == project?.directory.standardizedFileURL else { return }
             showTraining(.captioning)

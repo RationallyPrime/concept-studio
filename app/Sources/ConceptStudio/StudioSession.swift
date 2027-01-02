@@ -118,6 +118,7 @@ final class StudioSession {
     }
 
     let compute: ComputeService
+    let agentBudgets: AgentBudgets
     var cockpit: H3CockpitRun? {
         didSet {
             cockpit?.computeJobs = compute.jobs
@@ -353,6 +354,7 @@ final class StudioSession {
             transport: workspace.transport
         )
         compute = ComputeService(gpu: workspace, rental: rental, store: store)
+        agentBudgets = AgentBudgets(for: compute)
         compute.jobs.ready = { [weak self] in Task { @MainActor in self?.dispatchReadyComputeJob() } }
         do { try adapterLibrary.load() } catch { errorMessage = Self.describe(error) }
         recentPaths = recents.paths

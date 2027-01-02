@@ -57,6 +57,7 @@ struct StudioRootView: View {
             session.followOutsideEdit($0)
         }
         .sheet(isPresented: $session.showingNewScene) { NewSceneSheet(session: session) }
+        .modifier(AgentBudgetsPresenter(budgets: session.agentBudgets))
         .alert("Locate adapter folder?", isPresented: Binding(
             get: { session.adapterToRelink != nil }, set: { if !$0 { session.adapterToRelink = nil } }
         ), presenting: session.adapterToRelink) { pending in
@@ -132,6 +133,7 @@ struct StudioRootView: View {
             Text(breadcrumb).font(.system(size: 13)).foregroundStyle(InstantPrint.frameMuted)
                 .lineLimit(1).truncationMode(.middle).layoutPriority(1)
             if !trailingBreadcrumb { Spacer(minLength: 0) }
+            AgentBudgetsButton(session: session)
             if session.workspace.isOpenScene { ShowInScriptButton(session: session) }
             if case .sceneShots = session.workspace, session.sceneShots?.currentShot != nil, !session.editingBlockout {
                 HStack(spacing: 4) {
