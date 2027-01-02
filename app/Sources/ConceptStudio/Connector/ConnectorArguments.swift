@@ -6,6 +6,7 @@ struct ConnectorReadArguments: Decodable {
     let film: String?
     let set: String?
     let at: String?
+    let find: String?
 }
 
 struct ConnectorLookArguments: Decodable {

@@ -173,6 +173,12 @@ struct CastWorldView: View {
             .onAppear {
                 if session.screenplay.takeVoices() { openVoiceCasting(in: project) }
             }
+            .onChange(of: session.shown.castToShow, initial: true) { _, id in
+                guard let id else { return }
+                showingVoiceCasting = false
+                session.castSelection = id
+                session.shown.castToShow = nil
+            }
             .onChange(of: session.showsVoiceCasting) { _, visible in
                 if !visible { showingVoiceCasting = false }
             }

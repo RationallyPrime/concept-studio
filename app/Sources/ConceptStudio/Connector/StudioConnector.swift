@@ -117,10 +117,15 @@ import MCP
                 + "whole film: Cast & World, every scene and shot, the screenplay and what is selected in Studio. Add "
                 + "at to read one part: a scene has every shot's text, takes, verdicts, costs and failures. Other "
                 + "addresses are script, script/links, world, costs, and anything an earlier answer named. With a set "
-                + "it returns the captions.",
-            inputSchema: Self.schema(
-                ["film": Self.film, "set": Self.set, "at": Self.address], optional: ["film", "set", "at"]
-            ),
+                + "it returns the captions. With find and a film or set it returns only what says those words, "
+                + "with the address of each.",
+            inputSchema: Self.schema([
+                "film": Self.film, "set": Self.set, "at": Self.address,
+                "find": [
+                    "type": "string",
+                    "description": "Words to look for. All must appear. Case, accents and partial words don't matter.",
+                ],
+            ], optional: ["film", "set", "at", "find"]),
             title: "Read", annotations: [.readOnly, .closedWorld]
         ), to: server) { (arguments: ConnectorReadArguments, app) in
             try await .text(read(arguments, app: app))

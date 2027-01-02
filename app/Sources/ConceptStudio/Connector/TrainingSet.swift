@@ -35,6 +35,10 @@ struct TrainingSet {
 
     private static let prefix = "captions/"
 
+    static func address(of image: String) -> String {
+        prefix + image
+    }
+
     /// Opening a set in the window tidies its job file. Reading one here writes nothing.
     static func open(_ folder: URL) async throws -> Self {
         var project = try await StudioProject(
@@ -57,6 +61,14 @@ struct TrainingSet {
                 set: id, name: project.directory.lastPathComponent, captions: captions, leftOut: room.leftOut
             )
         }
+    }
+
+    /// The captions that say the words.
+    func find(_ words: String) throws -> String {
+        var corpus = SearchCorpus()
+        let name = project.directory.lastPathComponent
+        corpus.add(captions: SetFacts(project: project).captions(), set: name, adapter: nil)
+        return try SearchReply.json(corpus, find: words)
     }
 
     /// The picture, or a clip's frames: the ones asked for, or a sheet of them from the whole clip.
@@ -139,7 +151,7 @@ struct TrainingSet {
     private func caption(_ image: ProjectImage, from sink: SidecarSink) -> Caption {
         let saved = sink.saved(image.id)
         return Caption(
-            address: Self.prefix + image.id,
+            address: Self.address(of: image.id),
             kind: Sources.isVideo(Sources.suffix(of: image.id)) ? "clip" : "picture",
             text: saved.text, version: saved.version, final: saved.isFinal, editedByHand: isEditedByHand(image)
         )

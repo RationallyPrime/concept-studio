@@ -6,6 +6,9 @@ import ShotsMedia
 
 extension StudioConnector {
     func read(_ arguments: ConnectorReadArguments, app: String?) async throws -> String {
+        if let words = arguments.find {
+            return try await find(words, arguments)
+        }
         if let id = arguments.set {
             guard arguments.film == nil else { throw StudioError.message("Give a film or a set, not both.") }
             return try await set(id) { try $0.read(id: id, at: arguments.at) }
@@ -21,6 +24,14 @@ extension StudioConnector {
         _ = try path(id)
         let selected = await selection(id, app: app)
         return try await film(id) { try FilmReading(project: $0).film(id: id, selected: selected) }
+    }
+
+    private func find(_ words: String, _ arguments: ConnectorReadArguments) async throws -> String {
+        guard arguments.at == nil, (arguments.film == nil) != (arguments.set == nil) else {
+            throw StudioError.message("To find words, give a film or a set, and no at.")
+        }
+        if let id = arguments.set { return try await set(id) { try $0.find(words) } }
+        return try await film(arguments.film) { try await SearchReply.json(.reading($0), find: words) }
     }
 
     func look(_ arguments: ConnectorLookArguments) async throws -> [ContentBlock] {

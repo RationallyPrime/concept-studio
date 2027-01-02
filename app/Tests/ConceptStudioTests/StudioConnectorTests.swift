@@ -89,6 +89,25 @@ import Testing
         try #require(value as? String)
     }
 
+    @Test func anAgentFindsWordsAndReadsWhereTheyAre() async throws {
+        try await withSession { @MainActor (session: Session) async throws in
+            let film = session.film
+            try film.project.addVerdict(
+                .rejected, reason: "The umbrella turns green.", sceneID: film.sceneID,
+                take: film.project.take(sceneID: film.sceneID, shotID: film.shotID, id: film.unused)
+            )
+
+            let reply = try await session.json("read", ["film": session.id, "find": "umbrella GREEN"])
+
+            let results = try Self.list(reply["results"])
+            let address = try Self.string(results.first?["address"])
+            #expect(results.count == 1)
+            #expect(address == session.shot + "/takes/" + film.unused.uuidString)
+            let take = try await session.json("read", ["film": session.id, "at": .string(address)])
+            #expect(take["verdictReason"] as? String == "The umbrella turns green.")
+        }
+    }
+
     @Test func anAgentRewritesAShotIsRefusedRedoesItAndThePersonTakesItBack() async throws {
         try await withSession { @MainActor (session: Session) async throws in
             let films = try await Self.list(session.json("read")["films"])
