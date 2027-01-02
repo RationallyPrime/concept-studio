@@ -14,6 +14,7 @@ extension StudioConnector {
             return try await set(id) { try $0.read(id: id, at: arguments.at) }
         }
         guard let id = arguments.film else {
+            if arguments.at == "setup" { return try await setupReport(app: app) }
             guard arguments.at == nil else { throw StudioError.message("Say which film or set that address is in.") }
             return try await list()
         }

@@ -8,6 +8,8 @@ A native Mac app for directing generative films. Rehearse the camera move, rende
 
 You'll need an Apple silicon Mac running macOS 15 or later. Download the signed, notarised disk image from the release page, open it and drag **ConceptStudio** into **Applications**. To check which version you have, select the app in Finder and press ⌘I.
 
+**Or let your AI app do it.** Give an AI app on your Mac, such as Claude, ChatGPT or Codex, [this page](plugins/conceptstudio/skills/conceptstudio/SKILL.md) and say *Set up ConceptStudio for me*. You still accept the terms, sign in and add money yourself.
+
 The [City Lights disk image](https://github.com/RationallyPrime/concept-studio/releases/download/v1.3.0/ConceptStudio-1.3-City-Lights.dmg) includes the illustrated manual and four checkpoints in **Manual and exercises**. Copy this folder before ejecting the disk. The original 1.3 app opens the earlier guide from Help. See [what’s new in 1.3](#whats-new-in-13).
 
 ## Make your first cut

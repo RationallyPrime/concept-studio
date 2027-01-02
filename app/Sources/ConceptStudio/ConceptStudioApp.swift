@@ -33,6 +33,8 @@ enum ConceptStudioLaunch {
                 let connector = StudioConnector(recents: RecentProjects(preferences: .standard))
                 if arguments.contains("--list-tools") {
                     try await print(connector.packageTools())
+                } else if arguments.contains("--check") {
+                    try await print(connector.setupReport(app: nil))
                 } else {
                     try await connector.serve()
                 }

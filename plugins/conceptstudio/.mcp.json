@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "conceptstudio": {
+      "command": "/Applications/ConceptStudio.app/Contents/MacOS/ConceptStudio",
+      "args": ["mcp"]
+    }
+  }
+}
