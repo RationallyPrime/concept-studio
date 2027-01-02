@@ -5,6 +5,7 @@
 #   copies  functions shaped like another one, in Swift, Python and TypeScript (afford-dry)
 #   swift   Swift declarations nothing uses (Periphery); reads the index of a finished
 #           `swift build --package-path app --build-tests`, and builds nothing itself
+#           (a plain `swift build` in between leaves old entries in the index: false reports)
 # macOS ships bash 3.2: keep this script free of newer bash features.
 set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -80,5 +81,5 @@ case "${1:-}" in
   python) python_check ;;
   copies) copies_check ;;
   swift) swift_check ;;
-  *) sed -n '2,7s/^# //p' "$0"; exit 2 ;;
+  *) sed -n '2,8s/^# //p' "$0"; exit 2 ;;
 esac

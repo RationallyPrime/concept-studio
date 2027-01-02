@@ -71,6 +71,10 @@ Each row requires a decision to schedule, defer with a date, or close. A proposa
 
 The hand checks of Cmd+Z and the narrow window are in the [release list](#before-the-release).
 
+## Unused and copied code
+
+On a branch, not merged. Review by 2027-01-08. [CI checks](.github/scripts/code-checks.sh) fail on Python and Swift code that nothing but tests uses, and on functions copied from another. Checked on one Mac: each check reports an added example and passes when its tool finds nothing. Today they find 274 Swift and 16 Python places and 48 copied pairs, so they stay red until the clean-up. Still to do: that clean-up, and a first run on GitHub with the Xcode version CI uses.
+
 ## Setup and models release
 
 Merged, not released. None of it has run on a real account, a rented computer or a live model.
