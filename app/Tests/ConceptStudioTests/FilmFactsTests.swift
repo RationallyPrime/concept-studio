@@ -102,4 +102,23 @@ import Testing
         #expect(facts.map(\.name) == ["captioned.png"] && facts.map(\.text) == ["A red door."])
         #expect(facts.first?.source == "Imported caption")
     }
+
+    @Test func aBrokenPictureNobodyAskedForDoesNotHideTheOthers() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let coat = project.newAsset(name: "Coat", role: .outfit)
+        try project.storeAsset(coat)
+        let files = ["front.png", "back.png"].map(root.appendingPathComponent)
+        for file in files {
+            try FittingExamTests.writePNG(red: 200, green: 20, blue: 20, to: file, side: 32)
+        }
+        try project.addPictures(files, cuts: [:], originals: Set(files), to: coat.id)
+        let back = try #require(project.assets.first?.pictures.last)
+        try Data("not a picture".utf8).write(to: back.source(in: root))
+        let pictures = FilmPictures(project: project), address = FilmAddress.worldItem(coat.id)
+        let seen = try await pictures.content(address, show: [0])
+        #expect(seen.contains { if case .image = $0 { true } else { false } })
+        await #expect(throws: (any Error).self) { try await pictures.content(address, show: [1]) }
+    }
 }

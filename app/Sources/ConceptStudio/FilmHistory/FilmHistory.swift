@@ -90,8 +90,9 @@ struct FilmHistory {
         guard let change, readable else { return try write(edits) }
 
         let entries = entries()
+        let app = change.author == .agent ? FilmChange.app : nil
         var step = FilmStep(
-            name: change.name, author: change.author, place: change.place, date: Date(),
+            name: change.name, author: change.author, app: app, place: change.place, date: Date(),
             joinKey: change.joining?.key, parts: parts
         )
         if let (last, joined) = joining(change, edits: edits, entries: entries) {
@@ -102,7 +103,7 @@ struct FilmHistory {
                 return
             }
             step = FilmStep(
-                name: change.name, author: change.author, place: change.place, date: step.date,
+                name: change.name, author: change.author, app: app, place: change.place, date: step.date,
                 joinKey: step.joinKey, replaces: last.number, parts: joined, lastSave: parts
             )
         }

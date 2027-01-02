@@ -7,10 +7,12 @@ struct WindowRequest: Codable {
     enum Action: Codable {
         case askForBudget(task: String, dollars: Double)
         case reportBudget(UUID)
+        /// What the director has in front of them, so “this shot” means something.
+        case reportSelection
     }
 
     /// Raise this when a request or an answer changes shape.
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     var version = Self.currentVersion
     /// As the connector names it (`StudioConnector.id(for:)`).
@@ -61,6 +63,8 @@ extension StudioSession {
                 throw StudioError.message("This film has no such budget. Ask for one with a task and an amount.")
             }
             return try AgentBudgetReport(budget, windowIsBusy: Self.windowIsBusy).json()
+        case .reportSelection:
+            return try ProductionInspection.json(selectionReport(for: request.film))
         }
     }
 

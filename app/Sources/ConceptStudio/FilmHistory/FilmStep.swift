@@ -23,6 +23,9 @@ struct FilmChange {
         var continues = true
     }
 
+    /// What the connected AI app calls itself, for the steps it makes. Set around its saves.
+    @TaskLocal static var app: String?
+
     /// Follows “Undo” in the menu, as in “Choose take”.
     var name: String
     var author = Author.person
@@ -42,6 +45,8 @@ struct FilmStep: Codable, Equatable {
     var version = Self.currentVersion
     let name: String
     let author: FilmChange.Author
+    /// The connected AI app's own name, when it made the step and gave one.
+    var app: String?
     let place: FilmPlace
     let date: Date
     var joinKey: String?

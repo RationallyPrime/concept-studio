@@ -89,7 +89,7 @@ final class FilmUndo: StudioUndoTarget {
             switch try step() {
             case .nothing: break
             case let .moved(step):
-                let by = step.author == .agent ? ", made by your AI app" : ""
+                let by = step.author == .agent ? ", made by \(step.app ?? "your AI app")" : ""
                 notice = Notice(text: "\(said) “\(step.name)”\(by) · \(step.place.title)", place: step.place)
                 session.followFilm()
             case let .changedSince(step):
