@@ -342,7 +342,8 @@ extension ProductionProject {
                 provider: result.request.provider,
                 voiceID: result.request.voiceID,
                 lines: result.request.lines,
-                direction: result.request.direction,
+                // The record says what the lab was sent. The character keeps the direction for other voices.
+                direction: result.request.provider.takesDirection ? result.request.direction : "",
                 language: result.request.language,
                 requestedModel: result.provenance.requestedModel,
                 returnedModel: result.provenance.returnedModel,

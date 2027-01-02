@@ -19,7 +19,7 @@ import Foundation
         )
         if quoteOnly {
             return PreparedAgentJob(
-                job: job, needs: "No GPU. \(request.provider.displayName) charges for the words and the sound.",
+                job: job, needs: Self.voiceNeeds(request.provider),
                 run: { nil }
             )
         }
@@ -41,6 +41,13 @@ import Foundation
                 throw cameBeforeAnyVoice(error) ? AgentJobFailure(cost: 0, reason: Self.describe(error)) : error
             }
         }
+    }
+}
+
+extension StudioSession {
+    private static func voiceNeeds(_ provider: VoiceCastingProvider) -> String {
+        let charges = provider.price.map { "\(provider.displayName) charges for \($0.chargesFor)." }
+        return ["No GPU.", charges, provider.limits].compactMap(\.self).joined(separator: " ")
     }
 }
 
@@ -67,6 +74,12 @@ private extension VoiceAuditionRequest {
             entry = VoiceCatalogEntry(provider: chosen.provider, voiceID: chosen.voiceID)
         } else {
             throw StudioError.message("This character has no chosen voice. Name one as “voice”.")
+        }
+        if work.direction != nil, !entry.provider.takesDirection {
+            throw StudioError.message(
+                "\(entry.provider.displayName) takes no written direction. Leave “direction” out, or put tags such "
+                    + "as [pause] in the lines. Nothing was started."
+            )
         }
         self.init(
             provider: entry.provider, voiceID: entry.voiceID, lines: lines,
