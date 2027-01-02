@@ -454,13 +454,14 @@ private extension VoiceCastingView {
             transport: transport,
             realtimeTransport: realtimeTransport
         )
-        let expectedProjectID = currentProject.id
+        let film = currentProject, expectedProjectID = film.id
         let roleID = role.id
         errorText = ""
         statusMessage = ""
         auditionTask = Task {
             defer { auditionTask = nil }
             do {
+                try await session.requireFilmMayGo(to: request.provider.keyProvider, film: film)
                 let result = try await client.audition(request)
                 try Task.checkCancellation()
                 let measured = try await VoiceAudioInspector.inspect(

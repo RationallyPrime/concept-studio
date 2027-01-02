@@ -40,7 +40,7 @@ struct ModelLicenceNotice: View {
 
     /// Shows the alert as a sheet on the frontmost window. With no window to attach to (every window closed
     /// or minimised) it is shown on its own, so the question is still asked instead of counting as declined.
-    @MainActor private static func accepted(_ alert: NSAlert) async -> Bool {
+    @MainActor static func accepted(_ alert: NSAlert) async -> Bool {
         guard !Task.isCancelled else { return false }
         guard var window = NSApp.keyWindow ?? NSApp.mainWindow else {
             NSApp.activate()

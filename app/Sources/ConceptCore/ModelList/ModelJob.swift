@@ -1,7 +1,8 @@
 import Foundation
 
 /// Everything Studio asks a model to do. A new button that calls a model gets a case here and an entry in
-/// `ModelList.json`, so it is chosen, shaped and offered in the menu like the others.
+/// `ModelList.json`, so it is chosen, shaped and offered in the menu like the others. Give the entry its facts and
+/// limit, and add `JobInstructions/<case>.md`, and `ModelBrief` gathers, asks and checks for it.
 public enum ModelJob: String, CaseIterable, Codable, Sendable {
     /// Captions and training
     /// Caption a picture or clip, also for Compare, regularisation pictures and the connection test.
@@ -69,6 +70,11 @@ public struct ModelAccount: RawRepresentable, Hashable, Codable, Sendable {
         case _ where rawValue.hasPrefix("gateway/"): "openai"
         default: nil
         }
+    }
+
+    /// Whether what it is sent leaves the user's own machines. A server they run or rent is theirs.
+    public var isLab: Bool {
+        self != .ownServer
     }
 
     var isPydanticGateway: Bool {

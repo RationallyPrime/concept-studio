@@ -25,7 +25,10 @@ let package = Package(
         .target(
             name: "ConceptCore",
             dependencies: [.product(name: "Yams", package: "Yams")],
-            resources: [.copy("Resources/Skills"), .copy("Resources/ModelList.json")],
+            resources: [
+                .copy("Resources/Skills"), .copy("Resources/ModelList.json"),
+                .copy("Resources/JobInstructions"),
+            ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .target(

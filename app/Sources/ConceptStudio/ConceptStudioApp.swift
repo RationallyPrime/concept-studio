@@ -60,6 +60,7 @@ struct ConceptStudioApp: App {
         let session = StudioSession(
             preferences: .standard, secrets: KeychainStore(), computeURL: ComputeStore.defaultURL
         )
+        session.filmSharing.present = { await FilmLabQuestion.review($0) }
         session.compute.presentLicenceNotice = { await ModelLicenceNotice.review($0) }
         session.compute.presentRefPackEndpointNotice = { await ModelLicenceNotice.reviewRefPackEndpoint() }
         session.compute.confirmRefPackStop = { [weak session] warning in
