@@ -28,8 +28,9 @@ import MCP
 
     save writes shot text, World descriptions, the script's links and captions, at once. Give the version you read. If \
     something newer is there, nothing is saved and you get what is there now and its version: take it into account \
-    and save again. The director can take back a film change with Undo in Studio. A caption has no Undo. When words \
-    in the screenplay appear on several lines, use the passage's address and never guess from names.
+    and save again. The director can take back a film change with Undo in Studio. A caption has no Undo, and one \
+    marked final can't be changed here. When words in the screenplay appear on several lines, use the passage's \
+    address and never guess from names.
 
     choose_take and trim change the cut and need the cut's version. Use dry_run to show the director the result first.
 

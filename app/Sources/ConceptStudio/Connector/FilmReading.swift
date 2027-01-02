@@ -90,7 +90,7 @@ import ShotsMedia
         case .script: return try wholeScript()
         case let .passage(id): return try await passage(id)
         case .world: return try world()
-        case let .worldItem(id): return try AgentReply.json(item(id))
+        case let .worldItem(id): return try item(id)
         case let .scene(scene): return try await AgentReply.json(self.scene(scene))
         case let .shot(scene, shot): return try AgentReply.json(oneShot(shot, in: scene))
         case let .take(scene, shot, take): return try AgentReply.json(oneTake(take, shot: shot, in: scene))

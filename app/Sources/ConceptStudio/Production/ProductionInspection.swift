@@ -166,37 +166,6 @@ enum ProductionInspection {
         }
     }
 
-    struct SceneSummary: Encodable {
-        let id: String
-        let name: String
-        let revision: String
-        let shots: Int
-        let shotsWithAChosenTake: Int
-        let placements: Int
-    }
-
-    /// A film's scenes without their takes, short enough to read before choosing one to inspect.
-    struct Overview: Encodable {
-        let name: String
-        let scenes: [SceneSummary]
-        let unreadableScenes: [String: String]
-    }
-
-    static func overview(_ project: ProductionProject) throws -> Overview {
-        try Overview(
-            name: project.name,
-            scenes: project.scenes.map { scene in
-                let edit = try project.edit(for: scene.id)
-                return try SceneSummary(
-                    id: scene.id, name: scene.name, revision: edit.revision(), shots: scene.shots.count,
-                    shotsWithAChosenTake: scene.shots.count { edit.chosenTakeByShot[$0.id] != nil },
-                    placements: edit.placements.count
-                )
-            },
-            unreadableScenes: Dictionary(uniqueKeysWithValues: project.brokenScenes.map { ($0.id, $0.reason) })
-        )
-    }
-
     static func json(_ value: some Encodable) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

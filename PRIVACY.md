@@ -62,9 +62,12 @@ under its own terms, in your account.
   - *Concept drafting* sends the description you type.
   - *Reference mapping* sends the picture, your reference pictures and your concepts.
 - **An AI app you connect to Studio** (for example Claude or ChatGPT, from **Accounts & settings
-  → Connect an AI app**) receives what it asks for from the films you have opened: names of films,
-  scenes, shots and characters, details of takes and the cut, cost estimates, still frames from takes and
-  passages of the film's screenplay.
+  → Connect an AI app**) receives what it asks for from the films and training sets you have opened:
+  names of films, scenes, shots and characters; shot text, the screenplay and Cast & World
+  descriptions; details of takes and the cut, including your verdicts and reasons, failures and the
+  words sent to a model; cost estimates; what you have selected in Studio; still frames from takes,
+  blocking and Cast & World pictures; and a training set's captions, pictures and stills from its
+  clips.
 - **RunPod** receives requests made with your RunPod key to rent, check and stop computers,
   including the time by which each rented computer must stop. If you connect by email, your
   address and then the six-digit code go straight from your Mac to RunPod, which returns a key

@@ -10,13 +10,13 @@ struct ConnectorSettings: View {
     var body: some View {
         StudioSection(
             title: "Connect an AI app",
-            subtitle: "Let Claude, ChatGPT or another app on this Mac read your films, choose takes, trim the cut and "
-                + "export. It can’t start a render or spend money."
+            subtitle: "Let Claude, ChatGPT or another app on this Mac read and rewrite your films and captions, choose "
+                + "takes, trim the cut and export. It can’t start a render or spend money."
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(
-                    "It reaches only films you have opened in Studio. What it reads goes to the company behind "
-                        + "that app, including scene and shot names and still frames from takes."
+                    "It reaches only films and training sets you have opened in Studio. What it reads goes to the "
+                        + "company behind that app, including your script, shot text, captions and pictures."
                 )
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 if let bundle = Bundle.main.url(forResource: "ConceptStudio", withExtension: "mcpb") {

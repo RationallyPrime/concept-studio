@@ -166,8 +166,8 @@ import Testing
 
             trim["out_frame_exclusive"] = 2
             let refused = try await session.refusal("trim", trim)
-            #expect(refused["version"] as? try String == (session.film.project.edit(for: session.film.sceneID)
-                    .revision()))
+            let current = try session.film.project.edit(for: session.film.sceneID).revision()
+            #expect(refused["version"] as? String == current)
             #expect(refused["cut"] != nil)
             #expect(try saved() == 3)
 
@@ -256,6 +256,13 @@ import Testing
             try project.storeAsset(coat)
             try project.addPictures([picture], cuts: [:], originals: [picture], to: coat.id)
             let address = "world/\(coat.id.uuidString)"
+            // Every address read names has to open.
+            let overview = try await session.json("read", ["film": session.id])
+            let named = try Self.list(overview["world"]) + Self.list(overview["materials"])
+            for item in named + [["address": "world"], ["address": "costs"]] {
+                _ = try await session.json("read", ["film": session.id, "at": .string(Self.string(item["address"]))])
+            }
+            _ = try await session.json("read", ["film": session.id, "at": .string(address)])
             let words = try await session.json("read", [
                 "film": session.id, "at": .string(address + "/description"),
             ])
@@ -272,38 +279,49 @@ import Testing
         }
     }
 
-    @Test func aCaptionAnAgentRewritesIsNoLongerFinalAndAStaleOneIsRefused() async throws {
+    @Test func anAgentRewritesADraftCaptionButNeverAFinalOne() async throws {
         try await withSession { @MainActor (session: Session) async throws in
             let folder = temporaryTestDirectory()
             defer { try? FileManager.default.removeItem(at: folder) }
             let set = try StudioProject.create(at: folder)
-            try FittingExamTests.writePNG(
-                red: 10, green: 200, blue: 10, to: set.imagesDirectory.appendingPathComponent("one.png"), side: 32
-            )
-            try await StudioProject.writeCaption(
-                id: "one.png", text: "A person's words.", final: true, imagesDirectory: set.imagesDirectory,
-                skill: set.skillName, profile: set.job.profile
-            )
+            for (id, final) in [("draft.png", false), ("kept.png", true)] {
+                try FittingExamTests.writePNG(
+                    red: 10, green: 200, blue: 10, to: set.imagesDirectory.appendingPathComponent(id), side: 32
+                )
+                try await StudioProject.writeCaption(
+                    id: id, text: "First words.", final: final, imagesDirectory: set.imagesDirectory,
+                    skill: set.skillName, profile: set.job.profile
+                )
+            }
             try session.recents.remember(folder)
             let id = Value.string(StudioConnector.setID(for: folder.path))
             let sets = try await Self.list(session.json("read")["trainingSets"])
             #expect(sets.first?["set"] as? String == id.stringValue)
             let listed = try await Self.list(session.json("read", ["set": id])["captions"])
-            #expect(listed.first?["final"] as? Bool == true)
-            let save: [String: Value] = try [
-                "set": id, "at": .string(Self.string(listed.first?["address"])),
-                "version": .string(Self.string(listed.first?["version"])), "text": "A green square.",
-            ]
-            let saved = try await session.json("save", save)
-            #expect(saved["was"] as? String == "A person's words.")
+            var versions: [String: Value] = [:]
+            for caption in listed {
+                try versions[Self.string(caption["address"])] = try .string(Self.string(caption["version"]))
+            }
+            let save = { (name: String) throws -> [String: Value] in
+                try [
+                    "set": id, "at": .string("captions/" + name), "text": "A green square.",
+                    "version": #require(versions["captions/" + name]),
+                ]
+            }
             let sink = try SidecarSink(directory: set.imagesDirectory)
-            // The final mark is the person's approval, which an app can't give.
-            #expect(sink.saved("one.png") == SavedCaption(text: "A green square.", isFinal: false))
-            #expect(try await sink.record("one.png")?.captioner.requested == "Stand-in agent")
 
-            let refused = try await session.refusal("save", save)
-            #expect(refused["now"] as? String == "A green square.")
-            let seen = try await session.call("look", ["set": id, "at": "captions/one.png"])
+            let final = try await session.refusal("save", save("kept.png"))
+            #expect(final["now"] as? String == "First words.")
+            #expect(sink.saved("kept.png") == SavedCaption(text: "First words.", isFinal: true))
+
+            let saved = try await session.json("save", save("draft.png"))
+            #expect(saved["was"] as? String == "First words.")
+            #expect(sink.saved("draft.png") == SavedCaption(text: "A green square.", isFinal: false))
+            #expect(try await sink.record("draft.png")?.captioner.requested == "Stand-in agent")
+
+            let stale = try await session.refusal("save", save("draft.png"))
+            #expect(stale["now"] as? String == "A green square.")
+            let seen = try await session.call("look", ["set": id, "at": "captions/draft.png"])
             #expect(seen.content.contains { if case .image = $0 { true } else { false } })
         }
     }

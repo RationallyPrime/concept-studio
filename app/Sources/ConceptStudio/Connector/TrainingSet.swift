@@ -29,8 +29,6 @@ struct TrainingSet {
         let version: String
         /// What the caption said before. Captions have no Undo, so this is how to put it back.
         let was: String
-        let wasFinal: Bool
-        let final = false
     }
 
     private static let prefix = "captions/"
@@ -75,12 +73,18 @@ struct TrainingSet {
         }
     }
 
-    /// Saved as a caption nobody has marked final: that mark is the director's.
+    /// A final caption is a person's, and is never overwritten. What an app writes is not final.
     func save(_ text: String, at address: String, basedOn version: String, by app: String?)
         async throws -> CallTool.Result {
         let image = try image(at: address)
         let sink = try SidecarSink(directory: project.imagesDirectory)
         let before = sink.saved(image.id)
+        guard !before.isFinal else {
+            return try AgentReply.refusal(.init(
+                why: "This caption is marked final, so only the director can change it, in Studio. Nothing was saved.",
+                address: address, version: before.version, now: before.text
+            ))
+        }
         do {
             try await StudioProject.writeCaption(
                 id: image.id, text: text, final: false, imagesDirectory: project.imagesDirectory,
@@ -94,7 +98,7 @@ struct TrainingSet {
             ))
         }
         return try AgentReply.result(Saved(
-            address: address, version: sink.saved(image.id).version, was: before.text, wasFinal: before.isFinal
+            address: address, version: sink.saved(image.id).version, was: before.text
         ))
     }
 

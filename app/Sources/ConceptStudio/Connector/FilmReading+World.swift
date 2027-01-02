@@ -52,13 +52,13 @@ extension FilmReading {
     }
 
     /// An entry shares its first appearance's ID, so that address means the whole entry.
-    func item(_ id: UUID) throws -> Merged<Entry?, Appearance?> {
+    func item(_ id: UUID) throws -> String {
         if let found = project.entries.first(where: { $0.id == id }) {
-            return Merged(first: entry(found), second: nil)
+            return try AgentReply.json(entry(found))
         }
         guard let asset = project.assets.first(where: { $0.id == id }) else {
             throw StudioError.message("Cast & World has nothing at this address.")
         }
-        return Merged(first: nil, second: appearance(asset))
+        return try AgentReply.json(appearance(asset))
     }
 }

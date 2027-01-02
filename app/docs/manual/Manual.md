@@ -1280,11 +1280,11 @@ Choose **Freeze blind exam plan** and **Review & quote Ref2VA pair**. Check the 
 
 ### What the connector can see
 
-MCP means Model Context Protocol. It gives an AI app a way to ask Studio for information or an edit. The connection runs on this Mac. The AI provider can receive what its app reads. Check that you can share the material in your recent productions before enabling it.
+MCP means Model Context Protocol. It gives an AI app a way to ask Studio for information or an edit. The connection runs on this Mac. The AI provider can receive what its app reads. Check that you can share the material in your recent productions and training sets before enabling it.
 
 ### Edit with an AI app
 
-Ask a compatible AI app to look through your takes, choose one, trim the cut or export the scene. It works on films you have opened in Studio. It can’t start a render or spend money.
+Ask a compatible AI app to read your film, rewrite a shot or a Cast & World description, link screenplay lines to shots, choose a take, trim the cut or export. It can also read and rewrite the captions of a training set. It works on films and training sets you have opened in Studio. It can’t start a render or spend money.
 
 ### Set up a local connection
 
@@ -1298,7 +1298,7 @@ Unpack a fresh copy of [03 · Edit](City%20Lights.zip) in a separate folder and 
 
 Then ask “Preview a trim of 24 frames from the end of Arrival. Tell me the new duration without saving.” The preview should take the original cut from 372 to 348 frames. Ask the app to save only after checking its answer. With **Edit** open, the cut changes while you watch, and **Undo** takes it back. The Edit menu names the change first, and it works from any screen of the film.
 
-The AI app sees still frames without sound. Watch a take yourself before trusting its opinion of a movement or a line. It can also find a line in the screenplay and tell you which shots cover it, but only you can link them. The names, frames and lines it reads are sent to the company behind that app.
+The AI app sees still frames without sound. Watch a take yourself before trusting its opinion of a movement or a line. Its film changes are saved at once and **Undo** takes them back. A caption it rewrites has no Undo, and it can’t change one you have marked final. What it reads, including your script, captions and pictures, is sent to the company behind that app.
 
 ### If it doesn’t connect
 
