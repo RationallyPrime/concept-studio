@@ -4,13 +4,15 @@ import MCP
 
 /// Lets an AI app on this Mac work on saved films over the Model Context Protocol. The app starts
 /// `ConceptStudio mcp` and talks to it through standard input and output. Every change goes through
-/// `ProductionCommand`, so an agent meets the same checks as Terminal and the window. Nothing here renders or spends.
+/// `ProductionCommand`, so an agent meets the same checks as Terminal and the window. Money is the open window's
+/// business: see `WindowRequest`. Nothing here renders or spends.
 @MainActor struct StudioConnector {
     let recents: RecentProjects
+    var window = WindowLink.standardPath
 
     nonisolated static let instructions = """
     ConceptStudio is a Mac app for directing generative films. These tools read and edit the saved cut of films the \
-    director has opened in Studio. Nothing here renders a take or spends money.
+    director has opened in Studio.
 
     Start with list_films, then inspect_film, then inspect_scene for the scene you need. A shot has one or more takes, \
     and one of them is chosen. A placement is one use of a shot in the cut, with its own trim. Frames count from zero \
@@ -23,6 +25,11 @@ import MCP
     cut plays them. The same word can be on several lines, so use the passage ID and never assume the first match. \
     When nothing is linked, say so instead of guessing from names. After a rewrite, linksToReview has the links \
     whose words are in doubt. Links are confirmed in Studio, not here.
+
+    Reading, choosing, trimming and exporting work with Studio closed. request_budget needs Studio open with the film. \
+    It asks the director for an amount to spend on one task, in your words and your figure. They approve it once, in \
+    Studio, and retries come out of it. You can't approve or raise it. Ask for what the whole task needs, and only \
+    when the director wants paid work done. No tool here starts a paid job yet.
 
     choose_take and trim_placement save at once and need the revision from inspect_scene. Use dry_run to show the \
     director the result first. If a call says the cut has changed, inspect the scene again before retrying.
@@ -59,6 +66,7 @@ import MCP
         await addReading(to: server)
         await addScreenplay(to: server)
         await addEditing(to: server)
+        await addBudget(to: server)
         return server
     }
 
@@ -188,7 +196,7 @@ import MCP
 
 // MARK: - What the tools do
 
-private extension StudioConnector {
+extension StudioConnector {
     func path(_ film: String) throws -> String {
         guard let entry = recents.entries.first(where: { Self.id(for: $0.path) == film }) else {
             throw StudioError.message(

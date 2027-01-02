@@ -79,6 +79,7 @@ struct ConceptStudioApp: App {
             StudioRootView(session: session).disclosureGroupStyle(StudioDisclosureStyle()).onAppear {
                 delegate.showStudioWindow = { openWindow(id: "studio") }
                 delegate.attach(session)
+                session.openToAIApps()
             }
             .task { await session.collectServerlessRenders() }
             .sheet(isPresented: $showNewHub) { NewHubProjectSheet(session: session) }
@@ -226,6 +227,7 @@ struct JourneyCommands: Commands {
                 .disabled(!session.canShowShots)
             Button("Training workspace") { session.showTraining() }.disabled(session.project == nil)
             Button("Adapter library") { session.selectAdapterLibrary() }
+            Button("Budgets for AI apps…") { session.agentBudgets.isPresented = true }
             Divider()
             ForEach(session.journeySteps) { step in
                 let button = Button(step.title) { session.showTraining(step) }
