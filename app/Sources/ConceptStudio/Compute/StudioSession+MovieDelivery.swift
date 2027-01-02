@@ -12,6 +12,7 @@ extension StudioSession {
         if pages.drained { return pages }
         var completed = false
         var source = pages.resends.last ?? job
+        var outdated = false
         while true {
             try Task.checkCancellation()
             let read = try await client.stream(of: source, on: endpoint)
@@ -44,9 +45,16 @@ extension StudioSession {
                     pages.collecting ? .collecting : .running
                 }
                 try compute.jobs.update(takeID, state: state, detail: message)
+                let links = compute.jobs.records.first { $0.id == takeID }?.linksExpire
+                if read.state == .queued, !outdated, let links, links < Date().addingTimeInterval(RenderLinks.margin) {
+                    outdated = await (try? client.cancel(job, on: endpoint)) == true
+                }
                 if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
             case .failed, .timedOut, .cancelled:
-                guard source != job else { throw StoppedRender(status: read.state) }
+                guard source != job else {
+                    if outdated, read.state == .cancelled { throw RenderLinks.Expired() }
+                    throw StoppedRender(status: read.state)
+                }
                 // Stop cancelled an earlier request, so ask once more. Otherwise the worker no longer has the take.
                 // The render itself finished, so report the missing data.
                 if read.state == .cancelled,

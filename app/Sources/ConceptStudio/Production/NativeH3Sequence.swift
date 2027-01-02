@@ -90,8 +90,8 @@ extension StudioSession {
         )
         let takes = try await prepareNativeTakes(review, project: project, scene: scene, store: store)
         try await submitNativeTakes(
-            takes, project: project, sceneID: scene.id, repositories: repositories, token: token,
-            access: access, owner: review.owner, hubTransport: hubTransport
+            takes, project: project, sceneID: scene.id, repositories: repositories,
+            access: access, owner: review.owner
         )
     }
 

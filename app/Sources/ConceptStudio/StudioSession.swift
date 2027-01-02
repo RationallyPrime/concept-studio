@@ -279,6 +279,8 @@ final class StudioSession {
     var chatGPT: ChatGPTAccounts
     var openRouter: OpenRouterConnection
     var huggingFace: HuggingFaceConnection
+    /// A second approval that can only read. A render worker may hold this one.
+    var modelReader: HuggingFaceConnection
     var showChatGPTPlanNotice = false
     @ObservationIgnored var chatGPTWorkGeneration = 0
     var useCritic = false
@@ -318,6 +320,7 @@ final class StudioSession {
         chatGPT: ChatGPTAccounts? = nil,
         openRouter: OpenRouterConnection? = nil,
         huggingFace: HuggingFaceConnection? = nil,
+        modelReader: HuggingFaceConnection? = nil,
         secrets: any SecretStore,
         demoDirectory: URL = DemoProject.defaultDirectory,
         adapterLibrary: AdapterLibrary = AdapterLibrary(),
@@ -340,6 +343,7 @@ final class StudioSession {
         self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences, secrets: secrets)
         self.openRouter = openRouter ?? OpenRouterConnection(secrets: secrets)
         self.huggingFace = huggingFace ?? HuggingFaceConnection(secrets: secrets)
+        self.modelReader = modelReader ?? HuggingFaceConnection(grant: .modelReader, secrets: secrets)
         let workspace = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)
         workspace.telemetry = telemetry
         gpu = workspace

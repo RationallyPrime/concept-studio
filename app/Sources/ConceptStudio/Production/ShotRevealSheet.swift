@@ -152,9 +152,6 @@ struct ShotRevealSheet: View {
         )
         let missing = session.filmSetup(for: review.route).outstanding(for: operation)
         let price = review.price
-        let token = session.checkedRenderToken(
-            for: review.route, privateInputs: !proposal.renderPlan.routes.isEmpty
-        )
         let frames = selected.sorted().map(String.init).joined(separator: " and ")
         return VStack(alignment: .leading, spacing: 6) {
             Text("RunPod Serverless · \(review.route.title) · First visible at frames \(frames)")
@@ -162,8 +159,7 @@ struct ShotRevealSheet: View {
             Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) seconds per take. "
                 + "Maximum execution charge \(StudioMoney.format(2 * price.maximumExecutionCost)) for both. "
                 + ComputePresentation.serverlessExtras)
-            Text("Both takes use the same words and seed. The second starts after the first movie is verified. "
-                + (token?.isEmpty == false ? "RunPod stores your Hugging Face read token as a secret." : ""))
+            Text("Both takes use the same words and seed. The second starts after the first movie is verified.")
             if session.rewritesPrompts(for: proposal.plan.recipe(for: shot)) {
                 Text("The prompt model will write once for both takes. Provider charges may apply.")
             }

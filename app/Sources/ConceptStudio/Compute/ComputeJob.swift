@@ -52,6 +52,8 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var finishedAt: Date?
     var stopRequested: Bool?
     var serverlessExpiry: Date?
+    /// When the links to the job's private files stop working. A job has to start before this.
+    var linksExpire: Date?
 
     static let reviewRenderAgain = "Remove this unsent job and reopen its project for a new Serverless quote."
 
@@ -476,11 +478,12 @@ extension ComputeJobList {
         try store(job)
     }
 
-    func beginServerlessSubmission(_ id: UUID, lifetime: TimeInterval) throws {
+    func beginServerlessSubmission(_ id: UUID, lifetime: TimeInterval, linksExpire: Date? = nil) throws {
         guard var job = records.first(where: { $0.id == id }), job.isServerlessRender, job.state == .preparing
         else { throw CancellationError() }
         job.state = .unknown
         job.serverlessExpiry = Date().addingTimeInterval(lifetime)
+        job.linksExpire = linksExpire
         job.detail = "Waiting for RunPod to acknowledge the take."
         try store(job)
     }

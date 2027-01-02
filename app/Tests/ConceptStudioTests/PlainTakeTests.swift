@@ -9,12 +9,15 @@ import Testing
 private actor PlainTakeWire: HTTPTransport {
     let gated: Bool
     let acceptedToken: String?
+    /// Where Hugging Face sends the person who may read the private adapter.
+    let link: String?
     private(set) var posts = [(path: String, body: JSONObject)]()
     private(set) var hubTokens = Set<String?>()
     private var environment: JSONObject
 
-    init(gated: Bool = false, acceptedToken: String? = nil, environment: JSONObject = [:]) {
+    init(gated: Bool = false, acceptedToken: String? = nil, environment: JSONObject = [:], link: String? = nil) {
         self.gated = gated
+        self.link = link
         self.acceptedToken = acceptedToken
         self.environment = environment
     }
@@ -27,13 +30,37 @@ private actor PlainTakeWire: HTTPTransport {
         posts.count { $0.path.hasSuffix("/run") }
     }
 
+    /// Hugging Face redirects a file request to its storage, so only a caller that refuses redirects sees a link.
+    private struct Direct: HTTPTransport {
+        let wire: PlainTakeWire
+
+        func send(_ request: URLRequest) async throws -> HTTPResponse {
+            try await wire.answer(request)
+        }
+    }
+
+    nonisolated func refusingRedirects(timeout _: TimeInterval?) -> any HTTPTransport {
+        Direct(wire: self)
+    }
+
     func send(_ request: URLRequest) async throws -> HTTPResponse {
+        let reply = try await answer(request)
+        return reply.status == 302 ? HTTPResponse(status: 200) : reply
+    }
+
+    private func answer(_ request: URLRequest) async throws -> HTTPResponse {
         let path = request.url!.path
         func reply(_ text: String, _ status: Int = 200) -> HTTPResponse {
             HTTPResponse(status: status, body: Data(text.utf8))
         }
         if request.url?.host == "huggingface.co" {
             let token = request.value(forHTTPHeaderField: "Authorization")
+            if path.contains("/person/") {
+                // The worker must be refused, or the take would need no link.
+                guard token == "Bearer old-access" else { return reply("", 401) }
+                guard request.httpMethod == "HEAD" else { return reply(Self.adapterRepo) }
+                return HTTPResponse(status: 302, headers: link.map { ["location": $0] } ?? [:])
+            }
             hubTokens.insert(token)
             let known = token != nil && token == acceptedToken.map { "Bearer " + $0 }
             if path == "/api/whoami-v2" {
@@ -49,6 +76,7 @@ private actor PlainTakeWire: HTTPTransport {
             return reply(#"{"gpus":[{"pool":"BLACKWELL_96","price":{"serverless":2.5}}]}"#)
         }
         if path.hasSuffix("/account/secrets"), request.httpMethod == "GET" { return reply(#"{"secrets":[]}"#) }
+        if path.contains("/account/secrets") { return reply("{}") }
         if path.hasSuffix("/templates") { return reply(#"{"id":"template"}"#) }
         if path.hasSuffix("/graphql") { return reply(#"{"data":{"saveEndpoint":{"id":"queue"}}}"#) }
         if path.hasSuffix("/health") { return reply(#"{"jobs":{"inQueue":0,"inProgress":0}}"#) }
@@ -64,12 +92,26 @@ private actor PlainTakeWire: HTTPTransport {
     }
 }
 
+extension PlainTakeWire {
+    static let digest = String(repeating: "1", count: 64)
+    static let pin = "https://huggingface.co/person/adapters/resolve/"
+        + String(repeating: "c", count: 40) + "/actor.safetensors"
+    static let adapterRepo = """
+    {"sha":"\(String(repeating: "c", count: 40))","siblings":[
+    {"rfilename":"actor.safetensors","size":64,"lfs":{"sha256":"\(digest)"}}]}
+    """
+    static func signed(minutes: Double, host: String = "us.cdn.hf.co") -> String {
+        "https://\(host)/file?Expires=\(Int(Date().addingTimeInterval(minutes * 60).timeIntervalSince1970))&Signature=s"
+    }
+}
+
 @MainActor @Suite("A take without a Hugging Face account")
 struct PlainTakeTests {
     private let secret = PodSecrets.reference(H3VideoVariant.secret)
 
     private func submit(
-        _ wire: PlainTakeWire, token: String = "", adapter: Bool = false, in session: StudioSession
+        _ wire: PlainTakeWire, token: String = "", adapter: Bool = false, in session: StudioSession,
+        sent: (TakeRecord) throws -> Void = { _ in }
     ) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -85,16 +127,87 @@ struct PlainTakeTests {
         )
         let inputs = adapter ? [TakeInput(
             role: "adapter", slot: "actor", socket: CockpitLoRAValues.rows,
-            digest: String(repeating: "1", count: 64), retainedPath: "unused"
+            digest: PlainTakeWire.digest, retainedPath: "unused", publishedRepo: "person/adapters"
         )] : []
         let take = TakeRecord(
             takeID: UUID(), shotID: shot.id, sceneRevision: 1,
             request: .init(recipeID: .clip, seed: 4, expectedFrameCount: 124, graph: graph), inputs: inputs
         )
         session.gpu.provider = RunPodProvider(key: "rpa_plain", transport: wire)
+        defer {
+            if let saved = try? project.take(sceneID: scene.id, shotID: shot.id, id: take.takeID) { try? sent(saved) }
+        }
         try await session.submitHubRender(
             take, project: project, sceneID: scene.id, repositories: "", token: token, hubTransport: wire
         )
+    }
+
+    private func signedIn(approved: Bool = false) async throws -> StudioSession {
+        let store = try HuggingFaceTestSecrets([HuggingFaceGrant.person.account: huggingFaceSavedRecord()])
+        if approved {
+            try store.save(huggingFaceSavedRecord(), account: HuggingFaceGrant.modelReader.account)
+        }
+        let fixture = HuggingFaceAuthFixture(), reading = HuggingFaceAuthFixture()
+        await reading.configure(scope: HuggingFaceGrant.modelReader.scopes.joined(separator: " "))
+        let session = StudioSession(
+            preferences: isolatedPreferences(), huggingFace: huggingFaceTestConnection(store, fixture),
+            modelReader: huggingFaceTestConnection(store, reading, grant: .modelReader),
+            secrets: store, computeURL: temporaryTestDirectory().appendingPathComponent("compute.json")
+        )
+        session.compute.presentLicenceNotice = { _ in true }
+        return session
+    }
+
+    /// The sign-in can write, so RunPod gets a link to the one file and the take keeps the pinned address.
+    @Test func aPrivateFileTravelsAsALinkAndTheSignInStaysHere() async throws {
+        let link = PlainTakeWire.signed(minutes: 60)
+        let wire = PlainTakeWire(link: link)
+        var saved: TakeRecord?
+        let error = await #expect(throws: (any Error).self) {
+            try await submit(wire, adapter: true, in: await signedIn()) { saved = $0 }
+        }
+        #expect(error is RunPodServerless.SubmissionRejected, "\(String(describing: error))")
+        let posts = await wire.posts
+        let run = try #require(posts.first { $0.path.hasSuffix("/run") })
+        #expect(JSONValue.object(run.body).pythonDumps().contains(link))
+        for post in posts {
+            let body = JSONValue.object(post.body).pythonDumps()
+            #expect(!body.contains("old-access") && !body.contains(PlainTakeWire.pin))
+        }
+        #expect(await wire.workerEnvironment["RENDER_ASSET_HOST"] == .string("us.cdn.hf.co"))
+        #expect(await wire.workerEnvironment["HF_TOKEN"] == nil)
+        let take = try #require(saved)
+        #expect(take.execution.hubFiles?[PlainTakeWire.digest]?.url == PlainTakeWire.pin)
+        #expect(try !String(decoding: JSONEncoder().encode(take), as: UTF8.self).contains("Signature"))
+    }
+
+    @Test(arguments: [
+        PlainTakeWire.signed(minutes: 5), PlainTakeWire.signed(minutes: 60, host: "elsewhere.example"),
+        "https://us.cdn.hf.co/file?Signature=s", nil,
+    ])
+    func aLinkThatMightNotWorkStopsTheTakeBeforeItCosts(link: String?) async throws {
+        let wire = PlainTakeWire(link: link)
+        var saved: TakeRecord?
+        await #expect(throws: RenderLinks.Problem.unavailable) {
+            try await submit(wire, adapter: true, in: await signedIn()) { saved = $0 }
+        }
+        #expect(await wire.ranJobs == 0)
+        #expect(saved?.execution.failure?.contains("Nothing was sent") == true)
+    }
+
+    /// The approval opens the model. It cannot open the person's own adapter, and this worker takes no links for one.
+    @Test func aGatedModelGetsTheReadingApprovalOnly() async throws {
+        let wire = PlainTakeWire(gated: true, acceptedToken: "fresh-access", link: PlainTakeWire.signed(minutes: 60))
+        let session = try await signedIn(approved: true)
+        _ = await #expect(throws: RunPodServerless.SubmissionRejected.self) { try await submit(wire, in: session) }
+        #expect(await wire.workerEnvironment["HF_TOKEN"] == .string(secret))
+        let secrets = await wire.posts.filter { $0.path.contains("/account/secrets") }
+        #expect(secrets.count == 1 && secrets.first?.body["value"] == .string("fresh-access"))
+        let hub = try await session.renderHub(token: "", transport: wire).access(to: .ltx25, privateInputs: true)
+        #expect(hub.token == "fresh-access")
+        await #expect(throws: RenderLinks.Problem.needsToken) {
+            _ = try await hub.links(in: ["adapter": .object(["url": .string(PlainTakeWire.pin)])])
+        }
     }
 
     @Test func anOpenModelRendersWithoutATokenAnywhere() async throws {
@@ -135,7 +248,7 @@ struct PlainTakeTests {
         let error = await #expect(throws: StudioError.self) {
             try await submit(wire, adapter: true, in: makeTestSession())
         }
-        #expect(error?.localizedDescription == RenderHub.needsToken)
+        #expect(error?.localizedDescription == RenderHub.needsAccount)
         #expect(await wire.posts.isEmpty)
     }
 
@@ -161,11 +274,14 @@ struct PlainTakeTests {
             endpointID: "queue", templateID: "template", image: H3VideoVariant.renderImage
         )
         let route = ServerlessRenderRoute.fl2va
-        let wire = PlainTakeWire(environment: route.environment)
+        // The address of private files stays, because an earlier take may still need it.
+        let host = (RunPodServerless.linkHost, JSONValue.string("us.cdn.hf.co"))
+        let wire = PlainTakeWire(environment: JSONObject(route.environment.pairs + [host]))
         for readsHub in [true, false] {
             let client = RunPodServerless(key: "key", transport: wire, render: route, readsHub: readsHub)
             _ = try await client.ensureEndpoint(saved, image: saved.image)
-            #expect(await wire.workerEnvironment == route.environment(readsHub: readsHub))
+            #expect(await wire.workerEnvironment["HF_TOKEN"] == (readsHub ? .string(secret) : nil))
+            #expect(await wire.workerEnvironment[host.0] == host.1)
             try await client.verifyRenderEndpoint(saved, route: route)
         }
     }

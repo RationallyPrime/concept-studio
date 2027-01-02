@@ -9,15 +9,20 @@ struct FilmSetupTests {
     @Test func oneSetupServesEveryRouteWithoutGatingManualOrCachedWork() {
         var setup = FilmSetup()
         #expect(setup.outstanding(for: .take(publish: true, long: true))
-            == [.runPod, .readToken, .modelAccess, .publishing, .prompt])
+            == [.runPod, .publishing, .modelAccess, .prompt])
         // Hugging Face enters only for private files or a model it refuses to share without an account.
         #expect(setup.outstanding(for: .take(publish: false, long: false, privateInputs: true))
-            == [.runPod, .readToken, .modelAccess])
+            == [.runPod, .publishing, .modelAccess])
         setup.modelGate = .open
         setup.states[.modelAccess] = .met
         #expect(setup.outstanding(for: .take(publish: false, long: false)) == [.runPod])
         #expect(setup.outstanding(for: .take(publish: false, long: false, privateInputs: true))
+            == [.runPod, .publishing])
+        // A token pasted earlier reads private files without a sign-in.
+        setup.usesPastedToken = true
+        #expect(setup.outstanding(for: .take(publish: false, long: false, privateInputs: true))
             == [.runPod, .readToken])
+        setup.usesPastedToken = false
         setup.modelGate = .gated
         #expect(setup.outstanding(for: .refPack(needsWorker: false)).isEmpty)
         #expect(setup.outstanding(for: .refPack(needsWorker: true)) == [.runPod])
@@ -167,12 +172,12 @@ struct FilmSetupTests {
         try await view.press("Create an API key")
         try await view.press(FilmSetup.Requirement.readToken.title)
         try await view.press("Sign up for Hugging Face")
-        try await view.press("Hugging Face tokens")
+        try await view.requireText("Approve read access")
         try await view.press(FilmSetup.Requirement.modelAccess.title)
         try await view.press("Render model access")
         #expect(opened == [
             RunPodProvider.signUpURL, RunPodProvider.apiKeysURL,
-            HuggingFaceAuthorization.signUpURL, H3VideoVariant.tokenSettingsURL, H3VideoVariant.modelPageURL,
+            HuggingFaceAuthorization.signUpURL, H3VideoVariant.modelPageURL,
         ])
     }
 }

@@ -38,6 +38,12 @@ final class FilmAccounts {
         }
     }
 
+    /// Changes whenever a check has to run again because something else reads for the worker.
+    static func reader(_ session: StudioSession) -> String {
+        let pasted = session.pastedReadToken
+        return pasted.isEmpty ? (session.modelReader.isConnected ? "approved" : "") : SavedPod.fingerprint(pasted)
+    }
+
     func refresh(
         _ session: StudioSession, route: ServerlessRenderRoute,
         transport: any HTTPTransport = URLSessionTransport(timeout: 15), recheck: Bool = false
@@ -51,12 +57,13 @@ final class FilmAccounts {
         do {
             token = try (session.secrets.read(session.gpu.renderTokenKey) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            initial.states[.readToken] = token.isEmpty ? .missing : .checking
+            if token.isEmpty { await session.modelReader.load() }
+            initial.states[.readToken] = !token.isEmpty ? .checking : session.modelReader.isConnected ? .met : .missing
         } catch {
             token = ""
             initial.states[.readToken] = .unknown(StudioSession.describe(error))
         }
-        let id = SavedPod.fingerprint(token)
+        let id = Self.reader(session)
         if account != fingerprint || tokenID != id {
             running.values.forEach { $0.cancel() }
             running.removeAll()
@@ -75,6 +82,7 @@ final class FilmAccounts {
         initial.states[.modelAccess] = .checking
         // What is known stays on screen during a recheck, so Hugging Face steps do not come and go.
         initial.modelGate = checks[route]?.modelGate ?? .unchecked
+        initial.usesPastedToken = !token.isEmpty
         checks[route] = initial
         let task = Task {
             defer { if !Task.isCancelled { running[route] = nil } }
@@ -104,10 +112,17 @@ final class FilmAccounts {
         }
         guard valid() else { return }
         await checkGate(route, transport: transport, valid: valid)
-        guard valid(), !token.isEmpty else { return }
-        let hub = RenderHub(token: token, transport: transport)
+        guard valid() else { return }
         do {
-            try await hub.checkReadToken()
+            var reading = token
+            if token.isEmpty {
+                // An open model needs no approval, so a stale one is left alone.
+                guard checks[route]?.modelGate == .gated,
+                      let approved = try await session.modelReader.optionalAccessToken() else { return }
+                reading = approved
+            }
+            let hub = RenderHub(token: reading, transport: transport)
+            if !token.isEmpty { try await hub.checkReadToken() }
             guard valid() else { return }
             checks[route]?.states[.readToken] = .met
             guard checks[route]?.modelGate != .open else { return }
@@ -117,10 +132,14 @@ final class FilmAccounts {
         } catch {
             guard valid() else { return }
             let readable = checks[route]?.states[.readToken] == .met
-            if !readable { checks[route]?.states[.readToken] = .unknown(StudioSession.describe(error)) }
+            if !readable {
+                checks[route]?.states[.readToken] = .unknown(StudioSession.describe(error))
+                // Private files can still go through the sign-in, so a token that stopped working steps aside.
+                if session.huggingFace.isConnected { checks[route]?.usesPastedToken = false }
+            }
             if checks[route]?.modelGate != .open {
                 checks[route]?.states[.modelAccess] = .unknown(
-                    readable ? StudioSession.describe(error) : "Check with a valid read token."
+                    readable ? StudioSession.describe(error) : "Approve read access first."
                 )
             }
         }
@@ -138,7 +157,7 @@ final class FilmAccounts {
         } catch is RenderModelGated {
             guard valid() else { return }
             checks[route]?.modelGate = .gated
-            if tokenID.isEmpty { checks[route]?.states[.modelAccess] = .unknown("Check with your read token.") }
+            if checks[route]?.states[.readToken] == .missing { checks[route]?.states[.modelAccess] = .unknown("Approve read access first.") }
         } catch {
             guard valid() else { return }
             checks[route]?.states[.modelAccess] = .unknown(StudioSession.describe(error))
@@ -245,14 +264,18 @@ extension StudioSession {
         providerCredentialRevision += 1
     }
 
-    /// Nil until setup is checked. Empty when the take needs no Hugging Face account.
+    /// The pasted token a worker gets. Nil until setup is checked. Empty when there is none: the take needs no
+    /// Hugging Face account, or the sign-ins do the reading.
     func checkedRenderToken(for route: ServerlessRenderRoute, privateInputs: Bool) -> String? {
         let setup = filmAccounts.setup(for: route)
         guard !demoMode, filmAccounts.account == gpu.runpodKeyFingerprint,
               setup.states[.modelAccess] == .met else { return nil }
-        let token = ((try? secrets.read(gpu.renderTokenKey)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard SavedPod.fingerprint(token) == filmAccounts.tokenID else { return nil }
-        // Submission goes on without a rejected token when the model is open.
-        return setup.states[.readToken] == .met || (setup.modelGate == .open && !privateInputs) ? token : nil
+        guard FilmAccounts.reader(self) == filmAccounts.tokenID else { return nil }
+        let pasted = pastedReadToken, open = setup.modelGate == .open
+        let readable = setup.states[.readToken] == .met
+        // Submission checks a pasted token again, and goes on without it when nothing needs it.
+        let checking = setup.states[.readToken] == .checking && open && !privateInputs
+        if !pasted.isEmpty, readable || checking { return pasted }
+        return (readable || open) && (!privateInputs || huggingFace.isConnected) ? "" : nil
     }
 }

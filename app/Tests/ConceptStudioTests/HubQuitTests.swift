@@ -13,7 +13,7 @@ struct HubQuitTests {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let secrets = try HuggingFaceTestSecrets([
-            HuggingFaceSession.oauthAccount: huggingFaceSavedRecord(expired: true),
+            HuggingFaceGrant.person.account: huggingFaceSavedRecord(expired: true),
         ])
         let fixture = HuggingFaceAuthFixture()
         await fixture.configure(holdToken: true)

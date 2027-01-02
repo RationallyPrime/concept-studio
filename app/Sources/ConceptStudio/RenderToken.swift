@@ -1,8 +1,8 @@
 import ConceptCore
-import SwiftUI
+import Foundation
 
 extension GPUWorkspace {
-    /// The worker's read token belongs to the person's Hugging Face account, so changing RunPod keeps it.
+    /// A pasted read token belongs to the person's Hugging Face account, so changing RunPod keeps it.
     var renderTokenKey: String {
         H3VideoVariant.secret
     }
@@ -21,60 +21,41 @@ extension GPUWorkspace {
 }
 
 extension StudioSession {
-    /// Keeps the token on this Mac and gives it to the worker as a RunPod secret.
+    var pastedReadToken: String {
+        ((try? secrets.read(gpu.renderTokenKey)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What a render job may read. A pasted token does all of it. Without one, the sign-ins on this Mac do.
+    func renderHub(token: String, transport: any HTTPTransport) -> RenderHub {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard token.isEmpty else { return RenderHub(token: token, transport: transport) }
+        let person = huggingFace, reader = modelReader
+        return RenderHub(token: "", transport: transport, account: .init(
+            token: { try await person.optionalAccessToken() },
+            modelToken: { try await reader.optionalAccessToken(lasting: $0) }
+        ))
+    }
+
+    /// Gives the worker its read access as a RunPod secret. Nothing that can write goes this way.
     func storeRenderToken(_ token: String, provider: RunPodProvider) async throws {
         guard !token.isEmpty else { return }
-        try keyStore.save(token, account: gpu.renderTokenKey)
         try await provider.storeSecret(name: H3VideoVariant.secret, value: token)
     }
 
-    /// Whether a typed token is still missing. Nil while Studio is reading the model's page.
-    func needsRenderToken(for route: ServerlessRenderRoute, privateInputs: Bool, typed: String) -> Bool? {
-        guard typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        if privateInputs { return true }
-        switch filmSetup(for: route).modelGate {
-        case .open: return false
-        case .gated: return true
-        case .unchecked: return nil
-        }
-    }
-}
-
-/// The Hugging Face field of a paid review. It stays away when the job reads only open files.
-struct RenderTokenField<Links: View>: View {
-    let session: StudioSession
-    let route: ServerlessRenderRoute
-    let privateInputs: Bool
-    @Binding var token: String
-    var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
-    @ViewBuilder var links: Links
-
-    var body: some View {
-        let setup = session.filmSetup(for: route)
-        // A stack keeps the check running when there is nothing to show.
-        VStack(alignment: .leading, spacing: 14) {
-            if privateInputs || setup.modelGate == .gated {
-                Text("The worker gets a read token through your RunPod account.")
-                SecureField("Hugging Face read token", text: $token)
-                HStack(spacing: 16) {
-                    Link("Render model access", destination: route.modelPageURL)
-                    links
-                    Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
-                }
-                .font(.caption)
-            } else if setup.modelGate == .unchecked {
-                if case let .unknown(reason) = setup.states[.modelAccess] {
-                    Text(reason).foregroundStyle(.secondary)
-                    Button("Check again") { Task { await check(recheck: true) } }
-                } else {
-                    Text("Checking the model files…").foregroundStyle(.secondary)
-                }
-            }
-        }
-        .task(id: route.rawValue + session.gpu.runpodKeyFingerprint) { await check() }
+    /// Lets a worker download models that ask for an account. The browser shows what the approval covers.
+    func approveModelReading() async {
+        guard !demoMode, !busy, await modelReader.signIn(), !demoMode, !Task.isCancelled else { return }
+        dropPastedToken(from: modelReader)
+        providerCredentialsDidChange()
     }
 
-    private func check(recheck: Bool = false) async {
-        await session.filmAccounts.refresh(session, route: route, transport: transport, recheck: recheck)
+    /// A sign-in takes over from a token typed into an earlier version.
+    func dropPastedToken(from connection: HuggingFaceConnection) {
+        guard !pastedReadToken.isEmpty else { return }
+        do {
+            try secrets.save("", account: gpu.renderTokenKey)
+            connection.message += " Studio removed the read token you pasted before from this Mac. "
+                + "You can delete it on Hugging Face too."
+        } catch { connection.errorMessage = Self.describe(error) }
     }
 }

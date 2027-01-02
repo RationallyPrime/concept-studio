@@ -250,7 +250,9 @@ extension H3VideoVariant {
             + "@sha256:2323a0be27d8c96218a644c271d70c1cdf07054926c3d6276d5012782fec3261"
     static let repo = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
     static let modelPageURL = URL(string: "https://huggingface.co/" + repo)!
-    static let tokenSettingsURL = URL(string: "https://huggingface.co/settings/tokens")!
+    /// Hugging Face's own form with the two read permissions filled in. Nothing on it can write.
+    static let readTokenURL = URL(string: "https://huggingface.co/settings/tokens/new?tokenType=fineGrained"
+        + "&displayName=ConceptStudio%20worker&canReadGatedRepos=true&ownUserPermissions=repo.content.read")!
     static let pool = "BLACKWELL_96"
     static let timeout: TimeInterval = 900
     static let longestRender: TimeInterval = 3 * 3600
@@ -284,7 +286,7 @@ extension H3VideoVariant {
     }
 }
 
-/// A pinned repo the worker's read token cannot open. Direct `resolve` callers surface its
+/// A pinned repo this person cannot open. Direct `resolve` callers surface its
 /// granular HTTP error; `pin` catches it to state whether any RefPack had already been uploaded.
 struct RenderHubUnreadable: LocalizedError, Equatable {
     let repo: String
@@ -297,26 +299,24 @@ struct RenderHubUnreadable: LocalizedError, Equatable {
 
     var errorDescription: String? {
         if status == 401 || status == 403 {
-            return "This read token does not have read permission for \(repoLabel) (HTTP \(status)). "
-                + "Grant read access to that repo on Hugging Face, or use a read token from an account "
-                + "that can read it."
+            return "Your Hugging Face account or token does not have read permission for \(repoLabel) "
+                + "(HTTP \(status)). Ask its owner for access, or use an account that can read it."
         }
         if status == 404 {
             return "Could not find \(repoLabel) on Hugging Face (HTTP 404). "
-                + "Check the repository name or grant this read token read access if it is private."
+                + "Check the repository name, and that your account may read it if it is private."
         }
         return "Could not read \(repoLabel) from Hugging Face (HTTP \(status)). Try again."
     }
 }
 
-/// Hugging Face refused the model to a worker without an account. The take can still render with a token.
+/// Hugging Face refused the model to a worker without an account. The take can still render after an approval.
 struct RenderModelGated: LocalizedError, Equatable {
     let repo: String
 
     var errorDescription: String? {
         "The model for this take is not open to everyone on Hugging Face yet. Nothing was sent. "
-            + "Request access at huggingface.co/\(repo), then add your Hugging Face read token in "
-            + "Set up filmmaking."
+            + "Accept its terms at huggingface.co/\(repo), then approve read access in Set up filmmaking."
     }
 }
 
@@ -331,10 +331,20 @@ struct RenderHubFile: Codable, Equatable, Sendable {
     }
 }
 
-/// An empty token reads public files without an account.
-struct RenderHub {
+/// What one render job reads from Hugging Face. The worker gets `token`, and an empty one opens public files.
+struct RenderHub: Sendable {
+    /// The person's own sign-ins, for a job without a pasted token.
+    struct Account: Sendable {
+        /// Opens the person's files. It can also write, so it never leaves this Mac.
+        let token: @Sendable () async throws -> String?
+        /// Opens models that ask for an account, for at least the given time. A worker may hold it.
+        let modelToken: @Sendable (_ lasting: TimeInterval) async throws -> String?
+    }
+
     let token: String
     let transport: any HTTPTransport
+    /// Nil for a pasted token, which reads everything itself.
+    var account: Account?
 
     private enum AccessTarget {
         case tokenCheck
@@ -347,7 +357,7 @@ struct RenderHub {
                 if status == 401 || status == 403 {
                     return StudioError.message(
                         "Hugging Face rejected this read token (HTTP \(status)). "
-                            + "Paste a valid read token from Hugging Face Token Settings."
+                            + "Sign in to Hugging Face in Set up filmmaking, or paste a new read token there."
                     )
                 }
                 return StudioError.message("Could not verify the Hugging Face read token (HTTP \(status)). Try again.")
@@ -355,9 +365,9 @@ struct RenderHub {
                 if anonymous, [401, 403, 404].contains(status) { return RenderModelGated(repo: repo) }
                 if [401, 403, 404].contains(status) {
                     return StudioError.message(
-                        "This read token cannot access the gated render model \(repo) "
-                            + "(HTTP \(status)). Request access on its Hugging Face page with the token’s account, "
-                            + "and grant read permission to that repo if you use a fine-grained token."
+                        "Your Hugging Face account cannot access the gated render model \(repo) "
+                            + "(HTTP \(status)). Accept its terms on its Hugging Face page with the same account. "
+                            + "A token limited to some repositories has to include this one."
                     )
                 }
                 return StudioError.message(
@@ -372,6 +382,8 @@ struct RenderHub {
     private func request(_ url: URL, method: String = "GET", target: AccessTarget) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
+        let own = if case .repository = target { try await account?.token() } else { String?.none }
+        let token = own ?? token
         if !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         // Hub file HEADs redirect to signed storage. Credential-bearing API requests stay on the API host.
         let client = method == "HEAD" ? transport : transport.refusingRedirects()
@@ -383,10 +395,11 @@ struct RenderHub {
     }
 
     /// The connection this job may use. A take that reads only open files needs no token, so a missing or
-    /// expired one never stops it. Everything else keeps the read-only check.
+    /// expired one never stops it. A pasted token keeps the read-only check.
     func access(to route: ServerlessRenderRoute, privateInputs: Bool) async throws -> RenderHub {
+        guard account == nil else { return try await signedInAccess(to: route, privateInputs: privateInputs) }
         guard !token.isEmpty else {
-            guard !privateInputs else { throw StudioError.message(Self.needsToken) }
+            guard !privateInputs else { throw StudioError.message(Self.needsAccount) }
             try await checkModels(route)
             return self
         }
@@ -402,8 +415,22 @@ struct RenderHub {
         }
     }
 
-    static let needsToken = "This render uses files the worker reads from Hugging Face. "
-        + "Add your read token in Set up filmmaking first."
+    private func signedInAccess(to route: ServerlessRenderRoute, privateInputs: Bool) async throws -> RenderHub {
+        if privateInputs, try await account?.token() == nil { throw StudioError.message(Self.needsAccount) }
+        do {
+            try await checkModels(route)
+            return self
+        } catch let gated as RenderModelGated {
+            // A job waits and runs for far less than this, so the worker's copy outlives it.
+            guard let approved = try await account?.modelToken(route.queueTimeout + 3600) else { throw gated }
+            let hub = RenderHub(token: approved, transport: transport, account: account)
+            try await hub.checkModels(route)
+            return hub
+        }
+    }
+
+    static let needsAccount = "This render uses private files from Hugging Face. "
+        + "Sign in to Hugging Face in Set up filmmaking first."
 
     func checkModels(_ route: ServerlessRenderRoute) async throws {
         for model in route.models {
@@ -419,7 +446,8 @@ struct RenderHub {
         let permissions = (scopes?["scoped"]?.arrayValue ?? []).flatMap {
             $0.objectValue?["permissions"]?.arrayValue ?? []
         } + (scopes?["global"]?.arrayValue ?? [])
-        guard role == "read" || (role == "fineGrained" && !permissions.isEmpty &&
+        let opensModels = scopes?["canReadGatedRepos"] == .bool(true)
+        guard role == "read" || (role == "fineGrained" && (opensModels || !permissions.isEmpty) &&
             permissions.allSatisfy { $0.stringValue?.hasSuffix(".read") == true }) else {
             throw StudioError
                 .message("Use a separate Hugging Face read token. Publishing credentials stay on this Mac.")

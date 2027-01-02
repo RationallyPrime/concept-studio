@@ -457,17 +457,18 @@ extension ServerlessRecoveryAndConcurrencyTests {
         #expect(row.remoteID == "rp-run-1" && row.state.occupiesGPU)
         await wire.finishEncoder(receiptSent: receiptSent)
         let reopened = StudioSession(
-            preferences: f.session.preferences, huggingFace: f.session.huggingFace,
+            preferences: f.session.preferences,
+            huggingFace: huggingFaceTestConnection(HuggingFaceTestSecrets(), HuggingFaceAuthFixture()),
             secrets: f.session.secrets, computeURL: project.directory.appendingPathComponent("compute.json")
         )
         reopened.gpu.provider = RunPodProvider(key: "rp_handoff_key", transport: wire)
         reopened.compute.jobs.resolveBookmark = f.session.compute.jobs.resolveBookmark
-        // A failed Hub check must leave the consumed receipt available to the next collection.
+        // A missing sign-in must leave the consumed receipt available to the next collection.
         await reopened.collectFinishedServerlessRenders()
         let waiting = try project.take(sceneID: f.sceneID, shotID: f.shotID, id: row.id)
         #expect(waiting.execution.pendingEncoding?.receipt != nil)
         #expect(await wire.committedPaths.isEmpty)
-        try reopened.keyStore.save("read-only", account: reopened.gpu.renderTokenKey)
+        reopened.huggingFace = f.session.huggingFace
         await reopened.collectFinishedServerlessRenders()
         let recovered = try project.take(sceneID: f.sceneID, shotID: f.shotID, id: row.id)
         #expect(recovered.execution.encoderJob == "rp-run-1" && recovered.execution.encoderEndpoint == f.encoder)

@@ -13,22 +13,53 @@ struct HuggingFaceAuthError: LocalizedError {
     }
 }
 
+/// One approval on Hugging Face: what it allows and where this Mac keeps it.
+struct HuggingFaceGrant: Sendable {
+    let scopes: [String]
+    /// The Keychain entry of the sign-in.
+    let account: String
+    /// The Keychain entry of a token pasted in its place.
+    let manualAccount: String?
+    /// A worker may hold this one, so Studio keeps it only if it can do nothing more than it asked for.
+    let leavesThisMac: Bool
+    let refusal: String
+
+    /// Publishes, and reads the person's own files. It never leaves this Mac for a render worker.
+    static let person = HuggingFaceGrant(
+        scopes: ["openid", "profile", "contribute-repos", "write-repos", "gated-repos"],
+        account: "huggingface.oauth", manualAccount: "huggingface", leavesThisMac: false,
+        refusal: "Allow repository publishing and gated-model access when signing in with Hugging Face."
+    )
+    /// Downloads models that ask for an account. It opens no private file and changes nothing.
+    static let modelReader = HuggingFaceGrant(
+        scopes: ["openid", "profile", "gated-repos"],
+        account: "huggingface.model-reader", manualAccount: nil, leavesThisMac: true,
+        refusal: "Hugging Face did not give this approval read-only access, so Studio did not keep it. "
+            + "Paste a read token in Set up filmmaking instead."
+    )
+
+    func allows(_ granted: Set<String>) -> Bool {
+        Set(scopes).isSubset(of: granted) && (!leavesThisMac || granted.isSubset(of: scopes))
+    }
+}
+
 struct HuggingFaceAuthorization {
     static let clientID = "b2555a1a-fdaf-46dd-a4e3-7863407fb2f8"
-    static let scopes = ["openid", "profile", "contribute-repos", "write-repos", "gated-repos"]
     static let signUpURL = URL(string: "https://huggingface.co/join")!
     static let tokenURL = URL(string: "https://huggingface.co/oauth/token")!
     static let userInfoURL = URL(string: "https://huggingface.co/oauth/userinfo")!
     static let applicationsURL = URL(string: "https://huggingface.co/settings/connected-applications")!
 
     let clientID: String
+    let scopes: [String]
     let redirectURI: URL
     let verifier: String
     let state: String
 
-    init(redirectURI: URL, clientID: String = Self.clientID) throws {
+    init(redirectURI: URL, scopes: [String], clientID: String = Self.clientID) throws {
         guard !clientID.isEmpty else { throw HuggingFaceAuthError("Hugging Face sign-in is not configured.") }
         self.clientID = clientID
+        self.scopes = scopes
         self.redirectURI = redirectURI
         verifier = try ChatGPTAuth.randomValue(bytes: 64)
         state = try ChatGPTAuth.randomValue()
@@ -40,7 +71,7 @@ struct HuggingFaceAuthorization {
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "redirect_uri", value: redirectURI.absoluteString),
-            URLQueryItem(name: "scope", value: Self.scopes.joined(separator: " ")),
+            URLQueryItem(name: "scope", value: scopes.joined(separator: " ")),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(
@@ -134,7 +165,7 @@ struct HuggingFaceTokenResponse: Decodable {
         case expiresIn = "expires_in", scope
     }
 
-    func tokens(previous: HuggingFaceTokens? = nil, now: Date) throws -> HuggingFaceTokens {
+    func tokens(for grant: HuggingFaceGrant, previous: HuggingFaceTokens? = nil, now: Date) throws -> HuggingFaceTokens {
         guard tokenType.lowercased() == "bearer", !accessToken.isEmpty,
               refreshToken == nil || refreshToken?.isEmpty == false,
               expiresIn == nil || (expiresIn!.isFinite && expiresIn! > 0) else {
@@ -142,12 +173,8 @@ struct HuggingFaceTokenResponse: Decodable {
         }
         // OAuth omits scope when it is unchanged. Never invent an expiry or a refresh grant.
         let scopes = scope.map { Set($0.split(whereSeparator: \.isWhitespace).map(String.init)) }
-            ?? previous?.scopes ?? Set(HuggingFaceAuthorization.scopes)
-        guard Set(HuggingFaceAuthorization.scopes).isSubset(of: scopes) else {
-            throw HuggingFaceAuthError(
-                "Allow repository publishing and gated-model access when signing in with Hugging Face."
-            )
-        }
+            ?? previous?.scopes ?? Set(grant.scopes)
+        guard grant.allows(scopes) else { throw HuggingFaceAuthError(grant.refusal) }
         return HuggingFaceTokens(
             accessToken: accessToken, refreshToken: refreshToken ?? previous?.refreshToken,
             expiresAt: expiresIn.map { now.addingTimeInterval($0) }, scopes: scopes

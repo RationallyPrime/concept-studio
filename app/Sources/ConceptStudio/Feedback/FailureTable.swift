@@ -183,7 +183,7 @@ extension FailureRule {
         FailureRule(
             match: "rejected this read token",
             what: "Hugging Face did not accept your read token.",
-            next: "Paste a new read token in Set up filmmaking, at the top of Settings.",
+            next: "Sign in to Hugging Face in Set up filmmaking, at the top of Settings, or paste a new token there.",
             charge: .notSent, fix: settings(.setup)
         ),
         FailureRule(
@@ -194,13 +194,29 @@ extension FailureRule {
             match: "cannot access the gated render model \(repository)"
                 + "|not open to everyone on Hugging Face.*huggingface\\.co/\(repository)",
             what: "Your Hugging Face account can’t open this model yet.",
-            next: "Ask for access on the model’s page with the account your token belongs to, then try again.",
+            next: "Accept the terms on the model’s page with the same account, then try again.",
             charge: .notSent, fix: modelPage
         ),
         FailureRule(
-            match: "files the worker reads from Hugging Face",
-            what: "This take needs your Hugging Face read token.",
-            next: "Add it in Set up filmmaking, at the top of Settings.", charge: .notSent, fix: settings(.setup)
+            match: "uses private files from Hugging Face",
+            what: "This take needs your Hugging Face sign-in.",
+            next: "Sign in from Set up filmmaking, at the top of Settings.", charge: .notSent, fix: settings(.setup)
+        ),
+        FailureRule(
+            match: "did not give Studio a link to one of this take’s private files",
+            what: "Hugging Face did not give Studio a link to one of this take’s private files.",
+            next: "Try again. If it happens again, paste a read token in Set up filmmaking.",
+            charge: .notSent, fix: settings(.setup)
+        ),
+        FailureRule(
+            match: "can read a private adapter only with a read token",
+            what: "This model’s worker can read a private adapter only with a read token.",
+            next: "Paste one in Set up filmmaking, at the top of Settings.", charge: .notSent, fix: settings(.setup)
+        ),
+        FailureRule(
+            match: "until the links to its private files were about to expire",
+            what: "The take waited in RunPod’s queue for too long, so Studio took it out before it started.",
+            next: "Render it again when you are ready. Studio makes new links each time.", charge: .noGPU
         ),
         FailureRule(
             match: "GatedRepo|access to model [\\w./-]+ is restricted|is restricted and you are not",
@@ -209,7 +225,7 @@ extension FailureRule {
             billedByPlace: true, fix: settings(.huggingFace)
         ),
         FailureRule(
-            match: "read token does not have read permission|Could not find .* on Hugging Face"
+            match: "does not have read permission|Could not find .* on Hugging Face"
                 + "|RepositoryNotFound|Repository Not Found",
             what: "Studio could not open a repository on Hugging Face.",
             next: "Check its name, and that your sign-in or token may read it.",
@@ -249,6 +265,11 @@ extension FailureRule {
             what: "The GPU ran out of memory.",
             next: "Try a shorter or smaller clip, fewer references, or a GPU with more memory.",
             billedByPlace: true
+        ),
+        FailureRule(
+            match: "Could not read the frozen input|RENDER_ASSET_HOST",
+            what: "The worker could not open one of this take’s private files, so it stopped before rendering.",
+            next: "Render it again. Studio makes new links each time.", charge: .workerTime
         ),
         FailureRule(
             match: "No space left on device|insufficient disk space",
