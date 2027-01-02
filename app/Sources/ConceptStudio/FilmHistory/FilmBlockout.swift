@@ -11,7 +11,6 @@ struct FilmBlockout {
 
     let history: FilmHistory
     let scene: SceneID
-    private let url: URL
     /// What the file held when this editor last read or wrote it.
     private var saved: ShotsDocument
 
@@ -20,7 +19,6 @@ struct FilmBlockout {
         guard let url, let found = FilmFile.blockout(at: url) else { return nil }
         history = FilmHistory(film: found.film)
         scene = found.scene
-        self.url = url
         saved = document
     }
 
@@ -38,8 +36,9 @@ struct FilmBlockout {
 
     /// Nil when nothing readable is there, so the editor keeps what it has.
     mutating func read() -> ShotsDocument? {
-        guard let loaded = try? ShotsDocumentFile.load(from: url, recoverUnreadable: false), !loaded.readOnly,
-              !loaded.document.scenes.isEmpty else { return nil }
+        guard let loaded = try? ShotsDocumentFile.load(
+            from: FilmFile.blockout(scene).url(in: history.film), recoverUnreadable: false
+        ), !loaded.readOnly, !loaded.document.scenes.isEmpty else { return nil }
         saved = loaded.document
         return saved
     }

@@ -1,6 +1,7 @@
 import ConceptCore
 import Foundation
 import PrevisCore
+import ShotsMedia
 
 /// The files that hold what a person wrote or decided in a film. Everything that saves one goes through
 /// `FilmHistory`. Takes, pictures, recordings and receipts aren't here, so Undo can't reach them.
@@ -42,18 +43,25 @@ enum FilmFile: Hashable {
 
     /// The film and scene a Blockout file belongs to. Nil for the Blockout of an adapter project or a loose file.
     static func blockout(at url: URL) -> (film: URL, scene: SceneID)? {
-        let scene = url.resolvingSymlinksInPath().deletingLastPathComponent()
-        let film = scene.deletingLastPathComponent().deletingLastPathComponent()
-        let file = Self.blockout(scene.lastPathComponent)
-        guard film.appendingPathComponent(file.path).path == url.resolvingSymlinksInPath().path,
+        let url = url.standardizedFileURL, folder = url.deletingLastPathComponent(), scene = folder.lastPathComponent
+        let film = folder.deletingLastPathComponent().deletingLastPathComponent()
+        guard film.appendingPathComponent(Self.blockout(scene).path).path == url.path,
               FileManager.default.fileExists(atPath: ProjectFolderKind.production.recordURL(in: film).path)
         else { return nil }
-        return (film, scene.lastPathComponent)
+        return (film, scene)
     }
 
+    /// Everything that reads or writes one of these files gets its place from here, so a link inside the film can’t
+    /// lead Studio out of it.
     func url(in film: URL) throws -> URL {
         guard Self(path: path) == self else { throw StudioError.message("Choose a shot inside this production.") }
-        return film.appendingPathComponent(path)
+        guard let url = ReferenceAssetCatalog.safeRelativeURL(path, base: film) else {
+            throw StudioError.message(
+                "“\(path)” is a link to another place, so Studio didn’t open or change it. "
+                    + "Put the real files in this film’s folder instead."
+            )
+        }
+        return url
     }
 
     /// Lists that stand for a set. Swift writes them in a new order each time, which would look like a change.

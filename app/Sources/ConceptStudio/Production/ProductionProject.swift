@@ -176,7 +176,7 @@ struct ProductionProject: Identifiable {
             throw StudioError.message("Choose a production project folder containing production.json.")
         }
         FilmHistory(film: directory).recover()
-        let data = try Data(contentsOf: ProjectFolderKind.production.recordURL(in: directory))
+        let data = try Data(contentsOf: FilmFile.film.url(in: directory))
         let record = try JSONDecoder().decode(ProductionRecord.self, from: data)
         guard record.version == ProductionRecord.currentVersion else {
             throw StudioError.message("This production uses an unsupported project version (\(record.version)).")
@@ -365,19 +365,17 @@ struct ProductionProject: Identifiable {
     }
 
     /// The one readability and version check for a scene folder's files, used when listing scenes.
-    private static func readScene(in folder: URL) throws -> PrevisScene {
+    private static func readScene(_ id: SceneID, in film: URL) throws -> PrevisScene {
+        let blockout = try FilmFile.blockout(id).url(in: film), cut = try FilmFile.cut(id).url(in: film)
         let loaded: ShotsDocumentFile.Loaded
-        do {
-            loaded = try ShotsDocumentFile.load(
-                from: folder.appendingPathComponent("shots.json"), recoverUnreadable: false
-            )
-        } catch { throw StudioError.message("The planning file could not be read.") }
+        do { loaded = try ShotsDocumentFile.load(from: blockout, recoverUnreadable: false) } catch {
+            throw StudioError.message("The planning file could not be read.")
+        }
         guard !loaded.readOnly else { throw StudioError.message("The planning file needs a newer ConceptStudio.") }
-        guard loaded.document.scenes.count == 1, let scene = loaded.document.scenes.first,
-              scene.id == folder.lastPathComponent else {
+        guard loaded.document.scenes.count == 1, let scene = loaded.document.scenes.first, scene.id == id else {
             throw StudioError.message("The planning file does not match its scene folder.")
         }
-        do { _ = try readEdit(at: folder.appendingPathComponent("scene.json")) } catch let error as StudioError {
+        do { _ = try readEdit(at: cut) } catch let error as StudioError {
             throw error
         } catch { throw StudioError.message("The scene edit could not be read.") }
         return scene
@@ -406,6 +404,7 @@ struct ProductionProject: Identifiable {
             to: staging.appendingPathComponent("shots.json")
         )
         try AtomicFile.write(JSONEncoder().encode(SceneEdit()), to: staging.appendingPathComponent("scene.json"))
+        _ = try FilmFile.blockout(scene.id).url(in: directory)
         if !cast.isEmpty {
             try AtomicFile.write(JSONEncoder().encode(cast), to: staging.appendingPathComponent(Self.sceneCastFile))
         }
@@ -434,7 +433,7 @@ struct ProductionProject: Identifiable {
         var broken: [BrokenScene] = []
         for folder in folders {
             guard try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { continue }
-            do { try good.append(Self.readScene(in: folder)) } catch {
+            do { try good.append(Self.readScene(folder.lastPathComponent, in: directory)) } catch {
                 broken.append(BrokenScene(id: folder.lastPathComponent, reason: error.localizedDescription))
             }
         }

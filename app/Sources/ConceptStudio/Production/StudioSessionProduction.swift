@@ -148,7 +148,7 @@ extension ProductionProject {
     /// The one editor for a scene, shared by its shot pages and Blockout. It starts from what is saved now, which can
     /// be newer than `scene`.
     func sceneStore(for scene: PrevisScene) throws -> ShotsStore {
-        let url = shotsURL(for: scene.id), readOnly = !isSceneWritable(scene.id)
+        let url = try FilmFile.blockout(scene.id).url(in: directory), readOnly = !isSceneWritable(scene.id)
         let document = try ShotsDocumentFile.load(from: url, recoverUnreadable: false).document
         let store = try ShotsStore(catalog: .bundled(), document: document, saveURL: url, readOnly: readOnly)
         store.plateFolder = PlateImages.folder(inProject: directory)

@@ -131,7 +131,9 @@ struct ShotReveal {
     func requireCurrent(in project: ProductionProject) throws {
         let scene = original.scene, shot = original.shot
         try project.requireWritableScene(scene.id)
-        let saved = try ShotsDocumentFile.load(from: project.shotsURL(for: scene.id), recoverUnreadable: false)
+        let saved = try ShotsDocumentFile.load(
+            from: FilmFile.blockout(scene.id).url(in: project.directory), recoverUnreadable: false
+        )
         guard !saved.readOnly, saved.document.scenes.contains(scene),
               try project.edit(for: scene.id) == edit,
               try project.plan(sceneID: scene.id, shot: shot, scene: scene) == plan else {

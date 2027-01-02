@@ -1,5 +1,6 @@
 import ConceptCore
 import Foundation
+import ShotsMedia
 
 /// The one way to save what someone wrote or decided in a film, and the film's one Undo.
 ///
@@ -45,8 +46,9 @@ struct FilmHistory {
         self.film = film.resolvingSymlinksInPath().standardizedFileURL
     }
 
-    private var folder: URL {
-        ProjectAppState.folder(in: film).appendingPathComponent("undo", isDirectory: true)
+    /// Nil when a link stands in its place. Then the film has no history, like one whose history can’t be written.
+    private var folder: URL? {
+        ReferenceAssetCatalog.safeRelativeURL("\(ProjectAppState.folderName)/undo", base: film)
     }
 
     // MARK: Reading and saving
@@ -286,15 +288,16 @@ struct FilmHistory {
     // MARK: The files
 
     private func entries() -> [Entry] {
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.fileSizeKey]
-        )) ?? []
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
+        let files = folder.flatMap {
+            try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: Array(keys))
+        } ?? []
         return files.compactMap { url in
             let parts = url.lastPathComponent.split(separator: ".")
             guard parts.count == 3, parts[2] == "json", let number = Int(parts[0]),
-                  let state = State(rawValue: String(parts[1])) else { return nil }
-            let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            return Entry(number: number, state: state, url: url, bytes: bytes)
+                  let state = State(rawValue: String(parts[1])),
+                  let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { return nil }
+            return Entry(number: number, state: state, url: url, bytes: values.fileSize ?? 0)
         }.sorted { $0.number < $1.number }
     }
 
@@ -305,21 +308,20 @@ struct FilmHistory {
         return step
     }
 
-    private func url(_ number: Int, _ state: State) -> URL {
-        folder.appendingPathComponent(String(format: "%08d", number) + ".\(state.rawValue).json")
+    private func name(_ number: Int, _ state: State) -> String {
+        String(format: "%08d", number) + ".\(state.rawValue).json"
     }
 
     /// Nil when it can't be written. The film is saved all the same.
     private func record(_ step: FilmStep, as number: Int) -> Entry? {
-        let url = url(number, .writing)
-        guard let data = try? JSONEncoder().encode(step), (try? AtomicFile.write(data, to: url)) != nil else {
-            return nil
-        }
+        guard let url = folder?.appendingPathComponent(name(number, .writing)),
+              let data = try? JSONEncoder().encode(step), (try? AtomicFile.write(data, to: url)) != nil
+        else { return nil }
         return Entry(number: number, state: .writing, url: url, bytes: data.count)
     }
 
     private func rename(_ entry: Entry, to state: State) throws -> Entry {
-        let target = url(entry.number, state)
+        let target = entry.url.deletingLastPathComponent().appendingPathComponent(name(entry.number, state))
         try FileManager.default.moveItem(at: entry.url, to: target)
         return Entry(number: entry.number, state: state, url: target, bytes: entry.bytes)
     }

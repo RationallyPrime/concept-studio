@@ -149,7 +149,8 @@ extension ProductionProject {
 
     @discardableResult
     private func requireShot(_ shotID: ShotID, in sceneID: SceneID) throws -> PrevisScene {
-        let planning = try JSONDecoder().decode(ShotsDocument.self, from: Data(contentsOf: shotsURL(for: sceneID)))
+        let file = try FilmFile.blockout(sceneID).url(in: directory)
+        let planning = try JSONDecoder().decode(ShotsDocument.self, from: Data(contentsOf: file))
         guard let scene = planning.scenes.first(where: { $0.id == sceneID }),
               scene.shots.contains(where: { $0.id == shotID })
         else { throw StudioError.message("Choose a shot in this scene.") }
