@@ -279,12 +279,12 @@ import Testing
         }
     }
 
-    @Test func anAgentRewritesADraftCaptionButNeverAFinalOne() async throws {
+    @Test func anAgentRewritesAModelCaptionButNeverAPersonsWords() async throws {
         try await withSession { @MainActor (session: Session) async throws in
             let folder = temporaryTestDirectory()
             defer { try? FileManager.default.removeItem(at: folder) }
             let set = try StudioProject.create(at: folder)
-            for (id, final) in [("draft.png", false), ("kept.png", true)] {
+            for (id, final) in [("draft.png", false), ("kept.png", true), ("edited.png", false)] {
                 try FittingExamTests.writePNG(
                     red: 10, green: 200, blue: 10, to: set.imagesDirectory.appendingPathComponent(id), side: 32
                 )
@@ -293,6 +293,10 @@ import Testing
                     skill: set.skillName, profile: set.job.profile
                 )
             }
+            // What Studio keeps beside the set when a person changes words without marking them final.
+            var state = ProjectMediaState()
+            state.editedCaptions = ["edited.png"]
+            try state.save(in: folder)
             try session.recents.remember(folder)
             let id = Value.string(StudioConnector.setID(for: folder.path))
             let sets = try await Self.list(session.json("read")["trainingSets"])
@@ -310,9 +314,13 @@ import Testing
             }
             let sink = try SidecarSink(directory: set.imagesDirectory)
 
-            let final = try await session.refusal("save", save("kept.png"))
-            #expect(final["now"] as? String == "First words.")
-            #expect(sink.saved("kept.png") == SavedCaption(text: "First words.", isFinal: true))
+            let edited = listed.filter { $0["editedByHand"] as? Bool == true }.compactMap { $0["address"] as? String }
+            #expect(edited == ["captions/edited.png"])
+            for (name, final) in [("kept.png", true), ("edited.png", false)] {
+                let refused = try await session.refusal("save", save(name))
+                #expect(refused["now"] as? String == "First words.")
+                #expect(sink.saved(name) == SavedCaption(text: "First words.", isFinal: final))
+            }
 
             let saved = try await session.json("save", save("draft.png"))
             #expect(saved["was"] as? String == "First words.")
