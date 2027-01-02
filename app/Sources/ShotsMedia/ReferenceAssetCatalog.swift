@@ -212,17 +212,19 @@ public enum ReferenceAssetCatalog {
     }
 
     private static func isConfinedDirectory(_ url: URL, within canonicalRoot: URL) -> Bool {
-        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil else { return false }
-        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
-        guard resolved.path.hasPrefix(canonicalRoot.path + "/") else { return false }
-        return (try? resolved.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        confinedValues(of: url, within: canonicalRoot)?.isDirectory == true
     }
 
     private static func isConfinedFile(_ url: URL, within canonicalRoot: URL) -> Bool {
-        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil else { return false }
+        confinedValues(of: url, within: canonicalRoot)?.isRegularFile == true
+    }
+
+    /// What kind of item `url` is; nil for a link and for anything outside `canonicalRoot`.
+    private static func confinedValues(of url: URL, within canonicalRoot: URL) -> URLResourceValues? {
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil else { return nil }
         let resolved = url.resolvingSymlinksInPath().standardizedFileURL
-        guard resolved.path.hasPrefix(canonicalRoot.path + "/") else { return false }
-        return (try? resolved.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        guard resolved.path.hasPrefix(canonicalRoot.path + "/") else { return nil }
+        return try? resolved.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
     }
 
     private static func receiptDirectories(under slugFolder: URL, within canonicalRoot: URL) -> [URL] {

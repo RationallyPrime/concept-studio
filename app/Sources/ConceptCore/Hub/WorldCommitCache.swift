@@ -202,7 +202,7 @@ public struct WorldCommitCache: Sendable {
             receipt = try decoder.decode(WorldCacheReceipt.self, from: Data(contentsOf: url))
         } catch {
             throw WorldCacheError.corrupted(
-                repo: repo.id, commit: commit, reason: "Unreadable receipt: \(HubClient.describe(error))"
+                repo: repo.id, commit: commit, reason: "Unreadable receipt: \(ProviderHTTP.describe(error))"
             )
         }
         guard receipt.format == 1, receipt.repo == repo.id, receipt.kind == kind, receipt.commit == commit else {

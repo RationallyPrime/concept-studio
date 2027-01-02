@@ -312,7 +312,7 @@ public enum WorldHubSync {
                 options: []
             )
         } catch {
-            throw HubError.transport("could not read '\(directory.path)': \(HubClient.describe(error))")
+            throw HubError.transport("could not read '\(directory.path)': \(ProviderHTTP.describe(error))")
         }
         for child in children {
             let name = child.lastPathComponent

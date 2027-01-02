@@ -102,8 +102,6 @@ public struct CommitResult: Sendable, Equatable {
 public struct HubClient: Sendable {
     public static let defaultEndpoint = URL(string: "https://huggingface.co")!
 
-    /// Error bodies are truncated to this many bytes in `HubError.http`.
-    static let errorBodyLimit = 4096
     /// Leading bytes of each file the preupload call samples (huggingface_hub sends the same).
     static let preuploadSampleBytes = 512
     /// Files per preupload and per LFS batch request, the Hub's limit as huggingface_hub applies it.
@@ -258,10 +256,10 @@ public struct HubClient: Sendable {
         } catch let error as HubError {
             throw error
         } catch {
-            throw HubError.transport(HubClient.describe(error))
+            throw HubError.transport(ProviderHTTP.describe(error))
         }
         guard (200 ..< 300).contains(response.status) || accepting.contains(response.status) else {
-            throw HubError.http(status: response.status, body: HubClient.truncatedText(response.body))
+            throw HubError.http(status: response.status, body: ProviderHTTP.truncatedText(response.body))
         }
         return response
     }
@@ -270,7 +268,7 @@ public struct HubClient: Sendable {
         do {
             return try JSONValue(parsing: data)
         } catch {
-            throw HubError.malformed("reply is not JSON: \(HubClient.truncatedText(data))")
+            throw HubError.malformed("reply is not JSON: \(ProviderHTTP.truncatedText(data))")
         }
     }
 
@@ -328,22 +326,5 @@ public struct HubClient: Sendable {
             return Int(double)
         }
         return nil
-    }
-
-    /// UTF-8 text of at most `errorBodyLimit` bytes; a split multi-byte character shows as a replacement mark.
-    static func truncatedText(_ data: Data) -> String {
-        // swiftlint:disable:next optional_data_string_conversion
-        String(decoding: data.prefix(errorBodyLimit), as: UTF8.self)
-    }
-
-    static func describe(_ error: any Error) -> String {
-        if let localized = error as? LocalizedError, let text = localized.errorDescription {
-            return text
-        }
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain || nsError.domain == NSCocoaErrorDomain {
-            return nsError.localizedDescription
-        }
-        return String(describing: error)
     }
 }

@@ -114,7 +114,7 @@ struct CommitSource {
         } catch let error as HubError {
             throw error
         } catch {
-            throw HubError.transport("could not read '\(url.path)': \(HubClient.describe(error))")
+            throw HubError.transport("could not read '\(url.path)': \(ProviderHTTP.describe(error))")
         }
     }
 
@@ -127,7 +127,7 @@ struct CommitSource {
         } catch let error as HubError {
             throw error
         } catch {
-            throw HubError.transport("could not read '\(url.path)': \(HubClient.describe(error))")
+            throw HubError.transport("could not read '\(url.path)': \(ProviderHTTP.describe(error))")
         }
     }
 }
