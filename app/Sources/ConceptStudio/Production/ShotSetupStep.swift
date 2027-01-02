@@ -10,6 +10,8 @@ struct ShotSetupStep: View {
     let shot: Shot
     let takes: [TakeRecord]
     @Binding var plan: ShotPlan
+    /// For a larger step. It throws what setting `plan` only shows, so the whole step is dropped.
+    let savePlan: (ShotPlan) throws -> Void
     let requirements: ShotRequirements
     let changeFrame: (ShotAspect?, Double?) -> Void
     @State private var triggers: [String] = []
@@ -306,11 +308,12 @@ struct ShotSetupStep: View {
         numberField("Duration", unit: "seconds", value: Binding(get: { plan.duration(for: shot) }, set: { seconds in
             guard seconds.isFinite, seconds > 0, seconds <= shot.model.maximumShotSeconds else { return }
             do {
+                var updated = plan
+                updated.requestedSeconds = seconds
                 try store.together(named: "Change duration", shot: shot.id, repeats: true) {
-                    try store.perform(.setFrameCount(
-                        shot.id, ShotPlan.frameCount(seconds: seconds, model: shot.model)
-                    ))
-                    plan.requestedSeconds = seconds
+                    let frames = ShotPlan.frameCount(seconds: seconds, model: shot.model)
+                    try store.perform(.setFrameCount(shot.id, frames))
+                    try savePlan(updated)
                 }
             } catch { session.show(error) }
         }), range: 1 ... shot.model.maximumShotSeconds, step: 1, precision: .fractionLength(0 ... 3))

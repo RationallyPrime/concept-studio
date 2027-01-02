@@ -121,11 +121,15 @@ extension StudioSession {
             try store.together(named: "Add shot from script", shot: shot) {
                 try store.perform(setup + commands(for: draft, shot: shot, in: scene, model: model))
                 let target = ScreenplayLinks.Target(sceneID: sceneID, shotID: shot)
-                editScreenplay { $0.change(selection, adding: [target], removing: []) }
+                try saveScreenplay { $0.change(selection, adding: [target], removing: []) }
             }
+            self.screenplay.reload(production)
             openScene(sceneID, shotID: shot)
             editingBlockout = blocking
-        } catch { show(error) }
+        } catch {
+            show(error)
+            self.screenplay.reload(production)
+        }
     }
 
     private func commands(

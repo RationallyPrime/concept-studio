@@ -213,20 +213,22 @@ struct ShotPage: View {
                     shot: shot,
                     takes: takes,
                     plan: plan,
+                    savePlan: persist,
                     requirements: requirements(for: draft),
                     changeFrame: changeFrame
                 )
             case .cast:
                 ShotCastStep(
                     session: session,
-                    project: project, store: store, shot: shot, plan: plan, remove: removeAssignment
+                    project: project, store: store, shot: shot, plan: plan, savePlan: persist,
+                    remove: removeAssignment
                 )
             case .staging:
                 VStack(alignment: .leading) {
                     ShotStagingStep(
                         session: session,
                         project: project, edit: edit, store: store, scene: scene, shot: shot,
-                        plan: plan, advanced: session.advancedUser, editBlocking: editBlocking
+                        plan: plan, savePlan: persist, advanced: session.advancedUser, editBlocking: editBlocking
                     )
                     ShotAnchorButton(project: project, shot: shot, plan: plan).disabled(store.isReadOnly)
                 }
@@ -401,13 +403,13 @@ extension ShotPage {
         guard let draft else { return }
         try store.flush()
         self.draft = try project.savePlan(plan, replacing: draft, for: shot, in: scene)
+        renderError = nil
     }
 
     private func changeFrame(aspect: ShotAspect?, megapixels: Double?) {
         guard var updated = draft else { return }
         do {
             try updated.setFrame(for: shot, aspect: aspect, megapixels: megapixels, in: store, persist: persist)
-            renderError = nil
         } catch { session.show(error) }
     }
 
@@ -415,16 +417,12 @@ extension ShotPage {
         guard var updated = draft else { return }
         do {
             try updated.removeAssignment(slug, from: shot, in: store, project: project, persist: persist)
-            renderError = nil
         } catch { session.show(error) }
     }
 
     func save(_ changed: ShotPlan) {
         guard !store.isReadOnly else { return }
-        do {
-            try persist(changed)
-            renderError = nil
-        } catch { session.show(error) }
+        do { try persist(changed) } catch { session.show(error) }
     }
 
     private func render() {

@@ -273,6 +273,17 @@ struct ShotStepNavigationTests {
         target.insertText(text, replacementRange: target.selectedRange())
     }
 
+    func increase(_ stepper: String) async throws {
+        try await requireText(stepper)
+        func find(in view: NSView) -> NSStepper? {
+            if let found = view as? NSStepper, found.accessibilityLabel() == stepper { return found }
+            return view.subviews.lazy.compactMap { find(in: $0) }.first
+        }
+        let target = try #require(find(in: host), "Missing stepper \(stepper)")
+        target.doubleValue += target.increment
+        try #require(target.sendAction(target.action, to: target.target))
+    }
+
     /// What a text editor holds.
     func words(in label: String) -> String? {
         editor(label)?.string

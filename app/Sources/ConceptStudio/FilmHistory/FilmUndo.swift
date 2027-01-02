@@ -129,12 +129,13 @@ extension StudioSession {
     }
 
     /// Says what went wrong. When something newer was there first, the film on screen catches up, and words that
-    /// weren't saved stay until the person has chosen.
-    func show(_ error: any Error) {
+    /// weren't saved stay until the person has chosen. `keepSaved` is for a screen that still shows those words, so
+    /// that it can let go of them.
+    func show(_ error: any Error, keepSaved: @escaping @MainActor () -> Void = {}) {
         guard let refused = error as? FilmConflict else { errorMessage = Self.describe(error); return }
         if let pending = refused.pending, pending.mine != pending.saved {
             conflict = WordsConflict(
-                title: refused.place.title, saved: pending.saved, mine: pending.mine, keepSaved: {},
+                title: refused.place.title, saved: pending.saved, mine: pending.mine, keepSaved: keepSaved,
                 keepMine: { [weak self] in self?.keepMine(refused) }
             )
         } else { errorMessage = refused.plainMessage }

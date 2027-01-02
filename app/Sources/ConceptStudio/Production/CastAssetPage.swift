@@ -44,7 +44,7 @@ struct CastAssetPage: View {
     @State private var movies: [SceneID: [ShotID: URL]] = [:]
     @State private var routes: [ShotRoute] = []
     @State private var progress = ""
-    @State private var refPackText = ""
+    @State private var refPackText = RefPackDraft()
     @State private var buildEntry: ReferenceLibraryEntry?
     /// Bumped when the build sheet closes: restoring source media changes the files the entry is derived
     /// from without changing the build record.
@@ -70,7 +70,7 @@ struct CastAssetPage: View {
                 }
                 CastAssetVoiceSection(session: session, asset: asset, project: project, onOpen: onOpenVoiceCasting)
                 CastRefPackText(
-                    session: session, project: project, asset: asset, buildEntry: buildEntry, text: $refPackText
+                    session: session, project: project, asset: asset, buildEntry: buildEntry, draft: $refPackText
                 )
                 if let clip = asset.clip {
                     CastClipPrint(clip: clip, project: project)
@@ -290,17 +290,8 @@ struct CastAssetPage: View {
                     .font(.callout).monospacedDigit()
                 RefPackHubRow(session: session, asset: buildEntry.asset).id(buildEntry.asset.buildDirectory)
                 if let request = buildEntry.rebuildRequest {
-                    Button("Rebuild RefPack") {
-                        let updated = asset.rebuiltRequest(
-                            from: request, description: refPackText, in: project.directory
-                        )
-                        session.buildReferenceAsset(
-                            updated, in: project.directory, onProgress: { progress = $0 },
-                            onSuccess: { _ in progress = ""; refresh() },
-                            onFailure: { progress = ""; session.errorMessage = $0 },
-                            onCancelled: { progress = "" }
-                        )
-                    }.disabled(session.busy || session.gpu.referenceAssetUnavailableReason != nil)
+                    Button("Rebuild RefPack") { rebuild(from: request) }
+                        .disabled(session.busy || session.gpu.referenceAssetUnavailableReason != nil)
                 } else {
                     Text("Source media is missing. Restore its original files to rebuild.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -399,6 +390,20 @@ struct CastAssetPage: View {
 }
 
 private extension CastAssetPage {
+    /// The build takes what is typed and saves it on the asset. So typed words are saved first, and nothing is built
+    /// when newer ones are in the way. Empty text is for the captioner to write during the build.
+    func rebuild(from request: ReferenceAssetBuildRequest) {
+        if !refPackText.words.isEmpty, refPackText.words != asset.description,
+           !session.saveRefPackText(refPackText.text, draft: $refPackText, of: asset) { return }
+        session.buildReferenceAsset(
+            asset.rebuiltRequest(from: request, description: refPackText.text, in: project.directory),
+            in: project.directory, onProgress: { progress = $0 },
+            onSuccess: { _ in progress = ""; refresh() },
+            onFailure: { progress = ""; session.errorMessage = $0 },
+            onCancelled: { progress = "" }
+        )
+    }
+
     func reconnect(_ id: UUID) {
         if let folder = ProjectAccess.chooseFolder(prompt: "Link adapter") { session.relinkAdapter(id, to: folder) }
     }

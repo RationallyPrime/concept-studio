@@ -143,7 +143,7 @@ struct ShotWardrobePromptTests {
             session.advancedUser = smaller
             let controls = ShotControls(content: ShotSetupStep(
                 session: session, project: project, store: store, scene: scene, shot: original, takes: [],
-                plan: .constant(plan), requirements: ShotRequirements(), changeFrame: { _, _ in }
+                plan: .constant(plan), savePlan: { _ in }, requirements: ShotRequirements(), changeFrame: { _, _ in }
             ))
             defer { controls.close() }
             let small = "Make a 5s test at 512 × 288"
