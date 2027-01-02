@@ -30,6 +30,9 @@ private struct ModelListFile: Decodable {
         let think: String?
         /// Picks that differ from the group, by account or lab. An account beats its lab.
         let except: [String: String]?
+        /// The facts a described job wants and how much of them, in characters. Both or neither.
+        let facts: [String]?
+        let limit: Int?
     }
 
     let thinking: [String: Thinking]
@@ -48,7 +51,7 @@ extension ModelList {
     private static let labKeys = ["anthropic", "google", "meta", "openai", "xai"]
     private static let gatewayAccounts = [ModelAccount.openrouter, .vercel]
 
-    init(data: Data) throws {
+    init(data: Data, instructions: (ModelJob) -> String?) throws {
         let file = try JSONDecoder().decode(ModelListFile.self, from: data)
         let shapes = try file.thinking.mapValues { thinking in
             guard let ask = ThinkingShape.Ask(rawValue: thinking.ask) else { throw Unusable(reason: "ask") }
@@ -91,6 +94,16 @@ extension ModelList {
                 think: entry.think.flatMap(ThinkingLevel.init)
             ))
         })
+        briefs = try file.jobs.reduce(into: [:]) { briefs, entry in
+            guard entry.value.facts != nil || entry.value.limit != nil else { return }
+            guard let job = ModelJob(rawValue: entry.key), let limit = entry.value.limit, limit > 0,
+                  let names = entry.value.facts, let text = instructions(job) else {
+                throw Unusable(reason: "description of \(entry.key)")
+            }
+            let facts = names.compactMap(ModelFact.Kind.init)
+            guard facts.count == names.count else { throw Unusable(reason: "facts of \(entry.key)") }
+            briefs[job] = ModelBrief(job: job, instructions: text, facts: facts, limit: limit)
+        }
         try check()
     }
 
