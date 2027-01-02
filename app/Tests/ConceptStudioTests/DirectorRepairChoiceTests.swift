@@ -122,13 +122,16 @@ extension DirectorNoteTests {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let f = try await fixture(root)
-        let session = makeTestSession()
-        session.production = f.project
+        let session = StudioSession.withLab(film: f.project)
         let source = try await f.note().current.take
         let child = try await deliverRepair(
             of: source, in: f, next: "Let him hesitate.", later: "the coat is grey"
         )
-        let controls = ShotControls(content: sheet(for: f, in: session, lab: StandInLab { _ in "" }))
+        let controls = ShotControls(content: sheet(for: f, in: session, lab: StandInLab { _ in
+            Self.reply([
+                Self.answer(["the coat is grey"], .region, "Match the red tweed coat.", box: [0, 0, 500, 1000]),
+            ])
+        }))
         defer { controls.close() }
         try await controls.press("Use this repair")
         try await controls.requireText("The repair is in the cut")
@@ -139,7 +142,13 @@ extension DirectorNoteTests {
         // The note goes on with what the repair left undone.
         #expect(controls.words(in: "Director’s instructions") == "the coat is grey")
         try await controls.press("Apply pause only")
+        try await controls.requireText("Undo pause")
+        // The pause is still there beside the next repair, and when the note is revised.
+        try await controls.press("Propose changes")
+        try await controls.requireText("Review repair and price…")
         try await controls.press("Undo pause")
+        try await controls.press("Revise note or marks")
+        try await controls.requireText("Propose changes")
         try await controls.requireText("Apply pause only")
         #expect(undo.undoName == "Use repair" && undo.redoName == "Add pause")
         #expect(try f.project.edit(for: f.scene.id) == repaired)

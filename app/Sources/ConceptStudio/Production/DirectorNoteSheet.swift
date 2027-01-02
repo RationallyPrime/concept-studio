@@ -20,6 +20,8 @@ struct DirectorNoteSheet: View {
     @State private var first = 0
     @State private var last = 0
     @State private var proposal = DirectorNote.Proposal()
+    /// The pause a used repair left waiting. It stays on offer while the rest of the note is asked about.
+    @State private var carried: DirectorNote.Answer?
     /// What the model could not be told about the film.
     @State private var leftOut: [String] = []
     @State private var desk: DirectorCutDesk?
@@ -33,7 +35,7 @@ struct DirectorNoteSheet: View {
     @State private var problem: String?
 
     private var asked: Bool {
-        !proposal.answers.isEmpty
+        proposal.answers.contains { $0.id != carried?.id }
     }
 
     private var applied: Bool {
@@ -75,7 +77,7 @@ struct DirectorNoteSheet: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
                             results(context)
-                            if asked { answers(context) } else {
+                            if !proposal.answers.isEmpty { answers(context) } else {
                                 Text("Review changes separately").font(.headline)
                                 Text("Trims, framing and pauses are previewed here on your Mac. A repair or a new "
                                     + "take is made only after you see its price.")
@@ -165,7 +167,7 @@ struct DirectorNoteSheet: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } else if !applied {
-            Button("Revise note or marks") { desk?.clock.pause(); proposal = .init(); problem = nil }
+            Button("Revise note or marks") { problem = nil; offer(.init()) }
         }
     }
 
@@ -180,7 +182,7 @@ struct DirectorNoteSheet: View {
 
     @ViewBuilder private func answers(_ context: DirectorNote) -> some View {
         let refused = proposal.answers.filter { $0.route == .none }
-        let missed = proposal.unanswered(in: note)
+        let missed = asked ? proposal.unanswered(in: note) : []
         if !leftOut.isEmpty {
             Text("The model did not get everything. " + leftOut.joined(separator: " "))
                 .font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -303,6 +305,7 @@ struct DirectorNoteSheet: View {
             )
             if note.isBlank, let later = loaded.current.take.repair?.later { note = later }
             refreshRepairs()
+            if carried != nil { try await show(.init()) }
         } catch {
             if !Task.isCancelled { problem = StudioSession.describe(error) }
         }
@@ -329,10 +332,8 @@ struct DirectorNoteSheet: View {
                 let choice = try await source.choose(repair.id, scene: scene, cut: cut, in: project)
                 choices.append(choice)
                 note = later.joined(separator: "\n")
+                carried = pause.map { .init(words: [], route: .pause, change: $0) }
                 await load()
-                if context != nil, let pause {
-                    try await show(.init(answers: [.init(words: [], route: .pause, change: pause)]))
-                }
             } catch { problem = StudioSession.describe(error) }
         }
     }
@@ -342,6 +343,7 @@ struct DirectorNoteSheet: View {
         do {
             try choice.undo(in: project)
             choices.removeLast()
+            carried = nil
             Task { await load() }
         } catch { problem = StudioSession.describe(error) }
     }
@@ -362,6 +364,7 @@ struct DirectorNoteSheet: View {
     }
 
     private func offer(_ proposal: DirectorNote.Proposal) {
+        desk?.clock.pause()
         leftOut = []
         Task { @MainActor in
             do { try await show(proposal) } catch { problem = StudioSession.describe(error) }
@@ -369,6 +372,8 @@ struct DirectorNoteSheet: View {
     }
 
     private func show(_ proposal: DirectorNote.Proposal) async throws {
+        var proposal = proposal
+        if let carried, !proposal.answers.contains(where: { $0.route == .pause }) { proposal.answers.append(carried) }
         self.proposal = proposal
         try await desk?.offer(proposal.answers.compactMap(\.cutChange))
     }
