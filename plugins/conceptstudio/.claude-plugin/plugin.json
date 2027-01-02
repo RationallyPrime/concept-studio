@@ -1,0 +1,7 @@
+{
+  "name": "conceptstudio",
+  "description": "Set up ConceptStudio, a Mac app for directing generative films, and work on its films.",
+  "author": { "name": "RationallyPrime", "url": "https://github.com/RationallyPrime" },
+  "homepage": "https://github.com/RationallyPrime/concept-studio",
+  "license": "MIT"
+}
