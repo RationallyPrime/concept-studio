@@ -16,7 +16,11 @@ import ShotsMedia
         }
         followFilm()
         let film = try requireOpenFilm(id)
-        if let budget { try agentBudgets.requireApproved(budget, film: id) }
+        if let budget {
+            try agentBudgets.requireApproved(budget, film: id)
+            // The checks below would name the running job's effects, such as a take that waits in Compute.
+            try requireFreeForAJob()
+        }
         let prepared = switch work.kind {
         case .take: try await takeJob(work, film: film, quoteOnly: budget == nil)
         case .picture: try await pictureJob(work, film: film, quoteOnly: budget == nil)
@@ -41,15 +45,19 @@ import ShotsMedia
     /// Nothing waits between the check, the hold and taking the window's one place for running work, so two requests
     /// can't both pass.
     private func begin(_ prepared: PreparedAgentJob, from budget: UUID, film: String) throws {
+        try requireFreeForAJob()
+        let running = try agentBudgets.start(prepared.job, from: budget, film: film, work: prepared.run)
+        perform(prepared.job.title, usesPod: prepared.usesPod) {
+            try await withTaskCancellationHandler { try await running.value } onCancel: { running.cancel() }
+        }
+    }
+
+    private func requireFreeForAJob() throws {
         guard !busy, !editing else {
             throw StudioError.message(
                 "ConceptStudio is busy: “\(busy ? runTitle : editTitle)”. It does one job at a time. Nothing was "
                     + "started. Try again when that has ended."
             )
-        }
-        let running = try agentBudgets.start(prepared.job, from: budget, film: film, work: prepared.run)
-        perform(prepared.job.title, usesPod: prepared.usesPod) {
-            try await withTaskCancellationHandler { try await running.value } onCancel: { running.cancel() }
         }
     }
 
